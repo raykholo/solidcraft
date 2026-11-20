@@ -983,7 +983,8 @@ fn show_sheet_menu(app: &mut SolveApp, ctx: &egui::Context) {
         }
         MenuRow::Sheet(sheet_id) => {
             let Some(sheet) = drawing.sheets.iter().find(|sheet| sheet.id == sheet_id) else { return };
-            vec![
+            #[allow(unused_mut)]
+            let mut items = vec![
                 Item::heading(&sheet.name),
                 Item::action("open_new", tr!(app, "sheet_views.open_new"), "sheet"),
                 Item::action("settings", tr!(app, "cmd.drawing_sheet_set"), "settings"),
@@ -994,7 +995,15 @@ fn show_sheet_menu(app: &mut SolveApp, ctx: &egui::Context) {
                 Item::sep(),
                 Item::action("delete", tr!(app, "cmd.drawing_sheet_delete"), "delete")
                     .off_because((drawing.sheets.len() <= 1).then(|| tr!(app, "ui.drawing_sheets.last_sheet").into())),
-            ]
+            ];
+            #[cfg(feature = "sc3000")]
+            items.extend([
+                Item::sep(),
+                Item::action("export-svg", app.tr_by_id("sc3000.export_svg"), "export"),
+                Item::action("export-png", app.tr_by_id("sc3000.export_png"), "export"),
+                Item::action("export-pdf", app.tr_by_id("sc3000.export_pdf"), "export"),
+            ]);
+            items
         }
     };
     let id = egui::Id::unique(("drawing_sheet_actions", menu.owner, menu.row));
@@ -1029,6 +1038,19 @@ fn show_sheet_menu(app: &mut SolveApp, ctx: &egui::Context) {
                     close_panel(app);
                     app.drawing_workspace.add_sheet = Some(form);
                 }
+            }
+            #[cfg(feature = "sc3000")]
+            "export-pdf" => app.sc3000_drawing_pdf = true,
+            #[cfg(feature = "sc3000")]
+            "export-svg" | "export-png" => {
+                let extension = if action.id == "export-svg" { "svg" } else { "png" };
+                let name = drawing.sheets.iter().find(|sheet| sheet.id == sheet_id).map_or_else(|| drawing.name.clone(), |sheet| sheet.name.clone());
+                app.pick_save_command(
+                    &format!("{name}.{extension}"),
+                    &[extension],
+                    "drawing.export",
+                    serde_json::json!({"sheet": solidcraft_engine::doc::ids::encode(sheet_id), "format": extension}),
+                );
             }
             _ => {}
         }
