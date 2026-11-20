@@ -20,6 +20,7 @@ usage-stats = ["dep:getrandom", "solidcraft-engine/usage-stats"]
 # The Mac App Store build (issue #26091): the store updates the app, so the updater is left out
 # (`update::STORE_BUILD`). Never a default feature; every other build is unchanged.
 mas = []
+sc3000 = []
 
 [dependencies]
 # Security-scoped bookmarks of opened files and linked designs (Mac App Store build, #26091);
