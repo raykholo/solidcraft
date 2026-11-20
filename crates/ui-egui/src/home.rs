@@ -875,13 +875,31 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         }),
         rail: rail(app),
         title: match app.home.section {
-            Section::Start => app.tr_label("Start").into(),
+            Section::Start => {
+                #[cfg(feature = "sc3000")]
+                {
+                    app.tr_by_id("sc3000.title").into()
+                }
+                #[cfg(not(feature = "sc3000"))]
+                {
+                    app.tr_label("Start").into()
+                }
+            }
             Section::Recovery => app.tr_label("Recover").into(),
             Section::Export => tr!(app, "home.export").into(),
         },
         hint: app
             .tr_by_id(match app.home.section {
-                Section::Start => "home.start_hint",
+                Section::Start => {
+                    #[cfg(feature = "sc3000")]
+                    {
+                        "sc3000.tagline"
+                    }
+                    #[cfg(not(feature = "sc3000"))]
+                    {
+                        "home.start_hint"
+                    }
+                }
                 Section::Recovery => "home.recovery_hint",
                 Section::Export => "home.export_hint",
             })

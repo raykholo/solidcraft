@@ -22,6 +22,7 @@ usage-stats = ["dep:getrandom", "solidcraft-engine/usage-stats"]
 # update installs (App Review guideline 2.5.2). Never a default feature; every other build is
 # unchanged.
 mas = ["solidcraft-engine/mas"]
+sc3000 = []
 
 [dependencies]
 # Security-scoped bookmarks of opened files and linked designs (Mac App Store build, #26091);
