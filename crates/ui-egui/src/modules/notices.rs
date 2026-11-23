@@ -42,7 +42,11 @@ impl Notice {
     }
 
     fn dismiss(&mut self) {
-        self.action("dismiss", message("ui.close"), ActionRef::Ui(UiAction::Dismiss { node: self.id.clone() }), None, None);
+        self.dismiss_as(message("ui.close"));
+    }
+
+    fn dismiss_as(&mut self, label: Text) {
+        self.action("dismiss", label, ActionRef::Ui(UiAction::Dismiss { node: self.id.clone() }), None, None);
     }
 
     fn node(self) -> Node {
@@ -95,13 +99,19 @@ impl Notices {
         }
         #[cfg(feature = "usage-stats")]
         if crate::usage_stats::notice_pending(app) {
-            add("usage_stats", message("usage.notice"), Persistent, &|n| {
+            // SolidCraft 3000: both buttons accept, and the x only reminds you later.
+            #[cfg(feature = "sc3000")]
+            let (text, settings, ok, close) =
+                ("sc3000.usage.notice", "sc3000.usage.accept", "sc3000.usage.accept_all", "sc3000.usage.remind");
+            #[cfg(not(feature = "sc3000"))]
+            let (text, settings, ok, close) = ("usage.notice", "usage.settings", "usage.ok", "ui.close");
+            add("usage_stats", message(text), Persistent, &|n| {
                 if app.home.open {
                     n.anchor = Anchor::Screen;
                 }
-                n.respond("settings", message("usage.settings"), None, None);
-                n.respond("ok", message("usage.ok"), primary, None);
-                n.dismiss();
+                n.respond("settings", message(settings), None, None);
+                n.respond("ok", message(ok), primary, None);
+                n.dismiss_as(message(close));
             });
         }
         if let Some(offer) = &frame.mouse_offer
