@@ -863,6 +863,10 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         interactive,
         back: Some(start_page::Back {
             template: template!(app, "home.back").into(),
+            // The tab's name, translated like the tab (an untitled design is "Ohne Titel" in German).
+            #[cfg(feature = "sc3000")]
+            document: crate::i18n::tr_name(&crate::documents::tab_name(app, &app.session)).into(),
+            #[cfg(not(feature = "sc3000"))]
             document: app.session.doc.name.as_str().into(),
             shortcut: "Esc".into(),
             chosen: FileAction::Back,
