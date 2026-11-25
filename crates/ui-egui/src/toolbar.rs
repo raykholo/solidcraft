@@ -480,6 +480,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
         let frame = Container::new(ui.ctx(), Surface::ApplicationBar).edge_frame(t.app_bar);
         Container::new(ui.ctx(), Surface::ApplicationBar).show_edge(ui, panel.show_separator_line(false), frame, |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                crate::sc3000_account::strip(app, ui);
                 ui.label(egui::RichText::new(app.tr("sc3000.maintenance")).size(t.font_small).color(t.text_dim));
                 let (rect, _) = ui.allocate_exact_size(vec2(t.space_16, t.space_16), egui::Sense::hover());
                 let angle = ui.input(|i| i.time) as f32 * 0.5;
@@ -1083,6 +1084,8 @@ pub fn save(app: &mut SolveApp) {
         }
         return;
     }
+    #[cfg(feature = "sc3000")]
+    app.help.sc3000_account.saving();
     if crate::browser::needs_capture(app, crate::browser::SAVE) {
         app.tree.capture_prompt = Some(crate::browser::SAVE.into());
         return;
@@ -1106,6 +1109,8 @@ pub fn save_all(app: &mut SolveApp) {
 }
 
 pub(crate) fn save_as(app: &mut SolveApp) {
+    #[cfg(feature = "sc3000")]
+    app.help.sc3000_account.saving();
     // Drawing shows a drawing kept in a drawing file of its own: Save As writes that file anew.
     if crate::drawing_workspace::active(app)
         && let Some(id) = app.session.open_drawing
