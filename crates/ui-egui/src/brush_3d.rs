@@ -1025,6 +1025,7 @@ impl EditStroke {
             .iter()
             .map(|(key, [r, g, b])| Swatch {
                 key: (*key).into(),
+                name: None,
                 rgba: [*r, *g, *b, 255],
                 tip: solidcraft_ui_text::tr_by_id(key).into(),
                 enabled: true,

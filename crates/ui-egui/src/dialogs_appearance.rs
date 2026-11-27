@@ -404,6 +404,7 @@ fn swatch_descriptor(key: String, look: &Look, selected: bool, tip: String) -> S
     let [r, g, b] = look.color;
     Swatch {
         key,
+        name: None,
         rgba: [r, g, b, (look.opacity.clamp(0.0, 1.0) * 255.0) as u8],
         tip,
         selected,
@@ -660,7 +661,16 @@ pub(crate) fn rows(
                 || format!("{} (drag onto a body or face)", look.name),
                 |p| format!("{}\n{}\n{}", look.name, p.preview_note, p.requirements.join(", ")),
             );
-            swatch_descriptor(index.to_string(), look, k.look.as_deref() == Some(look.name.as_str()) && k.pbr == look.pbr, tip)
+            let item = swatch_descriptor(index.to_string(), look, k.look.as_deref() == Some(look.name.as_str()) && k.pbr == look.pbr, tip);
+            #[cfg(feature = "sc3000")]
+            let item = {
+                let mut item = item;
+                if crate::sc3000_credits::in_pack(&look.name) {
+                    item.name = Some(look.name.clone());
+                }
+                item
+            };
+            item
         })
         .collect();
     host.show([Field::accessory("library_swatches", Accessory::Swatches { items, chosen: &mut chosen, dragged: &mut dragged })]);
