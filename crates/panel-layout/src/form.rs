@@ -260,6 +260,8 @@ pub struct CatalogItem {
 
 pub struct Swatch {
     pub key: String,
+    /// Optional appearance name for host-provided decoration.
+    pub name: Option<String>,
     pub rgba: [u8; 4],
     pub tip: String,
     pub enabled: bool,
