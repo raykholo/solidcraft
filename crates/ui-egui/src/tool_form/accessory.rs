@@ -242,6 +242,11 @@ pub(super) fn show(ui: &mut egui::Ui, id: &str, control: Accessory<'_>, control_
                         &item.tip,
                         item.key.clone(),
                     );
+                    #[cfg(feature = "sc3000")]
+                    if let Some(name) = &item.name {
+                        crate::sc3000_credits::badge(ui, response.rect);
+                        crate::scenario::publish_rect(&format!("sc3000_credits:pack:{name}"), response.rect);
+                    }
                     if let Some(target) = &item.target {
                         crate::scenario::publish_target(target, response.rect);
                     }
