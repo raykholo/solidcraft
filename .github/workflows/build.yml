@@ -1,0 +1,30 @@
+name: pkglist16389
+on:
+  push:
+    branches: ["pkglist16389"]
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: raykholo/solidcraft
+          ref: 99d3596b7fd09470392a040addb412f3dd3da9cb
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Package lists, without and with staged inputs
+        run: |
+          set -u
+          crates="solidcraft-doc solidcraft-engine solidcraft-io solidcraft-mcp solidcraft-ui-egui solidcraft-kernel solidcraft-render solidcraft-look craft-plugin-wasm"
+          mkdir -p out
+          for c in $crates; do cargo package --list --allow-dirty -p $c > out/$c.plain.txt 2> out/$c.plain.err || echo "plain list failed: $c"; done
+          python3 -B scripts/package-inputs.py
+          for c in $crates; do cargo package --list --allow-dirty -p $c > out/$c.staged.txt 2> out/$c.staged.err || echo "staged list failed: $c"; done
+          python3 -B scripts/package-inputs.py --clean
+          for c in $crates; do echo "== $c: $(wc -l < out/$c.plain.txt) files plain, $(wc -l < out/$c.staged.txt) staged"; diff out/$c.plain.txt out/$c.staged.txt | grep '^>' | head -n 40; done
+          test -z "$(git status --porcelain)" && echo "clean after --clean" || { echo "not clean:"; git status --porcelain | head; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-lists
+          path: out/
