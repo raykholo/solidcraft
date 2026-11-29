@@ -465,11 +465,14 @@ fn footer(ui: &mut egui::Ui, kept: bool) {
 }
 
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    let foreground_busy = crate::sc3000_helper::foreground_busy(app, ctx);
     let dirty = crate::documents::any_dirty(app);
     let now = ctx.input(|i| i.time);
     let focused = ctx.input(|i| i.focused);
     let account = &mut app.help.sc3000_account;
-    account.tick(now, focused, dirty);
+    if !foreground_busy {
+        account.tick(now, focused, dirty);
+    }
     // The timers count while the window is focused, even with nothing else moving.
     ctx.request_repaint_after(std::time::Duration::from_millis(500));
     if account.screen.is_some() {
