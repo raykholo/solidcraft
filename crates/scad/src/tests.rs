@@ -60,11 +60,9 @@ fn comments_and_children() {
 }
 #[test]
 fn limits_and_losses() {
-    let mut limits = Limits::default();
-    limits.recursion = 24;
+    let limits = Limits { recursion: 24, ..Limits::default() };
     assert!(read("module forever(){forever();} forever();", limits, &mut Refuse).expect_err("depth").message.contains("recursion"));
-    let mut limits = Limits::default();
-    limits.iterations = 10;
+    let limits = Limits { iterations: 10, ..Limits::default() };
     assert!(read("for(i=[0:1000000000]) cube();", limits, &mut Refuse).expect_err("iterations").message.contains("iterations"));
     let d = run("hull(){cube();sphere();} text(\"hello\");");
     assert_eq!(d.losses.len(), 2);
@@ -86,11 +84,7 @@ fn token_soup_never_panics() {
             state = state.wrapping_mul(1664525).wrapping_add(1013904223);
             s.push(alphabet[state as usize % alphabet.len()] as char);
         }
-        let mut limits = Limits::default();
-        limits.steps = 1000;
-        limits.iterations = 100;
-        limits.ast_depth = 24;
-        limits.recursion = 24;
+        let limits = Limits { steps: 1000, iterations: 100, ast_depth: 24, recursion: 24, ..Limits::default() };
         assert!(std::panic::catch_unwind(|| read(&s, limits, &mut Refuse)).is_ok());
     }
 }
