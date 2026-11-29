@@ -131,6 +131,7 @@ desktop integration and how to distinguish an old executable on `PATH`.
 
 The [architecture page](docs/architecture.md) has the layer table. The short version:
 
+- `crates/scad`: standalone OpenSCAD language reader and neutral IR; no workspace dependencies.
 - `crates/geom`: vectors, planes, meshes, measures.
 - `crates/sketch`: our own constraint solver, plus profile finding.
 - `crates/dynamics`: multibody dynamics: rigid bodies, joint constraints, gravity and springs,

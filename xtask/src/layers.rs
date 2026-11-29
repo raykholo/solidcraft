@@ -41,6 +41,8 @@ impl Class {
 /// The layering table. Names are package names without the `solidcraft-`
 /// prefix.
 pub const TABLE: &[(&str, Class)] = &[
+    // the OpenSCAD language reader and its neutral IR, no workspace dependencies, portable to cadmpeg
+    ("scad", Class::Standalone),
     ("geom", Class::Layer(0)),
     ("kernel-services", Class::Layer(0)),
     // the kernel interface: the trait a kernel's adapter implements (docs/design/kernel-layer.md); solidcore-record only
