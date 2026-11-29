@@ -98,9 +98,9 @@ fn the_windows_show_and_close_in_one_click() {
     h.app.help.sc3000_updates.due_now();
     h.frames(4);
     assert!(rect_of("sc3000_helper:face").is_some(), "Cumulo shows, with its face");
-    assert!(h.widget(tr("sc3000.helper.hello")).is_some());
+    assert!(h.widget(solidcraft_ui_text::tr!("sc3000.helper.hello")).is_some());
     click(&mut h, "sc3000_helper:more");
-    assert!(h.widget(tr("sc3000.helper.tip_general_1")).is_some());
+    assert!(h.widget(solidcraft_ui_text::tr!("sc3000.helper.tip_general_1")).is_some());
     click(&mut h, "sc3000_helper:not_now");
     assert_eq!(h.app.help.sc3000_helper.tip, None);
     assert!(h.widget("SolidCraft 3000 3000.0.1 is available. Update now?").is_some());
@@ -131,7 +131,7 @@ fn cumulo_stays_clear_of_the_middle_of_the_window() {
 }
 
 #[test]
-fn save_and_export_work_with_cumulo_and_the_update_open() {
+fn save_and_export_work_with_a_parody_open() {
     let _language = solidcraft_ui_text::scope("en");
     let mut h = harness();
     let dir = h.dir.clone();
@@ -141,7 +141,7 @@ fn save_and_export_work_with_cumulo_and_the_update_open() {
     h.app.help.sc3000_helper.visit_now();
     h.app.help.sc3000_updates.due_now();
     h.frames(4);
-    assert!(h.app.help.sc3000_helper.tip.is_some() && h.app.help.sc3000_updates.open, "both are open");
+    assert!(h.app.help.sc3000_helper.tip.is_some() && !h.app.help.sc3000_updates.open, "Cumulo keeps the screen");
     h.step(&json!({"key":"S","cmd":true})).unwrap();
     h.settle();
     h.frames(3);
@@ -162,13 +162,13 @@ fn every_string_is_in_english_and_german() {
     for (id, text) in english {
         let shown = {
             let _language = solidcraft_ui_text::scope("en");
-            tr(id).to_string()
+            tr_by_id(id).to_string()
         };
         assert_eq!(&shown, text.as_str().unwrap(), "{id}");
         let _language = solidcraft_ui_text::scope("de");
-        assert_eq!(tr(id), german[id].as_str().unwrap(), "{id}");
+        assert_eq!(tr_by_id(id), german[id].as_str().unwrap(), "{id}");
         if id != "sc3000.helper.name" {
-            assert_ne!(tr(id), shown, "{id} has German text");
+            assert_ne!(tr_by_id(id), shown, "{id} has German text");
         }
     }
     let source = include_str!("sc3000_helper.rs");
@@ -202,5 +202,84 @@ fn nothing_here_can_reach_the_network_and_nobody_is_threatened() {
         "it looks like",
     ] {
         assert!(!strings.contains(word), "the helper text says {word}");
+    }
+}
+
+#[test]
+fn due_popups_wait_for_each_other_and_existing_pages() {
+    let mut h = harness();
+    h.app.help.sc3000_credits.top_up = true;
+    h.app.help.sc3000_helper.visit_now();
+    h.app.help.sc3000_updates.due_now();
+    h.frames(3);
+    assert!(h.app.help.sc3000_helper.tip.is_none());
+    assert!(!h.app.help.sc3000_updates.open);
+    h.app.help.sc3000_credits.top_up = false;
+    h.frames(3);
+    assert!(h.app.help.sc3000_helper.tip.is_some());
+    assert!(!h.app.help.sc3000_updates.open);
+    click(&mut h, "sc3000_helper:not_now");
+    assert!(h.app.help.sc3000_updates.open);
+    h.app.help.sc3000_helper.command("solid.extrude");
+    h.app.help.sc3000_helper.visit_now();
+    h.frames(3);
+    assert!(h.app.help.sc3000_helper.tip.is_none());
+    click(&mut h, "sc3000_updates:later");
+    assert!(h.app.help.sc3000_helper.tip.is_some());
+}
+
+#[test]
+fn open_notes_keep_the_screen_until_dismissed() {
+    for credits in [true, false] {
+        let mut h = harness();
+        h.app.run("file.new", json!({"name": "Notes"})).unwrap();
+        h.app.session.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10})).unwrap();
+        let handle = if credits {
+            h.app.help.sc3000_credits.note = Some(crate::sc3000_credits::Charge { text: "Charge".into(), amount: 12.4 });
+            "sc3000_credits:note:ok"
+        } else {
+            h.app.help.sc3000_account.nag = true;
+            "sc3000_account:nag:dismiss"
+        };
+        h.frames(3);
+        assert!(rect_of(handle).is_some());
+        h.app.help.sc3000_helper.visit_now();
+        h.app.help.sc3000_updates.due_now();
+        h.frames(3);
+        assert!(h.app.help.sc3000_helper.tip.is_none());
+        assert!(!h.app.help.sc3000_updates.open);
+        assert!(rect_of(handle).is_some(), "the existing note remains clickable");
+        click(&mut h, handle);
+        assert!(h.app.help.sc3000_credits.note.is_none());
+        assert!(!h.app.help.sc3000_account.nag);
+        assert!(h.app.help.sc3000_helper.tip.is_some());
+        assert!(!h.app.help.sc3000_updates.open);
+        click(&mut h, "sc3000_helper:not_now");
+        assert!(h.app.help.sc3000_updates.open);
+        click(&mut h, "sc3000_updates:later");
+        assert!(!h.app.help.sc3000_updates.open);
+    }
+}
+
+#[test]
+fn existing_notes_keep_drawing_when_web_becomes_busy() {
+    for credits in [true, false] {
+        let mut h = harness();
+        h.app.run("file.new", json!({"name": "Notes"})).unwrap();
+        h.app.session.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10})).unwrap();
+        let handle = if credits {
+            h.app.help.sc3000_credits.note = Some(crate::sc3000_credits::Charge { text: "Charge".into(), amount: 12.4 });
+            "sc3000_credits:note:ok"
+        } else {
+            h.app.help.sc3000_account.nag = true;
+            "sc3000_account:nag:dismiss"
+        };
+        h.frames(3);
+        set_web_busy(&h.ctx, true);
+        h.frames(3);
+        assert!(rect_of(handle).is_some());
+        click(&mut h, handle);
+        assert!(h.app.help.sc3000_credits.note.is_none());
+        assert!(!h.app.help.sc3000_account.nag);
     }
 }
