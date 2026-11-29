@@ -65,6 +65,9 @@ pub struct Row {
     pub steps: Option<(usize, usize)>,
     /// The steps are bytes (a file read or written): the bar says how far in per cent.
     pub percent: bool,
+    /// `steps` counts completed units (a batch's checks), not the step under way: the bar says
+    /// `done / total`, including `0 / total`.
+    pub completed: bool,
     /// Waiting for the one before it.
     pub queued: bool,
     /// Done, and waiting for the person to finish what they are doing (or for its design's tab)
@@ -96,14 +99,24 @@ enum Cancel {
     History,
     /// The `n`th history command waiting its turn (from 0).
     HistoryQueued(usize),
+    /// Cache catch-up after a sketch restores the complete model.
+    SketchRefresh,
     /// A delete's check.
     DeleteCheck,
+    /// An import's SMLib check of its parts, or the heal of the parts it failed.
+    ImportCheck(u64),
+    /// The SMLib checks of the last features' bodies.
+    FeatureChecks,
+    /// A saved design's signature check.
+    Verify,
     /// Opening a feature's editor.
     FeatureEdit,
     /// An agent's command.
     Agent,
     /// A save being written: it stops unless the file is already being replaced.
     Save,
+    /// A drawing being read for the Insert SVG/DXF window: its answer is dropped.
+    DrawingRead,
     /// The request held behind the agent's command that has this [`ControlRequest::serial`].
     AgentQueued(u64),
     /// The summary row standing for the waiting requests past [`MAX_WAITING_SHOWN`].
@@ -117,6 +130,7 @@ impl Row {
             label,
             steps: None,
             percent: false,
+            completed: false,
             queued: false,
             waiting: false,
             cancelling: false,
@@ -163,6 +177,9 @@ impl Row {
         if self.percent {
             return Some(format!("{}%", (done.min(total) as f64 * 100.0 / total as f64).floor()));
         }
+        if self.completed {
+            return Some(format!("{} / {total}", done.min(total)));
+        }
         Some(format!("{} / {total}", (done + 1).min(total)))
     }
 }
@@ -174,7 +191,7 @@ pub fn serial() -> u64 {
 }
 
 fn command_name(id: &str) -> String {
-    solidcraft_ui_text::tr_label(crate::command_label(id)).to_string()
+    crate::agent_label::name(id)
 }
 
 /// The operations under way, oldest first.
@@ -183,6 +200,31 @@ pub fn current(app: &SolveApp) -> Vec<Row> {
     // The bodies of a design just opened, meshed for the view.
     if let Some((done, total)) = crate::open_meshing::progress(app) {
         rows.push(Row { steps: Some((done, total)), ..Row::new("meshing".into(), solidcraft_ui_text::tr("operations.meshing").to_string()) });
+    }
+    // A drawing being read for the Insert SVG/DXF window before its placement window opens.
+    if let Some(read) = &app.insert_read {
+        rows.push(Row {
+            cancelling: read.cancelled,
+            cancel: Some(Cancel::DrawingRead),
+            ..Row::new(format!("insert_read:{}", read.serial), crate::dialogs_insert_drawing::reading_label(&read.name))
+        });
+    }
+    // An import's SMLib check of its parts, then the heal of the parts it failed: both run
+    // beside the window after a large import has shown. One row each, since they are two stages
+    // of one background run (the check's row fades as the heal's appears).
+    for (id, checks) in app.session.model.running_import_checks() {
+        let Some(progress) = checks.progress() else { continue };
+        let Some(run) = checks.run_id() else { continue };
+        rows.push(import_check_row(id, run, progress));
+    }
+    if let Some(check) = app.session.model.running_feature_checks() {
+        rows.push(feature_check_row(check));
+    }
+    if let Some(verifying) = &app.verifying {
+        rows.push(Row {
+            cancel: Some(Cancel::Verify),
+            ..Row::new(format!("verify:{}", verifying.serial), solidcraft_ui_text::tr("operations.verify_signature").to_string())
+        });
     }
     if let Some(saving) = &app.saving {
         let command = saving.command();
@@ -200,6 +242,10 @@ pub fn current(app: &SolveApp) -> Vec<Row> {
     for file in app.file_load.operations() {
         let key = format!("file:{}", file.serial);
         let label = if file.name.is_empty() { command_name(file.command) } else { format!("{} {}", command_name(file.command), file.name) };
+        let label = match file.importer_status {
+            Some(stage) => format!("{label}: {stage}"),
+            None => label,
+        };
         let cancel = if file.waiting {
             Cancel::FileWaiting(file.serial)
         } else if file.queued {
@@ -234,6 +280,16 @@ pub fn current(app: &SolveApp) -> Vec<Row> {
             ..Row::new("feature_edit".into(), solidcraft_ui_text::tr("operations.feature_edit").to_string())
         });
     }
+    if let Some(job) = app.sketch_refreshes.get(&app.session.uid) {
+        rows.push(Row {
+            steps: evaluation_steps(&job.progress),
+            cancelling: job.progress.is_cancelled(),
+            cancel: Some(Cancel::SketchRefresh),
+            ..Row::new("sketch_refresh".into(), command_name("sketch.finish"))
+        });
+    } else if app.session.needs_sketch_finish_evaluation() && !app.stopped_sketch_refreshes.contains(&app.session.uid) {
+        rows.push(Row { queued: true, cancel: Some(Cancel::SketchRefresh), ..Row::new("sketch_refresh".into(), command_name("sketch.finish")) });
+    }
     if let Some(check) = &app.delete_check {
         rows.push(Row {
             steps: evaluation_steps(&check.progress),
@@ -252,9 +308,17 @@ pub fn current(app: &SolveApp) -> Vec<Row> {
     if app.agent_computing().is_some() {
         let steps = app.agent_steps();
         let label = steps.as_ref().map(|s| s.current()).or_else(|| app.agent_computing().map(|(_, label)| label)).unwrap_or_default();
-        // A batch counts its steps; one command, the features it evaluates.
+        // A batch counts its steps; one command, the features it evaluates; a plugin, what it reports.
         let steps = steps.and_then(|s| if s.counts().1 > 1 { Some(s.counts()) } else { evaluation_steps(&s.progress) });
-        rows.push(Row { steps, cancel: Some(Cancel::Agent), agent: true, next: app.agent_next(), ..Row::new("agent".into(), label) });
+        let percent = app.agent_plugin_percent();
+        rows.push(Row {
+            steps: steps.or(percent.map(|p| (p, 100))),
+            percent: steps.is_none() && percent.is_some(),
+            cancel: Some(Cancel::Agent),
+            agent: true,
+            next: app.agent_next(),
+            ..Row::new("agent".into(), label)
+        });
     }
     // Each design change waiting behind it is an operation of its own, named by its place in the
     // queue (1 runs next).
@@ -263,6 +327,36 @@ pub fn current(app: &SolveApp) -> Vec<Row> {
         rows.push(Row { queued: true, agent: true, cancel: Some(Cancel::AgentQueued(serial)), ..Row::new(format!("{HELD}{serial}"), label) });
     }
     rows
+}
+
+/// The operations panel's row for an import's background check or heal: one stage each, since
+/// they run one after the other, named by the stage and the run's number.
+fn import_check_row(id: u64, run: u64, progress: solidcraft_engine::kernel::ImportCheckProgress) -> Row {
+    let (stage, label) = match progress.stage {
+        solidcraft_engine::kernel::ImportCheckStage::Checking => ("check", solidcraft_ui_text::tr("operations.import_check")),
+        solidcraft_engine::kernel::ImportCheckStage::Healing => ("heal", solidcraft_ui_text::tr("operations.import_heal")),
+    };
+    Row {
+        // One step: the work inside it is a part's, so the bar's stripe says it is running.
+        steps: (progress.total > 1).then_some((progress.done, progress.total)),
+        cancelling: progress.cancelled,
+        cancel: Some(Cancel::ImportCheck(id)),
+        ..Row::new(format!("import-{stage}:{id}:{run}"), label.to_string())
+    }
+}
+
+/// The operations panel's row for the SMLib checks of the last features' bodies: one row for the
+/// batch, how many feature checks ended of how many started.
+fn feature_check_row(progress: solidcraft_engine::doc::FeatureChecksProgress) -> Row {
+    Row {
+        // One check: the bar's stripe says it is running. The count is completed checks, not
+        // the one under way.
+        steps: (progress.total > 1).then_some((progress.done, progress.total)),
+        completed: true,
+        cancelling: progress.cancelling,
+        cancel: Some(Cancel::FeatureChecks),
+        ..Row::new(format!("feature-check:{}", progress.serial), solidcraft_ui_text::tr("operations.feature_check").to_string())
+    }
 }
 
 /// Long work's steps (a file read or written), and whether they are bytes ([`Row::percent`]).
@@ -328,12 +422,38 @@ pub fn cancel(app: &mut SolveApp, key: &str) -> Result<(), String> {
                 check.progress.cancel();
             }
         }
+        // It stops at its next check: the import stays as read, nothing it found is kept.
+        Cancel::ImportCheck(id) => {
+            if !app.session.model.cancel_import_check(id) {
+                return Err(format!("no operation `{}` is under way", row.key));
+            }
+        }
+        Cancel::FeatureChecks => {
+            if !app.session.model.cancel_feature_checks() {
+                return Err(format!("no operation `{}` is under way", row.key));
+            }
+        }
+        // Dropping the check's answer is the cancel: the worker's read cannot be cut short, and
+        // nothing it finds is applied.
+        Cancel::Verify => {
+            if app.verifying.take().is_none() {
+                return Err(format!("no operation `{}` is under way", row.key));
+            }
+        }
         Cancel::FeatureEdit => {
             if let Some(edit) = app.pending_feature_edit.as_mut() {
                 edit.cancel();
             }
         }
+        Cancel::SketchRefresh => crate::sketch_view::cancel_refresh(app),
         Cancel::Agent => app.stop_agent_command(),
+        Cancel::DrawingRead => {
+            if let Some(read) = app.insert_read.as_mut() {
+                read.cancel();
+            }
+            record(&mut app.operations, &row.key, row.label.clone(), Outcome::Cancelled);
+            return Ok(());
+        }
         // It says itself how it ended: a save already replacing the file goes through.
         Cancel::Save => {
             if let Some(saving) = &app.saving {
@@ -414,6 +534,12 @@ fn record(panel: &mut Panel, key: &str, label: String, outcome: Outcome) {
     panel.finished.push(Finished { key: key.to_string(), label, outcome, at: now });
 }
 
+/// Records how an operation ended, for work that finishes on its own (the tests read of a
+/// drawing): `ui.operations` lists it with the ones it cancelled.
+pub(crate) fn record_ended(app: &mut SolveApp, key: &str, label: String, outcome: Outcome) {
+    record(&mut app.operations, key, label, outcome);
+}
+
 /// A row on screen: what it showed last, and since when it is gone (fading out).
 #[derive(Clone, Debug)]
 struct Shown {
@@ -445,7 +571,7 @@ impl Default for Panel {
 }
 
 impl Panel {
-    /// Take in the operations under way `now` (ms), oldest first: a new one goes on top, one
+    /// Take in the operations under way `now` (ms on [`frame_ms`]'s clock), oldest first: a new one goes on top, one
     /// still running is brought up to date where it is, and one gone starts fading; rows that
     /// faded out go.
     pub fn update(&mut self, rows: Vec<Row>, now: f64) {
@@ -512,11 +638,20 @@ impl Panel {
     }
 }
 
+/// The panel's clock (ms): the frames' own time (`input.time`), not the wall clock. The app's
+/// frames follow the wall clock, so nothing changes there; in a test harness, whose frames are
+/// 1/60 s apart however long each takes, a row's fade lasts the same frames on any machine. On
+/// the wall clock it lasted fewer frames on a loaded machine, and the toasts placed clear of the
+/// panel moved sooner.
+pub(crate) fn frame_ms(ctx: &egui::Context) -> f64 {
+    ctx.input(|i| i.time) * 1000.0
+}
+
 /// Bring the panel up to date and draw it in `view`'s bottom-right corner, above the frame-rate
 /// readout and its details, left of a pane over that corner. Off in Preferences: nothing.
 pub(crate) fn show(app: &mut SolveApp, ui: &egui::Ui, view: Rect) {
     app.operations.rect = None;
-    let now = crate::now_ms();
+    let now = frame_ms(ui.ctx());
     let mut rows = current(app);
     if !app.preferences.operations_panel {
         // Not shown, but the names are kept for `ui.operations`' list of those that ended.
@@ -578,6 +713,8 @@ pub(crate) fn show(app: &mut SolveApp, ui: &egui::Ui, view: Rect) {
     }
     // Clicks on the panel are its own, not the view's.
     let _ = ui.interact(panel, egui::Id::unique("sc_operations"), Sense::click());
+    // The first surface outside the container hosts to ask for a blurred backdrop: the running-operations card.
+    painter.add(crate::blur::Backdrop::new(panel).corners(t.radius_sm).shape(&painter));
     painter.rect(panel, t.radius_sm, t.overlay, t.control_border_stroke(t.border), egui::StrokeKind::Inside);
     crate::scenario::publish_rect("operations:panel", panel);
     app.operations.rect = Some(panel);
@@ -641,7 +778,8 @@ fn paint_row(ui: &egui::Ui, painter: &egui::Painter, t: &Tokens, row: &Row, alph
         ..egui::text::LayoutJob::simple_singleline(row.label.clone(), font, fade(t.text))
     };
     let galley = painter.layout_job(job);
-    painter.galley(pos2(r.left(), r.center().y - galley.size().y * 0.5), galley, fade(t.text));
+    let rise = egui::galley_cap_ink_rise(painter, &galley);
+    painter.galley(pos2(r.left(), r.center().y - galley.size().y * 0.5 - rise), galley, fade(t.text));
     // The bar between them, the step over it.
     let bar = Rect::from_min_max(pos2(r.left() + name_w, r.center().y - 7.0), pos2(x.left() - 6.0, r.center().y + 7.0));
     painter.rect_filled(bar, t.space_3, fade(t.dialog_rule));
@@ -660,7 +798,7 @@ fn paint_row(ui: &egui::Ui, painter: &egui::Painter, t: &Tokens, row: &Row, alph
         None => {}
     }
     if let Some(status) = row.status() {
-        painter.text(bar.center(), Align2::CENTER_CENTER, status, FontId::monospace(t.font_small), fade(t.text));
+        crate::ui_kit::paint_anchored(painter, bar.center(), Align2::CENTER_CENTER, status, FontId::monospace(t.font_small), fade(t.text));
     }
     row.cancellable() && response.clicked()
 }
@@ -789,6 +927,13 @@ mod tests {
         assert_eq!(row("a", Some((0, 1))).status(), None, "one step: just the bar");
         assert_eq!(row("a", None).fraction(), None);
         assert_eq!(row("a", Some((5, 0))).fraction(), None, "hostile counts");
+        // Completed counts say how many are done, including none.
+        let mut completed = row("a", Some((2, 12)));
+        completed.completed = true;
+        assert_eq!(completed.status().as_deref(), Some("2 / 12"));
+        let mut none = row("a", Some((0, 12)));
+        none.completed = true;
+        assert_eq!(none.status().as_deref(), Some("0 / 12"));
     }
 
     /// A history command computing off the window thread shows as a row with its command's name
@@ -799,6 +944,9 @@ mod tests {
         let mut h = crate::scenario::Harness::new();
         h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10})).unwrap();
         h.app.run("solid.box", json!({"length": 5, "width": 5, "height": 20})).unwrap();
+        // The boxes' own SMLib checks are not the rows this test is about.
+        h.app.session.settle_feature_checks(true);
+        assert!(!h.app.session.model.checking_features());
         let features = h.app.session.doc.features.len();
         h.app.apply_off_thread = Some(std::time::Duration::ZERO);
         h.app.run_heavy("edit.undo", json!({})).unwrap();
@@ -859,7 +1007,13 @@ mod tests {
         let failed = outcome(&mut h, &key).expect("listed once it ended");
         assert_eq!(failed["outcome"], "failed", "{failed}");
         assert!(failed["error"].as_str().is_some_and(|e| !e.is_empty()), "{failed}");
-        let row = h.app.operations.rows(crate::now_ms()).find(|(r, _)| r.key == key).map(|(r, _)| r.clone()).expect("its row stays a while");
+        let row = h
+            .app
+            .operations
+            .rows(crate::operations::frame_ms(&h.ctx))
+            .find(|(r, _)| r.key == key)
+            .map(|(r, _)| r.clone())
+            .expect("its row stays a while");
         assert_eq!(row.status(), Some(solidcraft_ui_text::tr("operations.failed").to_string()));
         // Done within the app's wait (never a row): not listed.
         h.app.apply_off_thread = Some(std::time::Duration::from_secs(60));
@@ -897,5 +1051,88 @@ mod tests {
         h.frame();
         assert!(h.app.operations.rect.is_none() && crate::scenario::rect_of("operations:panel").is_none());
         drop(release);
+    }
+
+    /// The feature checks' batch shows as one row: its count, the stripe while one check runs,
+    /// and X cancels the batch.
+    #[test]
+    fn a_feature_check_is_an_operation_with_progress_and_cancel() {
+        use solidcraft_engine::doc::FeatureChecksProgress;
+        let row = feature_check_row(FeatureChecksProgress { serial: 9, done: 2, total: 5, cancelling: false });
+        assert_eq!((row.key.as_str(), row.label.as_str()), ("feature-check:9", solidcraft_ui_text::tr("operations.feature_check")));
+        assert_eq!(row.steps, Some((2, 5)));
+        assert_eq!(row.status().as_deref(), Some("2 / 5"), "completed checks, not the one under way");
+        assert!(row.cancellable() && !row.cancelling);
+        let one = feature_check_row(FeatureChecksProgress { serial: 9, done: 0, total: 1, cancelling: true });
+        assert_eq!(one.steps, None, "one check: the stripe says it runs");
+        assert!(one.cancelling && !one.cancellable());
+    }
+
+    /// An import's SMLib check of its parts, then the heal of the parts it fails, run beside the
+    /// window after a large import has shown: each is a row of the operations panel with its
+    /// progress and Cancel, and Cancel stops it without keeping what it found.
+    #[test]
+    fn an_imports_check_and_heal_are_operations_with_their_progress_and_cancel() {
+        let dir = std::env::temp_dir().join(format!("solidcraft-import-check-operation-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("block.step");
+        std::fs::write(&path, include_str!("../../../tests/step-regressions/block_edge_off_its_face.step")).unwrap();
+        let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        app.insert_path_with(&path.to_string_lossy(), &Default::default(), false).unwrap();
+        let id =
+            app.session.doc.features.iter().find(|f| matches!(f.kind, solidcraft_engine::doc::FeatureKind::Import { .. })).expect("the import").id;
+        // Hold a check running: this file is small, so its check otherwise ends at once.
+        let end = app.session.model.running_import_check_for_tests(id);
+        let row = current(&app).into_iter().find(|r| r.key.starts_with(&format!("import-check:{id}:"))).expect("the check is an operation");
+        let key = row.key.clone();
+        assert_eq!(row.label, solidcraft_ui_text::tr("operations.import_check"));
+        assert!(row.cancellable() && row.fraction().is_none(), "one part at a time: the bar's stripe says it runs");
+        // Cancel stops it: the row says so, its X is done, and nothing it found is kept.
+        control(&mut app, &json!({"cancel": key.clone()})).unwrap();
+        let row = current(&app).into_iter().find(|r| r.key == key).expect("still running");
+        assert!(row.cancelling && !row.cancellable(), "cancelling: {row:?}");
+        let finished = control(&mut app, &json!({})).unwrap()["finished"].clone();
+        assert!(finished.as_array().unwrap().iter().any(|f| f["key"] == key && f["outcome"] == "cancelled"), "{finished}");
+        // It ends: no row, and the import stays as read.
+        end(Vec::new());
+        assert!(current(&app).iter().all(|r| !r.key.starts_with("import-check:")), "gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A running batch of feature checks is an operation the window cancels; settling marks the
+    /// features stale and takes the row away.
+    #[test]
+    fn a_running_feature_check_is_cancelled_from_the_panel() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10})).unwrap();
+        let end = h.app.session.model.running_feature_checks_for_tests(std::time::Duration::from_secs(2));
+        let progress = h.app.session.model.running_feature_checks().expect("the check is an operation");
+        let key = format!("feature-check:{}", progress.serial);
+        let row = current(&h.app).into_iter().find(|r| r.key == key).expect("the check's row");
+        assert_eq!(row.label, solidcraft_ui_text::tr("operations.feature_check"));
+        assert!(row.cancellable() && row.fraction().is_none());
+        control(&mut h.app, &json!({"cancel": key.clone()})).unwrap();
+        assert!(h.app.session.model.running_feature_checks().expect("still running").cancelling);
+        h.app.session.settle_feature_checks(true);
+        assert!(!h.app.session.model.checking_features());
+        assert!(h.app.session.model.is_stale(), "the feature is checked again");
+        assert!(current(&h.app).iter().all(|r| r.key != key), "the row goes");
+        drop(end);
+    }
+
+    /// The two stages are two rows: the check with its parts, the heal with its own (one item at a
+    /// time is the stripe), each named by the run's number so a later check of the same import is
+    /// a new operation.
+    #[test]
+    fn an_imports_check_and_heal_rows_name_their_stage() {
+        use solidcraft_engine::kernel::{ImportCheckProgress, ImportCheckStage};
+        let checking = import_check_row(7, 3, ImportCheckProgress { stage: ImportCheckStage::Checking, done: 3, total: 100, cancelled: false });
+        assert_eq!((checking.key.as_str(), checking.label.as_str()), ("import-check:7:3", solidcraft_ui_text::tr("operations.import_check")));
+        assert_eq!(checking.steps, Some((3, 100)));
+        assert!(!checking.cancelling && checking.cancellable());
+        let healing = import_check_row(7, 3, ImportCheckProgress { stage: ImportCheckStage::Healing, done: 0, total: 1, cancelled: true });
+        assert_eq!((healing.key.as_str(), healing.label.as_str()), ("import-heal:7:3", solidcraft_ui_text::tr("operations.import_heal")));
+        assert_eq!(healing.steps, None, "one item: the stripe says it runs");
+        assert!(healing.cancelling && !healing.cancellable());
     }
 }

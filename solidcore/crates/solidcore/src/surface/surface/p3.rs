@@ -92,6 +92,7 @@
 //!   within one period.
 
 use crate::curve::curve::p5::CurveMemoKey;
+use crate::error::surface::SurfaceFailure;
 use crate::error::{ignored, Result, SolidError};
 use crate::geom::assert_array::labels;
 use crate::geom::extent1d::{Extent1d, ExtentNd};
@@ -1184,6 +1185,19 @@ impl Surface {
         if big_domain.is_degenerate(0.0) {
             return Ok(failure);
         }
+        let turn_window = if k.caches.cover_across_sweeps.get() {
+            sweep_turn_window(self)
+        } else {
+            None
+        };
+        if let Some(window) = turn_window {
+            big_domain = Extent2d::from_bounds(
+                window.min(),
+                big_domain.min().y,
+                window.max(),
+                big_domain.max().y,
+            );
+        }
 
         // Start with a rudimentary coincidence check.  Just drop some points.  Start
         // with the corner points.  We can save their uv values for dropping the boundary
@@ -1220,7 +1234,7 @@ impl Surface {
         // surfaces end to end that form a closed loop.)
         let uv_other = other_dom.evaluate(0.5, 0.5);
         let pt = other.evaluate_point(k, uv_other)?;
-        if ignored(step_inversion_in(
+        if ignored(cover_step_inversion_in(
             self,
             k,
             &big_domain,
@@ -1240,7 +1254,7 @@ impl Surface {
                 let uv_other = other_dom.evaluate(ii as f64, jj as f64);
                 let pt = other.evaluate_point(k, uv_other)?;
 
-                let Some((mut uv_this, location)) = ignored(step_inversion_in(
+                let Some((mut uv_this, location)) = ignored(cover_step_inversion_in(
                     self,
                     k,
                     &big_domain,
@@ -1352,7 +1366,7 @@ impl Surface {
                 let uv_other = other_dom.evaluate(du, dv);
                 let pt = other.evaluate_point(k, uv_other)?;
 
-                let Some((mut uv_this, location)) = ignored(step_inversion_in(
+                let Some((mut uv_this, location)) = ignored(cover_step_inversion_in(
                     self,
                     k,
                     &big_domain,
@@ -1486,7 +1500,7 @@ impl Surface {
                 // Do the drop.
                 let pt = other.evaluate_point(k, uv_other)?;
 
-                let Some((mut drop_uv, location)) = ignored(step_inversion_in(
+                let Some((mut drop_uv, location)) = ignored(cover_step_inversion_in(
                     self,
                     k,
                     &big_domain,
@@ -1554,6 +1568,7 @@ impl Surface {
 
         // Since we created the new domain just by dropping points, as opposed to dropping
         // boundary curves, we should expand it a bit.
+        let dropped = new_domain;
         new_domain.expand_relative(0.02);
 
         // But make sure that we didn't expand it to spill outside of sBigDomain.  This
@@ -1610,6 +1625,25 @@ impl Surface {
             }
         }
 
+        // Not upstream (#23441): within one turn (see `sweep_turn_window`). The domain the
+        // drops found is widened a little above, so a face that completes the turn (the
+        // other half of a split cone) takes the union past one turn: the merged face is the
+        // whole turn, from the far end of the angles the other face's points dropped to,
+        // unwidened (where its seam goes is the merge's to say: `topology::edge`'s
+        // `whole_turn_seam` moves it onto the edge the two faces still share).
+        if turn_window.is_some() && update_domain.u_interval().length() > 360.0 {
+            let own = orig_domain.u_interval();
+            let (lo, hi) = if update_domain.min().x < own.min() {
+                (dropped.min().x, dropped.min().x + 360.0)
+            } else {
+                (dropped.max().x - 360.0, dropped.max().x)
+            };
+            let clamp = |d: Extent2d| {
+                Extent2d::from_bounds(d.min().x.max(lo), d.min().y, d.max().x.min(hi), d.max().y)
+            };
+            update_domain = clamp(update_domain);
+            new_domain = clamp(new_domain);
+        }
         // (status ignored upstream; passed on as the fork does)
         self.adjust_step_uv_domain(k, &update_domain)?;
 
@@ -2070,9 +2104,9 @@ impl EvalNFunctions for FindPsNormalEnfo<'_> {
     ) -> Result<bool> {
         let k = self.kernel;
         let (Some(&u), Some(&v)) = (x.first(), x.get(1)) else {
-            return Err(SolidError::surface_failed(
+            return Err(SolidError::surface(
                 OP_FIND_PS_NORMAL,
-                "the solver's variables are fewer than two",
+                SurfaceFailure::TooFewSolverVariables { needed: 2 },
             ));
         };
         if x.len() != 2 || f.len() != 2 {
@@ -2091,9 +2125,9 @@ impl EvalNFunctions for FindPsNormalEnfo<'_> {
         let mu = su.length();
         let mv = sv.length();
         if mu < EFF_ZERO || mv < EFF_ZERO {
-            return Err(SolidError::surface_failed(
+            return Err(SolidError::surface(
                 OP_FIND_PS_NORMAL,
-                "a surface tangent has zero length",
+                SurfaceFailure::ZeroLengthTangent,
             ));
         }
 
@@ -2213,9 +2247,9 @@ impl EvalNFunctions for SssIntersectEnfo<'_> {
             .flatten()
             .any(|t| t.length_squared() < EFF_ZERO_SQ)
         {
-            return Err(SolidError::surface_failed(
+            return Err(SolidError::surface(
                 OP_SSS_INTERSECT,
-                "a surface tangent has zero length",
+                SurfaceFailure::ZeroLengthTangent,
             ));
         }
 
@@ -2273,6 +2307,77 @@ impl EvalNFunctions for SssIntersectEnfo<'_> {
 
         Ok(false)
     }
+}
+
+/// Whether `surface` sweeps a planar generator round an axis, its STEP u the sweep angle in
+/// degrees, and inverts in closed form over its own sweep: a cone, or a torus or surface of
+/// revolution with a planar generator.
+pub(crate) fn sweeps_in_closed_form(surface: &Surface) -> bool {
+    match surface.kind() {
+        SurfaceKind::Cone(_) => true,
+        SurfaceKind::Torus(s) => s.base().planar_generator,
+        SurfaceKind::SurfOfRevolution(s) => s.planar_generator,
+        _ => false,
+    }
+}
+
+/// Not upstream (#23441): the sweep angles `CoverCoincidentSurface` searches on a cone, or a
+/// torus or surface of revolution with a planar generator: every turn of 360 degrees that
+/// holds the surface's own angles, `[max - 360, min + 360]`. Its maximum analytic domain is
+/// the turn `[0, 360]`, so a face of the same surface lying just below the surface's own
+/// angle 0 (the other half of a cone split into two faces along a generator, at -180 to 0)
+/// could not be covered; the cover stays within one turn. `None` for every other kind. Asked
+/// only under `Caches::cover_across_sweeps`.
+fn sweep_turn_window(surface: &Surface) -> Option<Extent1d> {
+    if !sweeps_in_closed_form(surface) {
+        return None;
+    }
+    let own = surface.step_uv_domain().u_interval();
+    (own.length() < 360.0).then(|| Extent1d::from_min_max(own.max() - 360.0, own.min() + 360.0))
+}
+
+/// The drop of `point` onto `surface` in `CoverCoincidentSurface`, searching `anal_domain`, the
+/// surface's domain expanded for the cover. Not upstream (#23441): a cone, or a torus or
+/// surface of revolution with a planar generator, inverts in closed form over its own sweep
+/// and its generator's own span whatever domain it is asked to search, so a point of the same
+/// surface past its face's part of the turn (a cone split into two faces along a generator, one
+/// of them half a turn) would never drop, and two faces on one surface could never cover each
+/// other. Those kinds invert unbounded ([`Surface::step_inversion_unbounded`]) and the answer
+/// counts when it lies in `anal_domain`; every other kind, and every kind outside
+/// `Caches::cover_across_sweeps`, drops as upstream.
+fn cover_step_inversion_in<O: SolutionObject>(
+    surface: &Surface,
+    k: &Kernel,
+    anal_domain: &Extent2d,
+    point: Point3,
+    tol: f64,
+    uv_guess: Option<Point2>,
+    context: &mut Option<(&mut dyn SurfaceSolveContext<O>, Option<O>)>,
+) -> Result<(Point2, LocationType)> {
+    if !k.caches.cover_across_sweeps.get() || !sweeps_in_closed_form(surface) {
+        return step_inversion_in(surface, k, anal_domain, point, tol, uv_guess, context);
+    }
+    let (mut uv, location) = surface.step_inversion_unbounded(k, point, tol)?;
+    // The sweep angle is answered in [0, 360). Of its turns within `anal_domain`, the one
+    // nearest the guess keeps the walk continuous (a boundary at 360 degrees reached from
+    // below stays at 360, not 0); without a guess, the one nearest the surface's own domain.
+    let near = uv_guess.map_or_else(|| surface.step_uv_domain().u_interval().mid(), |g| g.x);
+    for turn in [-360.0, 360.0] {
+        let other = Point2::new(uv.x + turn, uv.y);
+        if anal_domain.contains_point(other, 0.0)
+            && ((other.x - near).abs() < (uv.x - near).abs()
+                || !anal_domain.contains_point(uv, 0.0))
+        {
+            uv = other;
+        }
+    }
+    if !anal_domain.contains_point(uv, 0.0) {
+        return Err(SolidError::surface(
+            "surface::surface::cover_step_inversion_in",
+            SurfaceFailure::PointOutsideSweep,
+        ));
+    }
+    Ok((uv, location))
 }
 
 /// `this->STEPInversion(..)` of `CoverCoincidentSurface`, under the caller's face
@@ -2413,9 +2518,15 @@ mod tests {
     /// The flat sheet is planar to `SM_EFF_ZERO` (`IsPlanar` tests the unpadded pseudo
     /// box, `SmSurface.cpp:22371` at `3fd5b95`), so `GetMaxAnalyticDomain` expands it
     /// relatively by 100 instead of by half a span per cubic direction. The search over
-    /// that domain reaches the folded continuation and the cover fails, changing nothing.
+    /// that domain reaches the folded continuation, and the fold rule (WR-407, #434)
+    /// refuses the cover, changing nothing: the sheet's x derivative is, in closed
+    /// form, `x'(u) = 3 (1 - 4 u^2 / 9)` (the Bezier's derivative net `3 (1, 1, 5/9)`),
+    /// zero at `u = 1.5` only, and the two samples the rule reports straddle it with
+    /// the unit normals turned back. (Before #17856 the search failed first, at a pole
+    /// inversion answer 0.487 from its test point while the guess was within 1e-10:
+    /// [`issue_434_the_inversion_answer_behind_the_old_search_failure_was_not_the_closest_point`].)
     /// At `c9c5979` the padded box was not planar; the domain ended at the fold
-    /// (u = 1.5) and only the fold rule (WR-407, #434) refused the cover.
+    /// (u = 1.5) and the fold rule refused the cover too.
     #[test]
     fn issue_434_default_refuses_the_fold_of_a_planar_sheet() -> Result<()> {
         let k = Kernel::default();
@@ -2424,9 +2535,72 @@ mod tests {
             !covered.success,
             "the planar sheet's cover across the fold fails: {covered:?}"
         );
-        // The search failed before the fold rule ran.
-        assert_eq!(covered.fold, None);
+        // The fold rule refused the cover at the closed-form fold: `x'` changes sign
+        // between the two samples (each value far above its rounding, a few ulps of 3),
+        // so u = 1.5, its only root, lies between them, and the normals are reversed.
+        let x_prime = |u: f64| 3.0 * (1.0 - 4.0 * u * u / 9.0);
+        assert_eq!(x_prime(1.5), 0.0);
+        let Some(ContinuationFold::TurnsBack { uv, neighbour, dot }) = covered.fold else {
+            panic!("the fold rule refuses the cover: {covered:?}");
+        };
+        assert!(dot < 0.0, "{dot}");
+        assert!(
+            (uv.x - 1.5) * (neighbour.x - 1.5) < 0.0,
+            "{uv:?} {neighbour:?}"
+        );
+        assert!(
+            x_prime(uv.x).min(x_prime(neighbour.x)) < -1e-12
+                && x_prime(uv.x).max(x_prime(neighbour.x)) > 1e-12,
+            "{uv:?} {neighbour:?}"
+        );
         assert_eq!(u_max, 1.0);
+        Ok(())
+    }
+
+    /// #17856: why `issue_434_default_refuses_the_fold_of_a_planar_sheet`'s search
+    /// failed before the fold rule ran. Its pole inversion, for the test point
+    /// `(3, 0, 0)` from a guess at `u = 1.4999983` (on the continuation, where the
+    /// sheet's x is `3` to 1e-11), reported the iso curve `u = 0.975` found: by the
+    /// sheet's Bezier x(u) (control x 0, 1, 2, 23/9) x(0.975) = 2.5130625, so that
+    /// answer is 0.487 from the point (certified) while the guess is within 1e-10 of
+    /// it. No answer proven farther than its guess is the closest point; the
+    /// inversion now refuses it, the search finds its points, and the fold rule
+    /// (`ContinuationFold::TurnsBack`) refuses the cover instead. The guess lies
+    /// outside the `[0, 1]` u domain passed: the cover evaluates the sheet's
+    /// continuation, and the evaluation's rounding is bounded there too (the basis
+    /// grows by at most `(1 + 2 * 0.5)^3 = 8` at u = 1.5).
+    #[test]
+    fn issue_434_the_inversion_answer_behind_the_old_search_failure_was_not_the_closest_point(
+    ) -> Result<()> {
+        use crate::geom::certified;
+        let k = Kernel::default();
+        // the sheet of `issue_434_cover_across_a_fold`, evaluated past its domain as
+        // the cover does
+        let mut sheet = wr_407_bezier_sheet(&[
+            &[[0.0, 0.0], [0.0, 1.0]],
+            &[[1.0, 0.0], [1.0, 1.0]],
+            &[[2.0, 0.0], [2.0, 1.0]],
+            &[[2.0 + 5.0 / 9.0, 0.0], [2.0 + 5.0 / 9.0, 1.0]],
+        ])?;
+        set_out_of_bounds_enabled(&mut sheet, true);
+        let test = Vec3::new(3.0, 0.0, 0.0);
+        let guess = Point2::new(1.4999983138763073, 0.0);
+        let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
+        // the old answer's point: closed form, and as evaluated
+        let old = sheet.evaluate_point(&k, Point2::new(0.975, 0.0))?;
+        let x = |u: f64| {
+            let w = 1.0 - u;
+            3.0 * w * w * u + 2.0 * 3.0 * w * u * u + (2.0 + 5.0 / 9.0) * u * u * u
+        };
+        assert!((old.x - x(0.975)).abs() < 1e-12 && (x(0.975) - 2.5130625).abs() < 1e-12);
+        let guess_d = certified::distance(sheet.evaluate_point(&k, guess)?, test);
+        assert!(guess_d.at_most(1e-10).is_yes(), "{guess_d:?}");
+        let old_d = certified::distance(old, test);
+        assert!(old_d.above(0.48).is_yes(), "{old_d:?}");
+        // the inversion refuses that answer
+        assert!(sheet
+            .invert_point_near_singularity(&k, test, &domain, guess, 4e-12)
+            .is_err());
         Ok(())
     }
 
@@ -2973,19 +3147,28 @@ mod tests {
     #[test]
     fn typed_surface_failures_keep_their_upstream_answers() {
         use crate::error::surface::SurfaceFailure;
-        let samples: [(&'static str, SurfaceFailure, i32); 2] = [
+        use crate::error::ErrorKind;
+        let samples: [(&'static str, SurfaceFailure, i32, ErrorKind); 3] = [
             (
                 OP_FIND_PS_NORMAL,
-                SurfaceFailure::Failed("a surface tangent has zero length"),
+                SurfaceFailure::ZeroLengthTangent,
                 crate::error::SM_ERR,
+                ErrorKind::Degenerate,
             ),
             (
                 OP_SSS_INTERSECT,
-                SurfaceFailure::Failed("a surface tangent has zero length"),
+                SurfaceFailure::ZeroLengthTangent,
                 crate::error::SM_ERR,
+                ErrorKind::Degenerate,
+            ),
+            (
+                OP_FIND_PS_NORMAL,
+                SurfaceFailure::TooFewSolverVariables { needed: 2 },
+                crate::error::SM_ERR,
+                ErrorKind::InvalidInput,
             ),
         ];
-        for (operation, failure, code) in samples {
+        for (operation, failure, code, kind) in samples {
             let typed = SolidError::surface(operation, failure);
             let before = SolidError::Upstream {
                 operation,
@@ -2994,7 +3177,7 @@ mod tests {
             };
             assert_eq!(typed.sm_status(), before.sm_status(), "{typed:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{typed:?}");
-            assert_eq!(typed.kind(), before.kind(), "{typed:?}");
+            assert_eq!(typed.kind(), kind, "{typed:?}");
             assert_eq!(typed.operation(), before.operation(), "{typed:?}");
             assert_eq!(typed.entity(), None, "{typed:?}");
             assert_eq!(typed.is_port_failure(), before.is_port_failure());

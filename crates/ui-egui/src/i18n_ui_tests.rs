@@ -4,6 +4,22 @@ use crate::scenario::{self, Harness};
 use serde_json::json;
 
 #[test]
+fn direct_mesh_reduce_status_uses_saved_language() {
+    let mut h = Harness::new();
+    let path = h.dir.join("reduce-language.obj");
+    std::fs::write(&path, "v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nv 1 1 0\nf 1 2 5\nf 2 3 5\nf 3 4 5\nf 4 1 5\n").unwrap();
+    h.app.run("file.insert_mesh", json!({"path":path})).unwrap();
+    let body = h.app.session.model.state().bodies[0].name.clone();
+    h.app.preferences.language = "ja".into();
+    assert_eq!(solidcraft_ui_text::tr("ui.preferences"), "Preferences");
+    let result = h.app.run("mesh.reduce", json!({"body":body,"triangle_count":1})).unwrap();
+    assert_eq!(result["achieved_triangles"], 2);
+    let (status, _, is_error) = h.app.status.as_ref().unwrap();
+    assert_eq!(status, "メッシュを削減: 元の三角形数 4、目標 1、結果 2。今回の処理では目標に達しませんでした。");
+    assert!(!is_error);
+}
+
+#[test]
 fn japanese_dialog_keeps_english_scenario_handles() {
     let mut h = Harness::new();
     h.app.preferences.language = "ja".into();
@@ -73,6 +89,19 @@ fn language_preference_cancel_restores_previous_locale() {
     assert_eq!(h.app.tr("ui.preferences"), "Preferences");
 }
 
+/// "Close" is also the Hole dialog's close-fit label (`ui.fit_close`), which a bare English
+/// text resolves to: the About window's button must say 关闭, not the fit's 紧.
+#[test]
+fn about_closes_with_the_generic_close_translation() {
+    let mut h = Harness::new();
+    h.app.preferences.language = "zh".into();
+    h.app.home.open = false;
+    h.app.help.about = true;
+    h.frames(3);
+    assert!(h.widget("关闭").is_some(), "the About window's button reads 关闭");
+    assert!(h.widget("紧").is_none(), "the hole fit's label must not label the close button");
+}
+
 /// A first start (no saved language) shows `System` as the interface language choice (#10138).
 #[test]
 fn language_dropdown_defaults_to_system() {
@@ -121,7 +150,11 @@ fn window_chrome_renders_in_the_active_language() {
         });
         h.step(&json!({"click": [select.x, select.y]})).unwrap();
         h.frames(2);
-        assert!(h.widget(filter).is_some(), "{lang}: the selection filter must show {filter:?}");
+        let heading = filter.to_uppercase();
+        assert!(
+            h.shapes.iter().any(|shape| matches!(&shape.shape,egui::Shape::Text(text) if text.galley.text() == heading)),
+            "{lang}: the shared selection menu heading must render {heading:?}"
+        );
         assert!(h.widget(faces).is_some(), "{lang}: the Faces checkbox must show {faces:?}");
     }
 }
