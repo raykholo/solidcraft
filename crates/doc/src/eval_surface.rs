@@ -158,7 +158,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             for (k, b) in made.into_iter().enumerate() {
                 let name = new_name(st, f, k);
-                st.bodies.push(ModelBody::new(name, b, f.id));
+                st.bodies.push(ModelBody::traced_new(name, numbered(b), f.id));
             }
             Ok(())
         }
@@ -415,8 +415,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 let boundaries = boundary_frames(&ss, curves, orders, *samples)?;
                 kernel::boundary_patch(&boundaries, *crown, *samples)?
             };
-            let name = new_name(st, f, 0);
-            st.bodies.push(ModelBody::new(name, body, f.id));
+            push_sheet(st, f, numbered(body));
             Ok(())
         }
         FeatureKind::SurfaceNetwork { u, v, operation } => {
@@ -1184,13 +1183,22 @@ fn stays_a_surface(st: &mut ModelState, stays_surface: bool) {
     }
 }
 
+/// A surface the feature built whose faces have no role of their own (a Patch, a Boundary Surface
+/// through a loop): each face named by its place in it (`face:<k>`), the name geometry gives a
+/// face that lies on no other body, but from exact history, so a sketch on a flat one finds it
+/// again when the surface is rebuilt (#5054).
+fn numbered(body: kernel::Body) -> crate::lineage::Traced {
+    let roles = (0..body.face_count()).map(|k| vec![format!("face:{k}")]).collect();
+    crate::lineage::Traced::made(body, Some(roles))
+}
+
 fn push_sheet(st: &mut ModelState, f: &Feature, traced: crate::lineage::Traced) {
     let name = new_name(st, f, 0);
     st.bodies.push(ModelBody::traced_new(name, traced, f.id));
 }
 
 /// The most curves one direction of a network may list (the kernel's own cap).
-const MAX_NETWORK_CURVES: usize = solidcraft_kernel::network::MAX_NETWORK_CURVES;
+const MAX_NETWORK_CURVES: usize = solidcraft_kernel::MAX_NETWORK_CURVES;
 
 /// A loop of three or four sketch curves as one patch: four give the Coons patch of opposite pairs
 /// (the first and third one way, the second and fourth the other); three collapse the side
