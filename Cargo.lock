@@ -6266,7 +6266,7 @@ dependencies = [
  "png",
  "quick-xml",
  "resvg",
- "rhai",
+ "solidcraft-script",
  "rustls",
  "schemars",
  "semver",
@@ -6541,6 +6541,14 @@ dependencies = [
  "sysinfo",
  "web-time",
  "weezl",
+]
+
+[[package]]
+name = "solidcraft-script"
+version = "0.52.0"
+dependencies = [
+ "rhai",
+ "serde_json",
 ]
 
 [[package]]

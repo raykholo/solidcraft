@@ -72,6 +72,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("mcp", Class::Layer(5)),
     ("testkit", Class::Testkit),
     // App-agnostic plugin contracts and the component runtime (RFC 0002 §6b).
+    ("script", Class::Shared),
     ("craft-plugin", Class::Shared),
     ("craft-plugin-wasm", Class::Shared),
     // the sRGB transfer rule and the surface-analysis palette, read by the renderer and the theme (#13291)

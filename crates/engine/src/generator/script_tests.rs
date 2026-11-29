@@ -52,46 +52,6 @@ fn a_script_without_resolve_gives_none_and_a_throw_is_a_script_error() {
 }
 
 #[test]
-fn runaway_scripts_stop_with_a_limit_not_a_hang() {
-    for src in [
-        "fn resolve(f) { loop { } }",
-        "fn resolve(f) { let i = 0; while true { i += 1; } }",
-        "fn resolve(f) { resolve(f) }",
-        r#"fn resolve(f) { let s = "x"; loop { s += s; } }"#,
-        "fn resolve(f) { let a = []; loop { a.push(1); } }",
-        "fn resolve(f) { let m = #{}; let i = 0; loop { m[i.to_string()] = i; i += 1; } }",
-    ] {
-        let s = script(src).unwrap();
-        let e = s.resolve(&Params::new()).unwrap_err();
-        assert!(matches!(e, ScriptError::Limit(_)), "{src}: {e:?}");
-    }
-}
-
-#[test]
-fn deep_expressions_and_oversized_scripts_are_refused_when_compiled() {
-    let deep = format!("fn resolve(f) {{ {}1{} }}", "(".repeat(200), ")".repeat(200));
-    assert!(script(&deep).is_err());
-    let big = format!("fn resolve(f) {{ 1 }} // {}", "x".repeat(40 * 1024));
-    assert!(matches!(script(&big), Err(ScriptError::Limit(_))));
-    assert!(script("fn resolve(f) {").is_err());
-}
-
-#[test]
-fn a_script_cannot_reach_files_modules_eval_or_the_clock() {
-    for src in [
-        r#"import "other" as o; fn resolve(f) { 1 }"#,
-        r#"fn resolve(f) { eval("1 + 1") }"#,
-        r#"fn resolve(f) { timestamp() }"#,
-        r#"fn resolve(f) { open("/etc/passwd") }"#,
-    ] {
-        match script(src) {
-            Err(_) => {}
-            Ok(s) => assert!(s.resolve(&Params::new()).is_err(), "{src}"),
-        }
-    }
-}
-
-#[test]
 fn describe_returns_text_or_nothing() {
     let s = script(r#"fn describe(p) { "rail " + p.length }"#).unwrap();
     assert_eq!(s.describe(&fields(json!({"length": 600}))).unwrap(), Some("rail 600".into()));
