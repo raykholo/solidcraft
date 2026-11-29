@@ -13,7 +13,7 @@
 //! Neither touches the design, keeps anything or makes a request. Saving and exporting work with
 //! either open.
 
-use solidcraft_ui_text::{format, tr};
+use solidcraft_ui_text::tr_by_id;
 
 use crate::SolveApp;
 use crate::ui_kit;
@@ -201,14 +201,44 @@ impl Updates {
     }
 }
 
+/// Web-owned parody pages participate in the same admission rule before the app draws.
+pub fn set_web_busy(ctx: &egui::Context, busy: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("sc3000_web_busy"), busy));
+}
+
+pub fn busy(app: &SolveApp, ctx: &egui::Context) -> bool {
+    pages_busy(app, ctx) || foreground_busy(app, ctx)
+}
+
+/// Pages requested while a helper or web popup is visible wait for its dismissal.
+pub fn foreground_busy(app: &SolveApp, ctx: &egui::Context) -> bool {
+    app.help.sc3000_helper.tip.is_some()
+        || app.help.sc3000_updates.open
+        || ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("sc3000_web_busy")).unwrap_or(false))
+}
+
+fn pages_busy(app: &SolveApp, ctx: &egui::Context) -> bool {
+    app.help.sc3000_account.screen.is_some()
+        || app.help.sc3000_account.recovery
+        || app.help.sc3000_account.nag
+        || app.help.sc3000_credits.note.is_some()
+        || app.help.sc3000_credits.top_up
+        || ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("sc3000_web_busy")).unwrap_or(false))
+        || ui_kit::Container::modal_input_blocked(ctx)
+}
+
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let now = ctx.input(|i| i.time);
     let focused = ctx.input(|i| i.focused);
+    let busy = pages_busy(app, ctx);
     let help = &mut app.help;
-    // One parody at a time: neither comes while an account, credits or support page is open.
-    let busy = help.sc3000_account.screen.is_some() || help.sc3000_account.recovery || help.sc3000_credits.top_up;
-    help.sc3000_helper.tick(now, focused && !busy);
-    help.sc3000_updates.tick(now, focused && !busy);
+    // Admission is explicit: a paused clock can already be due.
+    if !busy && !help.sc3000_updates.open {
+        help.sc3000_helper.tick(now, focused);
+    }
+    if !busy && help.sc3000_helper.tip.is_none() {
+        help.sc3000_updates.tick(now, focused);
+    }
     ctx.request_repaint_after(std::time::Duration::from_millis(500));
     if help.sc3000_updates.open {
         updates(&mut help.sc3000_updates, ctx);
@@ -219,7 +249,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
 }
 
 fn button(ui: &mut egui::Ui, id: &str, kind: ui_kit::Button, handle: &str) -> bool {
-    let response = ui_kit::button(ui, tr(id), kind);
+    let response = ui_kit::button(ui, tr_by_id(id), kind);
     crate::scenario::publish_target(handle, response.rect);
     response.clicked()
 }
@@ -230,31 +260,41 @@ fn updates(updates: &mut Updates, ctx: &egui::Context) {
     let mut later = false;
     let mut now = false;
     let mut done = false;
-    let closed = ui_kit::Window::new(egui::Id::unique("sc3000_updates"), "help", tr("sc3000.helper.update_title")).show_body(ctx, |ui| {
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        match updates.progress {
-            None => {
-                let text = ui.label(egui::RichText::new(format(LEVELS[updates.level], &[("version", &version)])).strong());
-                crate::scenario::publish_rect("sc3000_updates:text", text.rect);
-                ui.horizontal_wrapped(|ui| {
-                    now |= button(ui, "sc3000.helper.update_now", ui_kit::Button::Primary, "sc3000_updates:now");
+    let closed =
+        ui_kit::Window::new(egui::Id::unique("sc3000_updates"), "help", solidcraft_ui_text::tr!("sc3000.helper.update_title")).show_body(ctx, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            match updates.progress {
+                None => {
+                    let text = ui.label(
+                        egui::RichText::new(match updates.level {
+                            0 => solidcraft_ui_text::tr!("sc3000.helper.update_1", version = &version),
+                            1 => solidcraft_ui_text::tr!("sc3000.helper.update_2", version = &version),
+                            2 => solidcraft_ui_text::tr!("sc3000.helper.update_3", version = &version),
+                            3 => solidcraft_ui_text::tr!("sc3000.helper.update_4", version = &version),
+                            _ => solidcraft_ui_text::tr!("sc3000.helper.update_5", version = &version),
+                        })
+                        .strong(),
+                    );
+                    crate::scenario::publish_rect("sc3000_updates:text", text.rect);
+                    ui.horizontal_wrapped(|ui| {
+                        now |= button(ui, "sc3000.helper.update_now", ui_kit::Button::Primary, "sc3000_updates:now");
+                        later |= button(ui, "sc3000.helper.later", ui_kit::Button::Normal, "sc3000_updates:later");
+                    });
+                }
+                Some(progress) if progress < 1.0 => {
+                    ui.label(solidcraft_ui_text::tr!("sc3000.helper.installing", version = &version));
+                    ui.add(egui::ProgressBar::new(progress as f32).show_percentage());
                     later |= button(ui, "sc3000.helper.later", ui_kit::Button::Normal, "sc3000_updates:later");
-                });
+                }
+                Some(_) => {
+                    let text = ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.helper.installed", version = &version)).strong());
+                    crate::scenario::publish_rect("sc3000_updates:installed", text.rect);
+                    done |= button(ui, "sc3000.account.close", ui_kit::Button::Primary, "sc3000_updates:close");
+                }
             }
-            Some(progress) if progress < 1.0 => {
-                ui.label(format("sc3000.helper.installing", &[("version", &version)]));
-                ui.add(egui::ProgressBar::new(progress as f32).show_percentage());
-                later |= button(ui, "sc3000.helper.later", ui_kit::Button::Normal, "sc3000_updates:later");
-            }
-            Some(_) => {
-                let text = ui.label(egui::RichText::new(format("sc3000.helper.installed", &[("version", &version)])).strong());
-                crate::scenario::publish_rect("sc3000_updates:installed", text.rect);
-                done |= button(ui, "sc3000.account.close", ui_kit::Button::Primary, "sc3000_updates:close");
-            }
-        }
-        ui.separator();
-        ui.label(egui::RichText::new(tr("sc3000.helper.update_parody")).strong().color(t.warning));
-    });
+            ui.separator();
+            ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.helper.update_parody")).strong().color(t.warning));
+        });
     if done || (closed && updates.installed()) {
         updates.done();
     } else if later || closed {
@@ -308,15 +348,15 @@ fn helper(helper: &mut Helper, ctx: &egui::Context) {
                     crate::scenario::publish_rect("sc3000_helper:face", face);
                     ui.vertical(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                        ui.label(egui::RichText::new(tr("sc3000.helper.name")).strong().color(t.accent));
-                        let text = ui.label(tr(tip));
+                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.helper.name")).strong().color(t.accent));
+                        let text = ui.label(tr_by_id(tip));
                         crate::scenario::publish_rect("sc3000_helper:tip", text.rect);
                         ui.horizontal_wrapped(|ui| {
                             more |= button(ui, "sc3000.helper.more", ui_kit::Button::Primary, "sc3000_helper:more");
                             not_now |= button(ui, "sc3000.account.not_now", ui_kit::Button::Normal, "sc3000_helper:not_now");
                             long |= button(ui, "sc3000.helper.break", ui_kit::Button::Normal, "sc3000_helper:break");
                         });
-                        ui.label(egui::RichText::new(tr("sc3000.helper.parody")).small().color(t.text_dim));
+                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.helper.parody")).small().color(t.text_dim));
                     });
                 });
             });
