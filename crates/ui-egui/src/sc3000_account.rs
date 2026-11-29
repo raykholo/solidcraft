@@ -462,6 +462,10 @@ fn footer(ui: &mut egui::Ui, kept: bool) {
 }
 
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    if crate::sc3000_helper::foreground_busy(app, ctx) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        return;
+    }
     let dirty = crate::documents::any_dirty(app);
     let now = ctx.input(|i| i.time);
     let focused = ctx.input(|i| i.focused);

@@ -131,7 +131,7 @@ fn cumulo_stays_clear_of_the_middle_of_the_window() {
 }
 
 #[test]
-fn save_and_export_work_with_cumulo_and_the_update_open() {
+fn save_and_export_work_with_a_parody_open() {
     let _language = solidcraft_ui_text::scope("en");
     let mut h = harness();
     let dir = h.dir.clone();
@@ -141,7 +141,7 @@ fn save_and_export_work_with_cumulo_and_the_update_open() {
     h.app.help.sc3000_helper.visit_now();
     h.app.help.sc3000_updates.due_now();
     h.frames(4);
-    assert!(h.app.help.sc3000_helper.tip.is_some() && h.app.help.sc3000_updates.open, "both are open");
+    assert!(h.app.help.sc3000_helper.tip.is_some() && !h.app.help.sc3000_updates.open, "Cumulo keeps the screen");
     h.step(&json!({"key":"S","cmd":true})).unwrap();
     h.settle();
     h.frames(3);
@@ -203,4 +203,27 @@ fn nothing_here_can_reach_the_network_and_nobody_is_threatened() {
     ] {
         assert!(!strings.contains(word), "the helper text says {word}");
     }
+}
+
+#[test]
+fn due_popups_wait_for_each_other_and_existing_pages() {
+    let mut h = harness();
+    h.app.help.sc3000_credits.top_up = true;
+    h.app.help.sc3000_helper.visit_now();
+    h.app.help.sc3000_updates.due_now();
+    h.frames(3);
+    assert!(h.app.help.sc3000_helper.tip.is_none());
+    assert!(!h.app.help.sc3000_updates.open);
+    h.app.help.sc3000_credits.top_up = false;
+    h.frames(3);
+    assert!(h.app.help.sc3000_helper.tip.is_some());
+    assert!(!h.app.help.sc3000_updates.open);
+    click(&mut h, "sc3000_helper:not_now");
+    assert!(h.app.help.sc3000_updates.open);
+    h.app.help.sc3000_helper.command("solid.extrude");
+    h.app.help.sc3000_helper.visit_now();
+    h.frames(3);
+    assert!(h.app.help.sc3000_helper.tip.is_none());
+    click(&mut h, "sc3000_updates:later");
+    assert!(h.app.help.sc3000_helper.tip.is_some());
 }

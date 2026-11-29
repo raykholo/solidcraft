@@ -94,7 +94,9 @@ impl Phone {
                 ui.add_space(t.space_12);
                 ui.label(tr("sc3000.phone.terms"));
                 ui_kit::checkbox(ui, tr("sc3000.phone.calls"), &mut self.surprise_calls);
-                if ui.link(tr("sc3000.phone.skip")).clicked() {
+                let skip = ui.link(tr("sc3000.phone.skip"));
+                solidcraft_ui_egui::scenario::publish_target("sc3000_phone:skip", skip.rect);
+                if skip.clicked() {
                     self.skip(now);
                 }
             });

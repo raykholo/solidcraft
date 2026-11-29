@@ -201,14 +201,42 @@ impl Updates {
     }
 }
 
+/// Web-owned parody pages participate in the same admission rule before the app draws.
+pub fn set_web_busy(ctx: &egui::Context, busy: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("sc3000_web_busy"), busy));
+}
+
+pub fn busy(app: &SolveApp, ctx: &egui::Context) -> bool {
+    pages_busy(app, ctx) || foreground_busy(app, ctx)
+}
+
+/// Pages requested while a helper or web popup is visible wait for its dismissal.
+pub fn foreground_busy(app: &SolveApp, ctx: &egui::Context) -> bool {
+    app.help.sc3000_helper.tip.is_some()
+        || app.help.sc3000_updates.open
+        || ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("sc3000_web_busy")).unwrap_or(false))
+}
+
+fn pages_busy(app: &SolveApp, ctx: &egui::Context) -> bool {
+    app.help.sc3000_account.screen.is_some()
+        || app.help.sc3000_account.recovery
+        || app.help.sc3000_credits.top_up
+        || ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("sc3000_web_busy")).unwrap_or(false))
+        || ui_kit::Container::modal_input_blocked(ctx)
+}
+
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let now = ctx.input(|i| i.time);
     let focused = ctx.input(|i| i.focused);
+    let busy = pages_busy(app, ctx);
     let help = &mut app.help;
-    // One parody at a time: neither comes while an account, credits or support page is open.
-    let busy = help.sc3000_account.screen.is_some() || help.sc3000_account.recovery || help.sc3000_credits.top_up;
-    help.sc3000_helper.tick(now, focused && !busy);
-    help.sc3000_updates.tick(now, focused && !busy);
+    // Admission is explicit: a paused clock can already be due.
+    if !busy && !help.sc3000_updates.open {
+        help.sc3000_helper.tick(now, focused);
+    }
+    if !busy && help.sc3000_helper.tip.is_none() {
+        help.sc3000_updates.tick(now, focused);
+    }
     ctx.request_repaint_after(std::time::Duration::from_millis(500));
     if help.sc3000_updates.open {
         updates(&mut help.sc3000_updates, ctx);
