@@ -220,6 +220,8 @@ pub fn foreground_busy(app: &SolveApp, ctx: &egui::Context) -> bool {
 fn pages_busy(app: &SolveApp, ctx: &egui::Context) -> bool {
     app.help.sc3000_account.screen.is_some()
         || app.help.sc3000_account.recovery
+        || app.help.sc3000_account.nag
+        || app.help.sc3000_credits.note.is_some()
         || app.help.sc3000_credits.top_up
         || ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("sc3000_web_busy")).unwrap_or(false))
         || ui_kit::Container::modal_input_blocked(ctx)

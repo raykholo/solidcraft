@@ -227,3 +227,59 @@ fn due_popups_wait_for_each_other_and_existing_pages() {
     click(&mut h, "sc3000_updates:later");
     assert!(h.app.help.sc3000_helper.tip.is_some());
 }
+
+#[test]
+fn open_notes_keep_the_screen_until_dismissed() {
+    for credits in [true, false] {
+        let mut h = harness();
+        h.app.run("file.new", json!({"name": "Notes"})).unwrap();
+        h.app.session.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10})).unwrap();
+        let handle = if credits {
+            h.app.help.sc3000_credits.note = Some(crate::sc3000_credits::Charge { text: "Charge".into(), amount: 12.4 });
+            "sc3000_credits:note:ok"
+        } else {
+            h.app.help.sc3000_account.nag = true;
+            "sc3000_account:nag:dismiss"
+        };
+        h.frames(3);
+        assert!(rect_of(handle).is_some());
+        h.app.help.sc3000_helper.visit_now();
+        h.app.help.sc3000_updates.due_now();
+        h.frames(3);
+        assert!(h.app.help.sc3000_helper.tip.is_none());
+        assert!(!h.app.help.sc3000_updates.open);
+        assert!(rect_of(handle).is_some(), "the existing note remains clickable");
+        click(&mut h, handle);
+        assert!(h.app.help.sc3000_credits.note.is_none());
+        assert!(!h.app.help.sc3000_account.nag);
+        assert!(h.app.help.sc3000_helper.tip.is_some());
+        assert!(!h.app.help.sc3000_updates.open);
+        click(&mut h, "sc3000_helper:not_now");
+        assert!(h.app.help.sc3000_updates.open);
+        click(&mut h, "sc3000_updates:later");
+        assert!(!h.app.help.sc3000_updates.open);
+    }
+}
+
+#[test]
+fn existing_notes_keep_drawing_when_web_becomes_busy() {
+    for credits in [true, false] {
+        let mut h = harness();
+        h.app.run("file.new", json!({"name": "Notes"})).unwrap();
+        h.app.session.execute("solid.box", &json!({"length": 10, "width": 10, "height": 10})).unwrap();
+        let handle = if credits {
+            h.app.help.sc3000_credits.note = Some(crate::sc3000_credits::Charge { text: "Charge".into(), amount: 12.4 });
+            "sc3000_credits:note:ok"
+        } else {
+            h.app.help.sc3000_account.nag = true;
+            "sc3000_account:nag:dismiss"
+        };
+        h.frames(3);
+        set_web_busy(&h.ctx, true);
+        h.frames(3);
+        assert!(rect_of(handle).is_some());
+        click(&mut h, handle);
+        assert!(h.app.help.sc3000_credits.note.is_none());
+        assert!(!h.app.help.sc3000_account.nag);
+    }
+}

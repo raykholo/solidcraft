@@ -131,10 +131,6 @@ pub fn badge(ui: &egui::Ui, rect: egui::Rect) {
 }
 
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
-    if crate::sc3000_helper::foreground_busy(app, ctx) {
-        ctx.request_repaint_after(std::time::Duration::from_millis(500));
-        return;
-    }
     let credits = &mut app.help.sc3000_credits;
     if credits.top_up {
         top_up(credits, ctx);

@@ -1919,6 +1919,21 @@ mod tests {
 
     #[cfg(feature = "sc3000")]
     #[test]
+    fn phone_waits_for_an_open_credits_note() {
+        let mut h = solidcraft_ui_egui::scenario::Harness::new();
+        let ctx = egui::Context::default();
+        let mut phone = crate::sc3000_phone::Phone::default();
+        phone.tick(0.0, true, phone_available(&h.app, &ctx));
+        h.app.help.sc3000_credits.note = Some(solidcraft_ui_egui::sc3000_credits::Charge { text: "Charge".into(), amount: 12.4 });
+        phone.tick(3.0, true, phone_available(&h.app, &ctx));
+        assert_eq!(phone.step, None);
+        h.app.help.sc3000_credits.note = None;
+        phone.tick(4.0, true, phone_available(&h.app, &ctx));
+        assert_eq!(phone.step, Some(crate::sc3000_phone::Step::Number));
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
     fn phone_and_helper_popups_wait_in_both_orders() {
         use solidcraft_ui_egui::sc3000_helper::{set_web_busy, show};
         for update in [false, true] {
