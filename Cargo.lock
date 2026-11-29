@@ -6611,6 +6611,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "solidcraft-scad"
+version = "0.52.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "solidcraft-sketch"
 version = "0.52.0"
 dependencies = [
