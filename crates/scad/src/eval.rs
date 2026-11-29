@@ -459,11 +459,12 @@ impl Engine<'_> {
                         result = number(first.1);
                     } else {
                         for pair in rows.windows(2) {
-                            if let [a, b] = pair {
-                                if x >= a.0 && x <= b.0 {
-                                    result = number(a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0));
-                                    break;
-                                }
+                            if let [a, b] = pair
+                                && x >= a.0
+                                && x <= b.0
+                            {
+                                result = number(a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0));
+                                break;
                             }
                         }
                     }
@@ -513,10 +514,10 @@ impl Engine<'_> {
                 for local in self.environments(args, env, kind == "let", s.span)? {
                     out.extend(self.statement(body, &local)?);
                 }
-                if kind == "for" {
-                    if let Some(pattern) = pattern(args, body, &out) {
-                        out = vec![pattern];
-                    }
+                if kind == "for"
+                    && let Some(pattern) = pattern(args, body, &out)
+                {
+                    out = vec![pattern];
                 }
                 if kind == "intersection_for" { vec![Node::Boolean { op: BooleanOp::Intersection, children: out }] } else { out }
             }
@@ -823,8 +824,8 @@ fn pattern(args: &[Argument], body: &Statement, nodes: &[Node]) -> Option<Node> 
             inverse[i][j] = first[j][i];
         }
     }
-    for i in 0..3 {
-        inverse[i][3] = -(0..3).map(|j| inverse[i][j] * first[j][3]).sum::<f64>();
+    for row in inverse.iter_mut().take(3) {
+        row[3] = -(0..3).map(|j| row[j] * first[j][3]).sum::<f64>();
     }
     let step = multiply(*second, inverse);
     // Nonuniform numeric vectors are not a single pattern.
