@@ -49,7 +49,8 @@ mod wheel_samples;
 /// Do not overlap editors which can retain typing while taking a report screenshot.
 #[cfg(all(feature = "sc3000", any(target_arch = "wasm32", test)))]
 fn phone_available(app: &solidcraft_ui_egui::SolveApp, ctx: &egui::Context) -> bool {
-    app.issue_report.draft.is_none()
+    !solidcraft_ui_egui::sc3000_helper::busy(app, ctx)
+        && app.issue_report.draft.is_none()
         && !app.file_picker_busy()
         && app.dialog.is_none()
         && !solidcraft_ui_egui::ui_kit::Container::modal_input_blocked(ctx)
@@ -1582,6 +1583,8 @@ mod web {
                 self.cloud.strip(ui);
                 self.app.sc3000_odd_version = self.cloud.odd_version;
             }
+            #[cfg(feature = "sc3000")]
+            solidcraft_ui_egui::sc3000_helper::set_web_busy(ui.ctx(), self.cloud.phone.step.is_some() || self.cloud.scene.is_some());
             self.app.ui(ui);
             self.app.retain_view_pictures(frame.wgpu_render_state());
             self.files.suppress_recovery_after_leave.set(crate::suppress_recovery_after_leave(&self.app.preferences));
@@ -1600,6 +1603,7 @@ mod web {
                 if std::mem::take(&mut self.app.sc3000_drawing_pdf) {
                     self.cloud.drawing_pdf_export();
                 }
+                self.cloud.popup_blocked = solidcraft_ui_egui::sc3000_helper::busy(&self.app, &ctx);
                 self.cloud.phone.tick(
                     ui.input(|i| i.time),
                     !self.app.home.open,
@@ -1935,6 +1939,61 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn phone_waits_for_an_open_credits_note() {
+        let mut h = solidcraft_ui_egui::scenario::Harness::new();
+        let ctx = egui::Context::default();
+        let mut phone = crate::sc3000_phone::Phone::default();
+        phone.tick(0.0, true, phone_available(&h.app, &ctx));
+        h.app.help.sc3000_credits.note = Some(solidcraft_ui_egui::sc3000_credits::Charge { text: "Charge".into(), amount: 12.4 });
+        phone.tick(3.0, true, phone_available(&h.app, &ctx));
+        assert_eq!(phone.step, None);
+        h.app.help.sc3000_credits.note = None;
+        phone.tick(4.0, true, phone_available(&h.app, &ctx));
+        assert_eq!(phone.step, Some(crate::sc3000_phone::Step::Number));
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn phone_and_helper_popups_wait_in_both_orders() {
+        use solidcraft_ui_egui::sc3000_helper::{set_web_busy, show};
+        for update in [false, true] {
+            for phone_first in [false, true] {
+                let mut h = solidcraft_ui_egui::scenario::Harness::new();
+                let ctx = egui::Context::default();
+                let mut phone = crate::sc3000_phone::Phone::default();
+                phone.tick(0.0, true, true);
+                if phone_first {
+                    phone.tick(3.0, true, true);
+                }
+                set_web_busy(&ctx, phone.step.is_some());
+                if update {
+                    h.app.help.sc3000_updates.due_now();
+                } else {
+                    h.app.help.sc3000_helper.visit_now();
+                }
+                ctx.run_ui(egui::RawInput::default(), |ui| show(&mut h.app, ui.ctx())).textures_delta.clear();
+                phone.tick(4.0, true, phone_available(&h.app, &ctx));
+                assert_eq!(phone.step.is_some(), phone_first);
+                assert_eq!(h.app.help.sc3000_updates.open, update && !phone_first);
+                assert_eq!(h.app.help.sc3000_helper.tip.is_some(), !update && !phone_first);
+                if phone_first {
+                    phone.skip(4.0);
+                    set_web_busy(&ctx, false);
+                    ctx.run_ui(egui::RawInput::default(), |ui| show(&mut h.app, ui.ctx())).textures_delta.clear();
+                    assert_eq!(h.app.help.sc3000_updates.open, update);
+                    assert_eq!(h.app.help.sc3000_helper.tip.is_some(), !update);
+                } else {
+                    h.app.help.sc3000_updates.later();
+                    h.app.help.sc3000_helper.away(false);
+                    phone.tick(5.0, true, phone_available(&h.app, &ctx));
+                    assert!(phone.step.is_some(), "queued phone appears after the first closes");
+                }
+            }
+        }
+    }
 
     #[cfg(feature = "sc3000")]
     #[test]
