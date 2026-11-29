@@ -19,6 +19,7 @@ pub(crate) fn update_progress(elapsed: f64) -> f32 {
 
 pub(crate) struct Cloud {
     pub(crate) scene: Option<Scene>,
+    pub(crate) popup_blocked: bool,
     pub(crate) phone: crate::sc3000_phone::Phone,
     pub(crate) banner_at: f64,
     pub(crate) dismissals: u8,
@@ -169,6 +170,7 @@ impl Cloud {
         Self {
             scene: daily_update.then_some(Scene::Update(0.0)),
             phone: Default::default(),
+            popup_blocked: false,
             banner_at: 0.0,
             dismissals: 0,
             dismiss: None,
@@ -418,7 +420,7 @@ impl Cloud {
             Some(Scene::Outage(elapsed)) => self.scene = Some(Scene::Outage(elapsed + delta)),
             _ => {}
         }
-        if self.scene.is_none() && self.phone.step.is_none() {
+        if self.scene.is_none() && self.phone.step.is_none() && !self.popup_blocked {
             if self.pending_fillet {
                 self.pending_fillet = false;
                 self.scene = Some(Scene::FilletOutage);
