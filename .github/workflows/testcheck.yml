@@ -1,0 +1,107 @@
+name: testcheck
+on:
+  push:
+    branches: ["testcheck/**"]
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      SOLIDCRAFT_GPU: software
+      VIEWPORT_TEST_GPU: software
+      CARGO_INCREMENTAL: "0"
+      RUST_BACKTRACE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ctl
+      - name: Target commit
+        run: echo "SHA=$(cat ctl/SHA)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          repository: raykholo/solidcraft
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+          filter: blob:none
+          path: src
+      - name: Merge upstream main (CI tests a PR merged with main)
+        working-directory: src
+        run: |
+          # 11-29 #24034: green on its own head, but main had added an exhaustive Extent pattern, so CI's
+          # merged build failed to compile. ctl/NOMERGE skips this (a build branch, or testing the head alone).
+          if [ -f ../ctl/NOMERGE ]; then echo "=== MERGE skipped (ctl/NOMERGE)"; exit 0; fi
+          git fetch -q --filter=blob:none https://github.com/tangency-labs/solidcraft main
+          git -c user.name=testcheck -c user.email=testcheck@invalid merge -q --no-edit FETCH_HEAD || { echo "=== MERGE conflicts with upstream main:"; git diff --name-only --diff-filter=U; exit 1; }
+          echo "=== MERGE tested $(git rev-parse --short HEAD^1) merged with upstream main $(git rev-parse --short FETCH_HEAD)"
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Memory headroom
+        # 11-29: hosted runners were stopped mid-compile (exit 143, "runner has received a shutdown signal")
+        # under memory pressure. Swap plus no systemd-oomd plus fewer parallel rustc keep the runner alive.
+        run: |
+          sudo systemctl stop systemd-oomd.service systemd-oomd.socket 2>/dev/null || true
+          sudo fallocate -l 16G /mnt/tc-swap && sudo chmod 600 /mnt/tc-swap && sudo mkswap /mnt/tc-swap > /dev/null && sudo swapon /mnt/tc-swap || echo "swap not added"
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+          free -g
+      - name: Graphics for the window tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers libvulkan1 > /dev/null
+      - name: Package contents (crates named in ctl/PACKAGES)
+        working-directory: src
+        run: |
+          # ctl/PACKAGES: crate names whose `cargo package --list` this run prints, with and without
+          # scripts/package-inputs.py staging when the commit has it. Empty or missing: skipped.
+          pkgs=$(cat ../ctl/PACKAGES 2>/dev/null || true)
+          [ -z "$pkgs" ] && { echo "no PACKAGES"; exit 0; }
+          mkdir -p ../pkg
+          for c in $pkgs; do cargo package --list --allow-dirty -p "$c" > "../pkg/$c.txt" 2> "../pkg/$c.err" || { echo "=== PACKAGE $c: list FAILED"; cat "../pkg/$c.err"; }; done
+          if [ -f scripts/package-inputs.py ]; then
+            python3 -B scripts/package-inputs.py
+            for c in $pkgs; do cargo package --list --allow-dirty -p "$c" > "../pkg/$c.staged.txt" 2>/dev/null || true; done
+            python3 -B scripts/package-inputs.py --clean
+          fi
+          for c in $pkgs; do
+            n=$(wc -l < "../pkg/$c.txt" 2>/dev/null || echo 0); st=$( [ -f "../pkg/$c.staged.txt" ] && wc -l < "../pkg/$c.staged.txt" || echo -)
+            echo "=== PACKAGE $c: $n files, $st with staged inputs"
+          done
+          # A changed Cargo.lock means the committed lock is out of date (CI's --locked builds refuse it):
+          # print the diff to apply, restore the file, run the tests anyway and fail at the end.
+          if ! git diff --quiet -- Cargo.lock; then
+            echo "=== PACKAGE Cargo.lock is out of date; apply this diff:"
+            git diff -- Cargo.lock | head -n 200
+            git checkout -- Cargo.lock
+            touch ../pkg/FAILED
+          fi
+          [ -z "$(git status --porcelain)" ] || { echo "=== PACKAGE staging left files behind:"; git status --porcelain | head; touch ../pkg/FAILED; git stash -u -q || true; }
+      - name: Workspace compile check (what CI's Quick compile builds)
+        working-directory: src
+        run: |
+          # 11-29: three PRs were green on their own crates' tests but failed CI's Quick compile, because main had
+          # exhaustive patterns in other crates (doc placement_reuse, ui-egui render_workspace_setups). ctl/NOCHECK skips.
+          if [ -f ../ctl/NOCHECK ]; then echo "=== CHECK skipped (ctl/NOCHECK)"; exit 0; fi
+          if cargo check --workspace --all-targets --locked --quiet 2>&1 | tee ../check.log | grep -E "^error" ; then
+            echo "=== CHECK workspace compile FAILED (first errors above)"; grep -E "^error|^ *--> " ../check.log | head -40; exit 1
+          fi
+          echo "=== CHECK workspace compiles"
+      - name: Run the named tests
+        working-directory: src
+        run: |
+          # ctl/TESTS: one line per run, "<package> <test name filter>"; output is printed in full.
+          # ctl/PROFILE: cargo profile, "ci" (default, as real CI: no debug assertions) or "dev".
+          profile=$(cat ../ctl/PROFILE 2>/dev/null || echo ci)
+          if [ "$profile" = ci ] && ! grep -q '^\[profile\.ci\]' Cargo.toml; then
+            echo "this commit has no [profile.ci]; using dev"; profile=dev
+          fi
+          status=0
+          while read -r pkg filter; do
+            [ -z "$pkg" ] && continue
+            echo "=== TEST $pkg $filter (profile $profile)"
+            set -o pipefail
+            # A binary-only package (xtask) has no --lib target: test its bins instead.
+            targets="--lib --tests"
+            cargo metadata --no-deps --format-version 1 | python3 -c "import json,sys; p=[x for x in json.load(sys.stdin)['packages'] if x['name']==sys.argv[1]]; sys.exit(0 if p and any('lib' in t['kind'] for t in p[0]['targets']) else 1)" "$pkg" || targets="--bins --tests"
+            cargo test --profile "$profile" -p "$pkg" $targets -- "$filter" --nocapture --test-threads=1 2>&1 | { grep -v "^\s*Compiling\|^\s*Downloaded\|^\s*Downloading" || true; } || status=1
+            set +o pipefail
+          done < ../ctl/TESTS
+          [ -f ../pkg/FAILED ] && { echo "=== PACKAGE check failed (see above)"; status=1; }
+          exit $status
