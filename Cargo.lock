@@ -6612,7 +6612,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-scad"
-version = "0.52.0"
+version = "0.1.0"
 dependencies = [
  "serde",
 ]

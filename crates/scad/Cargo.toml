@@ -1,9 +1,12 @@
 [package]
 name = "solidcraft-scad"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-rust-version.workspace = true
+# Its own version, edition, licence and minimum Rust, not the workspace's: the crate stands alone so other projects
+# (Dutchman, cadmpeg) can depend on it as is. Keep to Rust 1.88: no newer language or std features.
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.88"
+description = "An OpenSCAD language reader: lexer, parser and evaluator to a neutral, documented CSG IR"
 
 [dependencies]
 serde.workspace = true
