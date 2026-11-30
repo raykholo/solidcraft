@@ -368,7 +368,13 @@ impl Engine<'_> {
                 let mut values = Vec::new();
                 for e in es {
                     let v = self.expr(e, env)?;
-                    if matches!(e.kind, E::Comprehension(..)) {
+                    // A comprehension element adds what it generates; a `let` element whose body is a plain
+                    // expression adds that one value (`[1, let(w = 2) w]` is `[1, 2]`).
+                    let generates = match &e.kind {
+                        E::Comprehension(kind, _, body) => kind != "let" || matches!(body.kind, E::Comprehension(..)),
+                        _ => false,
+                    };
+                    if generates {
                         values.extend(list(&v));
                     } else {
                         values.push(v);
