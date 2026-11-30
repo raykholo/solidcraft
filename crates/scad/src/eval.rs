@@ -6,7 +6,27 @@ use crate::{
     parser::{self, Argument, Expr, Expression as E, Statement, StatementKind as S},
 };
 use std::collections::BTreeMap;
-type Env = BTreeMap<String, Value>;
+#[derive(Clone, Default)]
+struct Env {
+    values: BTreeMap<String, Value>,
+    sources: BTreeMap<String, ArgSource>,
+}
+impl Env {
+    fn new() -> Self {
+        Self::default()
+    }
+}
+impl std::ops::Deref for Env {
+    type Target = BTreeMap<String, Value>;
+    fn deref(&self) -> &Self::Target {
+        &self.values
+    }
+}
+impl std::ops::DerefMut for Env {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.values
+    }
+}
 #[derive(Clone)]
 struct Definition {
     params: Vec<Argument>,
@@ -14,6 +34,8 @@ struct Definition {
     env: Env,
 }
 struct Engine<'a> {
+    roots: Option<Vec<Node>>,
+    root_seen: bool,
     limits: Limits,
     resolver: &'a mut dyn Resolver,
     doc: Document,
@@ -29,6 +51,8 @@ struct Engine<'a> {
 pub fn evaluate(source: &str, limits: Limits, resolver: &mut dyn Resolver) -> Result<Document> {
     let ast = parser::parse(source, &limits)?;
     let mut e = Engine {
+        roots: None,
+        root_seen: false,
         limits,
         resolver,
         doc: Document::default(),
@@ -59,7 +83,16 @@ pub fn evaluate(source: &str, limits: Limits, resolver: &mut dyn Resolver) -> Re
             });
         }
     }
+    for p in &e.doc.params {
+        env.sources.insert(
+            p.name.clone(),
+            ArgSource { expr: p.name.clone(), param_expr: Some(p.name.clone()), refs: vec![p.name.clone()], items: Vec::new() },
+        );
+    }
     e.doc.tree = e.block(&ast, &env)?;
+    if let Some(roots) = e.roots {
+        e.doc.tree = roots;
+    }
     Ok(e.doc)
 }
 fn truth(v: &Value) -> bool {
@@ -92,7 +125,7 @@ fn identity() -> Matrix {
     std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1. } else { 0. }))
 }
 fn union(children: Vec<Node>) -> Node {
-    Node::Boolean { op: BooleanOp::Union, children }
+    Node::Boolean { sources: BTreeMap::new(), op: BooleanOp::Union, children }
 }
 fn customizer(source: &str, span: Span) -> (Option<Customizer>, Option<String>) {
     let prefix = source.get(..span.start).unwrap_or_default();
@@ -114,6 +147,133 @@ fn customizer(source: &str, span: Span) -> (Option<Customizer>, Option<String>) 
     (c, group)
 }
 impl Engine<'_> {
+    fn arg_source(&self, e: &Expr, env: &Env, depth: usize) -> ArgSource {
+        let text = e.source.clone();
+        let mut out = ArgSource { expr: text.clone(), param_expr: Some(text), refs: Vec::new(), items: Vec::new() };
+        if depth >= 32 {
+            out.param_expr = None;
+            return out;
+        }
+        if let E::Comprehension(kind, args, body) = &e.kind
+            && kind == "let"
+        {
+            let mut local = env.clone();
+            for a in args {
+                if let Some(n) = &a.name {
+                    let source = self.arg_source(&a.value, &local, depth + 1);
+                    local.sources.insert(n.clone(), source);
+                }
+            }
+            let mut source = self.arg_source(body, &local, depth + 1);
+            source.expr = out.expr;
+            return source;
+        }
+        if let E::Name(n) = &e.kind {
+            if let Some(s) = env.sources.get(n) {
+                out.refs = s.refs.clone();
+                out.items = s.items.clone();
+                out.param_expr = s.param_expr.as_ref().map(|s| if s == n { s.clone() } else { format!("({s})") });
+            } else {
+                out.param_expr = None;
+            }
+            if n.starts_with('$') {
+                out.param_expr = None;
+            }
+            if out.param_expr.as_ref().is_some_and(|s| !bounded_source(s)) {
+                out.param_expr = None;
+            }
+            return out;
+        }
+        let mut children: Vec<&Expr> = Vec::new();
+        match &e.kind {
+            E::Vector(v) => children.extend(v),
+            E::Range(a, s, b) => {
+                children.push(a);
+                if let Some(s) = s {
+                    children.push(s);
+                }
+                children.push(b);
+            }
+            E::Unary(_, a) | E::Member(a, _) => children.push(a),
+            E::Binary(_, a, b) | E::Index(a, b) => {
+                children.push(a);
+                children.push(b);
+            }
+            E::Ternary(a, b, c) => {
+                children.push(a);
+                children.push(b);
+                children.push(c);
+            }
+            E::Call(f, args) => {
+                out.refs.extend(self.arg_source(f, env, depth + 1).refs);
+                children.extend(args.iter().map(|a| &a.value));
+                let expressible_builtin = matches!(&f.kind, E::Name(n) if matches!(n.as_str(),
+                    "abs" | "sign" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" |
+                    "floor" | "ceil" | "round" | "sqrt" | "pow" | "exp" | "ln" | "log" |
+                    "min" | "max" | "len" | "concat" | "str" | "chr" | "ord" | "norm" | "cross" |
+                    "is_num" | "is_string" | "is_list" | "is_undef" | "is_bool" | "is_function" | "search" | "lookup")
+                    && !self.functions.contains_key(n) && !matches!(env.get(n), Some(Value::Function(_))));
+                if !expressible_builtin {
+                    out.param_expr = None;
+                }
+                if let E::Name(n) = &f.kind
+                    && let Some((params, body, lexical)) = self.functions.get(match env.get(n) {
+                        Some(Value::Function(name)) => name,
+                        _ => n,
+                    })
+                {
+                    let mut local = lexical.clone();
+                    for (i, p) in params.iter().enumerate() {
+                        if let Some(n) = &p.name {
+                            let a = args.iter().find(|a| a.name.as_ref() == Some(n)).or_else(|| args.get(i).filter(|a| a.name.is_none()));
+                            let s = if let Some(a) = a {
+                                self.arg_source(&a.value, env, depth + 1)
+                            } else {
+                                self.arg_source(&p.value, &local, depth + 1)
+                            };
+                            local.sources.insert(n.clone(), s);
+                        }
+                    }
+                    out.refs.extend(self.arg_source(body, &local, depth + 1).refs);
+                }
+            }
+            E::Comprehension(_, args, body) => {
+                children.extend(args.iter().map(|a| &a.value));
+                children.push(body);
+                out.param_expr = None;
+            }
+            E::Function(_, _) => out.param_expr = None,
+            E::Literal(_) | E::Name(_) => {}
+        }
+        // Replace from right to left to preserve byte offsets and original spacing.
+        children.sort_by_key(|e| e.span.start);
+        for child in children.into_iter().rev() {
+            let s = self.arg_source(child, env, depth + 1);
+            if matches!(e.kind, E::Vector(_)) {
+                out.items.push(s.clone());
+            }
+            out.refs.extend(s.refs);
+            if let (Some(text), Some(replacement)) = (&mut out.param_expr, s.param_expr) {
+                let start = child.span.start.saturating_sub(e.span.start);
+                let end = child.span.end.saturating_sub(e.span.start);
+                if text.get(start..end).is_some() && text.len().saturating_add(replacement.len()) <= 4096 {
+                    text.replace_range(start..end, &replacement);
+                } else {
+                    out.param_expr = None;
+                }
+            } else {
+                out.param_expr = None;
+            }
+        }
+        if out.param_expr.as_ref().is_some_and(|s| !bounded_source(s)) {
+            out.param_expr = None;
+        }
+        out.items.reverse();
+        out.refs.sort();
+        out.refs.dedup();
+        out
+    }
+
     fn tick(&mut self, span: Span) -> Result<()> {
         self.steps += 1;
         if self.steps > self.limits.steps { Err(error(span, "evaluation steps limit")) } else { Ok(()) }
@@ -137,12 +297,22 @@ impl Engine<'_> {
             match &s.kind {
                 S::Assignment(n, e) => {
                     let v = self.expr(e, env)?;
+                    let source = self.arg_source(e, env, 0);
+                    env.sources.insert(n.clone(), source);
                     env.insert(n.clone(), v);
                 }
                 S::Function { name, params, body } => {
                     self.functions.insert(name.clone(), (params.clone(), body.clone(), env.clone()));
                 }
                 _ => {}
+            }
+        }
+        if self.depth == 0 {
+            for p in &self.doc.params {
+                env.sources.insert(
+                    p.name.clone(),
+                    ArgSource { expr: p.name.clone(), param_expr: Some(p.name.clone()), refs: vec![p.name.clone()], items: Vec::new() },
+                );
             }
         }
         for s in stmts {
@@ -169,15 +339,20 @@ impl Engine<'_> {
     }
     fn bind(&mut self, params: &[Argument], args: &[Argument], lexical: &Env, caller: &Env) -> Result<Env> {
         let mut env = lexical.clone();
-        for (n, v) in caller {
+        for (n, v) in caller.iter() {
             if n.starts_with('$') {
                 env.insert(n.clone(), v.clone());
+                if let Some(source) = caller.sources.get(n) {
+                    env.sources.insert(n.clone(), source.clone());
+                }
             }
         }
         for (i, p) in params.iter().enumerate() {
             if let Some(n) = &p.name {
                 let a = args.iter().find(|a| a.name.as_ref() == Some(n)).or_else(|| args.get(i).filter(|a| a.name.is_none()));
                 let v = if let Some(a) = a { self.expr(&a.value, caller)? } else { self.expr(&p.value, &env)? };
+                let source = if let Some(a) = a { self.arg_source(&a.value, caller, 0) } else { self.arg_source(&p.value, &env, 0) };
+                env.sources.insert(n.clone(), source);
                 env.insert(n.clone(), v);
             }
         }
@@ -239,7 +414,23 @@ impl Engine<'_> {
                     let x = num(&a);
                     let y = num(&b);
                     match op.as_str() {
-                        "+" | "-" | "*" | "/" => arithmetic(op, &a, &b),
+                        "+" | "-" | "*" | "/" => {
+                            if op == "*" {
+                                self.steps = self.steps.saturating_add(product_work(&a, &b));
+                                if self.steps > self.limits.steps {
+                                    return Err(error(e.span, "evaluation steps limit"));
+                                }
+                            }
+                            let v = arithmetic(op, &a, &b);
+                            if matches!(v, Value::Undef) {
+                                self.doc.diagnostics.push(Diagnostic {
+                                    kind: "arithmetic".into(),
+                                    message: "incompatible arithmetic operands or dimensions".into(),
+                                    span: e.span,
+                                });
+                            }
+                            v
+                        }
                         "%" => number(x % y),
                         "^" | "**" => number(x.powf(y)),
                         "==" => Value::Bool(a == b),
@@ -309,7 +500,10 @@ impl Engine<'_> {
                 }
             }
             E::Comprehension(kind, args, body) => {
-                if kind == "each" {
+                if kind == "let" {
+                    let locals = self.environments(args, env, true, e.span)?;
+                    if let Some(local) = locals.first() { self.expr(body, local)? } else { Value::Undef }
+                } else if kind == "each" {
                     self.expr(body, env)?
                 } else if kind == "if" {
                     let c = if let Some(a) = args.first() { truth(&self.expr(&a.value, env)?) } else { false };
@@ -356,6 +550,12 @@ impl Engine<'_> {
                     }
                     let mut e = env.clone();
                     if let Some(n) = &a.name {
+                        let mut source = self.arg_source(&a.value, &env, 0);
+                        if !single {
+                            source.param_expr = None;
+                            source.expr = n.clone();
+                        }
+                        e.sources.insert(n.clone(), source);
                         e.insert(n.clone(), v);
                     }
                     next.push(e);
@@ -489,15 +689,18 @@ impl Engine<'_> {
             S::Empty | S::Assignment(..) | S::Definition { .. } | S::Function { .. } => Vec::new(),
             S::Block(ss) => self.block(ss, env)?,
             S::Modifier(m, child) => {
-                if m == "*" {
+                if m == "*" || m == "%" {
                     Vec::new()
                 } else {
-                    self.doc.losses.push(Loss {
-                        kind: format!("modifier {m}"),
-                        reason: "visual/root modifier is not represented".into(),
-                        span: s.span,
-                    });
-                    self.statement(child, env)?
+                    let root = m == "!" && !self.root_seen;
+                    if root {
+                        self.root_seen = true;
+                    }
+                    let out = self.statement(child, env)?;
+                    if root {
+                        self.roots = Some(out.clone());
+                    }
+                    out
                 }
             }
             S::If(c, a, b) => {
@@ -515,11 +718,18 @@ impl Engine<'_> {
                     out.extend(self.statement(body, &local)?);
                 }
                 if kind == "for"
-                    && let Some(pattern) = pattern(args, body, &out)
+                    && let Some(mut pattern) = pattern(args, body, &out)
                 {
+                    if let Some(a) = args.first() {
+                        pattern.sources_mut().insert("range".into(), self.arg_source(&a.value, env, 0));
+                    }
                     out = vec![pattern];
                 }
-                if kind == "intersection_for" { vec![Node::Boolean { op: BooleanOp::Intersection, children: out }] } else { out }
+                if kind == "intersection_for" {
+                    vec![Node::Boolean { sources: BTreeMap::new(), op: BooleanOp::Intersection, children: out }]
+                } else {
+                    out
+                }
             }
             S::Include { path, use_only } => {
                 if self.includes.len() >= self.limits.include_depth {
@@ -569,7 +779,15 @@ impl Engine<'_> {
                         self.statement(body, env)?
                     } else {
                         let children = self.statement(body, env)?;
-                        vec![self.node(name, &values, children, env, s.span)?]
+                        {
+                            let mut node = self.node(name, &values, children, env, s.span)?;
+                            for (i, a) in args.iter().enumerate() {
+                                let key =
+                                    a.name.clone().unwrap_or_else(|| argument_name(name, i).map(str::to_owned).unwrap_or_else(|| format!("arg{i}")));
+                                node.sources_mut().insert(key, self.arg_source(&a.value, env, 0));
+                            }
+                            vec![node]
+                        }
                     }
                 }
             }
@@ -600,11 +818,16 @@ impl Engine<'_> {
             if matches!(diameter, Value::Number(_)) { num(&diameter) / 2. } else { n(r, i, default) }
         };
         let node = match name {
-            "cube" => Node::Primitive3 { shape: Primitive3::Cube { size: vector(&get("size", 0, number(1.)), 1.), center: b("center", 1) }, facets },
-            "sphere" => Node::Primitive3 { shape: Primitive3::Sphere { r: radius("r", "d", 0, 1.) }, facets },
+            "cube" => Node::Primitive3 {
+                sources: BTreeMap::new(),
+                shape: Primitive3::Cube { size: vector(&get("size", 0, number(1.)), 1.), center: b("center", 1) },
+                facets,
+            },
+            "sphere" => Node::Primitive3 { sources: BTreeMap::new(), shape: Primitive3::Sphere { r: radius("r", "d", 0, 1.) }, facets },
             "cylinder" => {
                 let r = radius("r", "d", usize::MAX, 1.);
                 Node::Primitive3 {
+                    sources: BTreeMap::new(),
                     shape: Primitive3::Cylinder {
                         h: n("h", 0, 1.),
                         r1: radius("r1", "d1", 1, r),
@@ -615,18 +838,23 @@ impl Engine<'_> {
                 }
             }
             "polyhedron" => Node::Primitive3 {
+                sources: BTreeMap::new(),
                 shape: Primitive3::Polyhedron { points: list(&get("points", 0, Value::Undef)), faces: list(&get("faces", 1, Value::Undef)) },
                 facets,
             },
-            "square" => {
-                Node::Primitive2 { shape: Primitive2::Square { size: vector(&get("size", 0, number(1.)), 1.), center: b("center", 1) }, facets }
-            }
-            "circle" => Node::Primitive2 { shape: Primitive2::Circle { r: radius("r", "d", 0, 1.) }, facets },
+            "square" => Node::Primitive2 {
+                sources: BTreeMap::new(),
+                shape: Primitive2::Square { size: vector(&get("size", 0, number(1.)), 1.), center: b("center", 1) },
+                facets,
+            },
+            "circle" => Node::Primitive2 { sources: BTreeMap::new(), shape: Primitive2::Circle { r: radius("r", "d", 0, 1.) }, facets },
             "polygon" => Node::Primitive2 {
+                sources: BTreeMap::new(),
                 shape: Primitive2::Polygon { points: list(&get("points", 0, Value::Undef)), paths: list(&get("paths", 1, Value::Undef)) },
                 facets,
             },
             "union" | "difference" | "intersection" => Node::Boolean {
+                sources: BTreeMap::new(),
                 op: match name {
                     "difference" => BooleanOp::Difference,
                     "intersection" => BooleanOp::Intersection,
@@ -720,11 +948,7 @@ impl Engine<'_> {
                 }
                 {
                     let child = if children.len() == 1 { children.into_iter().next().unwrap_or_else(|| union(Vec::new())) } else { union(children) };
-                    if let Node::Transform { matrix: inner, child } = child {
-                        Node::Transform { matrix: multiply(matrix, inner), child }
-                    } else {
-                        Node::Transform { matrix, child: Box::new(child) }
-                    }
+                    Node::Transform { sources: BTreeMap::new(), matrix, child: Box::new(child) }
                 }
             }
             "color" => {
@@ -733,12 +957,23 @@ impl Engine<'_> {
                     let mut c = vector::<4>(&v, 1.);
                     c[3] = n("alpha", 1, c[3]);
                     c
+                } else if let Value::String(s) = &v
+                    && let Some(mut rgba) = color_string(s)
+                {
+                    rgba[3] = n("alpha", 1, rgba[3]);
+                    rgba
                 } else {
-                    return self.unsupported(name, "named colors are not yet resolved", children, span);
+                    self.doc.diagnostics.push(Diagnostic {
+                        kind: "color".into(),
+                        message: "unknown or invalid color; geometry retained without color".into(),
+                        span,
+                    });
+                    return Ok(union(children));
                 };
-                Node::Color { rgba, child: Box::new(union(children)) }
+                Node::Color { sources: BTreeMap::new(), rgba, child: Box::new(union(children)) }
             }
             "linear_extrude" => Node::LinearExtrude {
+                sources: BTreeMap::new(),
                 height: n("height", 0, 1.),
                 center: b("center", 1),
                 twist: n("twist", usize::MAX, 0.),
@@ -746,8 +981,10 @@ impl Engine<'_> {
                 scale: vector(&get("scale", usize::MAX, number(1.)), 1.),
                 child2d: Box::new(union(children)),
             },
-            "rotate_extrude" => Node::RotateExtrude { angle: n("angle", usize::MAX, 360.), child2d: Box::new(union(children)) },
-            "projection" => Node::Projection { cut: b("cut", 0), child: Box::new(union(children)) },
+            "rotate_extrude" => {
+                Node::RotateExtrude { sources: BTreeMap::new(), angle: n("angle", usize::MAX, 360.), child2d: Box::new(union(children)) }
+            }
+            "projection" => Node::Projection { sources: BTreeMap::new(), cut: b("cut", 0), child: Box::new(union(children)) },
             _ => {
                 return self.unsupported(
                     name,
@@ -767,7 +1004,7 @@ impl Engine<'_> {
     }
     fn unsupported(&mut self, kind: &str, reason: &str, children: Vec<Node>, span: Span) -> Result<Node> {
         self.doc.losses.push(Loss { kind: kind.into(), reason: reason.into(), span });
-        Ok(Node::Unsupported { kind: kind.into(), reason: reason.into(), children })
+        Ok(Node::Unsupported { sources: BTreeMap::new(), kind: kind.into(), reason: reason.into(), children })
     }
 }
 fn multiply(a: Matrix, b: Matrix) -> Matrix {
@@ -804,7 +1041,7 @@ fn pattern(args: &[Argument], body: &Statement, nodes: &[Node]) -> Option<Node> 
     if name == "rotate" && matches!(expression.kind, E::Vector(_)) {
         return None;
     }
-    let Node::Transform { matrix: first, child } = nodes.first()? else {
+    let Node::Transform { matrix: first, child, .. } = nodes.first()? else {
         return None;
     };
     let Node::Transform { matrix: second, .. } = nodes.get(1)? else {
@@ -840,23 +1077,22 @@ fn pattern(args: &[Argument], body: &Statement, nodes: &[Node]) -> Option<Node> 
         predicted = multiply(step, predicted);
     }
     Some(Node::Pattern {
+        sources: BTreeMap::new(),
         kind: if name == "translate" { PatternKind::Linear } else { PatternKind::Circular },
         count: nodes.len(),
         step,
-        child: Box::new(Node::Transform { matrix: *first, child: child.clone() }),
+        child: Box::new(nodes.first()?.clone()),
     })
 }
 fn affine(e: &Expr, var: &str) -> bool {
     match &e.kind {
         E::Literal(Value::Number(_)) => true,
-        E::Name(n) => n == var,
+        E::Name(_) => true,
         E::Vector(v) => v.iter().all(|e| affine(e, var)),
         E::Unary(_, a) => affine(a, var),
         E::Binary(op, a, b) if op == "+" || op == "-" => affine(a, var) && affine(b, var),
-        E::Binary(op, a, b) if op == "*" => {
-            (matches!(a.kind, E::Literal(Value::Number(_))) && affine(b, var)) || (matches!(b.kind, E::Literal(Value::Number(_))) && affine(a, var))
-        }
-        E::Binary(op, a, b) if op == "/" => affine(a, var) && matches!(b.kind, E::Literal(Value::Number(_))),
+        E::Binary(op, a, b) if op == "*" => affine(a, var) && affine(b, var) && (!uses_name(a, var) || !uses_name(b, var)),
+        E::Binary(op, a, b) if op == "/" => affine(a, var) && affine(b, var) && !uses_name(b, var),
         _ => false,
     }
 }
@@ -872,9 +1108,7 @@ fn arithmetic(op: &str, a: &Value, b: &Value) -> Value {
         }
         (Value::List(a), Value::Number(_)) if op == "*" || op == "/" => Value::List(a.iter().map(|a| arithmetic(op, a, b)).collect()),
         (Value::Number(_), Value::List(b)) if op == "*" => Value::List(b.iter().map(|b| arithmetic(op, a, b)).collect()),
-        (Value::List(a), Value::List(b)) if op == "*" && a.len() == b.len() && a.iter().chain(b).all(|v| matches!(v, Value::Number(_))) => {
-            number(a.iter().zip(b).map(|(a, b)| num(a) * num(b)).sum())
-        }
+        (Value::List(a), Value::List(b)) if op == "*" => product(a, b),
         (Value::Number(a), Value::Number(b)) => number(match op {
             "+" => a + b,
             "-" => a - b,
@@ -883,5 +1117,154 @@ fn arithmetic(op: &str, a: &Value, b: &Value) -> Value {
             _ => f64::NAN,
         }),
         _ => Value::Undef,
+    }
+}
+
+fn argument_name(name: &str, i: usize) -> Option<&str> {
+    let names: &[&str] = match name {
+        "cube" | "square" => &["size", "center"],
+        "sphere" | "circle" => &["r"],
+        "cylinder" => &["h", "r1", "r2", "center"],
+        "polygon" => &["points", "paths", "convexity"],
+        "polyhedron" => &["points", "faces", "convexity"],
+        "rotate" => &["a", "v"],
+        "translate" | "scale" | "mirror" => &["v"],
+        "multmatrix" => &["m"],
+        "resize" => &["newsize", "auto"],
+        "color" => &["c", "alpha"],
+        "linear_extrude" => &["height", "center", "convexity", "twist", "slices", "scale"],
+        "rotate_extrude" => &["angle", "convexity"],
+        "projection" => &["cut"],
+        _ => &[],
+    };
+    names.get(i).copied()
+}
+
+fn numeric_vector(v: &[Value]) -> bool {
+    v.iter().all(|v| matches!(v, Value::Number(_)))
+}
+fn matrix_rows(v: &[Value]) -> Option<Vec<&[Value]>> {
+    let rows: Option<Vec<_>> = v.iter().map(|v| if let Value::List(r) = v { Some(r.as_slice()) } else { None }).collect();
+    let rows = rows?;
+    let width = rows.first()?.len();
+    if rows.iter().all(|r| r.len() == width && numeric_vector(r)) { Some(rows) } else { None }
+}
+fn product(a: &[Value], b: &[Value]) -> Value {
+    let av = numeric_vector(a);
+    let bv = numeric_vector(b);
+    if av && bv {
+        return if a.len() == b.len() { number(a.iter().zip(b).map(|(x, y)| num(x) * num(y)).sum()) } else { Value::Undef };
+    }
+    if let Some(rows) = matrix_rows(a) {
+        if bv {
+            return if rows.first().is_some_and(|r| r.len() == b.len()) {
+                Value::List(rows.iter().map(|r| product(r, b)).collect())
+            } else {
+                Value::Undef
+            };
+        }
+        if let Some(right) = matrix_rows(b)
+            && rows.first().is_some_and(|r| r.len() == right.len())
+        {
+            let width = right.first().map_or(0, |r| r.len());
+            return Value::List(
+                rows.iter()
+                    .map(|row| {
+                        Value::List(
+                            (0..width).map(|j| number(row.iter().zip(&right).map(|(x, r)| num(x) * r.get(j).map_or(f64::NAN, num)).sum())).collect(),
+                        )
+                    })
+                    .collect(),
+            );
+        }
+    } else if av
+        && let Some(rows) = matrix_rows(b)
+        && a.len() == rows.len()
+    {
+        let width = rows.first().map_or(0, |r| r.len());
+        return Value::List((0..width).map(|j| number(a.iter().zip(&rows).map(|(x, r)| num(x) * r.get(j).map_or(f64::NAN, num)).sum())).collect());
+    }
+    Value::Undef
+}
+
+// SVG/CSS colour keywords, represented as RGB integers (no external palette dependency).
+const NAMED_COLORS: &str = "aliceblue:f0f8ff antiquewhite:faebd7 aqua:00ffff aquamarine:7fffd4 azure:f0ffff beige:f5f5dc bisque:ffe4c4 black:000000 blanchedalmond:ffebcd blue:0000ff blueviolet:8a2be2 brown:a52a2a burlywood:deb887 cadetblue:5f9ea0 chartreuse:7fff00 chocolate:d2691e coral:ff7f50 cornflowerblue:6495ed cornsilk:fff8dc crimson:dc143c cyan:00ffff darkblue:00008b darkcyan:008b8b darkgoldenrod:b8860b darkgray:a9a9a9 darkgrey:a9a9a9 darkgreen:006400 darkkhaki:bdb76b darkmagenta:8b008b darkolivegreen:556b2f darkorange:ff8c00 darkorchid:9932cc darkred:8b0000 darksalmon:e9967a darkseagreen:8fbc8f darkslateblue:483d8b darkslategray:2f4f4f darkslategrey:2f4f4f darkturquoise:00ced1 darkviolet:9400d3 deeppink:ff1493 deepskyblue:00bfff dimgray:696969 dimgrey:696969 dodgerblue:1e90ff firebrick:b22222 floralwhite:fffaf0 forestgreen:228b22 fuchsia:ff00ff gainsboro:dcdcdc ghostwhite:f8f8ff gold:ffd700 goldenrod:daa520 gray:808080 grey:808080 green:008000 greenyellow:adff2f honeydew:f0fff0 hotpink:ff69b4 indianred:cd5c5c indigo:4b0082 ivory:fffff0 khaki:f0e68c lavender:e6e6fa lavenderblush:fff0f5 lawngreen:7cfc00 lemonchiffon:fffacd lightblue:add8e6 lightcoral:f08080 lightcyan:e0ffff lightgoldenrodyellow:fafad2 lightgray:d3d3d3 lightgrey:d3d3d3 lightgreen:90ee90 lightpink:ffb6c1 lightsalmon:ffa07a lightseagreen:20b2aa lightskyblue:87cefa lightslategray:778899 lightslategrey:778899 lightsteelblue:b0c4de lightyellow:ffffe0 lime:00ff00 limegreen:32cd32 linen:faf0e6 magenta:ff00ff maroon:800000 mediumaquamarine:66cdaa mediumblue:0000cd mediumorchid:ba55d3 mediumpurple:9370db mediumseagreen:3cb371 mediumslateblue:7b68ee mediumspringgreen:00fa9a mediumturquoise:48d1cc mediumvioletred:c71585 midnightblue:191970 mintcream:f5fffa mistyrose:ffe4e1 moccasin:ffe4b5 navajowhite:ffdead navy:000080 oldlace:fdf5e6 olive:808000 olivedrab:6b8e23 orange:ffa500 orangered:ff4500 orchid:da70d6 palegoldenrod:eee8aa palegreen:98fb98 paleturquoise:afeeee palevioletred:db7093 papayawhip:ffefd5 peachpuff:ffdab9 peru:cd853f pink:ffc0cb plum:dda0dd powderblue:b0e0e6 purple:800080 rebeccapurple:663399 red:ff0000 rosybrown:bc8f8f royalblue:4169e1 saddlebrown:8b4513 salmon:fa8072 sandybrown:f4a460 seagreen:2e8b57 seashell:fff5ee sienna:a0522d silver:c0c0c0 skyblue:87ceeb slateblue:6a5acd slategray:708090 slategrey:708090 snow:fffafa springgreen:00ff7f steelblue:4682b4 tan:d2b48c teal:008080 thistle:d8bfd8 tomato:ff6347 turquoise:40e0d0 violet:ee82ee wheat:f5deb3 white:ffffff whitesmoke:f5f5f5 yellow:ffff00 yellowgreen:9acd32";
+fn color_string(s: &str) -> Option<[f64; 4]> {
+    let lower = s.to_ascii_lowercase();
+    if lower == "transparent" {
+        return Some([0.; 4]);
+    }
+    let hex = if let Some(hex) = lower.strip_prefix('#') {
+        hex
+    } else {
+        NAMED_COLORS.split_whitespace().find_map(|entry| {
+            let (name, hex) = entry.split_once(':')?;
+            (name == lower).then_some(hex)
+        })?
+    };
+    if !hex.is_ascii() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut rgba = [1.; 4];
+    let (digits, channels) = match hex.len() {
+        3 => (1, 3),
+        4 => (1, 4),
+        6 => (2, 3),
+        8 => (2, 4),
+        _ => return None,
+    };
+    for (i, c) in rgba.iter_mut().take(channels).enumerate() {
+        let part = hex.get(i * digits..(i + 1) * digits)?;
+        let n = u8::from_str_radix(part, 16).ok()?;
+        *c = f64::from(n) / if digits == 1 { 15. } else { 255. };
+    }
+    Some(rgba)
+}
+
+fn uses_name(e: &Expr, var: &str) -> bool {
+    match &e.kind {
+        E::Name(n) => n == var,
+        E::Vector(v) => v.iter().any(|e| uses_name(e, var)),
+        E::Unary(_, a) => uses_name(a, var),
+        E::Binary(_, a, b) => uses_name(a, var) || uses_name(b, var),
+        _ => false,
+    }
+}
+fn bounded_source(s: &str) -> bool {
+    if s.len() > 4096 {
+        return false;
+    }
+    let mut depth = 0usize;
+    for b in s.bytes() {
+        if b == b'(' {
+            depth += 1;
+            if depth > 32 {
+                return false;
+            }
+        }
+        if b == b')' {
+            depth = depth.saturating_sub(1);
+        }
+    }
+    true
+}
+
+fn product_work(a: &Value, b: &Value) -> usize {
+    fn leaves(v: &Value) -> usize {
+        match v {
+            Value::List(v) => v.iter().fold(0usize, |n, v| n.saturating_add(leaves(v))),
+            _ => 1,
+        }
+    }
+    match (a, b) {
+        (Value::List(a), Value::List(b)) => {
+            let right_width = b.first().map_or(1, |v| if let Value::List(v) = v { v.len() } else { 1 });
+            if let Some(rows) = matrix_rows(a) {
+                rows.len().saturating_mul(rows.first().map_or(0, |r| r.len())).saturating_mul(right_width)
+            } else {
+                a.len().saturating_mul(right_width)
+            }
+        }
+        _ => leaves(a).saturating_mul(leaves(b)),
     }
 }

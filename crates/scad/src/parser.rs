@@ -6,6 +6,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq)]
 pub struct Expr {
     pub kind: Expression,
+    pub source: String,
     pub span: Span,
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -48,7 +49,7 @@ pub enum StatementKind {
 }
 pub fn parse(source: &str, limits: &Limits) -> Result<Vec<Statement>> {
     let tokens = crate::lexer::lex(source, limits)?.into_iter().filter(|t| !matches!(t.kind, Kind::Comment(_))).collect();
-    let mut p = Parser { tokens, at: 0, depth: 0, limit: limits.ast_depth };
+    let mut p = Parser { tokens, at: 0, depth: 0, source: source.to_owned(), limit: limits.ast_depth };
     let mut result = Vec::new();
     while !matches!(p.token().kind, Kind::Eof) {
         result.push(p.statement()?);
@@ -56,6 +57,7 @@ pub fn parse(source: &str, limits: &Limits) -> Result<Vec<Statement>> {
     Ok(result)
 }
 struct Parser {
+    source: String,
     tokens: Vec<Token>,
     at: usize,
     depth: usize,
@@ -120,8 +122,11 @@ impl Parser {
         let mut out = Vec::new();
         while !self.is(")") {
             let name = self.name()?;
-            let value =
-                if self.eat("=") { self.expr(0)? } else { Expr { kind: Expression::Literal(crate::ir::Value::Undef), span: self.token().span } };
+            let value = if self.eat("=") {
+                self.expr(0)?
+            } else {
+                Expr { source: "undef".into(), kind: Expression::Literal(crate::ir::Value::Undef), span: self.token().span }
+            };
             out.push(Argument { name: Some(name), value });
             if !self.eat(",") {
                 break;
@@ -213,9 +218,9 @@ impl Parser {
             let keyword =
                 self.tokens.get(self.at - 1).and_then(|t| if let Kind::Ident(s) = &t.kind { Some(s.clone()) } else { None }).unwrap_or_default();
             let args = self.args()?;
-            Expr { kind: Expression::Comprehension(keyword, args, Box::new(self.expr(0)?)), span }
+            Expr { source: String::new(), kind: Expression::Comprehension(keyword, args, Box::new(self.expr(0)?)), span }
         } else if self.eat("each") {
-            Expr { kind: Expression::Comprehension("each".into(), Vec::new(), Box::new(self.expr(0)?)), span }
+            Expr { source: String::new(), kind: Expression::Comprehension("each".into(), Vec::new(), Box::new(self.expr(0)?)), span }
         } else if self.eat("if") {
             self.need("(")?;
             let c = self.expr(0)?;
@@ -225,18 +230,19 @@ impl Parser {
             if self.eat("else") {
                 args.push(Argument { name: None, value: self.expr(0)? });
             }
-            Expr { kind: Expression::Comprehension("if".into(), args, Box::new(body)), span }
+            Expr { source: String::new(), kind: Expression::Comprehension("if".into(), args, Box::new(body)), span }
         } else if self.eat("function") {
             let args = self.params()?;
-            Expr { kind: Expression::Function(args, Box::new(self.expr(0)?)), span }
+            Expr { source: String::new(), kind: Expression::Function(args, Box::new(self.expr(0)?)), span }
         } else if self.is("-") || self.is("+") || self.is("!") {
             let Kind::Symbol(op) = self.bump().kind else {
                 return Err(error(span, "unary operator"));
             };
-            Expr { kind: Expression::Unary(op, Box::new(self.expr(7)?)), span }
+            Expr { source: String::new(), kind: Expression::Unary(op, Box::new(self.expr(7)?)), span }
         } else if self.eat("(") {
-            let e = self.expr(0)?;
+            let mut e = self.expr(0)?;
             self.need(")")?;
+            e.span = span;
             e
         } else if self.eat("[") {
             let mut items = Vec::new();
@@ -255,7 +261,7 @@ impl Parser {
                 }
             }
             self.need("]")?;
-            Expr { kind: range.unwrap_or(Expression::Vector(items)), span }
+            Expr { source: String::new(), kind: range.unwrap_or(Expression::Vector(items)), span }
         } else {
             let t = self.bump();
             let kind = match t.kind {
@@ -269,32 +275,34 @@ impl Parser {
                 },
                 _ => return Err(error(span, "expected expression")),
             };
-            Expr { kind, span }
+            Expr { source: String::new(), kind, span }
         };
         let mut chain = 0usize;
         loop {
+            lhs.span.end = self.tokens.get(self.at.saturating_sub(1)).map_or(span.end, |t| t.span.end);
+            lhs.source = self.source.get(lhs.span.start..lhs.span.end).unwrap_or_default().to_owned();
             chain += 1;
             if chain > self.limit {
                 return Err(error(span, "AST depth limit"));
             }
             if self.is("(") {
-                lhs = Expr { kind: Expression::Call(Box::new(lhs), self.args()?), span };
+                lhs = Expr { source: String::new(), kind: Expression::Call(Box::new(lhs), self.args()?), span };
                 continue;
             }
             if self.eat("[") {
                 let i = self.expr(0)?;
                 self.need("]")?;
-                lhs = Expr { kind: Expression::Index(Box::new(lhs), Box::new(i)), span };
+                lhs = Expr { source: String::new(), kind: Expression::Index(Box::new(lhs), Box::new(i)), span };
                 continue;
             }
             if self.eat(".") {
-                lhs = Expr { kind: Expression::Member(Box::new(lhs), self.name()?), span };
+                lhs = Expr { source: String::new(), kind: Expression::Member(Box::new(lhs), self.name()?), span };
                 continue;
             }
             if min == 0 && self.eat("?") {
                 let yes = self.expr(0)?;
                 self.need(":")?;
-                lhs = Expr { kind: Expression::Ternary(Box::new(lhs), Box::new(yes), Box::new(self.expr(0)?)), span };
+                lhs = Expr { source: String::new(), kind: Expression::Ternary(Box::new(lhs), Box::new(yes), Box::new(self.expr(0)?)), span };
                 continue;
             }
             let op = match self.token().kind {
@@ -316,9 +324,10 @@ impl Parser {
             }
             self.bump();
             let rhs = self.expr(if precedence == 8 { precedence } else { precedence + 1 })?;
-            lhs = Expr { kind: Expression::Binary(op, Box::new(lhs), Box::new(rhs)), span };
+            lhs = Expr { source: String::new(), kind: Expression::Binary(op, Box::new(lhs), Box::new(rhs)), span };
         }
         lhs.span.end = self.tokens.get(self.at.saturating_sub(1)).map_or(span.end, |t| t.span.end);
+        lhs.source = self.source.get(lhs.span.start..lhs.span.end).unwrap_or_default().to_owned();
         self.depth -= 1;
         Ok(lhs)
     }

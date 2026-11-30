@@ -25,8 +25,67 @@ This implementation detects patterns after bounded expansion.
 Unsupported nodes retain their name, explanation and children, accompanied by a
 source-located loss. Hull, minkowski, offset, text, surface, import and unknown
 modules use this representation. Resize requires bounds and is unsupported;
-render is a retained pass-through. Named colors currently produce Unsupported.
+render is a retained pass-through. SVG/CSS named colors (case insensitive) and
+`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` produce Color. An explicit alpha
+argument overrides embedded alpha. Unknown/invalid names produce a diagnostic
+and retain uncolored geometry, without an Unsupported node.
 Diagnostics retain echo and assertion messages; failed assertions return errors.
+
+### Argument provenance
+
+Every Node variant adds `sources: BTreeMap<String, ArgSource>` (serde defaults
+missing maps to empty); all existing evaluated fields remain. `Node::sources()`
+returns this map. Named arguments use their written name; positional built-in
+arguments use canonical names (`size`, `r`, `v`, `a`, `m`, `points`, `newsize`,
+etc.). Other positional arguments use `arg0`, `arg1`, etc. Omitted defaults and
+synthetic grouping nodes have no argument records. Rust enum matches should use
+`..` to allow additive metadata fields.
+
+`ArgSource` has `expr: String`, `param_expr: Option<String>`,
+`refs: Vec<String>` and `items: Vec<ArgSource>`. `expr` preserves original source
+text. `refs` is sorted and unique, naming top-level `params` dependencies through
+local bindings, module arguments, let bindings and function calls. Literals have
+empty refs. Each top-level parameter is an independent input, even when its
+initial value was computed from another parameter.
+
+`param_expr` substitutes local bindings and module arguments, parenthesized,
+while preserving top-level parameter names and original spacing. For example:
+
+```scad
+module box(w){ cube([w, w/2, 3]); }
+width=20;
+box(width);
+```
+
+The cube's `sources["size"]` has `expr = "[w, w/2, 3]"`,
+`param_expr = Some("[(width), (width)/2, 3]")`, `refs = ["width"]`.
+`items` contains each vector literal element's own source, recursively (including
+polygon/polyhedron point coordinates). `let` bindings are substituted in their
+body. Calls are not inlined: supported pure builtin calls retain their syntax; user
+function results, loop variables, `$` specials,
+unknown names and comprehensions conservatively yield None. Rewriting is capped
+at 4096 bytes and 32 nested substitutions/AST levels; exceeding a cap yields None.
+Dependency tracking continues through bindings even when rewriting is unavailable.
+
+Transforms retain their individual nodes instead of combining adjacent matrices,
+so every translate/rotate/scale/mirror/multmatrix argument keeps its own record.
+Resize remains Unsupported, with its arguments still recorded. A Pattern adds
+`sources["range"]` for the loop range; its first transformed child's source
+retains the loop variable (and therefore has no parameter-only rewrite). For
+`for(i=[0:count-1]) translate([i*pitch,0,0]) cube(2);`, range refs are `["count"]`
+and the translation refs include `count` and `pitch`. Existing count/step fields
+remain evaluated, and the range record permits consumers to track their inputs.
+
+Modifiers `%` and `*` discard their subtrees, `#` retains geometry, and `!`
+selects only its subtree, discarding ancestors and siblings. As documented for
+multiple root modifiers, only the first encountered active `!` is used (evaluation
+order, including module expansion); later roots do not add geometry. Roots within
+background/disabled or unselected conditional branches are inactive.
+
+Multiplication supports scalar/matrix, matrix/vector, vector/matrix,
+matrix/matrix and vector dot products. Rectangular numeric matrices require
+compatible dimensions. Ragged or mismatched operands produce undef plus an
+arithmetic diagnostic; arithmetic work counts toward the evaluation step limit.
 
 ## Language and limits
 
@@ -45,12 +104,11 @@ work counters, never clocks, threads or filesystem APIs, and are configurable.
 
 ## Current limitations
 
-This first implementation requires further semantic conformance work: matrix arithmetic, full search overloads, named colors, and exact include/use lexical scope
+This implementation requires further semantic conformance work: full search overloads and exact include/use lexical scope
 behavior. Module/function registries currently span the evaluation rather than
 being nested lexical registries. Forward references between assignments are not
 resolved; scope assignment values are evaluated in source order before calls.
-Modifier `*` disables a subtree; visual/root modifiers are currently traversed
-without retaining their semantics. These gaps must be addressed before treating
+These gaps must be addressed before treating
 the reader as a complete OpenSCAD implementation.
 
 No Cargo commands were run in the authoring environment. Native tests, clippy,
