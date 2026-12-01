@@ -1,0 +1,8 @@
+solidcraft-engine intent
+solidcraft-engine print_bridge
+solidcraft-engine file_easyprint
+solidcraft-engine schemas_and_the_key_check_agree
+solidcraft-engine hostile_params_never_panic
+solidcraft-io manufacturing_intent
+solidcraft-ui-egui manufacturing
+solidcraft-ui-egui save_mesh
