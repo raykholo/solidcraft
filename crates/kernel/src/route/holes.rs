@@ -2,7 +2,7 @@
 
 use solidcore_record::brep::Brep;
 use solidcore_record::hole_stacks::{Options, Stacks};
-use solidcraft_kernel_api::hole_stacks::{Finding, HoleStacksRefused};
+use solidcraft_kernel_api::hole_stacks::{Finding, HoleStacksRefused, RoundHole};
 use solidcraft_kernel_api::{HoleStacks, OpKind};
 
 use super::{Which, which};
@@ -27,6 +27,32 @@ pub fn hole_stacks(records: &[&Brep], o: &Options) -> Result<Stacks, HoleStacksR
 pub fn print_bridges(record: &Brep, direction: [f64; 3]) -> Result<Vec<Finding>, HoleStacksRefused> {
     match which(OpKind::HoleStacks) {
         Which::Solidcore => Solidcore.print_bridges(record, direction),
+    }
+}
+
+/// The round hole of a wall: a cylinder through `point` along the unit `axis`, bounded by rims at
+/// `span[0]` and `span[1]` along it. `open` says whether a point on the axis at a rim lies outside the
+/// body; the entry is the open rim (of a through hole, the one nearer the top along `up`).
+/// `None` when the wall is no hole's.
+#[must_use]
+pub fn round_hole(
+    point: [f64; 3],
+    axis: [f64; 3],
+    radius: f64,
+    span: [f64; 2],
+    up: [f64; 3],
+    open: &dyn Fn([f64; 3]) -> bool,
+) -> Option<RoundHole> {
+    match which(OpKind::HoleStacks) {
+        Which::Solidcore => Solidcore.round_hole(point, axis, radius, span, up, open),
+    }
+}
+
+/// Two unit vectors across `dir`, square to it and to each other (`dir` need not be a unit).
+#[must_use]
+pub fn perpendicular_pair(dir: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    match which(OpKind::HoleStacks) {
+        Which::Solidcore => Solidcore.perpendicular_pair(dir),
     }
 }
 

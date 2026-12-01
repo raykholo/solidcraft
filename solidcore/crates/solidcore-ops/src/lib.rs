@@ -136,6 +136,7 @@ pub use solidcore::eval::ray_spline;
 pub use solidcore::eval::ray_tensor;
 pub mod record_check;
 pub mod round_face;
+pub mod round_hole;
 pub mod ruled_strip;
 pub mod scan_align;
 pub mod section_corners;

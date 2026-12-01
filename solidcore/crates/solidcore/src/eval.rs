@@ -40,6 +40,7 @@ pub mod print_bridges;
 pub mod query;
 pub mod ray_spline;
 pub mod ray_tensor;
+pub mod round_hole;
 pub mod ruling;
 pub mod sphere;
 pub mod spline;

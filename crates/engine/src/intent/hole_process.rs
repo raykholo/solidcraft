@@ -290,15 +290,29 @@ fn holes(b: &ModelBody, up: Vec3) -> Vec<(usize, HoleData)> {
         if out.len() >= 4096 {
             break;
         }
-        let Some(h) = solidcraft_kernel::round_hole(&b.body, face, up) else { continue };
-        out.push((face, HoleData { entry: h.entry, inward: h.inward, radius: h.radius, length: h.length }));
+        let Some(h) = round_hole(&b.body, face, up) else { continue };
+        out.push((face, h));
     }
     out
 }
 
 /// Two unit vectors across the hole's axis.
 fn across(inward: Vec3) -> (Vec3, Vec3) {
-    solidcraft_kernel::perpendicular_pair(inward)
+    let (u, v) = solidcraft_kernel::perpendicular_pair(arr(inward));
+    (Vec3::new(u[0], u[1], u[2]), Vec3::new(v[0], v[1], v[2]))
+}
+
+/// The round hole at an indexed face: an internal cylinder between two circular rims with an open
+/// end (a point on the axis at the rim lies outside the body); the kernel reads the entry.
+fn round_hole(body: &solidcraft_kernel::Body, face: usize, up: Vec3) -> Option<HoleData> {
+    let c = solidcraft_kernel::cylinder_between_rims(body, face)?;
+    if !c.internal {
+        return None;
+    }
+    let open = |p: [f64; 3]| matches!(body.classify_point(Vec3::new(p[0], p[1], p[2])), Ok(PointClass::Outside));
+    let h = solidcraft_kernel::round_hole(arr(c.axis_point), arr(Vec3::from(c.axis)), c.radius, [c.start, c.end], arr(up), &open)?;
+    let v = |a: [f64; 3]| Vec3::new(a[0], a[1], a[2]);
+    Some(HoleData { entry: v(h.entry), inward: v(h.inward), radius: h.radius, length: h.length })
 }
 
 /// A dashed ring set along the hole: the callout of a thread.
