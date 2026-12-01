@@ -68,10 +68,11 @@ pub struct SaveMesh {
     copy_folder: String,
     /// With `copy`: one file replaced each time, not a new version each time.
     copy_overwrite: bool,
-    /// Save As Mesh: the design's manufacturing intent is left out of the file (the box Apply
-    /// manufacturing intent is cleared). Off by default: the file has it when the design's mode
-    /// is not none and something applies.
-    no_intent: bool,
+    /// The active setup's manufacturing intent is shown in the view, so the file includes it
+    /// (#21070); read when the dialog opens.
+    intent: bool,
+    /// "Export the plain design instead": this export only, never remembered.
+    plain: bool,
 }
 
 impl SaveMesh {
@@ -177,7 +178,8 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
         copy,
         copy_folder,
         copy_overwrite: p.slicer_copy_overwrite,
-        no_intent: false,
+        intent: crate::export_intent::applies(app),
+        plain: false,
     });
     let mut inputs = vec![SelInput::new("Bodies", BODIES, true)];
     // The design's only body is the one to export (#13098); with more, nothing says which.
@@ -520,12 +522,7 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut SaveMesh, inputs: &mu
         if !quality_locked {
             k.quality = quality;
         }
-        // Manufacturing intent (#21070): offered, on, when the design's mode has something to apply.
-        if crate::dialogs_intent::active(app) > 0 {
-            let mut add = !k.no_intent;
-            form_row(ui, "", |ui| crate::ui_kit::checkbox(ui, tr!("ui.save_mesh_apply_intent"), &mut add));
-            k.no_intent = !add;
-        }
+        intent_rows(app, ui, k);
         return false;
     }
     if k.stale {
@@ -576,12 +573,25 @@ pub fn rows(app: &mut SolveApp, ui: &mut egui::Ui, k: &mut SaveMesh, inputs: &mu
     });
     if k.slicer != EASYPRINT {
         send_format_row(app, ui, k);
+        intent_rows(app, ui, k);
     }
     // A browser has no folder dialog, and EasyPrint keeps no file.
     if k.slicer != EASYPRINT && app.services.pick_folder.is_some() {
         copy_rows(app, ui, k);
     }
     false
+}
+
+/// Manufacturing intent (#21070): with the view's Show manufacturing intent on and a setup active,
+/// the file includes that setup's intent, as the screen shows it. One line says so, with a box to
+/// write the plain design instead (this export only, never remembered).
+fn intent_rows(app: &SolveApp, ui: &mut egui::Ui, k: &mut SaveMesh) {
+    if !k.intent {
+        return;
+    }
+    let Some(line) = crate::export_intent::line(app) else { return };
+    form_row(ui, "", |ui| crate::ui_kit::text(ui, &line, crate::ui_kit::Text::Hint("intent_export_line")));
+    form_row(ui, "", |ui| crate::ui_kit::checkbox(ui, tr!("ui.intent.export_plain"), &mut k.plain));
 }
 
 /// Keep the file in a folder of the user's (#18311): the choice, the folder, and whether each send
@@ -761,6 +771,9 @@ pub fn commands(k: &SaveMesh, inputs: &[SelInput]) -> Result<Vec<(String, Value)
         }
         p["format"] = json!(if k.send_format.is_empty() { "3mf" } else { k.send_format.as_str() });
         p["slicer"] = json!(k.slicer);
+        if k.intent && !k.plain {
+            p["manufacturing_intent"] = json!(true);
+        }
         if k.copy {
             if k.copy_folder.trim().is_empty() {
                 return Err(tr!("ui.send_copy_no_folder").into());
@@ -772,8 +785,8 @@ pub fn commands(k: &SaveMesh, inputs: &[SelInput]) -> Result<Vec<(String, Value)
         }
         return Ok(vec![("file.send_to_slicer".into(), p)]);
     }
-    if k.no_intent {
-        p["apply_intent"] = json!(false);
+    if k.intent && !k.plain {
+        p["manufacturing_intent"] = json!(true);
     }
     Ok(vec![("file.save_mesh".into(), p)])
 }
@@ -1248,7 +1261,8 @@ mod tests {
             copy: false,
             copy_folder: String::new(),
             copy_overwrite: false,
-            no_intent: false,
+            intent: false,
+            plain: false,
         };
         let mut input = SelInput::new("Bodies", BODIES, true);
         assert!(commands(&k, std::slice::from_ref(&input)).is_err());
@@ -1297,6 +1311,8 @@ mod tests {
             copy: false,
             copy_folder: String::new(),
             copy_overwrite: false,
+            intent: false,
+            plain: false,
         }
     }
 
@@ -1392,6 +1408,8 @@ mod tests {
             copy: false,
             copy_folder: String::new(),
             copy_overwrite: false,
+            intent: false,
+            plain: false,
         };
         let (_, sent) = commands(&k, std::slice::from_ref(&input)).unwrap().remove(0);
         assert_eq!(sent.get("quality"), None, "sending has no quality row: the default applies");
@@ -1426,6 +1444,8 @@ mod tests {
             copy: false,
             copy_folder: String::new(),
             copy_overwrite: false,
+            intent: false,
+            plain: false,
         };
         let offer = |h: &mut crate::scenario::Harness| {
             // One file picker at a time: the STEP export finishes before the mesh asks.
@@ -1609,6 +1629,8 @@ mod tests {
                 copy: false,
                 copy_folder: String::new(),
                 copy_overwrite: false,
+                intent: false,
+                plain: false,
             },
             &h.app.dialog.as_ref().unwrap().inputs,
         )

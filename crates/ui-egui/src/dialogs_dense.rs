@@ -1059,11 +1059,6 @@ pub(super) fn rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog, ui: 
                     opts.angled = tip == 1;
                 });
             }
-            // Counterbore only: the thickness of the layers a 3D printer bridges across its
-            // floor; empty for none.
-            if *kind == 1 {
-                enter |= hint_row(ui, "Bridge", &mut opts.bridge, tr("None"));
-            }
             // The section through the hole, each size beside its dimension (#2171).
             let to_object = to_object_on(&d.inputs);
             // A seat on the far side, where a hole that comes out of the part comes out (#17908);
@@ -1700,8 +1695,12 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) -> boo
             }
             crate::dialogs_thread::sync_inputs(&mut d.inputs, &mut d.active, options, &app.session.doc);
         }
-        Kind::Loft { operation, rail_fit } => {
+        Kind::Loft { operation, rail_fit, tip } => {
             crate::op_auto::op_row(ui, "lf_op", operation);
+            // How the loft closes at a sketch point, once one is among the profiles (#12195).
+            if d.inputs.first().is_some_and(|inp| inp.items.iter().any(|x| matches!(x, Sel::SketchPoint { .. }))) {
+                choice_row(ui, "ui.loft_tip", "lf_tip", tip, &["ui.loft_tip_pointed", "ui.loft_tip_tangent"]);
+            }
             crate::dialogs_sweep::rail_fit_row(ui, "lf", rail_fit);
         }
         Kind::Sweep { operation, opts } => {

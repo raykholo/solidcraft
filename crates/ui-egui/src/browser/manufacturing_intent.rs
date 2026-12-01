@@ -2,7 +2,7 @@
 //! apart from the Bodies and the timeline, because they are not geometry and not features. The
 //! group's eye is the View menu's Show manufacturing intent; each item has an eye of its own
 //! (`intent.set` `visible`), separate from what it does (auto, on or off). The group is listed
-//! only while the design's mode has something to say.
+//! only while the active setup's process has something to say.
 
 use serde_json::json;
 
@@ -23,7 +23,7 @@ pub(super) fn rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, _acts:
     if mode.is_none() {
         return;
     }
-    let mut entries = crate::dialogs_intent::computed(app, mode).entries.clone();
+    let mut entries = crate::dialogs_intent::computed(app).entries.clone();
     // A kind that only lists candidates (every hole) shows the ones the user chose.
     entries.retain(|e| !solidcraft_engine::intent::is_candidate(e));
     if entries.is_empty() {

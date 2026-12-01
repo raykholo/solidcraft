@@ -2514,6 +2514,25 @@ fn doc_settings(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize) {
             app.start("document.metadata");
         }
     }
+    // The design's setups and the active one: saved with the design (#21070).
+    let manufacturing = format!(
+        "{}: {}",
+        solidcraft_ui_text::tr_by_id("ui.intent.manufacturing"),
+        app.session.doc.active_setup().map_or_else(|| solidcraft_ui_text::tr_by_id("ui.intent.setup_none").to_string(), |s| s.name.clone())
+    );
+    if node_row(
+        rows,
+        Spec { key: "manufacturing_settings", ..Default::default() },
+        Row { depth: depth + 1, icon: "settings", label: &manufacturing, ..Default::default() },
+    )
+    .clicked
+    {
+        if app.manufacturing_settings.is_some() {
+            crate::manufacturing_settings::close(app);
+        } else {
+            crate::manufacturing_settings::open(app);
+        }
+    }
 }
 
 /// The origin point, axes and planes, as `(key, icon, thing lit for it)`.
@@ -4206,14 +4225,18 @@ pub fn dims_overlay(app: &SolveApp, painter: &egui::Painter, proj: &crate::viewp
                 crate::prefs::dimension_colour(&app.preferences, c.driven)
             };
             let galley = painter.layout_no_wrap(
-                crate::dim_view::frame_label(
-                    &frame,
-                    &c.kind,
-                    expr,
-                    c.driven,
+                crate::dim_view::canvas_label(
+                    crate::dim_view::frame_label(
+                        &frame,
+                        &c.kind,
+                        expr,
+                        c.driven,
+                        &app.session.doc.units,
+                        app.preferences.length_decimals,
+                        app.preferences.angle_decimals,
+                    ),
                     &app.session.doc.units,
-                    app.preferences.length_decimals,
-                    app.preferences.angle_decimals,
+                    app.ui.dimension_hide_design_unit,
                 ),
                 FontId::proportional(tk.font_caption * crate::prefs::dimension_text_scale(&app.preferences)),
                 col,

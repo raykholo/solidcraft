@@ -1150,10 +1150,13 @@ fn export_as(app: &mut SolveApp, ext: &str, format: Option<&str>) {
             params["format"] = json!(format);
         }
         with_export_writer(app, format.as_deref().unwrap_or(&path), &mut params);
+        // With the view's Show manufacturing intent on, the file matches the screen.
+        crate::export_intent::with_export_intent(app, format.as_deref().unwrap_or(&path), &mut params);
         // GLB only, and not read for the other formats.
         params["hierarchy"] = json!(app.preferences.glb_export_hierarchy);
-        if let Ok(result) = app.run("file.export", params) {
+        if let Ok(result) = app.run("file.export", params.clone()) {
             exported(app, &path, &result);
+            crate::export_intent::noted(app, &params);
         }
     });
 }
@@ -2015,7 +2018,8 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
                 "ws_design"
             },
             tip: tr!(app, "ui.change_workspace"),
-            open: app.viewport.context_menu.is_some() && app.menu.target == crate::context_menu::Target::Workspace,
+            open: app.viewport.context_menu.is_some()
+                && matches!(app.menu.target, crate::context_menu::Target::Workspace | crate::context_menu::Target::WorkspaceOptions),
             floating,
             labels,
             folded,
@@ -2024,8 +2028,12 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
             handle_rect: "workspace_switcher",
             handle_target: "ribbon:workspace",
         };
-        if app_bar::switcher(ui, &switcher, ws) {
+        let click = app_bar::switcher(ui, &switcher, ws);
+        if click.picked {
             crate::context_menu::toggle_for(app, ws, ws.left_bottom(), crate::context_menu::Target::Workspace);
+        }
+        if let Some(at) = click.options {
+            crate::context_menu::open_for(app, at, crate::context_menu::Target::WorkspaceOptions);
         }
         crate::scenario::publish_rect("toolbar", r);
         if crate::plugin_workspaces::active_id(app).is_some() {

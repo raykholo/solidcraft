@@ -117,8 +117,13 @@ pub use profile_refs::profile_selection_indices;
 pub use profile_refs::profile_selection_indices_lenient;
 pub use profile_refs::{capture_profile_selection, picked_sides};
 pub mod plastic;
+mod plugin_screen;
+pub use plugin_screen::PluginScreen;
 mod print_face;
-pub use manufacturing_intent::{FabricationMode, FdmSettings, IntentItem, IntentState, IntentTarget, IntentValue, ManufacturingIntent, ValueChange};
+pub use manufacturing_intent::{
+    FabricationMode, FdmSettings, IntentItem, IntentSetup, IntentState, IntentTarget, IntentValue, ManufacturingIntent, SetupChange, SetupTarget,
+    ValueChange,
+};
 pub use print_face::PrintFace;
 pub mod project;
 mod project3d;
@@ -136,6 +141,7 @@ pub mod shaft_spline;
 pub mod sheet;
 mod sheet_hardware;
 pub mod sheet_library;
+mod sheet_plain_threads;
 mod sheet_surface;
 mod sheet_surface_bead;
 mod sheet_surface_convert;
@@ -146,6 +152,7 @@ mod sheet_surface_perforation;
 mod sheet_surface_shadow;
 mod sheet_surface_tab;
 pub mod sketch_equation;
+pub use sheet_plain_threads::plain_threaded_holes;
 pub use sheet_surface_bead::MAX_BEADS;
 pub use sheet_surface_bead::SurfaceBead;
 pub use sheet_surface_convert::ConvertRule;

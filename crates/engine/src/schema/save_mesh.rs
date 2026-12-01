@@ -79,14 +79,17 @@ pub struct SaveMeshKeys {
     /// this says. Default: false.
     #[serde(default)]
     pub lay_on_print_faces: Option<bool>,
-    /// Applies the design's manufacturing intent to the file's own copy of the bodies: print
-    /// bridges (a one-layer disc, or strip, of the FDM layer height in each hole that would print
-    /// unsupported, at the step or roof it bridges) in FDM mode, in STL and 3MF files. false
-    /// leaves it out. Default: true when the design's fabrication mode is not none
-    /// (`intent.mode.set`), so a design without intent exports as it always did. The design and
-    /// STEP never hold what is added.
+    /// True applies the active setup's manufacturing intent on the saved file's own copy of the
+    /// bodies, as `intent.setup.export` does (a print bridge's floor is written as its own solid
+    /// beside its body), so the file matches what the view shows with "Show manufacturing intent"
+    /// on. A design with no active setup is saved plain. Also applies to a file sent to `slicer`.
+    /// Default: false, the plain design.
     #[serde(default)]
-    pub apply_intent: Option<bool>,
+    pub manufacturing_intent: Option<bool>,
+    /// With `manufacturing_intent`: true saves the file without the items whose face is gone
+    /// (they are named in the warnings); false stops with an error naming each. Default: false.
+    #[serde(default)]
+    pub export_anyway: Option<bool>,
 }
 
 /// Leaves out the keys the handler never reads for this call: `ascii` unless `format` is `stl`,

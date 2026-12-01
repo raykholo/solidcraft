@@ -16,29 +16,32 @@ use crate::schema::{ParamCheck, input_schema_for, output_schema_for};
 fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<ExportStepParams>(), &["bodies", "path"]);
     assert_keys(input_schema_for::<ExportMeshParams>(), &["bodies", "chord", "path", "quality"]);
-    assert_keys(
-        input_schema_for::<ExportStlParams>(),
-        &["apply_intent", "ascii", "bodies", "chord", "lay_on_print_faces", "path", "quality", "solids"],
-    );
-    assert_keys(input_schema_for::<Export3mfParams>(), &["apply_intent", "bodies", "chord", "lay_on_print_faces", "objects", "path", "quality"]);
+    assert_keys(input_schema_for::<ExportStlParams>(), &["ascii", "bodies", "chord", "lay_on_print_faces", "path", "quality", "solids"]);
+    assert_keys(input_schema_for::<Export3mfParams>(), &["bodies", "chord", "lay_on_print_faces", "objects", "path", "quality"]);
     assert_keys(
         input_schema_for::<ExportUrdfParams>(),
-        &["chord", "effort", "images", "mesh_prefix", "mimic", "path", "place_meshes", "quality", "velocity"],
+        &["chord", "effort", "expand_linked", "images", "mesh_prefix", "mimic", "path", "place_meshes", "pose", "quality", "velocity"],
     );
-    assert_keys(input_schema_for::<ExportSdfParams>(), &["bodies", "chord", "model_uris", "name", "path", "quality", "static"]);
-    assert_keys(input_schema_for::<ExportMjcfParams>(), &["path"]);
+    assert_keys(
+        input_schema_for::<ExportSdfParams>(),
+        &["bodies", "chord", "expand_linked", "kinematics", "model_uris", "name", "path", "pose", "quality", "static"],
+    );
+    assert_keys(input_schema_for::<ExportMjcfParams>(), &["expand_linked", "path", "pose"]);
     assert_keys(
         input_schema_for::<ExportParams>(),
         &[
-            "apply_intent",
             "bodies",
             "chord",
             "effort",
             "exact_brep",
+            "expand_linked",
+            "export_anyway",
             "format",
             "hierarchy",
             "images",
+            "kinematics",
             "lay_on_print_faces",
+            "manufacturing_intent",
             "mesh_prefix",
             "mimic",
             "model_uris",
@@ -49,6 +52,7 @@ fn schemas_and_the_key_check_agree() {
             "path",
             "physics",
             "place_meshes",
+            "pose",
             "purpose",
             "quality",
             "render_setup",

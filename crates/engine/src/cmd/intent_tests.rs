@@ -1,8 +1,11 @@
 //! Tests for manufacturing intent (#21070, RFC 0023) with print bridges as its first kind: the
-//! modes, the search on exact geometry, the user's choices, the settings, and what an STL or 3MF
-//! export adds. The expected values are derived by hand from each fixture's geometry.
+//! setups, the search on exact geometry, the user's choices, the profile, and what an export from
+//! a setup adds (File > Export adds nothing). The expected values are derived by hand from each
+//! fixture's geometry.
 
 use serde_json::{Value, json};
+
+use solidcraft_doc::FabricationMode;
 
 use crate::Session;
 
@@ -18,10 +21,15 @@ fn run(s: &mut Session, id: &str, p: Value) -> Value {
 /// opens downward: when printed with +Z up, the step at z = 4 hangs over it and the hole of
 /// radius 3 rises from it. Otherwise it is cut from the top face, so the step at z = 6 faces up.
 fn plate(from_below: bool) -> Session {
+    plate_with(from_below, 4.0, 6.0)
+}
+
+/// [`plate`] with the counterbore `depth` deep and the narrow hole `diameter` mm across.
+fn plate_with(from_below: bool, depth: f64, diameter: f64) -> Session {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 30, "width": 30, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
     let at = if from_below { json!({"position": [15, 15, 0], "direction": [0, 0, 1]}) } else { json!({"position": [15, 15, 10]}) };
-    let mut hole = json!({"diameter": 6, "type": "counterbore", "cb_diameter": 11, "cb_depth": 4});
+    let mut hole = json!({"diameter": diameter, "type": "counterbore", "cb_diameter": 11, "cb_depth": depth});
     for (k, v) in at.as_object().cloned().unwrap_or_default() {
         hole[k] = v;
     }
@@ -30,9 +38,15 @@ fn plate(from_below: bool) -> Session {
     s
 }
 
-/// The design is made by printing.
+/// The design is made by printing: an FDM setup named `FDM` (the first setup is the active one).
 fn fdm(s: &mut Session) {
-    run(s, "intent.mode.set", json!({"mode": "fdm"}));
+    run(s, "intent.setup.add", json!({"name": "FDM", "process": "fdm"}));
+}
+
+/// Make the plate's bridge a one-layer floor (the default for a hole this wide is criss-cross),
+/// held by the face under `point`.
+fn floor_style(s: &mut Session, point: [f64; 3]) {
+    run(s, "intent.set", json!({"body": "Plate", "point": point, "value": {"mode": "fdm", "text": "floor"}}));
 }
 
 fn detect(s: &mut Session) -> Vec<Value> {
@@ -60,7 +74,7 @@ fn a_counterbore_facing_up_needs_no_bridge_and_one_facing_down_does() {
     let at = b["at"].as_array().expect("at");
     assert!(near(at[0].as_f64().unwrap_or(0.), 15.) && near(at[1].as_f64().unwrap_or(0.), 15.) && near(at[2].as_f64().unwrap_or(0.), 4.), "{b}");
     // Printing the other way up turns the same part's step into one that faces up: nothing to bridge.
-    run(&mut down, "intent.settings.set", json!({"direction": [0, 0, -1]}));
+    run(&mut down, "intent.setup.set", json!({"direction": [0, 0, -1]}));
     assert!(detect(&mut down).iter().all(|b| b["variant"] != "step"), "{:?}", detect(&mut down));
 }
 
@@ -128,35 +142,85 @@ fn a_horizontal_hole_roof_is_found_and_its_strip_fits_the_layer() {
     let z = found[0]["at"][2].as_f64().unwrap_or(0.);
     assert!((z - (10. + 5. * std::f64::consts::FRAC_1_SQRT_2)).abs() < 1e-6, "{z}");
     // Printing along Y makes the hole vertical: no roof.
-    run(&mut s, "intent.settings.set", json!({"direction": [0, 1, 0]}));
+    run(&mut s, "intent.setup.set", json!({"direction": [0, 1, 0]}));
     assert!(detect(&mut s).is_empty());
 }
 
 #[test]
-fn the_mode_and_settings_are_saved_checked_and_undoable() {
+fn setups_are_added_changed_activated_removed_checked_and_undoable() {
     let mut s = Session::default();
     assert!(s.doc.manufacturing_intent.is_default());
-    // Settings belong to a mode: none has none to set.
-    assert!(s.execute("intent.settings.set", &json!({"layer_height": 0.3})).is_err());
-    fdm(&mut s);
-    let r = run(&mut s, "intent.settings.set", json!({"layer_height": 0.3}));
-    assert!(near(r["fdm"]["layer_height"].as_f64().unwrap_or(0.), 0.3) && r["fdm"]["direction"] == json!([0.0, 0.0, 1.0]), "{r}");
+    // No setup: nothing to set, nothing found, and the reply says so.
+    assert!(s.execute("intent.setup.set", &json!({"layer_height": 0.3})).is_err());
+    assert!(detect(&mut s).is_empty());
+    // The first setup is the active one by itself, with the profile defaults.
+    let r = run(&mut s, "intent.setup.add", json!({"name": "FDM", "process": "fdm"}));
+    let first = &r["setup"];
+    assert!(first["id"] == "setup-1" && first["active"] == true && first["process"] == "fdm", "{r}");
+    assert!(near(first["layer_height"].as_f64().unwrap_or(0.), 0.2) && near(first["line_width"].as_f64().unwrap_or(0.), 0.45), "{r}");
+    assert!(near(first["min_wall"].as_f64().unwrap_or(0.), 0.8) && first["direction"] == json!([0.0, 0.0, 1.0]), "{r}");
+    let r = run(&mut s, "intent.setup.add", json!({"name": "Mill", "process": "cnc"}));
+    assert!(r["setup"]["id"] == "setup-2" && r["setup"]["active"] == false && r["setups"].as_array().map(Vec::len) == Some(2), "{r}");
+    // The active one is changed by default; others by name or id.
+    let r = run(&mut s, "intent.setup.set", json!({"layer_height": 0.3, "min_wall": 1.2, "name": "Prusa PLA"}));
+    assert!(near(r["setup"]["layer_height"].as_f64().unwrap_or(0.), 0.3) && r["setup"]["name"] == "Prusa PLA", "{r}");
+    assert!(near(s.doc.manufacturing_intent.setups[0].profile.min_wall, 1.2));
+    run(&mut s, "intent.setup.set", json!({"setup": "Mill", "name": "Machine shop"}));
     for bad in [
         json!({"layer_height": 0}),
         json!({"layer_height": 50}),
         json!({"direction": [0, 0, 0]}),
         json!({"direction": "up"}),
         json!({"layer_height": "x"}),
-        json!({"mode": "cnc", "layer_height": 0.3}),
+        json!({"line_width": 0}),
+        json!({"min_wall": -1}),
+        json!({"process": "laser"}),
+        json!({"name": ""}),
+        json!({"name": "Machine shop"}),
+        json!({"body": "Nothing"}),
+        json!({"setup": "nope", "layer_height": 0.3}),
     ] {
-        assert!(s.execute("intent.settings.set", &bad).is_err(), "{bad}");
+        assert!(s.execute("intent.setup.set", &bad).is_err(), "{bad}");
     }
-    assert!(s.execute("intent.mode.set", &json!({"mode": "laser"})).is_err());
-    assert!(s.execute("intent.mode.set", &json!({})).is_err());
-    assert!(near(s.doc.manufacturing_intent.fdm.layer_height, 0.3));
-    run(&mut s, "edit.undo", json!({}));
-    run(&mut s, "edit.undo", json!({}));
+    assert!(s.execute("intent.setup.add", &json!({"name": "Machine shop", "process": "cnc"})).is_err(), "names are unique");
+    assert!(s.execute("intent.setup.add", &json!({"name": "X", "process": "laser"})).is_err());
+    assert!(s.execute("intent.setup.add", &json!({"name": "X"})).is_err());
+    assert!(near(s.doc.manufacturing_intent.setups[0].profile.layer_height, 0.3));
+    // Activating: the process the view and the commands read follows it.
+    run(&mut s, "intent.setup.activate", json!({"setup": "setup-2"}));
+    assert_eq!(s.doc.fabrication_mode(), FabricationMode::Cnc);
+    let none = run(&mut s, "intent.setup.activate", json!({}));
+    assert!(none["setup"].is_null() && s.doc.active_setup().is_none(), "{none}");
+    assert!(s.execute("intent.setup.activate", &json!({"setup": "nope"})).is_err());
+    // Removing one keeps the items, and the active one going leaves none active.
+    run(&mut s, "intent.setup.activate", json!({"setup": "Prusa PLA"}));
+    run(&mut s, "intent.setup.remove", json!({"setup": "Prusa PLA"}));
+    assert!(s.doc.active_setup().is_none() && s.doc.manufacturing_intent.setups.len() == 1);
+    assert!(s.execute("intent.setup.remove", &json!({"setup": "Prusa PLA"})).is_err());
+    // Everything undoes.
+    while !s.undo.is_empty() {
+        run(&mut s, "edit.undo", json!({}));
+    }
     assert!(s.doc.manufacturing_intent.is_default());
+}
+
+#[test]
+fn a_setup_for_one_body_leaves_the_others_out() {
+    let mut s = plate(true);
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [100, 0, 0], "body_name": "Spare"}));
+    run(&mut s, "intent.setup.add", json!({"name": "Spare only", "process": "fdm", "body": "Spare"}));
+    assert_eq!(detect(&mut s).len(), 1, "the active setup is for the whole design");
+    let r = run(&mut s, "intent.detect", json!({"setup": "Spare only"}));
+    assert!(r["items"].as_array().is_some_and(Vec::is_empty), "{r}");
+    run(&mut s, "intent.setup.set", json!({"setup": "Spare only", "body": "Plate"}));
+    assert_eq!(run(&mut s, "intent.detect", json!({"setup": "Spare only"}))["items"].as_array().map(Vec::len), Some(1));
+    // An export from it covers only its body.
+    let dir = tempfile::tempdir().expect("a temp folder");
+    let path = dir.path().join("plate-only.3mf");
+    run(&mut s, "intent.setup.export", json!({"setup": "Spare only", "path": path.to_string_lossy()}));
+    assert_eq!(objects(&path).len(), 2, "the plate and its floor, not the spare");
+    run(&mut s, "intent.setup.set", json!({"setup": "Spare only", "body": ""}));
+    assert_eq!(s.doc.manufacturing_intent.setups[1].target, solidcraft_doc::SetupTarget::Design);
 }
 
 /// The positions of every object of a 3MF the export wrote.
@@ -166,61 +230,205 @@ fn objects(path: &std::path::Path) -> Vec<Vec<f64>> {
     objects.iter().map(|o| o.positions.iter().map(|p| p.z).collect()).collect()
 }
 
+/// Export from the active setup to `dir/name` (the extension says the format), with `extra` keys.
+fn from_setup(s: &mut Session, dir: &std::path::Path, name: &str, extra: Value) -> Value {
+    let path = dir.join(name);
+    let mut p = json!({"path": path.to_string_lossy()});
+    for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+        p[k] = v;
+    }
+    run(s, "intent.setup.export", p)
+}
+
+/// How many objects the setup's 3MF holds.
+fn setup_objects(s: &mut Session, dir: &std::path::Path, name: &str, extra: Value) -> usize {
+    from_setup(s, dir, name, extra);
+    objects(&dir.join(name)).len()
+}
+
+/// A plain 3MF export of the active design.
+fn plain_objects(s: &mut Session, dir: &std::path::Path, name: &str) -> usize {
+    let path = dir.join(name);
+    run(s, "file.export_3mf", json!({"path": path.to_string_lossy()}));
+    objects(&path).len()
+}
+
 #[test]
-fn a_3mf_export_adds_a_layer_thick_disc_only_with_the_option_and_step_never_does() {
+fn a_setup_export_adds_a_layer_thick_disc_and_file_export_never_does() {
     let dir = tempfile::tempdir().expect("a temp folder");
     let mut s = plate(true);
-    run(&mut s, "intent.settings.set", json!({"layer_height": 0.25}));
-    // Default: the design has an active bridge, so the file holds the plate and the disc.
-    let with = dir.path().join("with.3mf");
-    run(&mut s, "file.export_3mf", json!({"path": with.to_string_lossy()}));
-    let objs = objects(&with);
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
+    run(&mut s, "intent.setup.set", json!({"layer_height": 0.25}));
+    // File > Export writes the plain design unless it is asked for the intent.
+    assert_eq!(plain_objects(&mut s, dir.path(), "plain.3mf"), 1);
+    // From the setup the file holds the plate and the disc, and the reply says what it did.
+    let r = from_setup(&mut s, dir.path(), "with.3mf", json!({}));
+    assert!(r["applied"] == 1 && r["skipped"] == json!([]) && r["detached"] == json!([]) && r["setup"] == "setup-1", "{r}");
+    let objs = objects(&dir.path().join("with.3mf"));
     assert_eq!(objs.len(), 2, "plate and disc");
     // The disc lies between z = 4 and z = 4 + the layer height.
     let disc = objs.iter().find(|zs| zs.iter().all(|z| *z >= 4. - 1e-6 && *z <= 4.25 + 1e-6)).expect("the disc");
     let (lo, hi) = disc.iter().fold((f64::MAX, f64::MIN), |(l, h), z| (l.min(*z), h.max(*z)));
     assert!(near(lo, 4.) && near(hi, 4.25), "{lo} {hi}");
-    // Off by the option, or by the user's choice: the plate alone.
-    let without = dir.path().join("without.3mf");
-    run(&mut s, "file.export_3mf", json!({"path": without.to_string_lossy(), "apply_intent": false}));
-    assert_eq!(objects(&without).len(), 1);
+    // Off by the user's choice: the plate alone. Switched on again: the disc is back.
     run(&mut s, "intent.set", json!({"body": "Plate", "point": [19.0, 15.0, 4.0], "state": "off"}));
-    let off = dir.path().join("off.3mf");
-    run(&mut s, "file.export_3mf", json!({"path": off.to_string_lossy()}));
-    assert_eq!(objects(&off).len(), 1);
-    // Switched on again: the disc is back, and asking for it where no bridge applies adds nothing.
+    assert_eq!(setup_objects(&mut s, dir.path(), "off.3mf", json!({})), 1);
     run(&mut s, "intent.set", json!({"body": "Plate", "point": [19.0, 15.0, 4.0], "state": "on"}));
-    let on = dir.path().join("on.3mf");
-    run(&mut s, "file.export_3mf", json!({"path": on.to_string_lossy(), "apply_intent": true}));
-    assert_eq!(objects(&on).len(), 2);
-    // The design never holds the disc, and a STEP file is the plate as before.
+    assert_eq!(setup_objects(&mut s, dir.path(), "on.3mf", json!({})), 2);
+    // The design never holds the disc.
     assert_eq!(s.model.state().bodies.len(), 1);
     assert!(!serde_json::to_string(&*s.doc).unwrap_or_default().contains("Print bridge"));
-    let step_with = dir.path().join("with.step");
-    run(&mut s, "file.export_step", json!({"path": step_with.to_string_lossy()}));
-    let mut plain = plate(true);
-    let step_plain = dir.path().join("plain.step");
-    run(&mut plain, "file.export_step", json!({"path": step_plain.to_string_lossy()}));
+    // STEP too: File > Export's STEP is the plate as before, the setup's STEP has the floor as well.
+    let (plain_step, setup_step) = (dir.path().join("plain.step"), dir.path().join("setup.step"));
+    run(&mut s, "file.export_step", json!({"path": plain_step.to_string_lossy()}));
+    let r = run(&mut s, "intent.setup.export", json!({"path": setup_step.to_string_lossy()}));
+    assert_eq!(r["applied"], 1, "{r}");
+    let mut untouched = plate(true);
+    let reference = dir.path().join("reference.step");
+    run(&mut untouched, "file.export_step", json!({"path": reference.to_string_lossy()}));
     let count = |p: &std::path::Path, what: &str| std::fs::read_to_string(p).unwrap_or_default().matches(what).count();
     for what in ["ADVANCED_FACE", "MANIFOLD_SOLID_BREP", "CYLINDRICAL_SURFACE"] {
-        assert_eq!(count(&step_with, what), count(&step_plain, what), "{what}");
+        assert_eq!(count(&plain_step, what), count(&reference, what), "{what}: File > Export is plain by default");
     }
-    // Asking for the intent in a format no kind has anything to say in adds nothing and is no error.
-    let step_asked = dir.path().join("asked.step");
-    run(&mut s, "file.export", json!({"path": step_asked.to_string_lossy(), "apply_intent": true}));
-    assert_eq!(count(&step_asked, "ADVANCED_FACE"), count(&step_plain, "ADVANCED_FACE"));
-    assert!(s.execute("file.export", &json!({"path": dir.path().join("b.step").to_string_lossy(), "apply_intent": "yes"})).is_err());
+    assert!(count(&setup_step, "MANIFOLD_SOLID_BREP") > count(&plain_step, "MANIFOLD_SOLID_BREP"), "the setup's STEP holds the floor");
+    // The option that used to switch it is gone, and so is the mode.
+    assert!(s.execute("intent.mode.set", &json!({"mode": "fdm"})).is_err());
 }
 
 #[test]
-fn an_stl_export_adds_the_disc_too() {
+fn file_export_and_save_as_mesh_are_plain_unless_asked_for_the_intent() {
     let dir = tempfile::tempdir().expect("a temp folder");
     let mut s = plate(true);
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
+    assert_eq!(s.doc.fabrication_mode(), FabricationMode::Fdm, "an FDM setup is active and the step needs a floor");
+    // Without the option (and with it false) no screen, no surprise: the plain design.
+    assert_eq!(plain_objects(&mut s, dir.path(), "export.3mf"), 1);
+    let path = dir.path().join("file-export.3mf");
+    run(&mut s, "file.export", json!({"path": path.to_string_lossy()}));
+    assert_eq!(objects(&path).len(), 1);
+    let off = dir.path().join("off.3mf");
+    run(&mut s, "file.export", json!({"path": off.to_string_lossy(), "manufacturing_intent": false}));
+    assert_eq!(objects(&off).len(), 1);
+    let saved = dir.path().join("saved.3mf");
+    run(&mut s, "file.save_mesh", json!({"path": saved.to_string_lossy(), "format": "3mf"}));
+    assert_eq!(objects(&saved).len(), 1);
+    let facets = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default().matches("facet normal").count();
+    let (stl, nominal) = (dir.path().join("a.stl"), dir.path().join("b.stl"));
+    run(&mut s, "file.export_stl", json!({"path": stl.to_string_lossy(), "ascii": true}));
+    run(&mut plate(true), "file.export_stl", json!({"path": nominal.to_string_lossy(), "ascii": true}));
+    assert_eq!(facets(&stl), facets(&nominal));
+}
+
+#[test]
+fn file_export_with_manufacturing_intent_matches_the_setup_export_and_the_screen() {
+    let dir = tempfile::tempdir().expect("a temp folder");
+    let mut s = plate(true);
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
+    run(&mut s, "intent.setup.set", json!({"layer_height": 0.25}));
+    // With the option: the plate and its floor, the floor between z = 4 and 4.25 (as intent.setup.export writes it).
+    let with = dir.path().join("with.3mf");
+    run(&mut s, "file.export", json!({"path": with.to_string_lossy(), "manufacturing_intent": true}));
+    let objs = objects(&with);
+    assert_eq!(objs.len(), 2, "plate and floor");
+    let floor = objs.iter().find(|zs| zs.iter().all(|z| *z >= 4. - 1e-6 && *z <= 4.25 + 1e-6)).expect("the floor");
+    let (lo, hi) = floor.iter().fold((f64::MAX, f64::MIN), |(l, h), z| (l.min(*z), h.max(*z)));
+    assert!(near(lo, 4.) && near(hi, 4.25), "{lo} {hi}");
+    let again = dir.path().join("again.3mf");
+    run(&mut s, "intent.setup.export", json!({"path": again.to_string_lossy()}));
+    assert_eq!(objects(&again).len(), objs.len(), "the same code path as the setup's export");
+    // Save As Mesh and an STL and a STEP take it too; the design never holds the floor.
+    let saved = dir.path().join("saved.3mf");
+    run(&mut s, "file.save_mesh", json!({"path": saved.to_string_lossy(), "format": "3mf", "manufacturing_intent": true}));
+    assert_eq!(objects(&saved).len(), 2);
+    let facets = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default().matches("facet normal").count();
+    let (stl, plain) = (dir.path().join("with.stl"), dir.path().join("plain.stl"));
+    run(&mut s, "file.export", json!({"path": stl.to_string_lossy(), "format": "stla", "manufacturing_intent": true}));
+    run(&mut s, "file.export", json!({"path": plain.to_string_lossy(), "format": "stla"}));
+    assert!(facets(&stl) > facets(&plain), "{} {}", facets(&stl), facets(&plain));
+    let (step, plain_step) = (dir.path().join("with.step"), dir.path().join("plain.step"));
+    run(&mut s, "file.export", json!({"path": step.to_string_lossy(), "manufacturing_intent": true}));
+    run(&mut s, "file.export", json!({"path": plain_step.to_string_lossy()}));
+    let solids = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default().matches("MANIFOLD_SOLID_BREP").count();
+    assert!(solids(&step) > solids(&plain_step), "the STEP holds the floor too");
+    assert_eq!(s.model.state().bodies.len(), 1);
+    // Only the bodies asked for are written, and the floor of a body that is left out is too.
+    run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [60, 60, 0], "operation": "new", "body_name": "Spare"}));
+    let spare = dir.path().join("spare.3mf");
+    run(&mut s, "file.export", json!({"path": spare.to_string_lossy(), "manufacturing_intent": true, "bodies": ["Spare"]}));
+    assert_eq!(objects(&spare).len(), 1);
+    let all = dir.path().join("all.3mf");
+    run(&mut s, "file.export", json!({"path": all.to_string_lossy(), "manufacturing_intent": true}));
+    assert_eq!(objects(&all).len(), 3, "plate, floor and spare");
+    // Other formats take no intent and say so; a non-boolean is refused.
+    let obj = dir.path().join("x.obj");
+    let e = s.execute("file.export", &json!({"path": obj.to_string_lossy(), "manufacturing_intent": true})).unwrap_err().to_string();
+    assert!(e.contains("manufacturing_intent") && e.contains("STL, 3MF and STEP"), "{e}");
+    assert!(s.execute("file.export", &json!({"path": with.to_string_lossy(), "manufacturing_intent": "yes"})).is_err());
+}
+
+#[test]
+fn file_export_with_manufacturing_intent_and_no_active_setup_is_plain() {
+    let dir = tempfile::tempdir().expect("a temp folder");
+    let mut s = plate(true);
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
+    run(&mut s, "intent.setup.activate", json!({}));
+    assert!(s.doc.active_setup().is_none());
+    let path = dir.path().join("none.3mf");
+    run(&mut s, "file.export", json!({"path": path.to_string_lossy(), "manufacturing_intent": true}));
+    assert_eq!(objects(&path).len(), 1, "no active setup: the plain design, not an error");
+    let saved = dir.path().join("none-saved.3mf");
+    run(&mut s, "file.save_mesh", json!({"path": saved.to_string_lossy(), "format": "3mf", "manufacturing_intent": true}));
+    assert_eq!(objects(&saved).len(), 1);
+}
+
+#[test]
+fn a_detached_item_stops_file_export_with_the_intent_unless_export_anyway() {
+    let dir = tempfile::tempdir().expect("a temp folder");
+    let mut s = plate(true);
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 4, "corner": [10, 10, 0], "operation": "join"}));
+    let blocked = dir.path().join("blocked.3mf");
+    let e = s.execute("file.export", &json!({"path": blocked.to_string_lossy(), "manufacturing_intent": true})).unwrap_err().to_string();
+    assert!(e.contains("detached") && e.contains("print_bridge") && e.contains("bore:side"), "the report names the item: {e}");
+    assert!(!blocked.exists(), "nothing was written");
+    let e = s.execute("file.save_mesh", &json!({"path": blocked.to_string_lossy(), "format": "3mf", "manufacturing_intent": true})).unwrap_err();
+    assert!(e.to_string().contains("detached"), "{e}");
+    // The plain design is not blocked by it.
+    let plain = dir.path().join("plain.3mf");
+    run(&mut s, "file.export", json!({"path": plain.to_string_lossy()}));
+    assert_eq!(objects(&plain).len(), 1);
+    // Told to go on, the file is written without the item.
+    let anyway = dir.path().join("anyway.3mf");
+    run(&mut s, "file.export", json!({"path": anyway.to_string_lossy(), "manufacturing_intent": true, "export_anyway": true}));
+    assert_eq!(objects(&anyway).len(), 1);
+}
+
+#[test]
+fn a_file_laid_on_its_print_face_carries_the_floor_with_its_plate() {
+    let dir = tempfile::tempdir().expect("a temp folder");
+    let mut s = plate(true);
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
+    // The top face is the print face: laying turns the plate over (z becomes 10 - z), floor and all.
+    run(&mut s, "body.print_face", json!({"body": "Plate", "point": [5.0, 5.0, 10.0]}));
+    let path = dir.path().join("laid.3mf");
+    run(&mut s, "file.save_mesh", json!({"path": path.to_string_lossy(), "format": "3mf", "lay_on_print_faces": true, "manufacturing_intent": true}));
+    let objs = objects(&path);
+    assert_eq!(objs.len(), 2, "plate and floor");
+    let floor = objs.iter().find(|zs| zs.iter().all(|z| *z > 5.0)).expect("the floor moved with its plate");
+    let (lo, hi) = floor.iter().fold((f64::MAX, f64::MIN), |(l, h), z| (l.min(*z), h.max(*z)));
+    assert!(near(lo, 5.8) && near(hi, 6.0), "{lo} {hi}");
+}
+
+#[test]
+fn an_stl_setup_export_adds_the_disc_too() {
+    let dir = tempfile::tempdir().expect("a temp folder");
+    let mut s = plate(true);
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
     let facets = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default().matches("facet normal").count();
     let with = dir.path().join("with.stl");
-    run(&mut s, "file.export_stl", json!({"path": with.to_string_lossy(), "ascii": true}));
+    run(&mut s, "intent.setup.export", json!({"path": with.to_string_lossy(), "format": "stla"}));
     let without = dir.path().join("without.stl");
-    run(&mut s, "file.export_stl", json!({"path": without.to_string_lossy(), "ascii": true, "apply_intent": false}));
+    run(&mut s, "file.export_stl", json!({"path": without.to_string_lossy(), "ascii": true}));
     assert!(facets(&with) > facets(&without), "{} {}", facets(&with), facets(&without));
     // The default layer height, 0.2 mm: the disc's top face lies at z = 4.2 and nothing else of the plate does.
     let heights = |p: &std::path::Path| -> Vec<f64> {
@@ -233,6 +441,32 @@ fn an_stl_export_adds_the_disc_too() {
     };
     assert!(heights(&with).iter().any(|z| (z - 4.2).abs() < 1e-5), "the disc's top");
     assert!(!heights(&without).iter().any(|z| (z - 4.2).abs() < 1e-5), "the plate alone has no face at 4.2");
+    // A format that is not one of the four, and a path that says none, are refused.
+    assert!(s.execute("intent.setup.export", &json!({"path": dir.path().join("x.obj").to_string_lossy()})).is_err());
+    assert!(s.execute("intent.setup.export", &json!({"path": dir.path().join("x.stl"), "format": "obj"})).is_err());
+}
+
+#[test]
+fn a_detached_item_stops_the_setup_export_unless_export_anyway() {
+    let dir = tempfile::tempdir().expect("a temp folder");
+    let mut s = plate(true);
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
+    assert_eq!(setup_objects(&mut s, dir.path(), "fine.3mf", json!({})), 2);
+    // Fill the counterbore: the step is gone and the saved choice (the style) has nothing to hold.
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 4, "corner": [10, 10, 0], "operation": "join"}));
+    assert!(detect(&mut s).is_empty());
+    let path = dir.path().join("blocked.3mf");
+    let e = s.execute("intent.setup.export", &json!({"path": path.to_string_lossy()})).unwrap_err().to_string();
+    assert!(e.contains("detached") && e.contains("print_bridge") && e.contains("bore:side"), "the report names the item: {e}");
+    assert!(!path.exists(), "nothing was written");
+    // Told to go on, it writes the file without the item and still names it.
+    let r = from_setup(&mut s, dir.path(), "anyway.3mf", json!({"export_anyway": true}));
+    assert_eq!(objects(&dir.path().join("anyway.3mf")).len(), 1, "{r}");
+    assert!(r["applied"] == 0 && r["detached"].as_array().map(Vec::len) == Some(1) && r["detached"][0]["kind"] == "print_bridge", "{r}");
+    // An item switched off is not detached: the user said it never applies.
+    run(&mut s, "intent.set", json!({"body": "Plate", "face": r["detached"][0]["target"][0], "state": "off"}));
+    let ok = from_setup(&mut s, dir.path(), "off.3mf", json!({}));
+    assert_eq!(ok["detached"], json!([]), "{ok}");
 }
 
 #[test]
@@ -242,101 +476,94 @@ fn a_roof_strip_too_thick_for_its_hole_is_left_out_with_a_warning() {
     run(&mut s, "solid.box", json!({"length": 30, "width": 30, "height": 20, "corner": [0, 0, 0], "body_name": "Block"}));
     // A 2 mm hole (radius 1): its strip has 1 - sin 45 = 0.29 mm of room, less than a 0.5 mm layer.
     run(&mut s, "solid.hole", json!({"position": [15, 0, 10], "direction": [0, 1, 0], "diameter": 2}));
-    run(&mut s, "intent.settings.set", json!({"layer_height": 0.5}));
+    run(&mut s, "intent.setup.set", json!({"layer_height": 0.5}));
     let state = s.world_state().expect("state");
     let mut copy = s.doc.painted(&state);
-    let added = crate::intent::apply_on_copy(&s.doc, &mut copy, &[], solidcraft_io::Format::ThreeMf, None).expect("a copy to add to");
+    let setup = s.doc.active_setup().cloned().expect("a setup");
+    let added = crate::intent::apply_on_copy(&s.doc, &mut copy, &[], solidcraft_io::Format::ThreeMf, &setup).expect("a copy to add to");
     assert!(added.names.is_empty(), "{:?}", added.names);
     assert!(added.warnings.iter().any(|w| w.contains("does not fit")), "{:?}", added.warnings);
 }
 
-/// A plate whose counterbore step needs a floor, with no mode chosen: the design as it always was.
+/// A plate whose counterbore step needs a floor, with an FDM setup that is not the active one.
 fn plain_plate() -> Session {
     let mut s = plate(true);
-    run(&mut s, "intent.mode.set", json!({"mode": "none"}));
+    run(&mut s, "intent.setup.activate", json!({}));
     s
 }
 
-fn written_objects(s: &mut Session, dir: &std::path::Path, name: &str, extra: Value) -> usize {
-    let path = dir.join(name);
-    let mut p = json!({"path": path.to_string_lossy()});
-    for (k, v) in extra.as_object().cloned().unwrap_or_default() {
-        p[k] = v;
-    }
-    run(s, "file.export_3mf", p);
-    objects(&path).len()
-}
-
 #[test]
-fn mode_none_exports_unchanged_fdm_adds_bridges_and_cnc_does_not() {
+fn a_setups_process_decides_what_is_found_and_the_choices_outlive_a_change_of_process() {
     let dir = tempfile::tempdir().expect("a temp folder");
     let mut s = plain_plate();
-    // Mode none (the default of every design): nothing is found, drawn or added, even when asked.
+    // No active setup (the default of every design): nothing is found, drawn or added.
     assert!(detect(&mut s).is_empty());
-    assert_eq!(written_objects(&mut s, dir.path(), "none.3mf", json!({})), 1);
-    assert_eq!(written_objects(&mut s, dir.path(), "none-asked.3mf", json!({"apply_intent": true})), 1);
-    assert!(s.doc.manufacturing_intent.is_default(), "an export never writes to the design");
-    // FDM: the step of the counterbore gets its floor, by default.
-    run(&mut s, "intent.mode.set", json!({"mode": "fdm"}));
-    assert_eq!(written_objects(&mut s, dir.path(), "fdm.3mf", json!({})), 2);
-    assert_eq!(written_objects(&mut s, dir.path(), "fdm-off.3mf", json!({"apply_intent": false})), 1);
+    assert!(s.doc.manufacturing_intent.setups.len() == 1 && s.doc.active_setup().is_none());
+    assert_eq!(plain_objects(&mut s, dir.path(), "none.3mf"), 1);
+    // The setup can be asked about without being active.
+    let asked = run(&mut s, "intent.detect", json!({"setup": "FDM"}));
+    assert_eq!(asked["items"].as_array().map(Vec::len), Some(1), "{asked}");
+    // FDM: the step of the counterbore gets its floor in an export from the setup.
+    run(&mut s, "intent.setup.activate", json!({"setup": "FDM"}));
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
+    assert_eq!(setup_objects(&mut s, dir.path(), "fdm.3mf", json!({})), 2);
+    assert_eq!(plain_objects(&mut s, dir.path(), "fdm-plain.3mf"), 1, "File > Export is plain by default");
     // CNC has no print bridge: the file is the plate alone, and the choices made are kept.
     run(&mut s, "intent.set", json!({"body": "Plate", "point": [19.0, 15.0, 4.0], "state": "on"}));
-    run(&mut s, "intent.mode.set", json!({"mode": "cnc"}));
+    run(&mut s, "intent.setup.set", json!({"process": "cnc"}));
     assert!(detect(&mut s).is_empty());
-    assert_eq!(written_objects(&mut s, dir.path(), "cnc.3mf", json!({})), 1);
+    assert_eq!(setup_objects(&mut s, dir.path(), "cnc.3mf", json!({})), 1);
     assert_eq!(s.doc.manufacturing_intent.items.len(), 1);
-    run(&mut s, "intent.mode.set", json!({"mode": "fdm"}));
-    assert_eq!(written_objects(&mut s, dir.path(), "fdm-again.3mf", json!({})), 2);
-    // The mode can be asked about without being switched to.
-    run(&mut s, "intent.mode.set", json!({"mode": "none"}));
-    let asked = run(&mut s, "intent.detect", json!({"mode": "fdm", "kind": "print_bridge"}));
-    assert_eq!(asked["items"].as_array().map(Vec::len), Some(1), "{asked}");
-}
-
-#[test]
-fn a_file_laid_on_print_faces_still_gets_its_floors() {
-    // Sending to a slicer lays the bodies on their print faces; the intent is applied like a
-    // file export's, and each floor turns with its body.
-    let dir = tempfile::tempdir().expect("a temp folder");
-    let mut s = plate(true);
-    assert_eq!(written_objects(&mut s, dir.path(), "laid.3mf", json!({"lay_on_print_faces": true})), 2);
-    assert_eq!(written_objects(&mut s, dir.path(), "laid-off.3mf", json!({"lay_on_print_faces": true, "apply_intent": false})), 1);
-    run(&mut s, "intent.mode.set", json!({"mode": "none"}));
-    assert_eq!(written_objects(&mut s, dir.path(), "laid-none.3mf", json!({"lay_on_print_faces": true})), 1);
-}
-
-#[test]
-fn an_on_override_where_no_rule_finds_anything_is_refused() {
-    let mut s = plate(true);
-    // A saved choice for a hole that is then filled in: its wall is no longer found.
-    run(&mut s, "intent.set", json!({"body": "Plate", "point": [19.0, 15.0, 4.0], "state": "off"}));
-    let wall = detect(&mut s)[0]["target"][0].as_str().unwrap_or_default().to_string();
-    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 4, "corner": [10, 10, 0], "operation": "join"}));
+    run(&mut s, "intent.setup.set", json!({"process": "fdm"}));
+    assert_eq!(setup_objects(&mut s, dir.path(), "fdm-again.3mf", json!({})), 2);
+    // A setup whose process is none has nothing to say either.
+    run(&mut s, "intent.setup.set", json!({"process": "none"}));
     assert!(detect(&mut s).is_empty());
-    let e = s.execute("intent.set", &json!({"body": "Plate", "face": wall, "state": "on"})).unwrap_err().to_string();
-    assert!(e.contains("refused") && e.contains("print_bridge") && e.contains("nothing is guessed"), "{e}");
-    assert_eq!(s.doc.manufacturing_intent.items[0].state, solidcraft_doc::IntentState::Off, "the saved choice is untouched");
-    // Auto forgets it, as it does for a hole that is found.
-    run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "state": "auto"}));
-    assert!(s.doc.manufacturing_intent.items.is_empty());
-    // A pick that no rule finds anything at is refused the same way, and so is an unknown kind.
+    assert_eq!(setup_objects(&mut s, dir.path(), "none-setup.3mf", json!({})), 1);
+}
+
+#[test]
+fn an_on_override_where_no_rule_finds_anything_uses_the_picked_circle_with_a_warning() {
+    let dir = tempfile::tempdir().expect("a temp folder");
+    // Cut from the top, the counterbore's step faces up: no rule finds a hole that needs a floor.
+    let mut s = plate(false);
+    assert!(detect(&mut s).is_empty());
+    // A pick that is on no circle is refused, whatever it asks for.
     let e = s.execute("intent.set", &json!({"body": "Plate", "point": [1.0, 1.0, 10.0], "state": "on"})).unwrap_err().to_string();
     assert!(e.contains("no manufacturing intent"), "{e}");
-    assert!(s.execute("intent.set", &json!({"body": "Plate", "point": [1.0, 1.0, 10.0], "kind": "thread"})).is_err());
-    // With the mode none the refusal says why.
-    run(&mut s, "intent.mode.set", json!({"mode": "none"}));
+    // On at the circle where the narrow hole meets the step (z = 6) takes that circle as the floor.
+    let r = run(&mut s, "intent.set", json!({"body": "Plate", "point": [18.0, 15.0, 6.0], "state": "on", "value": {"mode": "fdm", "text": "floor"}}));
+    let item = &r["item"];
+    assert!(item["state"] == "on" && item["active"] == true && item["detected"] == false && item["variant"] == "picked", "{r}");
+    assert!(near(item["radius_mm"].as_f64().unwrap_or(0.), 3.), "{r}");
+    assert!(r["param_warnings"].as_array().is_some_and(|w| !w.is_empty()), "a warning line: {r}");
+    assert_eq!(s.doc.manufacturing_intent.items.len(), 1);
+    // The export from the setup adds a floor from the picked circle's plane (z = 6, the bed at 0: 6.0 to 6.2) and says so.
+    let out = from_setup(&mut s, dir.path(), "picked.3mf", json!({}));
+    let objs = objects(&dir.path().join("picked.3mf"));
+    assert_eq!(objs.len(), 2, "{out}");
+    let disc = objs.iter().find(|zs| zs.iter().all(|z| *z >= 6. - 1e-6 && *z <= 6.2 + 1e-6)).expect("the floor");
+    assert!(disc.iter().any(|z| near(*z, 6.2)), "{disc:?}");
+    assert!(out["warnings"].as_array().is_some_and(|w| w.iter().any(|w| w.as_str().is_some_and(|w| w.contains("picked")))), "{out}");
+    // It survives a save and keeps its eye; a saved on whose circle is gone is listed, not drawn.
+    assert_eq!(run(&mut s, "intent.list", json!({}))["items"][0]["variant"], "picked");
+    // Auto forgets it as it does any choice (its style value too).
+    run(&mut s, "intent.set", json!({"body": "Plate", "point": [18.0, 15.0, 6.0], "state": "auto", "value": {"mode": "fdm"}}));
+    assert!(s.doc.manufacturing_intent.items.is_empty());
+    // With no active setup the refusal says why.
+    run(&mut s, "intent.setup.activate", json!({}));
     let e = s.execute("intent.set", &json!({"body": "Plate", "point": [19.0, 15.0, 4.0]})).unwrap_err().to_string();
-    assert!(e.contains("mode is none"), "{e}");
+    assert!(e.contains("no active setup"), "{e}");
 }
 
 #[test]
 fn an_items_eye_hides_it_from_the_view_not_from_the_export() {
     let dir = tempfile::tempdir().expect("a temp folder");
     let mut s = plate(true);
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
     let drawn = |s: &mut Session| {
         let world = s.world_state().expect("state");
-        crate::intent::overlays(&s.doc, &world, s.doc.fabrication_mode()).expect("overlays")
+        crate::intent::overlays(&s.doc, &world).expect("overlays")
     };
     let seen = drawn(&mut s);
     assert_eq!((seen.found, seen.active, seen.items.len()), (1, 1, 1));
@@ -346,13 +573,13 @@ fn an_items_eye_hides_it_from_the_view_not_from_the_export() {
     assert_eq!(s.doc.manufacturing_intent.items.len(), 1, "a hidden item is saved");
     let hidden = drawn(&mut s);
     assert_eq!((hidden.found, hidden.active, hidden.items.len()), (1, 1, 0));
-    assert_eq!(written_objects(&mut s, dir.path(), "hidden.3mf", json!({})), 2, "hidden, still applied");
+    assert_eq!(setup_objects(&mut s, dir.path(), "hidden.3mf", json!({})), 2, "hidden, still applied");
     // Off is a different thing: drawn dim, not applied.
     run(&mut s, "intent.set", json!({"body": "Plate", "point": [19.0, 15.0, 4.0], "visible": true, "state": "off"}));
     let off = drawn(&mut s);
     assert_eq!((off.active, off.items.len(), off.items.first().map(|i| i.active)), (0, 1, Some(false)));
-    // No mode, nothing drawn.
-    run(&mut s, "intent.mode.set", json!({"mode": "none"}));
+    // No active setup, nothing drawn.
+    run(&mut s, "intent.setup.activate", json!({}));
     assert!(drawn(&mut s).items.is_empty());
 }
 
@@ -371,10 +598,10 @@ fn an_overlay_is_no_geometry_a_ray_through_it_meets_the_model() {
     ]);
     let before = run(&mut s, "view.pick", json!({"rays": rays, "all": true}));
     let bodies_before = s.world_state().map(|w| w.bodies.len()).unwrap_or(0);
-    run(&mut s, "intent.mode.set", json!({"mode": "fdm"}));
+    run(&mut s, "intent.setup.activate", json!({"setup": "FDM"}));
     assert_eq!(detect(&mut s).len(), 1, "the floor is there for the view");
     let world = s.world_state().expect("state");
-    let shown = crate::intent::overlays(&s.doc, &world, s.doc.fabrication_mode()).expect("overlays");
+    let shown = crate::intent::overlays(&s.doc, &world).expect("overlays");
     assert_eq!(shown.items.len(), 1, "and drawn");
     let after = run(&mut s, "view.pick", json!({"rays": rays, "all": true}));
     assert_eq!(before, after, "picking ignores the overlay");
@@ -384,15 +611,153 @@ fn an_overlay_is_no_geometry_a_ray_through_it_meets_the_model() {
     assert_eq!(world.bodies.len(), bodies_before, "the model holds no body for it");
 }
 
+/// What the export's copy gains: the volume of the bodies added to it, and how many.
+fn added(s: &mut Session) -> (f64, usize) {
+    let state = s.world_state().expect("state");
+    let mut copy = s.doc.painted(&state);
+    let setup = s.doc.active_setup().cloned().expect("a setup");
+    let added = crate::intent::apply_on_copy(&s.doc, &mut copy, &[], solidcraft_io::Format::ThreeMf, &setup).expect("a copy to add to");
+    let volume = added.names.iter().map(|n| copy.bodies.iter().find(|b| &b.name == n).and_then(|b| b.body.volume_at(1e-6)).expect("a volume")).sum();
+    (volume, added.names.len())
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-3 * b.abs()
+}
+
+/// Where a floor lies along the layers: a step at 3.3 mm in 0.2 mm layers gives a floor from 3.3
+/// to 3.6 (the next layer boundary at or above 3.5), a step on the grid (3.2) gives 3.2 to 3.4.
+#[test]
+fn a_floor_fills_one_whole_layer_on_the_grid() {
+    for (depth, top) in [(3.3, 3.6), (3.2, 3.4)] {
+        let dir = tempfile::tempdir().expect("a temp folder");
+        let mut s = plate_with(true, depth, 6.0);
+        floor_style(&mut s, [19.0, 15.0, depth]);
+        from_setup(&mut s, dir.path(), "grid.3mf", json!({}));
+        let objs = objects(&dir.path().join("grid.3mf"));
+        let disc = objs.iter().find(|zs| zs.iter().all(|z| *z >= depth - 1e-6 && *z <= top + 1e-6)).expect("the floor");
+        let (lo, hi) = disc.iter().fold((f64::MAX, f64::MIN), |(l, h), z| (l.min(*z), h.max(*z)));
+        assert!(near(lo, depth) && near(hi, top), "{depth}: {lo} to {hi}");
+    }
+}
+
+/// The criss-cross bridge: two layers over the counterbore, no drilling. The first is the
+/// counterbore's outline (radius 5.5) less a slot as wide as the hole (radius 3), the second the
+/// outline less a square the hole's diameter on a side; the step is on the grid (z = 4), so each
+/// is 0.2 mm thick.
+#[test]
+fn a_criss_cross_bridge_has_the_slot_and_the_square_openings() {
+    let (big, small, layer) = (5.5_f64, 3.0_f64, 0.2);
+    let disc = std::f64::consts::PI * big * big;
+    let slot = 2.0 * (small * (big * big - small * small).sqrt() + big * big * (small / big).asin());
+    let first = disc - slot;
+    let second = disc - 4.0 * small * small;
+    // The default for a hole this wide (6 mm, at least two 0.45 mm lines across) is criss-cross.
+    let mut s = plate(true);
+    let (volume, count) = added(&mut s);
+    assert!(count >= 2, "two slabs at least: {count}");
+    assert!(close(volume, (first + second) * layer), "{volume} against {}", (first + second) * layer);
+    // Said so, it is the same.
+    run(&mut s, "intent.set", json!({"body": "Plate", "point": [19.0, 15.0, 4.0], "value": {"mode": "fdm", "text": "criss_cross"}}));
+    assert!(close(added(&mut s).0, (first + second) * layer));
+    // The floor style is one disc of the hole's radius.
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
+    let (volume, count) = added(&mut s);
+    assert_eq!(count, 1);
+    assert!(close(volume, std::f64::consts::PI * small * small * layer), "{volume}");
+    // A style that is neither is refused.
+    assert!(s.execute("intent.set", &json!({"body": "Plate", "point": [19.0, 15.0, 4.0], "value": {"mode": "fdm", "text": "zigzag"}})).is_err());
+    // The line width of the profile moves the threshold: lines 3.5 mm wide make a 6 mm hole too narrow for criss-cross.
+    run(&mut s, "intent.set", json!({"body": "Plate", "point": [19.0, 15.0, 4.0], "value": {"mode": "fdm"}}));
+    run(&mut s, "intent.setup.set", json!({"line_width": 3.5}));
+    assert_eq!(added(&mut s).1, 1, "a floor, the hole is under two line widths");
+}
+
+/// The default style follows the hole's size: a hole under two line widths across (0.9 mm) gets
+/// the floor.
+#[test]
+fn the_default_style_picks_by_the_holes_diameter() {
+    let layer = 0.2;
+    let mut thin = plate_with(true, 4.0, 0.8);
+    let (volume, count) = added(&mut thin);
+    assert_eq!(count, 1, "a floor");
+    assert!(close(volume, std::f64::consts::PI * 0.4 * 0.4 * layer), "{volume}");
+    let mut wide = plate_with(true, 4.0, 1.0);
+    assert!(added(&mut wide).1 >= 2, "criss-cross");
+}
+
+/// A design saved before the flag moved: the counterbore's `bridge` length on its hole. Opened,
+/// the hole has none, the layers are no longer in the model, and the design has an FDM setup with
+/// a print bridge item, On, held by the hole's wall, that finds the hole.
+#[test]
+fn an_older_designs_counterbore_bridge_flag_becomes_an_item_in_an_fdm_setup() {
+    // The design as the old build wrote it: a plate with a counterbore cut from below, the hole
+    // carrying `bridge`, no manufacturing intent, and the pending change not yet applied.
+    let mut fresh = Session::default();
+    run(&mut fresh, "solid.box", json!({"length": 30, "width": 30, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    run(
+        &mut fresh,
+        "solid.hole",
+        json!({"position": [15, 15, 0], "direction": [0, 0, 1], "diameter": 6, "type": "counterbore", "cb_diameter": 11, "cb_depth": 4}),
+    );
+    let mut v: Value = serde_json::from_str(&fresh.doc.to_json()).expect("the design's JSON");
+    assert!(v.get("manufacturing_intent").is_none());
+    let mut bridged = 0;
+    for f in v["features"].as_array_mut().expect("features") {
+        if f["type"] == "hole" {
+            f["hole"]["bridge"] = json!("0.2 mm");
+            bridged += 1;
+        }
+    }
+    assert_eq!(bridged, 1);
+    if let Some(Value::Array(names)) = v.get_mut("format_pending") {
+        names.retain(|n| n != "manufacturing-intent");
+    }
+    let doc = solidcraft_doc::Document::from_json(&v.to_string()).expect("an old design opens");
+    let hole_has_bridge = doc.features.iter().any(|f| {
+        matches!(&f.kind, solidcraft_doc::FeatureKind::Hole { .. }) && serde_json::to_string(&f.kind).unwrap_or_default().contains("bridge")
+    });
+    assert!(!hole_has_bridge, "the feature no longer carries the flag");
+    let intent = &doc.manufacturing_intent;
+    assert_eq!(intent.setups.len(), 1, "{intent:?}");
+    assert_eq!((intent.setups[0].process, intent.setups[0].name.as_str()), (FabricationMode::Fdm, "FDM"));
+    assert_eq!(intent.active_setup.as_deref(), Some(intent.setups[0].id.as_str()));
+    assert_eq!(intent.items.len(), 1, "{intent:?}");
+    assert_eq!((intent.items[0].kind.as_str(), intent.items[0].state), ("print_bridge", solidcraft_doc::IntentState::On));
+    // The item finds the hole's step on the model without the layers, as an item that is on.
+    let mut s = Session::new(doc);
+    let found = detect(&mut s);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0]["state"].as_str(), found[0]["active"].as_bool(), found[0]["detected"].as_bool()), (Some("on"), Some(true), Some(true)));
+    // The model is the plain counterbore: nothing built the layers into it.
+    let nominal = fresh.model.state().body("Plate").map(|b| b.body.face_count());
+    assert_eq!(s.model.state().body("Plate").map(|b| b.body.face_count()), nominal);
+    // An export from the setup adds the floor; File > Export does not. Setting the item binds it to the body.
+    let dir = tempfile::tempdir().expect("a temp folder");
+    assert_eq!(setup_objects(&mut s, dir.path(), "migrated.3mf", json!({})), 2);
+    assert_eq!(plain_objects(&mut s, dir.path(), "plain.3mf"), 1);
+    run(&mut s, "intent.set", json!({"body": "Plate", "face": found[0]["target"][0], "visible": false}));
+    assert_eq!(s.doc.manufacturing_intent.items.len(), 1, "the body-less item is bound, not duplicated");
+    assert_eq!(s.doc.manufacturing_intent.items[0].target.body, "Plate");
+}
+
 // ---- The hole process kind: a thread for CNC, a heat-set insert for FDM, on the same hole. ----
 
 /// A 30 x 30 x 10 plate with a 2.5 mm hole through it at (15, 15): the tap drill of an M3x0.5
-/// thread, and a hole a 4 mm M3 insert bore would enlarge.
+/// thread, and a hole a 4 mm M3 insert bore would enlarge. It has an FDM setup (active) and a CNC
+/// setup, so the same part is made two ways.
 fn tapped_plate() -> Session {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 30, "width": 30, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
     run(&mut s, "solid.hole", json!({"position": [15, 15, 10], "diameter": 2.5}));
+    run(&mut s, "intent.setup.add", json!({"name": "Print", "process": "fdm"}));
+    run(&mut s, "intent.setup.add", json!({"name": "Mill", "process": "cnc"}));
     s
+}
+
+/// Make the setup `name` the active one.
+fn activate(s: &mut Session, name: &str) {
+    run(s, "intent.setup.activate", json!({"setup": name}));
 }
 
 /// A point on the hole's wall (radius 1.25, mid-height).
@@ -407,33 +772,44 @@ fn model_volumes(s: &mut Session) -> Vec<f64> {
     s.world_state().expect("state").bodies.iter().map(volume).collect()
 }
 
-/// What an export of `format` would write: the design's own copy with the intent applied.
+/// What an export from the active setup would write: the design's own copy with its intent applied.
 fn copy_for(s: &mut Session, format: solidcraft_io::Format) -> (solidcraft_doc::ModelState, crate::intent::Added) {
+    let setup = s.doc.active_setup().cloned().expect("an active setup");
     let world = s.world_state().expect("state");
     let mut copy = s.doc.painted(&world);
-    let added = crate::intent::apply_on_copy(&s.doc, &mut copy, &[], format, None).expect("a copy to apply to");
+    let added = crate::intent::apply_on_copy(&s.doc, &mut copy, &[], format, &setup).expect("a copy to apply to");
     (copy, added)
 }
 
-fn candidates(s: &mut Session, mode: &str) -> Vec<Value> {
-    run(s, "intent.detect", json!({"kind": "hole_process", "mode": mode}))["items"].as_array().cloned().unwrap_or_default()
+/// The holes the kind finds in the active setup.
+fn candidates(s: &mut Session) -> Vec<Value> {
+    run(s, "intent.detect", json!({"kind": "hole_process"}))["items"].as_array().cloned().unwrap_or_default()
+}
+
+/// The first face of the one hole the kind finds.
+fn found_wall(s: &mut Session) -> String {
+    candidates(s)[0]["target"][0].as_str().unwrap_or_default().to_string()
+}
+
+fn facets(p: &std::path::Path) -> usize {
+    std::fs::read_to_string(p).unwrap_or_default().matches("facet normal").count()
 }
 
 #[test]
 fn a_hole_is_a_candidate_and_applies_only_when_switched_on() {
     let mut s = tapped_plate();
-    run(&mut s, "intent.mode.set", json!({"mode": "fdm"}));
-    let found = candidates(&mut s, "fdm");
+    let found = candidates(&mut s);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0]["state"] == "auto" && found[0]["active"] == false && found[0]["detected"] == true, "{}", found[0]);
     assert_eq!(found[0]["variant"], "M3 insert", "the size follows the diameter: {}", found[0]);
     assert!(near(found[0]["radius_mm"].as_f64().unwrap_or(0.), 1.25), "{}", found[0]);
-    assert_eq!(candidates(&mut s, "cnc")[0]["variant"], "M3x0.5");
-    // Nothing applies, draws or is listed in the Browser until the user picks it: the first pick turns it on.
+    activate(&mut s, "Mill");
+    assert_eq!(candidates(&mut s)[0]["variant"], "M3x0.5");
+    activate(&mut s, "Print");
+    // Nothing applies, draws or is listed until the user picks it: the first pick turns it on.
     let world = s.world_state().expect("state");
-    let drawn = crate::intent::overlays(&s.doc, &world, s.doc.fabrication_mode()).expect("overlays");
+    let drawn = crate::intent::overlays(&s.doc, &world).expect("overlays");
     assert_eq!((drawn.found, drawn.active, drawn.items.len()), (0, 0, 0));
-    assert!(!crate::intent::has_active(&s.doc, &world));
     let pick = json!({"body": "Plate", "point": WALL, "kind": "hole_process"});
     let first = run(&mut s, "intent.set", pick.clone());
     assert!(first["item"]["state"] == "on" && first["item"]["active"] == true, "{first}");
@@ -452,14 +828,13 @@ fn a_hole_is_a_candidate_and_applies_only_when_switched_on() {
 #[test]
 fn an_fdm_export_enlarges_the_hole_on_its_copy_only() {
     let mut s = tapped_plate();
-    run(&mut s, "intent.mode.set", json!({"mode": "fdm"}));
     // The insert's own numbers, without the lead-in chamfer: the bore is a plain 4 mm cylinder
     // 5.7 mm deep from the entry (the top face), in the hole of radius 1.25.
     run(&mut s, "intent.set", json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on", "value": {"mode": "fdm", "fields": {"preset": "m3", "chamfer": 0}}}));
     let model = model_volumes(&mut s);
     let faces = s.world_state().expect("state").bodies.iter().map(|b| b.body.face_count()).collect::<Vec<_>>();
     let (copy, added) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
-    assert!(added.warnings.is_empty() && added.names.is_empty(), "{:?}", added.warnings);
+    assert!(added.warnings.is_empty() && added.names.is_empty() && added.skipped.is_empty(), "{:?}", added.warnings);
     let bored = copy.bodies.iter().map(volume).collect::<Vec<_>>();
     let delta = std::f64::consts::PI * (2.0_f64.powi(2) - 1.25_f64.powi(2)) * 5.7;
     assert!((model[0] - bored[0] - delta).abs() < 1e-4 * delta, "removed {} not {delta}", model[0] - bored[0]);
@@ -467,17 +842,20 @@ fn an_fdm_export_enlarges_the_hole_on_its_copy_only() {
     assert_eq!(model_volumes(&mut s), model);
     assert_eq!(s.world_state().expect("state").bodies.iter().map(|b| b.body.face_count()).collect::<Vec<_>>(), faces);
     assert!(!serde_json::to_string(&*s.doc).unwrap_or_default().contains("bore_diameter"), "only the choice is saved");
-    // The same through the files: STL and 3MF carry the bore (more facets, a wider hole), STEP does not.
+    // Through the files: a setup export and a File > Export that asks for the intent carry the
+    // bore (more facets), a plain File > Export does not.
     let dir = tempfile::tempdir().expect("a temp folder");
-    let facets = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default().matches("facet normal").count();
-    let (with, without) = (dir.path().join("with.stl"), dir.path().join("without.stl"));
-    run(&mut s, "file.export_stl", json!({"path": with.to_string_lossy(), "ascii": true}));
-    run(&mut s, "file.export_stl", json!({"path": without.to_string_lossy(), "ascii": true, "apply_intent": false}));
+    let (with, via_setup, without) = (dir.path().join("with.stl"), dir.path().join("setup.stl"), dir.path().join("without.stl"));
+    run(&mut s, "file.export", json!({"path": with.to_string_lossy(), "format": "stla", "manufacturing_intent": true}));
+    run(&mut s, "intent.setup.export", json!({"path": via_setup.to_string_lossy(), "format": "stla"}));
+    run(&mut s, "file.export", json!({"path": without.to_string_lossy(), "format": "stla"}));
     assert!(facets(&with) > facets(&without), "{} {}", facets(&with), facets(&without));
+    assert_eq!(facets(&with), facets(&via_setup));
     let (step, step_plain) = (dir.path().join("a.step"), dir.path().join("b.step"));
-    run(&mut s, "file.export_step", json!({"path": step.to_string_lossy()}));
-    run(&mut s, "file.export_step", json!({"path": step_plain.to_string_lossy(), "apply_intent": false}));
-    assert_eq!(std::fs::read_to_string(&step).unwrap_or_default().matches("CYLINDRICAL_SURFACE").count(), std::fs::read_to_string(&step_plain).unwrap_or_default().matches("CYLINDRICAL_SURFACE").count());
+    run(&mut s, "file.export", json!({"path": step.to_string_lossy(), "manufacturing_intent": true}));
+    run(&mut s, "file.export", json!({"path": step_plain.to_string_lossy()}));
+    let cylinders = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default().matches("CYLINDRICAL_SURFACE").count();
+    assert!(cylinders(&step) > cylinders(&step_plain), "the prepared STEP holds the bore too");
     // A hole already wider than the bore is left as it is, with a warning.
     let wall = found_wall(&mut s);
     run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "value": {"mode": "fdm", "fields": {"preset": "m3", "bore_diameter": 1.0}}}));
@@ -486,19 +864,30 @@ fn an_fdm_export_enlarges_the_hole_on_its_copy_only() {
     assert!(said.warnings.iter().any(|w| w.contains("already")), "{:?}", said.warnings);
 }
 
-/// The first face of the one hole the kind finds.
-fn found_wall(s: &mut Session) -> String {
-    candidates(s, "fdm")[0]["target"][0].as_str().unwrap_or_default().to_string()
+#[test]
+fn a_bore_that_would_thin_a_wall_below_the_profiles_minimum_is_refused_for_that_hole_alone() {
+    let mut s = tapped_plate();
+    run(&mut s, "intent.set", json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on", "value": {"mode": "fdm", "fields": {"preset": "m3"}}}));
+    let model = model_volumes(&mut s);
+    // 13 mm of plate stand round the hole: a 14 mm minimum wall cannot be kept, 12 mm can.
+    run(&mut s, "intent.setup.set", json!({"min_wall": 14}));
+    let (copy, said) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert_eq!(copy.bodies.iter().map(volume).collect::<Vec<_>>(), model, "the plate is as it was");
+    assert_eq!(said.skipped.len(), 1, "{:?}", said.warnings);
+    assert!(said.skipped[0].kind == "hole_process" && said.skipped[0].reason.contains("wall"), "{:?}", said.skipped);
+    run(&mut s, "intent.setup.set", json!({"min_wall": 12}));
+    let (bored, said) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert!(said.skipped.is_empty() && volume(&bored.bodies[0]) < model[0] - 1.0, "{:?}", said.warnings);
 }
 
 #[test]
 fn a_cnc_export_carries_a_cosmetic_thread_and_the_same_geometry() {
     let mut s = tapped_plate();
-    run(&mut s, "intent.mode.set", json!({"mode": "cnc"}));
+    activate(&mut s, "Mill");
     run(&mut s, "intent.set", json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on", "value": {"mode": "cnc", "fields": {"thread": "M3x0.5", "depth": 6}}}));
     let model = model_volumes(&mut s);
     let (copy, added) = copy_for(&mut s, solidcraft_io::Format::Step);
-    assert!(added.warnings.is_empty(), "{:?}", added.warnings);
+    assert!(added.warnings.is_empty() && added.skipped.is_empty(), "{:?}", added.warnings);
     assert_eq!(copy.bodies.iter().map(volume).collect::<Vec<_>>(), model, "a thread never changes a shape");
     assert_eq!(copy.threads.len(), 1, "{:?}", copy.threads);
     let t = &copy.threads[0];
@@ -507,14 +896,11 @@ fn a_cnc_export_carries_a_cosmetic_thread_and_the_same_geometry() {
     // From the entry (the top face, z = 10) down 6 mm along the hole's axis.
     assert!(near(t.start, 0.) && near(t.end, 6.), "{t:?}");
     assert!(near(t.axis_point.z, 10.) && near(t.axis.z, -1.) && near(t.axis_point.x, 15.), "{t:?}");
-    // The model holds no thread for it, and its own markings are those of the design.
+    // The model holds no thread for it, and the files are written.
     assert!(s.world_state().expect("state").threads.is_empty());
-    // The files are written, and a printed mesh gets no thread and no bore in CNC.
     let dir = tempfile::tempdir().expect("a temp folder");
-    run(&mut s, "file.export_step", json!({"path": dir.path().join("a.step").to_string_lossy()}));
-    let (mesh, said) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
-    assert!(mesh.threads.is_empty() && said.warnings.is_empty());
-    assert_eq!(mesh.bodies.iter().map(volume).collect::<Vec<_>>(), model);
+    run(&mut s, "intent.setup.export", json!({"path": dir.path().join("a.step").to_string_lossy()}));
+    run(&mut s, "file.export", json!({"path": dir.path().join("b.step").to_string_lossy(), "manufacturing_intent": true}));
     // An item with no value takes the thread its diameter says, to the hole's whole length.
     let wall = found_wall(&mut s);
     run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "value": {"mode": "cnc"}}));
@@ -523,9 +909,8 @@ fn a_cnc_export_carries_a_cosmetic_thread_and_the_same_geometry() {
 }
 
 #[test]
-fn mode_none_exports_unchanged_and_the_mode_switches_what_applies() {
+fn the_active_setup_switches_what_applies_and_no_setup_or_no_intent_is_plain() {
     let mut s = tapped_plate();
-    run(&mut s, "intent.mode.set", json!({"mode": "fdm"}));
     run(&mut s, "intent.set", json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on"}));
     let model = model_volumes(&mut s);
     // Both values live on the one item: the same part, two ways.
@@ -534,33 +919,35 @@ fn mode_none_exports_unchanged_and_the_mode_switches_what_applies() {
     run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "value": {"mode": "fdm", "fields": {"preset": "m3"}}}));
     assert_eq!(s.doc.manufacturing_intent.items.len(), 1);
     assert_eq!(s.doc.manufacturing_intent.items[0].values.len(), 2);
-    // FDM: the 3MF is bored, the STEP has no thread.
-    let (fdm_3mf, _) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
-    assert!(volume(&fdm_3mf.bodies[0]) < model[0] - 1.0);
-    let (fdm_step, _) = copy_for(&mut s, solidcraft_io::Format::Step);
-    assert!(fdm_step.threads.is_empty() && volume(&fdm_step.bodies[0]) == model[0]);
-    // CNC: the other way round, with the same choices.
-    run(&mut s, "intent.mode.set", json!({"mode": "cnc"}));
-    let (cnc_3mf, _) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
-    assert!(cnc_3mf.threads.is_empty() && volume(&cnc_3mf.bodies[0]) == model[0]);
-    let (cnc_step, _) = copy_for(&mut s, solidcraft_io::Format::Step);
-    assert_eq!(cnc_step.threads.len(), 1);
-    // None: nothing applies in any format, even when asked, and the files are those of a design without intent.
-    run(&mut s, "intent.mode.set", json!({"mode": "none"}));
+    // The print setup: the copy is bored and has no thread.
+    let (print, _) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert!(print.threads.is_empty() && volume(&print.bodies[0]) < model[0] - 1.0);
+    // The mill setup: the other way round, with the same choices.
+    activate(&mut s, "Mill");
+    let (mill, _) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert_eq!(mill.threads.len(), 1);
+    assert_eq!(volume(&mill.bodies[0]), model[0]);
+    // A setup with no process applies nothing in any format.
+    run(&mut s, "intent.setup.set", json!({"process": "none"}));
     for format in [solidcraft_io::Format::ThreeMf, solidcraft_io::Format::StlBinary, solidcraft_io::Format::Step] {
-        let world = s.world_state().expect("state");
-        let mut copy = s.doc.painted(&world);
-        let added = crate::intent::apply_on_copy(&s.doc, &mut copy, &[], format, Some(true)).expect("applied");
+        let (copy, added) = copy_for(&mut s, format);
         assert!(added.names.is_empty() && added.warnings.is_empty() && copy.threads.is_empty());
         assert_eq!(volume(&copy.bodies[0]), model[0], "{format:?}");
     }
+    run(&mut s, "intent.setup.set", json!({"process": "cnc"}));
+    // The files: no active setup, or the option left off (the intent not shown), write the plain design.
+    let dir = tempfile::tempdir().expect("a temp folder");
+    activate(&mut s, "Print");
+    let (shown, hidden, plain) = (dir.path().join("shown.stl"), dir.path().join("hidden.stl"), dir.path().join("none.stl"));
+    run(&mut s, "file.export", json!({"path": shown.to_string_lossy(), "format": "stla", "manufacturing_intent": true}));
+    run(&mut s, "file.export", json!({"path": hidden.to_string_lossy(), "format": "stla", "manufacturing_intent": false}));
+    run(&mut s, "intent.setup.activate", json!({}));
+    run(&mut s, "file.export", json!({"path": plain.to_string_lossy(), "format": "stla", "manufacturing_intent": true}));
+    assert!(facets(&shown) > facets(&hidden));
+    assert_eq!(facets(&hidden), facets(&plain));
     assert_eq!(model_volumes(&mut s), model);
-    // The off state and the option both leave the bore out.
-    run(&mut s, "intent.mode.set", json!({"mode": "fdm"}));
-    let world = s.world_state().expect("state");
-    let mut copy = s.doc.painted(&world);
-    crate::intent::apply_on_copy(&s.doc, &mut copy, &[], solidcraft_io::Format::ThreeMf, Some(false)).expect("applied");
-    assert_eq!(volume(&copy.bodies[0]), model[0]);
+    // The off state leaves the bore out.
+    activate(&mut s, "Print");
     run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "state": "off"}));
     assert_eq!(copy_for(&mut s, solidcraft_io::Format::ThreeMf).0.bodies.iter().map(volume).collect::<Vec<_>>(), model);
 }
@@ -568,7 +955,6 @@ fn mode_none_exports_unchanged_and_the_mode_switches_what_applies() {
 #[test]
 fn hostile_hole_values_are_refused_and_nothing_is_saved() {
     let mut s = tapped_plate();
-    run(&mut s, "intent.mode.set", json!({"mode": "fdm"}));
     let pick = |value: Value| json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on", "value": value});
     let bad = [
         json!({"mode": "cnc", "fields": {"thread": "M99x9"}}),
@@ -601,7 +987,7 @@ fn hostile_hole_values_are_refused_and_nothing_is_saved() {
     fields.insert("preset".to_string(), solidcraft_doc::IntentValue::Text { value: "m9".to_string() });
     fields.insert("depth".to_string(), solidcraft_doc::IntentValue::Number { value: f64::NAN });
     let mut values = std::collections::BTreeMap::new();
-    values.insert(solidcraft_doc::FabricationMode::Fdm, solidcraft_doc::IntentValue::Fields { fields });
+    values.insert(FabricationMode::Fdm, solidcraft_doc::IntentValue::Fields { fields });
     s.doc_mut().manufacturing_intent.items.push(solidcraft_doc::IntentItem {
         id: "hole_process:Plate:hand".to_string(),
         kind: "hole_process".to_string(),
@@ -614,6 +1000,7 @@ fn hostile_hole_values_are_refused_and_nothing_is_saved() {
     let (copy, said) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
     assert_eq!(copy.bodies.iter().map(volume).collect::<Vec<_>>(), model);
     assert!(said.warnings.iter().any(|w| w.contains("no insert preset")), "{:?}", said.warnings);
+    assert_eq!(said.skipped.len(), 1, "{:?}", said.skipped);
     // The design itself refuses a value that is not finite.
     let mut nan = std::collections::BTreeMap::new();
     nan.insert("depth".to_string(), solidcraft_doc::IntentValue::Number { value: f64::NAN });
@@ -622,36 +1009,36 @@ fn hostile_hole_values_are_refused_and_nothing_is_saved() {
         "Plate",
         &["x".to_string()],
         solidcraft_doc::IntentState::On,
-        solidcraft_doc::ValueChange::Set(solidcraft_doc::FabricationMode::Cnc, solidcraft_doc::IntentValue::Fields { fields: nan }),
+        solidcraft_doc::ValueChange::Set(FabricationMode::Cnc, solidcraft_doc::IntentValue::Fields { fields: nan }),
         None,
     );
     assert!(refused.is_err());
 }
 
 #[test]
-fn what_the_view_draws_for_a_hole_follows_the_mode() {
+fn what_the_view_draws_for_a_hole_follows_the_active_setup() {
     let mut s = tapped_plate();
-    run(&mut s, "intent.mode.set", json!({"mode": "fdm"}));
     run(&mut s, "intent.set", json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on"}));
-    let drawn = |s: &mut Session, mode: solidcraft_doc::FabricationMode| {
+    let drawn = |s: &mut Session| {
         let world = s.world_state().expect("state");
-        crate::intent::overlays(&s.doc, &world, mode).expect("overlays")
+        crate::intent::overlays(&s.doc, &world).expect("overlays")
     };
     use crate::intent::OverlayShape;
-    use solidcraft_doc::FabricationMode;
-    // FDM: the bore as a translucent solid, labelled with the insert.
-    let fdm = drawn(&mut s, FabricationMode::Fdm);
+    // FDM: the bore as an exact solid the view tessellates, labelled with the insert.
+    let fdm = drawn(&mut s);
     assert_eq!((fdm.found, fdm.active, fdm.items.len()), (1, 1, 1));
     let shapes = &fdm.items[0].shapes;
-    assert!(shapes.iter().any(|x| matches!(x, OverlayShape::Triangles(t) if !t.is_empty())));
+    assert!(shapes.iter().any(|x| matches!(x, OverlayShape::Solid(solids) if !solids.0.is_empty())), "{shapes:?}");
     assert!(shapes.iter().any(|x| matches!(x, OverlayShape::Label { text, .. } if text == "M3 insert")), "{shapes:?}");
     // CNC: dashed rings (open polylines) and the thread's name.
-    let cnc = drawn(&mut s, FabricationMode::Cnc);
+    activate(&mut s, "Mill");
+    let cnc = drawn(&mut s);
     let shapes = &cnc.items[0].shapes;
     assert!(shapes.iter().any(|x| matches!(x, OverlayShape::Polyline { closed: false, .. })));
     assert!(shapes.iter().any(|x| matches!(x, OverlayShape::Label { text, .. } if text.starts_with("M3"))), "{shapes:?}");
     // Nothing of it is geometry: the model has the one body and no thread.
     assert_eq!(s.world_state().expect("state").bodies.len(), 1);
+    assert!(s.world_state().expect("state").threads.is_empty());
 }
 
 #[test]
@@ -660,9 +1047,9 @@ fn a_hole_with_nothing_that_matches_it_says_so_and_is_left_alone() {
     run(&mut s, "solid.box", json!({"length": 30, "width": 30, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
     // 7.7 mm is no tap drill and no insert bore of the presets.
     run(&mut s, "solid.hole", json!({"position": [15, 15, 10], "diameter": 7.7}));
-    run(&mut s, "intent.mode.set", json!({"mode": "fdm"}));
+    fdm(&mut s);
     run(&mut s, "intent.set", json!({"body": "Plate", "point": [18.85, 15.0, 5.0], "kind": "hole_process", "state": "on"}));
-    assert_eq!(candidates(&mut s, "fdm")[0]["variant"], "hole");
+    assert_eq!(candidates(&mut s)[0]["variant"], "hole");
     let model = model_volumes(&mut s);
     let (copy, said) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
     assert_eq!(copy.bodies.iter().map(volume).collect::<Vec<_>>(), model);
@@ -674,4 +1061,27 @@ fn a_hole_with_nothing_that_matches_it_says_so_and_is_left_alone() {
     assert!(said.warnings.is_empty(), "{:?}", said.warnings);
     let delta = std::f64::consts::PI * (4.5_f64.powi(2) - 3.85_f64.powi(2)) * 4.0;
     assert!((model[0] - volume(&wide.bodies[0]) - delta).abs() < 1e-4 * delta);
+}
+
+#[test]
+fn a_hole_choice_survives_save_and_load() {
+    let mut s = tapped_plate();
+    run(&mut s, "intent.set", json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on", "value": {"mode": "fdm", "fields": {"preset": "m4", "chamfer": 0.25}}}));
+    let wall = found_wall(&mut s);
+    run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "value": {"mode": "cnc", "fields": {"thread": "M4", "depth": 5}}}));
+    let saved = s.doc.to_json();
+    let doc = solidcraft_doc::Document::from_json(&saved).expect("the design opens again");
+    assert_eq!(doc.manufacturing_intent, s.doc.manufacturing_intent);
+    let mut back = Session::new(doc);
+    let item = &back.doc.manufacturing_intent.items[0];
+    assert_eq!((item.kind.as_str(), item.state, item.values.len()), ("hole_process", solidcraft_doc::IntentState::On, 2));
+    assert_eq!(item.values[&FabricationMode::Fdm].field_text("preset"), Some("m4"));
+    assert_eq!(item.values[&FabricationMode::Cnc].field_number("depth"), Some(5.0));
+    // It applies the same way: the same bore, the same thread.
+    let (was, _) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    let (now, _) = copy_for(&mut back, solidcraft_io::Format::ThreeMf);
+    assert!(near(volume(&was.bodies[0]), volume(&now.bodies[0])));
+    activate(&mut back, "Mill");
+    let (mill, _) = copy_for(&mut back, solidcraft_io::Format::Step);
+    assert!(mill.threads.first().is_some_and(|t| t.designation.starts_with("M4") && near(t.end, 5.)), "{:?}", mill.threads);
 }

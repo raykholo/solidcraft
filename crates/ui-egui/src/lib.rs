@@ -153,6 +153,7 @@ pub mod icon_svg;
 pub mod icons;
 pub mod import_options;
 pub mod inference;
+pub mod input_sources;
 pub mod insert_handles;
 pub mod install;
 pub mod issue_report;
@@ -176,6 +177,7 @@ pub mod log_file;
 mod look_at_tests;
 #[cfg(test)]
 mod manage_dialogs_tests;
+pub mod manufacturing_settings;
 mod material_card_review;
 mod material_editor;
 
@@ -245,6 +247,7 @@ mod app_bar_custom;
 mod app_plugins;
 #[cfg(test)]
 mod apply_off_thread_tests;
+mod export_intent;
 mod export_name;
 mod expression_complete;
 #[cfg(test)]
@@ -309,6 +312,9 @@ pub mod plugin_install;
 pub(crate) mod plugin_menu;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_panels;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod plugin_screen_shader;
+pub(crate) mod plugin_screens;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_shaders;
 mod plugin_slots;
@@ -430,6 +436,7 @@ mod status_bar;
 mod sweep_dialog_tests;
 pub(crate) mod test_boat;
 pub mod theme;
+pub use solidcraft_ui_kit::theme_accent;
 pub use solidcraft_ui_kit::theme_files;
 #[cfg(test)]
 mod theme_files_tests;
@@ -542,6 +549,10 @@ pub struct UiState {
     pub view_angles_lock_pitch: bool,
     pub view_angles_lock_roll: bool,
     pub palette_open: bool,
+    /// Whether sketch and Show Dimensions labels omit the design's length unit (#16315).
+    /// A Sketch Palette display choice, never a saved Preferences row or geometry edit.
+    #[serde(skip)]
+    pub dimension_hide_design_unit: bool,
     /// Show only constraints of selected geometry in the Sketch Palette (view-only).
     #[serde(skip)]
     pub constraint_glyphs_selected_only: bool,
@@ -600,6 +611,7 @@ impl Default for UiState {
             view_angles_lock_pitch: false,
             view_angles_lock_roll: false,
             palette_open: false,
+            dimension_hide_design_unit: false,
             constraint_glyphs_selected_only: false,
             sketch_open_view: Default::default(),
             dark: true,
@@ -937,6 +949,8 @@ pub struct SolveApp {
     pub params: Option<params_dialog::ParamsDialog>,
     /// The Design Properties window, when open.
     pub design_properties: Option<design_properties::DesignProperties>,
+    /// The Manufacturing window of Document Settings (the fabrication mode and its settings).
+    pub manufacturing_settings: Option<manufacturing_settings::ManufacturingSettings>,
     /// The Sketch report window (`sketch.inspect` from the ribbon), when open.
     pub sketch_report: Option<sketch_report::SketchReport>,
     /// The Inspect Design window, when it is open (#20662).
@@ -1109,6 +1123,8 @@ pub struct SolveApp {
     pub(crate) insert_design_keeps_components: bool,
     /// The Plugins menu and the open plugin entry dialog (`plugin_menu`).
     pub(crate) plugin_menu: plugin_menu::State,
+    /// Running live plugin screens (`screen@0.1`) and where their faces are.
+    pub(crate) plugin_screens: plugin_screens::State,
     /// The view background a plugin draws (`shaders@0.1`), when one is chosen.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plugin_shaders: plugin_shaders::State,
@@ -1195,6 +1211,9 @@ pub struct SolveApp {
     /// A click that came in the same frame as typing before it, held for the next frame.
     held_click: Vec<egui::Event>,
     control_click: control_click::ControlClick,
+    /// The platform's pointers with their source kept (mouse, pen, eraser, touch), followed from
+    /// frame to frame (`input_sources`, docs/input-sources.md).
+    pub pointers: input_sources::Pointers,
     /// Pen-tip release positions from the platform, for this frame and for a held click.
     pen_release: Option<egui::Pos2>,
     held_pen_release: Option<egui::Pos2>,
@@ -1400,6 +1419,7 @@ impl SolveApp {
             last_fillet_radius: String::new(),
             params: None,
             design_properties: None,
+            manufacturing_settings: None,
             sketch_report: None,
             design_report: None,
             bom: None,
@@ -1480,6 +1500,7 @@ impl SolveApp {
             import_options_waiting: Default::default(),
             insert_design_keeps_components: false,
             plugin_menu: Default::default(),
+            plugin_screens: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plugin_shaders: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1522,6 +1543,7 @@ impl SolveApp {
             synthetic_mods: egui::Modifiers::default(),
             held_click: Vec::new(),
             control_click: control_click::ControlClick::default(),
+            pointers: input_sources::Pointers::default(),
             pen_release: None,
             held_pen_release: None,
             synthetic_press: false,
@@ -2074,6 +2096,9 @@ impl SolveApp {
         if id == "document.close" {
             return documents::close_clean(self, &params);
         }
+        if matches!(id, "view.next_tab" | "view.previous_tab") && self.agent_chat.following_document && !self.preferences.agent_shared_session {
+            return Err(documents::per_tab_cycle_refusal(id));
+        }
         // `new_tab`: the design opens in a tab of its own and the active one stays as it was.
         if matches!(id, "file.new" | "doc.open") && documents::take_new_tab(&mut params) {
             return documents::run_in_new_tab(self, id, params);
@@ -2170,7 +2195,7 @@ impl SolveApp {
             self.status_undo = false;
             self.status = None;
         }
-        let done = self.command_completed(id, r);
+        let done = self.command_completed_with_params(id, Some(params), r);
         if done.is_ok()
             && id == "view.navigate"
             && params.get("action").and_then(Value::as_str) == Some("turn_around")
@@ -2214,6 +2239,10 @@ impl SolveApp {
 
     /// Host effects shared by directly executed and already evaluated commands.
     pub(crate) fn command_completed(&mut self, id: &str, r: Result<Value, String>) -> Result<Value, String> {
+        self.command_completed_with_params(id, None, r)
+    }
+
+    fn command_completed_with_params(&mut self, id: &str, params: Option<&Value>, r: Result<Value, String>) -> Result<Value, String> {
         if self.dialog.as_ref().is_some_and(|dialog| dialog.command() == Some(id)) {
             self.sketch_edit_sequences.insert(self.session.uid, self.session.edit_start_sequence());
         }
@@ -2283,6 +2312,7 @@ impl SolveApp {
             }
             match id {
                 "ui.appBarReset" => self.toolbar_custom.reset_app_bar(),
+                "plugin.screen_run" => plugin_screens::run_command(self, v),
                 "sketch.create" | "sketch.edit" => {
                     let before = self.settled_cam();
                     let named = std::mem::take(&mut self.sketch_view_named);
@@ -2555,8 +2585,13 @@ impl SolveApp {
                     self.animate_to(to);
                 }
             }
-            // Curves drawn in construction (or centerline) mode take that line type.
-            sketch_palette::apply_mode(self, id, v);
+            // Curves drawn in construction (or centerline) mode take that line type. In
+            // Construction mode a command that says `construction` itself (Project and
+            // Intersect's checkbox) keeps its own choice; Centerline and Infinite still apply (#9945).
+            let explicit = params.and_then(|p| p.get("construction")).and_then(Value::as_bool).is_some();
+            if !(explicit && sketch_palette::mode(self) == 1) {
+                sketch_palette::apply_mode(self, id, v);
+            }
         }
         // Settings profiles live in the app: the engine only checked the parameters.
         let r = match r {
@@ -3785,6 +3820,46 @@ impl SolveApp {
             }
             return;
         }
+        // Vertex Chamfer cuts the corners selected in the viewport, by the distance Chamfer opens
+        // with; started with none selected, it says so instead of the command's "`vertices` must
+        // be a list of 1...1000 points" (#24590). The corners are kept as points, as picked.
+        if id == "solid.vertex_chamfer" {
+            let mut bodies: Vec<&str> = Vec::new();
+            let mut vertices = Vec::new();
+            for s in &self.session.selection {
+                if let solidcraft_engine::Sel::Vertex { body, point } = s {
+                    if !bodies.contains(&body.as_str()) {
+                        bodies.push(body.as_str());
+                    }
+                    vertices.push(*point);
+                }
+            }
+            if vertices.is_empty() {
+                let hint = tr!(self, "ui.vertex_chamfer_needs_vertices").to_owned();
+                self.set_status(hint, true);
+                self.restore_command_tab();
+                return;
+            }
+            if bodies.len() > 1 {
+                self.set_status("Select vertices from one body only for Vertex Chamfer.", true);
+                self.restore_command_tab();
+                return;
+            }
+            if vertices.len() > 1000 {
+                self.set_status(format!("Vertex Chamfer takes at most 1000 vertices ({} selected).", vertices.len()), true);
+                self.restore_command_tab();
+                return;
+            }
+            let body = bodies.first().copied().unwrap_or_default();
+            let mut params = json!({ "vertices": vertices, "distance": dialogs::length_default(&self.session, "1") });
+            if !body.is_empty() {
+                params["body"] = json!(body);
+            }
+            if self.run(id, params).is_err() {
+                self.restore_command_tab();
+            }
+            return;
+        }
         // Change Part Size with no standard part selected (its dialog had nothing to open on).
         if id == "parts.resize" {
             dialogs_part_size::needs_a_part(self);
@@ -4268,6 +4343,10 @@ impl SolveApp {
 
     /// Everything shown as selected, including the Assistant's temporary highlights.
     pub fn highlighted(&self) -> Vec<solidcraft_engine::Sel> {
+        // A colour previewed on the picked objects shows as it is, not under the selection's blue.
+        if matches!(self.dialog.as_ref().map(|d| &d.kind), Some(dialogs::Kind::Appearance(k)) if k.live) {
+            return Vec::new();
+        }
         let mut v = self.session.selection.clone();
         if joint_handles::began_on(self).is_some() {
             // While dragging a Move handle on the GPU motion table, sub-body highlights
@@ -5153,7 +5232,10 @@ impl SolveApp {
         // key must build its translated hint in the user's language, not in English.
         let _language = solidcraft_ui_text::scope(&self.preferences.language);
         panel_runtime::tick_app(self, ctx);
+        // A plugin screen with the keys takes them before any shortcut sees them.
+        plugin_screens::tick(self, ctx);
         render_ui::focus_shortcut(self, ctx);
+        sketch_modify_ui::tab_between_picks(self, ctx);
         // Sleep/wake often skips frames without a device-lost signal; refresh egui GPU textures
         // when the frame clock jumps so the chrome is not stuck blank (#8749).
         let frame_time = ctx.input(|i| i.time);
@@ -5297,6 +5379,21 @@ impl SolveApp {
     /// capture hides the report waits for it (the control channel's typing too).
     pub fn raw_input_hook(&mut self, raw: &mut egui::RawInput) {
         self.raw_input_hook_with_pen(raw, None);
+    }
+
+    /// Process a frame with the platform's raw pointer events (`input_sources`): the taps Pencil
+    /// mode and pen clicks need are read from them, and they stay readable in [`Self::pointers`]
+    /// for navigation and tools. The web app calls this before each frame.
+    pub fn raw_input_hook_with_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput, input: input_sources::PointerFrame) {
+        let taps = self.pointers.begin_frame(input, &raw.events);
+        self.raw_input_hook_with_taps(ctx, raw, taps);
+    }
+
+    /// Take in the platform's raw pointer events without Pencil mode's filtering, which is for the
+    /// web app only; then the usual hook. The desktop app calls this before each frame.
+    pub fn raw_input_hook_with_pointers(&mut self, raw: &mut egui::RawInput, input: input_sources::PointerFrame) {
+        let _ = self.pointers.begin_frame(input, &raw.events);
+        self.raw_input_hook(raw);
     }
 
     /// Process a frame with what the platform says about its taps (a pen tip lifted, a finger
@@ -5636,6 +5733,7 @@ impl SolveApp {
         issue_report::CadInput::block(self, ui, report_input);
         params_dialog::show(self, ui.ctx());
         design_properties::show(self, ui.ctx());
+        manufacturing_settings::show(self, ui.ctx());
         sketch_report::show(self, ui.ctx());
         design_report::show(self, ui.ctx());
         material_card_review::show(self, ui.ctx());
@@ -5727,8 +5825,7 @@ impl SolveApp {
 
         control_joint_drive::poll(self, ctx);
         agent_chat::bridge::poll_waits(self, ctx);
-        let has_background_chat =
-            !self.preferences.agent_shared_session && self.docs.background_mut().any(|slot| !slot.jobs.chat_jobs.held.is_empty());
+        let has_background_chat = self.docs.background_mut().any(|slot| !slot.jobs.chat_jobs.held.is_empty());
         // Held requests (and the agent chat's, which it hands over here) run even when the app
         // has no control channel of its own.
         if self.control_rx.is_none() && self.control_held.is_empty() && self.chat_jobs.held.is_empty() && !has_background_chat {
@@ -5774,6 +5871,7 @@ impl SolveApp {
                 continue;
             }
             if (waits && control_job::changes_the_design(&req.method) && !control_job::lists_designs(&req))
+                || (req.chat_turn.is_some() && agent_chat::is_busy_in_background(self))
                 || (self.file_picker_busy() && matches!(req.method.as_str(), "ui.file" | "ui.home"))
                 // A screenshot shows the whole design: it waits until an opened one is meshed.
                 || (open_meshing::active(self) && req.method == "ui.screenshot")
@@ -5862,9 +5960,7 @@ impl SolveApp {
             self.run_control(ctx, req);
             control::post_request_open_close(self);
         }
-        if !self.preferences.agent_shared_session {
-            self.drain_background_chat_jobs(ctx);
-        }
+        self.drain_background_chat_jobs(ctx);
     }
 
     /// Run a control request here, now, and reply (or queue the screenshot it asks for).
@@ -6082,6 +6178,7 @@ const STARTED_WITH_VALUES: &[&str] = &[
     "select.mode",
     "sketch.toggle_diameter",
     "sketch.toggle_driven",
+    "solid.vertex_chamfer",
     "tab.view.move_to_window",
     "view.ambient_occlusion",
     "view.angle_readout",

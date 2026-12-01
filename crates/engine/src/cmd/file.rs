@@ -212,7 +212,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .noundo()
         .contract(&EXPORT_CONTRACT)
         .output(crate::schema::output_schema_for::<crate::schema::file::FileExportResult>)
-        .params("path; format?: stl|stla|obj|step|3mf|3mf-tagged|glb|usd|3dm|urdf|mjcf|sdf|json, or plugin_id.entry for an installed exporter plugin (plugin.list exporters), which writes the whole design with options?: the slot's declared options (output files: a .zip path keeps the archive, otherwise path is a folder; overwrite?: bool, default false, permits replacing files in that folder; reply files lists written paths; default from extension; an extension SolidCraft doesn't write goes to the exporter plugin that claims it; mjcf: the whole assembly as a MuJoCo model, as file.export_mjcf, named by format (a `.xml` path alone is not MJCF); sdf: a Gazebo model folder, as file.export_sdf (the path is the folder, a `.sdf` ending dropped; name?, static?, model_uris?, quality?); docs/sdf.md; 3mf-tagged: 3MF whose triangles carry their B-rep face, at full precision, for meshing and analysis tools; docs/formats/3mf-face-tags.md; obj: the colours of the bodies go in a material library (`.mtl`) written next to the mesh file; glb: binary glTF in metres with Y up, each body placed and named, its colours, metallic, roughness and opacity as materials (a look that is not opaque is alpha blended), and the Glass a render setup gives a body as glTF transmission; Glass with subsurface scattering, Glass two setups give a body differently, or a body a render setup gives an image texture, is refused; urdf: the whole assembly as a robot, with STL meshes written next to it, or where mesh_prefix points with place_meshes; docs/urdf.md; 3dm: Rhino 8, written by cadmpeg: each body where the design shows it (no components), named and in its colour, as its exact shape when every face is planar and every edge straight, else as its mesh, with warnings for what the file leaves out; fcstd is refused, as cadmpeg cannot write a new FreeCAD file yet); bodies?: [names] (JSON, URDF and MJCF export the complete design); writer?: solidcraft|cadmpeg (STEP and IGES only, refused for the other formats; default solidcraft: SolidCraft's own writers; cadmpeg: written from the design by cadmpeg, STEP AP242 with the components and colours but no solid names, IGES 5.3 with each body where the design shows it, named and coloured; warnings say what the file leaves out); urdf only: mesh_prefix? (before each mesh file name, e.g. package://robot/meshes/), place_meshes? (default false: the meshes next to the .urdf whatever mesh_prefix says; true: written where mesh_prefix points, its folder made), effort? (default 1000), velocity? (default 10), mimic? (default false; true: motion links as <mimic>), images?: bool (URDF and OpenUSD, default false, true for OpenUSD with purpose: distribution; true: each shown canvas and decal is written as a textured quad, its image next to the URDF or, for OpenUSD, in the .usdz package, a .usda or .usdc file leaving them out with a warning; an OpenUSD export of chosen bodies writes none, with a warning); quality?: standard|fine|finest (STL, OBJ, 3MF, GLB, OpenUSD, Rhino, URDF and SDF: how closely the mesh follows curved faces, a chord tolerance of 2e-4, 5e-5 or 1e-5 of each body's size; default standard); chord?: mm, 0.001 to 1000 (instead of quality, for the same formats: one chord tolerance for every body; coarser gives fewer triangles); objects?: body|component (3MF only: one object per body, the default, or one object for each placed component with two or more bodies, with those bodies as its parts, so a slicer loads them as one object with parts); apply_intent?: bool (STL and 3MF: default true when the design's fabrication mode is not none, applying the mode's manufacturing intent to the file's own copy: print bridges in FDM mode; false leaves it out; see intent.mode.set); lay_on_print_faces?: bool (STL and 3MF only, default false: each body with a print face (body.print_face) is written laid on it, as a slicer export lays it → print_faces: the bodies laid, warnings: each body that has a print face but was written as it lies); solids?: body|face (ASCII STL, format stla only, default body: face writes one `solid <name>` block per B-rep face, named by the face's persistent name, for CFD meshers; docs/formats/stl-face-solids.md); physics?: bool (OpenUSD only, default false: true also writes the joints, gears and racks as PhysX couplings of their joints, the grounded placements, each placement as a rigid body and each component's mass as OpenUSD physics, for a simulator, for the whole design with its components only, else none with a warning; a jointed placement moved without capturing the move is written where its joints place it, with a warning); render_setup?: name (OpenUSD only, default none: the saved render setup whose image textures (base colour, roughness, metallic, and a normal map the file can show as the renderer does) a .usdz package holds on each body's mesh; a .usda or .usdc file is written without them, with a warning; and the optics it gives bodies, written as glass in every encoding: the index of refraction, and full transmission on the MaterialX OpenPBR shader); purpose?: interchange|distribution (OpenUSD only, default interchange: each body's exact shape beside its mesh, for another CAD program; distribution: meshes only, with the pictures shown on the model, for a viewer or a game engine); exact_brep?: bool (OpenUSD only, default true for interchange, false for distribution: each body's exact shape beside its mesh); a given images or exact_brep overrides the purpose's default"),
+        .params("path; format?: stl|stla|obj|step|3mf|3mf-tagged|glb|usd|3dm|urdf|mjcf|sdf|json, or plugin_id.entry for an installed exporter plugin (plugin.list exporters), which writes the whole design with options?: the slot's declared options (output files: a .zip path keeps the archive, otherwise path is a folder; overwrite?: bool, default false, permits replacing files in that folder; reply files lists written paths; default from extension; an extension SolidCraft doesn't write goes to the exporter plugin that claims it; mjcf: the whole assembly as a MuJoCo model, as file.export_mjcf, named by format (a `.xml` path alone is not MJCF); sdf: a Gazebo model folder, as file.export_sdf (the path is the folder, a `.sdf` ending dropped; name?, static?, model_uris?, quality?); docs/sdf.md; 3mf-tagged: 3MF whose triangles carry their B-rep face, at full precision, for meshing and analysis tools; docs/formats/3mf-face-tags.md; obj: the colours of the bodies go in a material library (`.mtl`) written next to the mesh file; glb: binary glTF in metres with Y up, each body placed and named, its colours, metallic, roughness and opacity as materials (a look that is not opaque is alpha blended), and the Glass a render setup gives a body as glTF transmission; Glass with subsurface scattering, Glass two setups give a body differently, or a body a render setup gives an image texture, is refused; urdf: the whole assembly as a robot, with STL meshes written next to it, or where mesh_prefix points with place_meshes; docs/urdf.md; 3dm: Rhino 8, written by cadmpeg: each body where the design shows it (no components), named and in its colour, as its exact shape when every face is planar and every edge straight, else as its mesh, with warnings for what the file leaves out; fcstd is refused, as cadmpeg cannot write a new FreeCAD file yet); bodies?: [names] (JSON, URDF and MJCF export the complete design); writer?: solidcraft|cadmpeg (STEP and IGES only, refused for the other formats; default solidcraft: SolidCraft's own writers; cadmpeg: written from the design by cadmpeg, STEP AP242 with the components and colours but no solid names, IGES 5.3 with each body where the design shows it, named and coloured; warnings say what the file leaves out); urdf only: mesh_prefix? (before each mesh file name, e.g. package://robot/meshes/), place_meshes? (default false: the meshes next to the .urdf whatever mesh_prefix says; true: written where mesh_prefix points, its folder made), effort? (default 1000), velocity? (default 10), mimic? (default false; true: motion links as <mimic>), images?: bool (URDF and OpenUSD, default false, true for OpenUSD with purpose: distribution; true: each shown canvas and decal is written as a textured quad, its image next to the URDF or, for OpenUSD, in the .usdz package, a .usda or .usdc file leaving them out with a warning; an OpenUSD export of chosen bodies writes none, with a warning); quality?: standard|fine|finest (STL, OBJ, 3MF, GLB, OpenUSD, Rhino, URDF and SDF: how closely the mesh follows curved faces, a chord tolerance of 2e-4, 5e-5 or 1e-5 of each body's size; default standard); chord?: mm, 0.001 to 1000 (instead of quality, for the same formats: one chord tolerance for every body; coarser gives fewer triangles); objects?: body|component (3MF only: one object per body, the default, or one object for each placed component with two or more bodies, with those bodies as its parts, so a slicer loads them as one object with parts); lay_on_print_faces?: bool (STL and 3MF only, default false: each body with a print face (body.print_face) is written laid on it, as a slicer export lays it → print_faces: the bodies laid, warnings: each body that has a print face but was written as it lies); solids?: body|face (ASCII STL, format stla only, default body: face writes one `solid <name>` block per B-rep face, named by the face's persistent name, for CFD meshers; docs/formats/stl-face-solids.md); physics?: bool (OpenUSD only, default false: true also writes the joints, gears and racks as PhysX couplings of their joints, the grounded placements, each placement as a rigid body and each component's mass as OpenUSD physics, for a simulator, for the whole design with its components only, else none with a warning; a jointed placement moved without capturing the move is written where its joints place it, with a warning); render_setup?: name (OpenUSD only, default none: the saved render setup whose image textures (base colour, roughness, metallic, and a normal map the file can show as the renderer does) a .usdz package holds on each body's mesh; a .usda or .usdc file is written without them, with a warning; and the optics it gives bodies, written as glass in every encoding: the index of refraction, and full transmission on the MaterialX OpenPBR shader); purpose?: interchange|distribution (OpenUSD only, default interchange: each body's exact shape beside its mesh, for another CAD program; distribution: meshes only, with the pictures shown on the model, for a viewer or a game engine); exact_brep?: bool (OpenUSD only, default true for interchange, false for distribution: each body's exact shape beside its mesh); a given images or exact_brep overrides the purpose's default; urdf, mjcf and sdf: expand_linked?: bool (default false: each linked component stays one welded block; true: the links, joints, motion links, joint dynamics and mass overrides of the designs linked components name are read through the folders you may use and put in the robot, every element named behind its placement path, a design that cannot be read, links back to one being expanded or is nested more than 8 levels deep staying welded with its reason in report; SDF: implies kinematics), pose?: current|reference (default current: the file's joints as the design has them now; reference: every joint at its zero moved into its limits; a URDF always has its joints at their zero, so it is the same file), kinematics?: bool (sdf only, default false: true writes every link and joint of the assembly, limits and dynamics, in model.sdf instead of one link; static then defaults to false; not with bodies) → report: {expanded, skipped, welded}: the joints that came out of expanded linked designs, the joints left out with their reasons, and the components held as one welded block; manufacturing_intent?: bool (STL, 3MF and STEP only, default false: the plain design; true applies the active setup's intent on the file's own copy, as intent.setup.export does: a design with no active setup is written plain; a detached item stops the export unless export_anyway: true, which leaves it out; not with writer: cadmpeg)"),
     // One command per format, so each File › Export item can have a key of its own; started
     // from a key or command search, the app opens the save picker (the mesh dialog for STL and
     // 3MF). Each takes `file.export`'s parameters for its format, without `format`.
@@ -242,7 +242,6 @@ pub static COMMANDS: &[CommandSpec] = &[
             "bodies?: [names] (default: every body; ",
             "quality?: standard|fine|finest (default standard); ",
             "chord?: mm, 0.001 to 1000 (instead of quality: the farthest a facet may stand off a curved face, the same for every body; coarser gives fewer triangles); ",
-            "apply_intent?: bool (STL and 3MF: default true when the design's fabrication mode is not none, applying the mode's manufacturing intent to the file's own copy: print bridges in FDM mode; false leaves it out; see intent.mode.set); ",
             "lay_on_print_faces?: bool (default false: as file.export); ",
             "ascii?: bool (default false: true writes ASCII STL); ",
             "solids?: body|face (default body; face, with ascii: true only: one named solid per B-rep face, as file.export) → {path, bytes, format, print_faces?, skipped?, warnings?}: STL (binary unless ascii), whatever the path's extension",
@@ -258,7 +257,6 @@ pub static COMMANDS: &[CommandSpec] = &[
             "quality?: standard|fine|finest (default standard); ",
             "chord?: mm, 0.001 to 1000 (instead of quality: the farthest a facet may stand off a curved face, the same for every body; coarser gives fewer triangles); ",
             "objects?: body|component (as file.export); ",
-            "apply_intent?: bool (STL and 3MF: default true when the design's fabrication mode is not none, applying the mode's manufacturing intent to the file's own copy: print bridges in FDM mode; false leaves it out; see intent.mode.set); ",
             "lay_on_print_faces?: bool (default false: as file.export) → {path, bytes, format, print_faces?, skipped?, warnings?}: 3MF, whatever the path's extension",
         )),
     CommandSpec::new("file.export_obj", "Export OBJ", crate::checked!("file.export_obj", export_obj_cmd))
@@ -284,7 +282,9 @@ pub static COMMANDS: &[CommandSpec] = &[
             "velocity? (default 10): for joints with none saved; ",
             "quality?: standard|fine|finest (default standard: the link meshes, as file.export_stl); ",
             "chord?: mm, 0.001 to 1000 (instead of quality: the farthest a facet may stand off a curved face, the same for every body; coarser gives fewer triangles); ",
-            "mimic? (default false; true: motion links as <mimic>); images?: bool (default false) → {path, format, files, links, joints, warnings}: the whole assembly as a robot, with STL meshes written next to it, or where mesh_prefix points with place_meshes; ",
+            "mimic? (default false; true: motion links as <mimic>); images?: bool (default false); ",
+            "expand_linked?: bool (default false: each linked component is one welded link; true: the links, joints, <mimic> links, joint dynamics and mass overrides of the designs linked components name are read, through the folders you may use, and put in the robot, each element named behind its placement path such as Arm_Elbow; a design that cannot be read, links back to one being expanded or is nested more than 8 levels deep stays one welded link, with its reason in report); ",
+            "pose?: current|reference (default current; a URDF has no starting pose, its joints are at their zero, so both give the same file) → {path, format, files, links, joints, warnings, report?: {expanded, skipped, welded} (with expand_linked or pose)}: the whole assembly as a robot, with STL meshes written next to it, or where mesh_prefix points with place_meshes; ",
             "docs/urdf.md",
         )),
     CommandSpec::new("file.export_urdf_options", "Export URDF with Options", crate::checked!("file.export_urdf_options", export_urdf_options_cmd))
@@ -299,7 +299,9 @@ pub static COMMANDS: &[CommandSpec] = &[
             "velocity? (default 10): for joints with none saved; ",
             "quality?: standard|fine|finest (default standard: the link meshes, as file.export_stl); ",
             "chord?: mm, 0.001 to 1000 (instead of quality: the farthest a facet may stand off a curved face, the same for every body; coarser gives fewer triangles); ",
-            "mimic? (default false; true: motion links as <mimic>); images?: bool (default false) → {path, format, files, links, joints, warnings}: the whole assembly as a robot, with STL meshes written next to it, or where mesh_prefix points with place_meshes; ",
+            "mimic? (default false; true: motion links as <mimic>); images?: bool (default false); ",
+            "expand_linked?: bool (default false: each linked component is one welded link; true: the links, joints, <mimic> links, joint dynamics and mass overrides of the designs linked components name are read, through the folders you may use, and put in the robot, each element named behind its placement path such as Arm_Elbow; a design that cannot be read, links back to one being expanded or is nested more than 8 levels deep stays one welded link, with its reason in report); ",
+            "pose?: current|reference (default current; a URDF has no starting pose, its joints are at their zero, so both give the same file) → {path, format, files, links, joints, warnings, report?: {expanded, skipped, welded} (with expand_linked or pose)}: the whole assembly as a robot, with STL meshes written next to it, or where mesh_prefix points with place_meshes; ",
             "called from a script or MCP it exports as file.export_urdf does; in the app it opens the export's options (mesh prefix, limits, mimic, where the meshes go) first; docs/urdf.md",
         )),
     CommandSpec::new("file.export_sdf", "Export SDF Model", crate::checked!("file.export_sdf", export_sdf_cmd))
@@ -314,7 +316,10 @@ pub static COMMANDS: &[CommandSpec] = &[
             "model_uris?: bool (default false: files named relative to model.sdf; true: model://<name>/<file>); ",
             "bodies?: [names] (default: every body; ",
             "quality?: standard|fine|finest; ",
-            "chord?: mm, 0.001 to 1000 (instead of quality: the farthest a facet may stand off a curved face, the same for every body; coarser gives fewer triangles); → {path, format, name, files, bodies, decals, warnings}: a Gazebo model folder with model.config, model.sdf, an STL per body and each shown decal's image on a textured COLLADA quad, the image also the visual's PBR albedo map; ",
+            "chord?: mm, 0.001 to 1000 (instead of quality: the farthest a facet may stand off a curved face, the same for every body; coarser gives fewer triangles); ",
+            "kinematics?: bool (default false: one link; true: every link and joint of the assembly with its limits and dynamics, an STL per link, no decals; static then defaults to false; not with bodies); ",
+            "expand_linked?: bool (default false; true: the links, joints, joint dynamics and mass overrides of the designs linked components name are read, through the folders you may use, and put in the model, each element named behind its placement path; implies kinematics; motion links are not written, SDFormat 1.9 has none); ",
+            "pose?: current|reference (with kinematics or expand_linked; default current: the links as the design has them now; reference: every joint at its zero moved into its limits; limits are written relative to the pose) → {path, format, name, files, bodies, decals, warnings, links?, joints?, report?}: a Gazebo model folder with model.config, model.sdf, an STL per body and each shown decal's image on a textured COLLADA quad, the image also the visual's PBR albedo map; ",
             "docs/sdf.md",
         )),
     CommandSpec::new("file.export_mjcf", "Export MJCF", crate::checked!("file.export_mjcf", export_mjcf_cmd))
@@ -323,8 +328,10 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&EXPORT_MJCF_CONTRACT)
         .output(crate::schema::output_schema_for::<crate::schema::file::MjcfExportResult>)
         .params(concat!(
-            "path → {path, format, files, bodies, joints, equalities, warnings}: ",
-            "the whole assembly as a MuJoCo model, at its current joint values, with STL meshes written next to it; ",
+            "path; ",
+            "expand_linked?: bool (default false: each linked component is one welded body; true: the bodies, joints, motion-link equality constraints, joint dynamics and mass overrides of the designs linked components name are read, through the folders you may use, and put in the model, each element named behind its placement path; a design that cannot be read, links back to one being expanded or is nested more than 8 levels deep stays one welded body, with its reason in report); ",
+            "pose?: current|reference (default current: each joint at its current value; reference: every joint at its zero moved into its limits, motion links applied) → {path, format, files, bodies, joints, equalities, warnings, report?: {expanded, skipped, welded} (with expand_linked or pose)}: ",
+            "the whole assembly as a MuJoCo model, at its current joint values (or the reference pose), with STL meshes written next to it; ",
             "docs/mjcf.md",
         )),
     CommandSpec::new("file.save_mesh", "Save As Mesh", crate::checked!("file.save_mesh", save_mesh))
@@ -342,8 +349,8 @@ pub static COMMANDS: &[CommandSpec] = &[
             "single_instance?: bool (default true; see file.send_to_slicer); ",
             "quality?: standard|fine|finest (STL, OBJ and 3MF: how closely the mesh follows curved faces, a chord tolerance of 2e-4, 5e-5 or 1e-5 of each body's size; default standard); ",
             "objects?: body|component (3MF only: one object per body, the default, or one object for each placed component with two or more bodies, with those bodies as its parts, so a slicer loads them as one object with parts); ",
-            "apply_intent?: bool (STL and 3MF: default true when the design's fabrication mode is not none, applying the mode's manufacturing intent to the file's own copy: print bridges in FDM mode; false leaves it out; see intent.mode.set); ",
-            "lay_on_print_faces?: bool (default false: each body with a print face (body.print_face) is saved laid on it; a file sent to `slicer` is laid on them whatever this says)",
+            "lay_on_print_faces?: bool (default false: each body with a print face (body.print_face) is saved laid on it; a file sent to `slicer` is laid on them whatever this says); ",
+            "manufacturing_intent?: bool (default false: the plain design; true: the active setup's intent is applied on the file's own copy, as intent.setup.export does, for STL, 3MF and STEP; with no active setup the file is plain; a detached item stops it unless export_anyway); export_anyway?: bool (with manufacturing_intent: write the file without the items whose face is gone, leaving them out)",
         )),
     CommandSpec::new("file.send_to_slicer", "Send to Slicer", send_to_slicer)
         .enabled(starts_programs)
@@ -358,6 +365,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "format?: 3mf|stl|3mf-tagged|step (default 3mf, in millimetres; a 3MF that can't be written goes as STL; step: the bodies as exact B-rep with their colours, which the slicer meshes itself, for slicers that read STEP); ",
             "name?: the file's name without extension, as the slicer shows it (default: the design's name and a code that tells designs and body selections apart; a given name is used as it is, so two sends under one name share one file; not used with copy_to, whose file is named after the design; refused when it is blank, over 240 bytes, starts or ends with a space or a dot, holds / \\ : * ? \" < > | or a control character, or is a name Windows keeps for a device, such as CON or NUL); ",
             "copy_to?: a folder to keep the file in instead (made if missing): it is named after the design with the next free -v<N>, and the reply has `version` and `copy`; ",
+            "manufacturing_intent?: bool (default false: the plain design; true: the active setup's intent is applied on the file's own copy, as intent.setup.export does, for STL, 3MF and STEP; with no active setup the file is plain; a detached item stops it unless export_anyway); export_anyway?: bool (with manufacturing_intent: write the file without the items whose face is gone, leaving them out); ",
             "copy_overwrite?: bool (default false; with copy_to: one file named after the design, replaced each time) → saves the bodies in this user's slicer folder and opens the file in the slicer. The file name stays the same for the same design and bodies, so sending again replaces it (use the slicer's Reload from disk); with copy_to the slicer opens the file in that folder instead",
         )),
     CommandSpec::new("file.open_in_easyprint", "Open with EasyPrint", easyprint::open_in_easyprint)
@@ -3743,6 +3751,23 @@ fn component_parts(s: &Session) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+/// `manufacturing_intent` and `export_anyway` as an export was asked for them
+/// ([`super::intent::export_flags`]); the default is the plain design.
+#[derive(Clone, Copy, Default)]
+pub(super) struct IntentOpt {
+    /// Apply the active setup's intent on the export's copy.
+    pub on: bool,
+    /// Write the file without the items whose face is gone, rather than stopping.
+    pub anyway: bool,
+}
+
+impl IntentOpt {
+    fn read(cmd: &str, p: &Value, format: Format) -> Result<Self> {
+        let (on, anyway) = super::intent::export_flags(cmd, p, format)?;
+        Ok(Self { on, anyway })
+    }
+}
+
 fn export_to(
     s: &Session,
     cmd: &str,
@@ -3752,24 +3777,7 @@ fn export_to(
     parts: &[(String, Vec<String>)],
     quality: solidcraft_io::MeshQuality,
     hierarchy: bool,
-) -> Result<Value> {
-    export_to_with(s, cmd, path, format, bodies, parts, quality, hierarchy, None)
-}
-
-/// [`export_to`] with the export's `apply_intent` option (#21070): `Some(false)` applies no
-/// manufacturing intent; anything else applies the design's active mode's intent to the file's own
-/// copy of the bodies (nothing while the mode is none).
-#[allow(clippy::too_many_arguments)]
-fn export_to_with(
-    s: &Session,
-    cmd: &str,
-    path: &str,
-    format: Format,
-    bodies: &[String],
-    parts: &[(String, Vec<String>)],
-    quality: solidcraft_io::MeshQuality,
-    hierarchy: bool,
-    intent: Option<bool>,
+    ix: IntentOpt,
 ) -> Result<Value> {
     if format == Format::Obj {
         // The colours of the bodies go in a material library beside the mesh file.
@@ -3791,20 +3799,18 @@ fn export_to_with(
             return Err(bad(cmd, "design JSON exports the complete document; omit bodies"));
         }
         solidcraft_io::write_design(&s.design()).map_err(|e| EngineError::Other(format!("{path}: {e}")))?
-    } else if format == Format::Step && bodies.is_empty() && !s.doc.occurrences.is_empty() {
-        solidcraft_io::step_assembly(&s.doc, &s.doc.painted(&s.model.state()), &name)?
+    } else if format == Format::Step && bodies.is_empty() && !s.doc.occurrences.is_empty() && !ix.on {
+        let bytes;
+        (bytes, warnings) = solidcraft_io::step_assembly(&s.doc, &s.doc.painted(&s.model.state()), &name)?;
+        bytes
     } else {
         // Bodies carry the colour they are shown in (appearance, material or imported), and the
         // file the design's properties where the format has a place for them.
         let bytes;
-        let mut state = s.doc.painted(&*s.world_state()?);
-        // What the design's manufacturing intent adds (print bridges in FDM mode) goes into this
-        // copy only.
-        let added = crate::intent::apply_on_copy(&s.doc, &mut state, bodies, format, intent).map_err(|e| bad(cmd, e))?;
+        let world = s.world_state()?;
+        let mut state = s.doc.painted(&world);
         let mut listed = bodies.to_vec();
-        if !listed.is_empty() {
-            listed.extend(added.names.iter().cloned());
-        }
+        let note = super::intent::for_export(s, cmd, ix.on, ix.anyway, &world, &mut state, format, &mut listed)?;
         (bytes, warnings) = solidcraft_io::export_with_parts_noted(
             &state,
             &listed,
@@ -3815,7 +3821,10 @@ fn export_to_with(
             quality,
             export_thumbnail(s, format, bodies).as_deref(),
         )?;
-        warnings.extend(added.warnings);
+        warnings.splice(0..0, note.warnings);
+        if ix.on && format == Format::Step && !s.doc.occurrences.is_empty() && bodies.is_empty() {
+            warnings.push("the design has components: the file holds the bodies as placed, not the assembly".to_string());
+        }
         bytes
     };
     solidcraft_io::vfs::write(path, &bytes).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
@@ -3826,7 +3835,7 @@ fn export_to_with(
 }
 
 fn skipped_from_warnings(warnings: &[String]) -> Vec<String> {
-    warnings.iter().filter_map(|w| w.split_once(": skipped: meshing failed").map(|(b, _)| b.to_string())).collect()
+    warnings.iter().filter_map(|w| w.split_once(": skipped: ").map(|(b, _)| b.to_string())).collect()
 }
 
 /// A picture of the part, drawn only for a format that has a place for it.
@@ -3870,18 +3879,6 @@ fn lay_on_print_faces(p: &Value, cmd: &str, format: Format) -> Result<bool> {
     }
 }
 
-/// `apply_intent` as the exports read it (#21070): false applies no manufacturing intent; true and
-/// absent apply the design's active mode's intent (nothing while the mode is none, so a design
-/// without intent exports as it always did). Every format accepts it: a kind decides which formats
-/// it has something to say in.
-fn intent_option(p: &Value, cmd: &str) -> Result<Option<bool>> {
-    match p.get("apply_intent") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(bad(cmd, "`apply_intent` must be true or false")),
-    }
-}
-
 /// Write the bodies as a mesh file (STL or 3MF), each laid on its print face: the file's size, and
 /// which bodies were laid and which were written as they lie, with what meshing them reported
 /// among the warnings.
@@ -3892,24 +3889,18 @@ fn write_laid(
     bodies: &[String],
     parts: &[(String, Vec<String>)],
     quality: solidcraft_io::MeshQuality,
-    intent: Option<bool>,
+    ix: IntentOpt,
 ) -> Result<(usize, print_face::Laid)> {
     let name = std::path::Path::new(path).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| s.doc.name.clone());
-    let mut state = s.doc.painted(&*s.world_state()?);
-    // The intent is applied first, on the bodies as the design has them (it is read along the
-    // design's directions), then each added body is laid with the body it belongs to.
-    let added = crate::intent::apply_on_copy(&s.doc, &mut state, bodies, format, intent).map_err(EngineError::Other)?;
+    let world = s.world_state()?;
+    let mut state = s.doc.painted(&world);
     let mut listed = bodies.to_vec();
-    if !listed.is_empty() {
-        listed.extend(added.names.iter().cloned());
-    }
-    let bodies = &listed[..];
-    let laid = print_face::lay_on_print_faces_with(s, &mut state, bodies, parts, &added.hosts);
+    let note = super::intent::for_export(s, "file.export", ix.on, ix.anyway, &world, &mut state, format, &mut listed)?;
+    let mut laid = print_face::lay_on_print_faces_with(s, &mut state, &listed, parts, &note.hosts);
+    laid.warnings.extend(note.warnings);
     let thumbnail = export_thumbnail(s, format, bodies);
-    let mut laid = laid;
-    laid.warnings.extend(added.warnings);
     let (bytes, notes) =
-        solidcraft_io::export_with_parts_noted(&state, bodies, parts, format, &name, &s.doc.metadata, quality, thumbnail.as_deref())?;
+        solidcraft_io::export_with_parts_noted(&state, &listed, parts, format, &name, &s.doc.metadata, quality, thumbnail.as_deref())?;
     laid.warnings.extend(notes);
     solidcraft_io::vfs::write(path, &bytes).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
     Ok((bytes.len(), laid))
@@ -3924,9 +3915,9 @@ fn export_laid(
     bodies: &[String],
     parts: &[(String, Vec<String>)],
     quality: solidcraft_io::MeshQuality,
-    intent: Option<bool>,
+    ix: IntentOpt,
 ) -> Result<Value> {
-    let (bytes, laid) = write_laid(s, path, format, bodies, parts, quality, intent)?;
+    let (bytes, laid) = write_laid(s, path, format, bodies, parts, quality, ix)?;
     let skipped = skipped_from_warnings(&laid.warnings);
     let reply = ExportResult {
         path: path.to_string(),
@@ -3949,9 +3940,9 @@ fn export_laid_to(
     bodies: &[String],
     parts: &[(String, Vec<String>)],
     quality: solidcraft_io::MeshQuality,
-    intent: Option<bool>,
+    ix: IntentOpt,
 ) -> Result<Value> {
-    let (bytes, laid) = write_laid(s, path, format, bodies, parts, quality, intent)?;
+    let (bytes, laid) = write_laid(s, path, format, bodies, parts, quality, ix)?;
     let reply = SaveMeshResult {
         path: path.to_string(),
         bytes,
@@ -4027,7 +4018,11 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let writer = crate::schema::file::export_writer(p.get("writer"), format).map_err(|e| bad(cmd, e))?;
     // Refused before URDF, MJCF and SDF go their own way, so none writes its file unlaid.
     let lay = lay_on_print_faces(p, cmd, format)?;
+    let ix = IntentOpt::read(cmd, p, format)?;
     if writer == Some(crate::schema::file::ExportWriter::Cadmpeg) {
+        if ix.on {
+            return Err(bad(cmd, "`manufacturing_intent` is for SolidCraft's own writers: cadmpeg's writes the plain design"));
+        }
         mesh_parts(s, p, cmd, format)?;
         return export_cadmpeg(s, cmd, path, &string_list(cmd, p, "bodies")?, mesh_quality(p, cmd)?, format, CadmpegChoices::default());
     }
@@ -4041,7 +4036,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
         if !string_list(cmd, p, "bodies")?.is_empty() {
             return Err(bad(cmd, "mjcf exports the whole assembly; omit bodies"));
         }
-        return export_mjcf(s, path);
+        return export_mjcf(s, cmd, path, p);
     }
     if format == Format::Sdf {
         return export_sdf(s, cmd, path, p);
@@ -4049,12 +4044,11 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     let quality = mesh_quality(p, cmd)?;
     let parts = mesh_parts(s, p, cmd, format)?;
     let bodies = string_list(cmd, p, "bodies")?;
-    let intent = intent_option(p, cmd)?;
     if face_solids {
-        return export_face_solids(s, path, &bodies, quality, lay, intent);
+        return export_face_solids(s, path, &bodies, quality, lay, ix);
     }
     if lay {
-        return export_laid(s, path, format, &bodies, &parts, quality, intent);
+        return export_laid(s, path, format, &bodies, &parts, quality, ix);
     }
     // Pictures are written only when asked (or for distribution), as URDF's are.
     let distribution = purpose == crate::schema::file::UsdPurpose::Distribution;
@@ -4063,7 +4057,7 @@ fn export(s: &mut Session, p: &Value) -> Result<Value> {
     if written_by_cadmpeg(format) {
         return export_cadmpeg(s, cmd, path, &bodies, quality, format, CadmpegChoices { physics, setup, images, meshes_only });
     }
-    export_to_with(s, cmd, path, format, &bodies, &parts, quality, hierarchy(p, cmd, format)?, intent)
+    export_to(s, cmd, path, format, &bodies, &parts, quality, hierarchy(p, cmd, format)?, ix)
 }
 
 /// `hierarchy` (GLB only, not read for the other formats): true, the default, writes each
@@ -4097,7 +4091,7 @@ fn export_with_plugin(s: &mut Session, cmd: &str, path: &str, exporter: &crate::
 fn export_step(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.export_step";
     let path = path_arg(p, cmd)?;
-    export_to(s, cmd, path, Format::Step, &string_list(cmd, p, "bodies")?, &[], solidcraft_io::MeshQuality::default(), true)
+    export_to(s, cmd, path, Format::Step, &string_list(cmd, p, "bodies")?, &[], solidcraft_io::MeshQuality::default(), true, IntentOpt::default())
 }
 
 fn export_stl(s: &mut Session, p: &Value) -> Result<Value> {
@@ -4110,14 +4104,13 @@ fn export_stl(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => return Err(bad(cmd, "`ascii` must be true or false")),
     };
     let lay = lay_on_print_faces(p, cmd, format)?;
-    let intent = intent_option(p, cmd)?;
     if stl_solids(p, cmd, format)? {
-        return export_face_solids(s, path, &bodies, quality, lay, intent);
+        return export_face_solids(s, path, &bodies, quality, lay, IntentOpt::default());
     }
     if lay {
-        return export_laid(s, path, format, &bodies, &[], quality, intent);
+        return export_laid(s, path, format, &bodies, &[], quality, IntentOpt::default());
     }
-    export_to_with(s, cmd, path, format, &bodies, &[], quality, true, intent)
+    export_to(s, cmd, path, format, &bodies, &[], quality, true, IntentOpt::default())
 }
 
 /// `solids` as the STL exports read it: `body` (the default) writes one solid for the file, `face`
@@ -4138,27 +4131,17 @@ fn stl_solids(p: &Value, cmd: &str, format: Format) -> Result<bool> {
 /// The ASCII STL export with `solids: face` (docs/formats/stl-face-solids.md): one named solid for
 /// each B-rep face, from the same mesh as the plain STL export. With `lay` each body with a print
 /// face is laid on it, as [`write_laid`] does.
-fn export_face_solids(
-    s: &Session,
-    path: &str,
-    bodies: &[String],
-    quality: solidcraft_io::MeshQuality,
-    lay: bool,
-    intent: Option<bool>,
-) -> Result<Value> {
+fn export_face_solids(s: &Session, path: &str, bodies: &[String], quality: solidcraft_io::MeshQuality, lay: bool, ix: IntentOpt) -> Result<Value> {
     solidcraft_io::vfs::check(path).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
-    let mut state = s.doc.painted(&*s.world_state()?);
-    let added = crate::intent::apply_on_copy(&s.doc, &mut state, bodies, Format::StlAscii, intent).map_err(EngineError::Other)?;
+    let world = s.world_state()?;
+    let mut state = s.doc.painted(&world);
     let mut listed = bodies.to_vec();
-    if !listed.is_empty() {
-        listed.extend(added.names.iter().cloned());
-    }
-    let bodies = &listed[..];
-    let laid = if lay { print_face::lay_on_print_faces_with(s, &mut state, bodies, &[], &added.hosts) } else { print_face::Laid::default() };
-    let (bytes, notes) = solidcraft_io::export_stl_face_solids(&state, bodies, quality)?;
+    let note = super::intent::for_export(s, "file.export", ix.on, ix.anyway, &world, &mut state, Format::StlAscii, &mut listed)?;
+    let laid = if lay { print_face::lay_on_print_faces_with(s, &mut state, &listed, &[], &note.hosts) } else { print_face::Laid::default() };
+    let (bytes, notes) = solidcraft_io::export_stl_face_solids(&state, &listed, quality)?;
     solidcraft_io::vfs::write(path, &bytes).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
-    let mut warnings = laid.warnings;
-    warnings.extend(added.warnings);
+    let mut warnings = note.warnings;
+    warnings.extend(laid.warnings);
     warnings.extend(notes);
     let skipped = skipped_from_warnings(&warnings);
     let reply = ExportResult {
@@ -4178,18 +4161,16 @@ fn export_3mf(s: &mut Session, p: &Value) -> Result<Value> {
     let path = path_arg(p, cmd)?;
     let parts = mesh_parts(s, p, cmd, Format::ThreeMf)?;
     let (bodies, quality) = (string_list(cmd, p, "bodies")?, mesh_quality(p, cmd)?);
-    let lay = lay_on_print_faces(p, cmd, Format::ThreeMf)?;
-    let intent = intent_option(p, cmd)?;
-    if lay {
-        return export_laid(s, path, Format::ThreeMf, &bodies, &parts, quality, intent);
+    if lay_on_print_faces(p, cmd, Format::ThreeMf)? {
+        return export_laid(s, path, Format::ThreeMf, &bodies, &parts, quality, IntentOpt::default());
     }
-    export_to_with(s, cmd, path, Format::ThreeMf, &bodies, &parts, quality, true, intent)
+    export_to(s, cmd, path, Format::ThreeMf, &bodies, &parts, quality, true, IntentOpt::default())
 }
 
 fn export_obj_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.export_obj";
     let path = path_arg(p, cmd)?;
-    export_to(s, cmd, path, Format::Obj, &string_list(cmd, p, "bodies")?, &[], mesh_quality(p, cmd)?, true)
+    export_to(s, cmd, path, Format::Obj, &string_list(cmd, p, "bodies")?, &[], mesh_quality(p, cmd)?, true, IntentOpt::default())
 }
 
 fn export_urdf_cmd(s: &mut Session, p: &Value) -> Result<Value> {
@@ -4199,7 +4180,7 @@ fn export_urdf_cmd(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn export_mjcf_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "file.export_mjcf";
-    export_mjcf(s, path_arg(p, cmd)?)
+    export_mjcf(s, cmd, path_arg(p, cmd)?, p)
 }
 
 fn export_urdf_options_cmd(s: &mut Session, p: &Value) -> Result<Value> {
@@ -4391,7 +4372,13 @@ fn export_sdf(s: &Session, cmd: &str, path: &str, p: &Value) -> Result<Value> {
         Some(Value::Bool(b)) => Ok(*b),
         Some(_) => Err(bad(cmd, format!("`{key}` must be true or false"))),
     };
-    let (is_static, model_uris) = (flag("static", true)?, flag("model_uris", false)?);
+    // `kinematics` writes every link and joint; expanding linked designs needs them, so it implies it.
+    let robot = robot_options(s, cmd, p)?;
+    let kinematic = flag("kinematics", false)? || robot.expand.is_some();
+    if !kinematic && robot.pose != solidcraft_io::urdf::Pose::Current {
+        return Err(bad(cmd, "`pose` needs `kinematics: true` (or `expand_linked: true`): a model of one link has no joints to pose"));
+    }
+    let (is_static, model_uris) = (flag("static", !kinematic)?, flag("model_uris", false)?);
     let folder = sdf_folder(path);
     let name = match p.get("name") {
         None | Some(Value::Null) => folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
@@ -4404,9 +4391,10 @@ fn export_sdf(s: &Session, cmd: &str, path: &str, p: &Value) -> Result<Value> {
     let quality = mesh_quality(p, cmd)?;
     let bodies = string_list(cmd, p, "bodies")?;
     let st = s.model.state();
-    let world = solidcraft_doc::world_state(&s.doc, &st)?;
     let mut warnings = Vec::new();
-    if !s.uncaptured_moves().is_empty() {
+    // The links and joints of the design with its uncaptured moves, as the URDF takes it.
+    let (jointed, held) = if kinematic { jointed_document(s) } else { (std::borrow::Cow::Borrowed(&*s.doc), Vec::new()) };
+    if !kinematic && !s.uncaptured_moves().is_empty() {
         warnings.push("components moved but not captured are exported where the design places them".to_string());
     }
     let decals = shown_decals(&s.doc, &st, &mut warnings)
@@ -4423,7 +4411,13 @@ fn export_sdf(s: &Session, cmd: &str, path: &str, p: &Value) -> Result<Value> {
         decals,
         description: format!("Exported by SolidCraft from the design {}", s.doc.name),
     };
-    let pkg = solidcraft_io::sdf_model(&s.doc, &s.doc.painted(&world), &options)?;
+    let pkg = if kinematic {
+        warnings.extend(held.iter().map(|name| held_warning(name)));
+        solidcraft_io::sdf_robot(&jointed, &jointed.painted(&st), &options, &robot)?
+    } else {
+        let world = solidcraft_doc::world_state(&s.doc, &st)?;
+        solidcraft_io::sdf_model(&s.doc, &s.doc.painted(&world), &options)?
+    };
     warnings.extend(pkg.warnings);
     let dir = folder.to_string_lossy().to_string();
     if solidcraft_io::vfs::is_file(&dir) {
@@ -4453,8 +4447,39 @@ fn export_sdf(s: &Session, cmd: &str, path: &str, p: &Value) -> Result<Value> {
         decals: pkg.decals,
         warnings,
         param_warnings: Vec::new(),
+        links: kinematic.then_some(pkg.links),
+        joints: kinematic.then_some(pkg.joints),
+        report: pkg.report.as_ref().map(crate::schema::file::RobotExportReport::from),
     };
     serde_json::to_value(reply).map_err(|e| EngineError::Other(e.to_string()))
+}
+
+/// `pose` and `expand_linked` of a robot export (URDF, MJCF and SDF with its kinematics): the
+/// joint values the file is written at, and whether the designs linked components name are read
+/// and expanded into it. Both are optional, and leaving both out writes what the export always
+/// wrote. The designs are read by [`robot_links::RobotDesigns`], through the folder scope.
+fn robot_options(s: &Session, cmd: &str, p: &Value) -> Result<solidcraft_io::urdf::RobotOptions> {
+    use solidcraft_io::urdf::{LinkedExpansion, Pose, RobotOptions};
+    let pose = match p.get("pose") {
+        None | Some(Value::Null) => Pose::Current,
+        Some(Value::String(v)) if v == "current" => Pose::Current,
+        Some(Value::String(v)) if v == "reference" => Pose::Reference,
+        Some(v) => return Err(bad(cmd, format!("`pose` must be current or reference, not {v}"))),
+    };
+    let expand = match p.get("expand_linked") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(bad(cmd, "`expand_linked` must be true or false")),
+    };
+    let loader = std::sync::Arc::new(super::component_link::robot_links::RobotDesigns { validation: s.validation() });
+    Ok(RobotOptions { pose, expand: expand.then(|| LinkedExpansion { loader, file: s.path.clone() }) })
+}
+
+/// The URDF or MJCF export report a reply carries: only when the call gave `expand_linked` or
+/// `pose`, so a plain export replies as it always has. (SDF's comes with `kinematics` too.)
+fn robot_report(p: &Value, report: &solidcraft_io::urdf::RobotReport) -> Option<crate::schema::file::RobotExportReport> {
+    let given = |k: &str| !matches!(p.get(k), None | Some(Value::Null));
+    (given("expand_linked") || given("pose")).then(|| crate::schema::file::RobotExportReport::from(report))
 }
 
 /// The OpenUSD encoding a name or extension asks for: text, binary or package.
@@ -4670,6 +4695,7 @@ fn export_urdf(s: &Session, cmd: &str, path: &str, p: &Value) -> Result<Value> {
         mimic: flag("mimic", false)?,
         decals: Vec::new(),
         quality: mesh_quality(p, cmd)?,
+        robot: robot_options(s, cmd, p)?,
     };
     // The pictures shown on the model are written only when asked for, so an export made the
     // usual way writes what it always has.
@@ -4721,24 +4747,34 @@ fn export_urdf(s: &Session, cmd: &str, path: &str, p: &Value) -> Result<Value> {
         }
         written.push(t.clone());
     }
-    Ok(
-        json!({"path": path, "format": "Urdf", "files": written, "links": pkg.model.links.len(), "joints": pkg.model.joints.len(), "warnings": pkg.warnings}),
-    )
+    let mut reply = json!({
+        "path": path, "format": "Urdf", "files": written, "links": pkg.model.links.len(), "joints": pkg.model.joints.len(),
+        "warnings": pkg.warnings,
+    });
+    if let Some(report) = robot_report(p, &pkg.report) {
+        reply["report"] = serde_json::to_value(report).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+    }
+    Ok(reply)
 }
 
 /// The assembly as an MJCF and its meshes next to it (docs/mjcf.md): the design as the URDF export
 /// takes it ([`jointed_document`]), the meshes first and the `.xml` last.
-fn export_mjcf(s: &Session, path: &str) -> Result<Value> {
+fn export_mjcf(s: &Session, cmd: &str, path: &str, p: &Value) -> Result<Value> {
+    let options = solidcraft_io::MjcfOptions { robot: robot_options(s, cmd, p)? };
     let stem = std::path::Path::new(path).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| s.doc.name.clone());
     let st = s.model.state();
     let (doc, held) = jointed_document(s);
-    let mut pkg = solidcraft_io::mjcf(&doc, &doc.painted(&st), &stem)?;
+    let mut pkg = solidcraft_io::mjcf_with(&doc, &doc.painted(&st), &stem, &options)?;
     pkg.warnings.extend(held.iter().map(|n| held_warning(n)));
     let written = write_package(path, &pkg.meshes, pkg.xml.as_bytes())?;
-    Ok(json!({
+    let mut reply = json!({
         "path": path, "format": "Mjcf", "files": written, "bodies": pkg.bodies, "joints": pkg.joints,
         "equalities": pkg.equalities, "warnings": pkg.warnings,
-    }))
+    });
+    if let Some(report) = robot_report(p, &pkg.report) {
+        reply["report"] = serde_json::to_value(report).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
+    }
+    Ok(reply)
 }
 
 fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {
@@ -4764,6 +4800,7 @@ fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {
     // Read before `slicer`, so a wrong value is refused there too; a file sent to a slicer is laid
     // on its print faces whatever this says.
     let lay = lay_on_print_faces(p, cmd, format)?;
+    let ix = IntentOpt::read(cmd, p, format)?;
     if let Some(spec) = str_(p, "slicer") {
         #[cfg(target_arch = "wasm32")]
         {
@@ -4786,15 +4823,15 @@ fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {
                 copy: None,
                 single_instance: bool_(p, "single_instance").unwrap_or(true),
                 wait: send::Wait::Block,
+                intent: ix,
             },
         );
     }
     let bodies = string_list(cmd, p, "bodies")?;
-    let intent = intent_option(p, cmd)?;
     if lay {
-        return export_laid_to(s, path, format, &bodies, &parts, quality, intent);
+        return export_laid_to(s, path, format, &bodies, &parts, quality, ix);
     }
-    export_to_with(s, cmd, path, format, &bodies, &parts, quality, true, intent)
+    export_to(s, cmd, path, format, &bodies, &parts, quality, true, ix)
 }
 
 /// The browser build can't start a program.
@@ -4857,6 +4894,7 @@ fn send_to_slicer(s: &mut Session, p: &Value) -> Result<Value> {
                 copy,
                 single_instance: bool_(p, "single_instance").unwrap_or(true),
                 wait,
+                intent: IntentOpt::read(cmd, p, format)?,
             },
         )
     }
@@ -4948,6 +4986,10 @@ mod mjcf_tests;
 #[cfg(test)]
 #[path = "urdf_tests.rs"]
 mod urdf_tests;
+
+#[cfg(test)]
+#[path = "robot_links_tests.rs"]
+mod robot_links_tests;
 
 #[cfg(test)]
 mod tests {

@@ -3,11 +3,15 @@
 //! (chosen from an insert preset, with its bore diameter, depth and optional lead-in chamfer).
 //! The model's hole is the nominal one and never changes:
 //!
-//! - the view draws a thread callout (dashed rings and the designation) in CNC, and the bore as a
-//!   translucent solid with its label (`M3 insert`) in FDM;
-//! - an STL or 3MF export (FDM) enlarges the hole to the insert's bore on its own copy;
-//! - any other export (CNC) gives its copy a cosmetic thread on the hole, the same record a
+//! - the view draws a thread callout (dashed rings and the designation) in a CNC setup, and the
+//!   bore as a translucent solid with its label (`M3 insert`) in an FDM setup;
+//! - an export from (or through) an FDM setup enlarges the hole to the insert's bore on its own
+//!   copy, in any format;
+//! - an export from a CNC setup gives its copy a cosmetic thread on the hole, the same record a
 //!   Hole's tapped thread evaluates to, and never changes a shape.
+//!
+//! An insert whose bore would leave the body invalid, or a wall thinner than the FDM profile's
+//! minimum wall, is refused for that hole alone (`copy.skip`); the rest of the setup applies.
 //!
 //! # Detection
 //!
@@ -37,13 +41,12 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
 use solidcraft_doc::thread_forms::{ThreadForm, ThreadHand};
-use solidcraft_doc::{Document, FabricationMode, IntentValue, ModelBody, TappedThread, TappedThreadFamily, ThreadInfo};
+use solidcraft_doc::{Document, FabricationMode, FdmSettings, IntentSetup, IntentValue, ModelBody, TappedThread, TappedThreadFamily, ThreadInfo};
 use solidcraft_geom::prelude::*;
 use solidcraft_io::Format;
 use solidcraft_kernel::{BoolOp, PointClass};
 
-use super::print_bridge::is_printed_mesh;
-use super::{Ctx, Entry, ExportCopy, IntentKind, OverlayShape, Preset, Suggestion};
+use super::{Ctx, Entry, ExportCopy, IntentKind, OverlayShape, Preset, Solids, Suggestion};
 use crate::schema::intent::{HoleProcessCnc, HoleProcessFdm};
 
 /// The kind's id in the design file and the commands.
@@ -336,26 +339,38 @@ fn thread_shapes(hole: &HoleData, cnc: &Cnc) -> Vec<OverlayShape> {
     out
 }
 
-/// The insert's bore as a translucent solid, with its label.
-fn bore_shapes(hole: &HoleData, fdm: &Fdm) -> Vec<OverlayShape> {
-    const SIDES: usize = 32;
-    let (u, v) = across(hole.inward);
+/// The insert's bore as a revolved solid, from `ext` above the hole's entry down the hole's axis
+/// (with its lead-in chamfer): the tool a copy is cut with, and the solid the view draws.
+fn bore_tool(hole: &HoleData, fdm: &Fdm, ext: f64) -> Result<solidcraft_kernel::Body, String> {
     let r = fdm.bore_diameter / 2.0;
     let depth = fdm.bore_depth.min(hole.length);
-    let ring = |s: f64, i: usize| {
-        let a = TAU * i as f64 / SIDES as f64;
-        arr(hole.entry + hole.inward * s + (u * a.cos() + v * a.sin()) * r)
+    let c = fdm.chamfer.clamp(0.0, depth * 0.5);
+    let up = -hole.inward;
+    let plane = Plane::new(hole.entry, up.any_perp(), up).ok_or("the hole's axis has no direction")?;
+    let pts: Vec<Vec2> = if c > 1e-9 {
+        vec![Vec2::new(0.0, ext), Vec2::new(r + c + ext, ext), Vec2::new(r, -c), Vec2::new(r, -depth), Vec2::new(0.0, -depth)]
+    } else {
+        vec![Vec2::new(0.0, ext), Vec2::new(r, ext), Vec2::new(r, -depth), Vec2::new(0.0, -depth)]
     };
-    let (top, bottom) = (arr(hole.entry), arr(hole.entry + hole.inward * depth));
-    let mut triangles = Vec::new();
-    for i in 0..SIDES {
-        let j = (i + 1) % SIDES;
-        triangles.push([ring(0.0, i), ring(0.0, j), ring(depth, j)]);
-        triangles.push([ring(0.0, i), ring(depth, j), ring(depth, i)]);
-        triangles.push([top, ring(0.0, j), ring(0.0, i)]);
-        triangles.push([bottom, ring(depth, i), ring(depth, j)]);
+    let region = Region2 { outer: Loop2::polygon(&pts), holes: Vec::new() };
+    solidcraft_kernel::revolve(&plane, &[region], Vec2::ZERO, Vec2::Y, TAU)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "the insert's bore could not be built".to_string())
+}
+
+/// The insert's bore as a translucent solid (the view tessellates it like any model body), with
+/// its label.
+fn bore_shapes(hole: &HoleData, fdm: &Fdm) -> Vec<OverlayShape> {
+    let (u, _) = across(hole.inward);
+    let r = fdm.bore_diameter / 2.0;
+    let mut shapes = Vec::new();
+    if let Ok(tool) = bore_tool(hole, fdm, 0.0) {
+        shapes.push(OverlayShape::Solid(Solids(vec![Arc::new(ModelBody::new("Insert bore".into(), tool, 0))])));
     }
-    vec![OverlayShape::Triangles(triangles), OverlayShape::Label { at: arr(hole.entry + u * (r * 1.4 + 1.0)), text: fdm.label.clone() }]
+    shapes.push(OverlayShape::Label { at: arr(hole.entry + u * (r * 1.4 + 1.0)), text: fdm.label.clone() });
+    shapes
 }
 
 impl IntentKind for HoleProcess {
@@ -402,7 +417,7 @@ impl IntentKind for HoleProcess {
 
     fn detect(&self, cx: &Ctx) -> Result<Vec<Suggestion>, String> {
         let up = {
-            let d = cx.doc.manufacturing_intent.fdm.direction;
+            let d = cx.profile.direction;
             Vec3::new(d[0], d[1], d[2])
         };
         let mut out = Vec::new();
@@ -442,18 +457,19 @@ impl IntentKind for HoleProcess {
         }
     }
 
-    fn apply_on_copy(&self, doc: &Document, mode: FabricationMode, entries: &[&Entry], format: Format, copy: &mut ExportCopy) {
-        let printed = is_printed_mesh(format);
+    fn apply_on_copy(&self, doc: &Document, setup: &IntentSetup, entries: &[&Entry], _format: Format, copy: &mut ExportCopy) {
         for e in entries {
             let Some(hole) = e.data::<HoleData>() else { continue };
             let first = e.target.first().map_or("", String::as_str);
-            let result = match mode {
-                FabricationMode::Fdm if printed => resolve_fdm(doc, &e.body, first, hole).and_then(|f| bore(copy, &e.instance, hole, &f)),
-                FabricationMode::Cnc if !printed => resolve_cnc(doc, &e.body, first, hole).map(|c| thread(copy, &e.instance, hole, &c)),
-                _ => Ok(()),
+            let result = match setup.process {
+                FabricationMode::Fdm => resolve_fdm(doc, &e.body, first, hole).and_then(|f| bore(copy, &e.instance, hole, &f, &setup.profile)),
+                FabricationMode::Cnc => resolve_cnc(doc, &e.body, first, hole).map(|c| thread(copy, &e.instance, hole, &c)).map(|()| None),
+                FabricationMode::None => Ok(None),
             };
-            if let Err(why) = result {
-                copy.warn(format!("`{}`: the hole at `{first}` is left as it is: {why}", e.instance));
+            match result {
+                Ok(Some(note)) => copy.warn(format!("`{}`: the hole at `{first}`: {note}", e.instance)),
+                Ok(None) => {}
+                Err(why) => copy.skip(ID, e, why),
             }
         }
     }
@@ -483,32 +499,53 @@ fn thread(copy: &mut ExportCopy, instance: &str, hole: &HoleData, cnc: &Cnc) {
     });
 }
 
+/// Whether a wall of at least `min_wall` stands round the bore: sample the old body at that
+/// distance from the bore's axis, at three depths and round the circle; any point in the open
+/// means the bore leaves less than the minimum.
+fn keeps_wall(old: &ModelBody, hole: &HoleData, fdm: &Fdm, min_wall: f64) -> bool {
+    if min_wall <= 0.0 {
+        return true;
+    }
+    let (u, v) = across(hole.inward);
+    let reach = fdm.bore_diameter / 2.0 + min_wall * 0.999;
+    let depth = fdm.bore_depth.min(hole.length);
+    for s in [0.25, 0.5, 0.75] {
+        for i in 0..16 {
+            let a = TAU * f64::from(i) / 16.0;
+            let p = hole.entry + hole.inward * (depth * s) + (u * a.cos() + v * a.sin()) * reach;
+            if matches!(old.body.classify_point(p), Ok(PointClass::Outside)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Enlarge the export copy's hole to the insert's bore: a revolved tool (the bore, with its
-/// lead-in chamfer) cut from the copy's body, from the hole's entry.
-fn bore(copy: &mut ExportCopy, instance: &str, hole: &HoleData, fdm: &Fdm) -> Result<(), String> {
+/// lead-in chamfer) cut from the copy's body, from the hole's entry. Refused (`Err`) when the
+/// cut would not leave a valid solid or would thin a wall below `profile.min_wall`; `Ok(note)`
+/// when it applied with something to say.
+fn bore(copy: &mut ExportCopy, instance: &str, hole: &HoleData, fdm: &Fdm, profile: &FdmSettings) -> Result<Option<String>, String> {
     let r = fdm.bore_diameter / 2.0;
     if r <= hole.radius + 1e-6 {
-        return Err(format!("it is already {} mm wide, as wide as the insert's bore ({} mm)", round(hole.radius * 2.0), round(fdm.bore_diameter)));
+        return Ok(Some(format!(
+            "it is already {} mm wide, as wide as the insert's bore ({} mm): left as it is",
+            round(hole.radius * 2.0),
+            round(fdm.bore_diameter)
+        )));
     }
     let depth = fdm.bore_depth.min(hole.length);
     let at = copy.state.bodies.iter().position(|b| b.name == instance).ok_or("the body is not in the export")?;
     let old = copy.state.bodies.get(at).ok_or("the body is not in the export")?;
+    if !keeps_wall(old, hole, fdm, profile.min_wall) {
+        return Err(format!("the bore would leave a wall thinner than the setup's minimum of {} mm", round(profile.min_wall)));
+    }
     let ext = (old.body.size() * 1e-4).max(1e-3);
-    let c = fdm.chamfer.clamp(0.0, depth * 0.5);
-    let up = -hole.inward;
-    let plane = Plane::new(hole.entry, up.any_perp(), up).ok_or("the hole's axis has no direction")?;
-    let pts: Vec<Vec2> = if c > 1e-9 {
-        vec![Vec2::new(0.0, ext), Vec2::new(r + c + ext, ext), Vec2::new(r, -c), Vec2::new(r, -depth), Vec2::new(0.0, -depth)]
-    } else {
-        vec![Vec2::new(0.0, ext), Vec2::new(r, ext), Vec2::new(r, -depth), Vec2::new(0.0, -depth)]
-    };
-    let region = Region2 { outer: Loop2::polygon(&pts), holes: Vec::new() };
-    let tool = solidcraft_kernel::revolve(&plane, &[region], Vec2::ZERO, Vec2::Y, TAU)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .next()
-        .ok_or("the insert's bore could not be built")?;
+    let tool = bore_tool(hole, fdm, ext)?;
     let cut = solidcraft_kernel::boolean(&old.body, &tool, BoolOp::Cut).map_err(|e| e.to_string())?.ok_or("cutting the bore leaves nothing of the body")?;
+    if let Some(first) = cut.validity().first() {
+        return Err(format!("`{instance}` would not be a valid solid with the bore: {first}"));
+    }
     // The colour and look carry over; the paint of single faces is by face number, which the cut renumbers.
     let paint = old.body.paint().cloned().map(|mut p| {
         p.faces.clear();
@@ -527,8 +564,7 @@ fn bore(copy: &mut ExportCopy, instance: &str, hole: &HoleData, fdm: &Fdm) -> Re
     if let Some(slot) = copy.state.bodies.get_mut(at) {
         *slot = made;
     }
-    if fdm.bore_depth > hole.length + 1e-6 {
-        copy.warn(format!("`{instance}`: the hole is {} mm long, shorter than the insert's bore ({} mm): the bore is cut to the hole's length", round(hole.length), round(fdm.bore_depth)));
-    }
-    Ok(())
+    Ok((fdm.bore_depth > depth + 1e-6).then(|| {
+        format!("the hole is {} mm long, shorter than the insert's bore ({} mm): the bore is cut to the hole's length", round(hole.length), round(fdm.bore_depth))
+    }))
 }

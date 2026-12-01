@@ -203,6 +203,8 @@ impl Tokens {
             joint_manipulator: Color32::from_rgb(235, 157, 0),
             joint_axis: Color32::from_rgb(0, 95, 110),
             preview_add: Color32::from_rgb(112, 160, 226),
+            intent_floor: Color32::from_rgba_unmultiplied_const(46, 170, 84, 120),
+            intent_floor_edge: Color32::from_rgb(20, 104, 46),
             preview_new: Color32::from_rgb(240, 225, 105),
             preview_sketch: Color32::from_rgb(32, 190, 96),
             preview_cut: Color32::from_rgba_unmultiplied_const(232, 84, 44, 110),
@@ -258,6 +260,7 @@ impl Tokens {
             dialog_label: Color32::from_rgb(58, 70, 86),
             selected_ink: Color32::from_rgb(26, 80, 127),
             selected_bg: Color32::from_rgb(232, 241, 250),
+            card_fill: Color32::from_rgba_unmultiplied_const(255, 255, 255, 153),
             figure_ground: Color32::from_rgb(247, 248, 250),
             figure_line: Color32::from_rgb(111, 124, 143),
             figure_highlight: Color32::WHITE,
@@ -464,6 +467,8 @@ impl Tokens {
         t.hover_edge_halo = Color32::from_rgb(203, 203, 203);
         t.origin_point = Color32::from_rgb(214, 215, 218);
         t.joint_axis = Color32::from_rgb(110, 240, 250);
+        t.intent_floor = Color32::from_rgba_unmultiplied_const(86, 214, 120, 110);
+        t.intent_floor_edge = Color32::from_rgb(34, 140, 66);
         t.intent_insert = Color32::from_rgb(208, 140, 236);
         t.viewport_top = Color32::from_rgb(46, 52, 64);
         t.viewport_bottom = Color32::from_rgb(46, 52, 64);
@@ -515,6 +520,7 @@ impl Tokens {
         t.form_error_fill = t.timeline_item_error;
         t.form_success = Color32::from_rgb(143, 219, 154);
         t.form_success_fill = Color32::from_rgb(44, 74, 51);
+        t.card_fill = Color32::from_rgba_unmultiplied_const(255, 255, 255, 14);
         t
     }
 
