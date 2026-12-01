@@ -1293,6 +1293,9 @@ pub struct Tokens {
     pub preview_sketch: Color32,
     /// Removed material in a feature preview (translucent).
     pub preview_cut: Color32,
+    /// Manufacturing intent for a hole's insert: the bore a heat-set insert sits in, drawn over the
+    /// model in the view (#21070), apart from the blue of a feature preview.
+    pub intent_insert: Color32,
     /// Navigator faces, outline and labels.
     pub navigator_face: Color32,
     pub navigator_border: Color32,
@@ -1685,6 +1688,7 @@ impl Tokens {
             preview_new: view.preview_new,
             preview_sketch: view.preview_sketch,
             preview_cut: view.preview_cut,
+            intent_insert: view.intent_insert,
             navigator_face: view.navigator_face,
             navigator_border: view.navigator_border,
             navigator_text: view.navigator_text,

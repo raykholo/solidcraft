@@ -16,7 +16,7 @@ use solidcraft_doc::{FabricationMode, FdmSettings, IntentState, IntentValue, Mod
 use super::CommandSpec;
 use crate::intent::{self, Entry};
 use crate::params::{bad, string_list};
-use crate::schema::intent::{FdmOut, IntentResult, ItemOut, ModeResult, SetResult};
+use crate::schema::intent::{FdmOut, IntentResult, ItemOut, ModeResult, PresetOut, PresetsResult, SetResult};
 use crate::{EngineError, Result, Session};
 
 pub static COMMANDS: &[CommandSpec] = &[
@@ -24,7 +24,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("print_face")
         .contract(&MODE_CONTRACT)
         .output(crate::schema::output_schema_for::<ModeResult>)
-        .params("mode: none | fdm | cnc → {mode, fdm}: how the design is made. None (the default) applies no intent: exports are as they always were. FDM applies print bridges to STL and 3MF exports and shows them in the view; CNC has no kind yet. The items are kept for every mode. Saved in the design; the model never changes. Undoable"),
+        .params("mode: none | fdm | cnc → {mode, fdm}: how the design is made. None (the default) applies no intent: exports are as they always were. FDM applies print bridges and heat-set insert bores to STL and 3MF exports and shows them in the view; CNC gives holes a cosmetic thread in the export copy (and the view) of formats other than STL and 3MF. The items are kept for every mode. Saved in the design; the model never changes. Undoable"),
     CommandSpec::new("intent.settings.set", "Fabrication Settings", crate::checked!("intent.settings.set", settings_set))
         .icon("print_face")
         .contract(&SETTINGS_CONTRACT)
@@ -36,26 +36,34 @@ pub static COMMANDS: &[CommandSpec] = &[
         .read_only()
         .contract(&LIST_CONTRACT)
         .output(crate::schema::output_schema_for::<IntentResult>)
-        .params("kind?: print_bridge; mode?: none | fdm | cnc (read the intent as this mode; default the design's) → {mode, fdm, items: [{kind, body, variant?, target, state: auto|on|off, visible, detected, active, at?, radius_mm?}], active}: everything the kinds find in the mode, with the user's choice for each, and the saved items whose thing is no longer found (detected: false, active: false: the face is gone, or no longer needs it). Read-only"),
+        .params("kind?: print_bridge | hole_process; mode?: none | fdm | cnc (read the intent as this mode; default the design's) → {mode, fdm, items: [{kind, body, variant?, target, state: auto|on|off, visible, detected, active, at?, radius_mm?}], active}: everything the kinds find in the mode, with the user's choice for each, and the saved items whose thing is no longer found (detected: false, active: false: the face is gone, or no longer needs it). Read-only"),
     CommandSpec::new("intent.detect", "Find Manufacturing Intent", crate::checked!("intent.detect", detect))
         .icon("print_face")
         .noundo()
         .read_only()
         .contract(&DETECT_CONTRACT)
         .output(crate::schema::output_schema_for::<IntentResult>)
-        .params("bodies?: name | [names] (default every solid body); kind?: print_bridge; mode?: none | fdm | cnc (default the design's) → as intent.list, only what the rules find now, on the exact geometry. Print bridge: a planar step facing down with a smaller hole continuing upward from it (a counterbore printed upside down, a hole opening onto a ledge above), and the round roof of a horizontal hole, along the print direction; each held by the persistent name of its hole wall (the first of target). Read-only"),
+        .params("bodies?: name | [names] (default every solid body); kind?: print_bridge | hole_process; mode?: none | fdm | cnc (default the design's) → as intent.list, only what the rules find now, on the exact geometry. Print bridge: a planar step facing down with a smaller hole continuing upward from it (a counterbore printed upside down, a hole opening onto a ledge above), and the round roof of a horizontal hole, along the print direction; each held by the persistent name of its hole wall (the first of target). Read-only"),
+    CommandSpec::new("intent.presets", "List Manufacturing Intent Presets", crate::checked!("intent.presets", presets))
+        .icon("print_face")
+        .noundo()
+        .read_only()
+        .contract(&PRESETS_CONTRACT)
+        .output(crate::schema::output_schema_for::<PresetsResult>)
+        .params("kind?: print_bridge | hole_process (default every kind that has presets); mode?: none | fdm | cnc (only the presets for that mode) → {presets: [{kind, id, mode, label, values: {field: mm}, source}]}: the named value sets a kind offers, such as the heat-set insert presets of the hole process kind (id m2, m2_5, m3, m4, m5: bore_diameter, bore_depth, chamfer in mm), which `intent.set` takes as `value: {mode: fdm, fields: {preset: \"m3\"}}` with any of the numbers given beside it to override. Read-only"),
     CommandSpec::new("intent.set", "Manufacturing Intent", crate::checked!("intent.set", set))
         .icon("print_face")
         .at("SOLID", "INSPECT")
         .contract(&SET_CONTRACT)
         .output(crate::schema::output_schema_for::<SetResult>)
-        .params("body; kind?: print_bridge (default the first kind that finds something there); face?: the item's first face by persistent name | point?: [x, y, z] on one of its faces or the edge between them, in mm; state?: auto | on | off | toggle (default toggle: auto, off, on, auto); visible?: bool (the item's eye in the view, apart from state); value?: {mode, number? | text? | flag?} (for kinds that take one; none of the three forgets it); mode?: read the intent as this mode (default the design's) → {item}: auto follows the search, on applies wherever the search finds the thing, off never applies. On is refused where no rule finds anything: nothing is guessed. Saved in the design as manufacturing intent, held by the exact face name so it follows edits that keep the face. The body's shape never changes. Undoable"),
+        .params("body; kind?: print_bridge | hole_process (default the first kind that finds something there); face?: the item's first face by persistent name | point?: [x, y, z] on one of its faces or the edge between them, in mm; state?: auto | on | off | toggle (default toggle: auto, off, on, auto); visible?: bool (the item's eye in the view, apart from state); value?: {mode, number? | text? | flag? | fields?: {name: number | text | flag}} (for kinds that take one; none of the four forgets it; hole_process takes fields: cnc {thread?: \"M3x0.5\", depth?: mm}, fdm {preset?: m3, bore_diameter?, bore_depth?, chamfer?: mm}, see intent.presets); mode?: read the intent as this mode (default the design's) → {item}: auto follows the search, on applies wherever the search finds the thing, off never applies. On is refused where no rule finds anything: nothing is guessed. Saved in the design as manufacturing intent, held by the exact face name so it follows edits that keep the face. The body's shape never changes. Undoable"),
 ];
 
 const MODE_CONTRACT: crate::schema::TypedContract<crate::schema::intent::ModeSetParams> = crate::schema::TypedContract::new();
 const SETTINGS_CONTRACT: crate::schema::TypedContract<crate::schema::intent::SettingsSetParams> = crate::schema::TypedContract::new();
 const LIST_CONTRACT: crate::schema::TypedContract<crate::schema::intent::ListParams> = crate::schema::TypedContract::new();
 const DETECT_CONTRACT: crate::schema::TypedContract<crate::schema::intent::DetectParams> = crate::schema::TypedContract::new();
+const PRESETS_CONTRACT: crate::schema::TypedContract<crate::schema::intent::PresetsParams> = crate::schema::TypedContract::new();
 const SET_CONTRACT: crate::schema::TypedContract<crate::schema::intent::SetParams> = crate::schema::TypedContract::new();
 
 fn reply<T: serde::Serialize>(r: T) -> Result<Value> {
@@ -194,22 +202,63 @@ fn value_change(cmd: &str, p: &Value, kind: &str) -> Result<ValueChange> {
     let number = v.get("number").filter(|x| !x.is_null());
     let text = v.get("text").filter(|x| !x.is_null());
     let flag = v.get("flag").filter(|x| !x.is_null());
-    match (number, text, flag) {
-        (None, None, None) => Ok(ValueChange::Clear(mode)),
-        (Some(n), None, None) => {
+    let fields = v.get("fields").filter(|x| !x.is_null());
+    let given = [number, text, flag, fields].iter().filter(|x| x.is_some()).count();
+    let value = match (number, text, flag, fields) {
+        _ if given == 0 => return Ok(ValueChange::Clear(mode)),
+        (Some(n), None, None, None) => {
             let n = n.as_f64().and_then(crate::params::finite).ok_or_else(|| bad(cmd, "`value.number` must be a finite number"))?;
-            Ok(ValueChange::Set(mode, IntentValue::Number { value: n }))
+            IntentValue::Number { value: n }
         }
-        (None, Some(t), None) => {
+        (None, Some(t), None, None) => {
             let t = t.as_str().ok_or_else(|| bad(cmd, "`value.text` must be text"))?;
-            Ok(ValueChange::Set(mode, IntentValue::Text { value: t.to_string() }))
+            IntentValue::Text { value: t.to_string() }
         }
-        (None, None, Some(f)) => {
+        (None, None, Some(f), None) => {
             let f = f.as_bool().ok_or_else(|| bad(cmd, "`value.flag` must be true or false"))?;
-            Ok(ValueChange::Set(mode, IntentValue::Flag { value: f }))
+            IntentValue::Flag { value: f }
         }
-        _ => Err(bad(cmd, "give one of `value.number`, `value.text` and `value.flag`")),
+        (None, None, None, Some(f)) => {
+            let map = f.as_object().ok_or_else(|| bad(cmd, "`value.fields` must be an object of numbers, text and flags"))?;
+            let mut out = std::collections::BTreeMap::new();
+            for (name, x) in map {
+                let one = match x {
+                    Value::Number(n) => IntentValue::Number { value: n.as_f64().and_then(crate::params::finite).ok_or_else(|| bad(cmd, format!("`value.fields.{name}` must be a finite number")))? },
+                    Value::String(t) => IntentValue::Text { value: t.clone() },
+                    Value::Bool(b) => IntentValue::Flag { value: *b },
+                    _ => return Err(bad(cmd, format!("`value.fields.{name}` must be a number, text or true/false"))),
+                };
+                out.insert(name.clone(), one);
+            }
+            IntentValue::Fields { fields: out }
+        }
+        _ => return Err(bad(cmd, "give one of `value.number`, `value.text`, `value.flag` and `value.fields`")),
+    };
+    if let Some(k) = intent::kind(kind) {
+        k.check_value(mode, &value).map_err(|e| bad(cmd, e))?;
     }
+    value.check().map_err(|e| bad(cmd, e.to_string()))?;
+    Ok(ValueChange::Set(mode, value))
+}
+
+fn presets(_s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "intent.presets";
+    let mode = mode_arg(cmd, p, "mode")?;
+    let kind = kind_arg(cmd, p)?;
+    let mut out = Vec::new();
+    for k in intent::kinds().into_iter().filter(|k| kind.as_deref().is_none_or(|id| id == k.id())) {
+        for x in k.presets().into_iter().filter(|x| mode.is_none_or(|m| m == x.mode)) {
+            out.push(PresetOut {
+                kind: k.id().to_string(),
+                id: x.id,
+                mode: x.mode.name().to_string(),
+                label: x.label,
+                values: x.values.into_iter().collect(),
+                source: x.source,
+            });
+        }
+    }
+    reply(PresetsResult { presets: out, param_warnings: Vec::new() })
 }
 
 fn set(s: &mut Session, p: &Value) -> Result<Value> {
@@ -247,7 +296,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let next = match crate::params::str_(p, "state").unwrap_or("toggle") {
         "toggle" if p.get("state").is_none_or(Value::is_null) && (p.get("visible").is_some() || p.get("value").is_some()) => target.state,
-        "toggle" => target.state.next(),
+        "toggle" => intent::toggled(&target.kind, target.state),
         other => IntentState::parse(other).ok_or_else(|| bad(cmd, "`state` must be auto, on, off or toggle"))?,
     };
     if next == IntentState::On && !target.detected {

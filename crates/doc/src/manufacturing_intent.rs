@@ -180,6 +180,65 @@ pub enum IntentValue {
     Text { value: String },
     /// A yes or no.
     Flag { value: bool },
+    /// Several named values at once (a thread's designation and depth, an insert's bore): one
+    /// level only, each field a number, text or flag.
+    Fields { fields: BTreeMap<String, IntentValue> },
+}
+
+/// Most fields one value holds.
+pub const MAX_VALUE_FIELDS: usize = 16;
+/// Longest field name (characters).
+const MAX_FIELD_NAME_CHARS: usize = 64;
+
+impl IntentValue {
+    /// The text of field `name`, if this is a set of fields and the field is text.
+    pub fn field_text(&self, name: &str) -> Option<&str> {
+        match self {
+            Self::Fields { fields } => match fields.get(name) {
+                Some(Self::Text { value }) => Some(value.as_str()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The number in field `name`, if this is a set of fields and the field is a number.
+    pub fn field_number(&self, name: &str) -> Option<f64> {
+        match self {
+            Self::Fields { fields } => match fields.get(name) {
+                Some(Self::Number { value }) => Some(*value),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether the value can be kept: numbers finite, text and names not too long, fields not
+    /// nested and not too many.
+    pub fn check(&self) -> Result<()> {
+        match self {
+            Self::Text { value } if value.chars().count() > MAX_TEXT_CHARS => {
+                Err(DocError::Invalid(format!("an intent value holds at most {MAX_TEXT_CHARS} characters of text")))
+            }
+            Self::Number { value } if !value.is_finite() => Err(DocError::Invalid("an intent value must be a finite number".into())),
+            Self::Fields { fields } => {
+                if fields.len() > MAX_VALUE_FIELDS {
+                    return Err(DocError::Invalid(format!("an intent value holds at most {MAX_VALUE_FIELDS} fields")));
+                }
+                for (name, field) in fields {
+                    if name.is_empty() || name.chars().count() > MAX_FIELD_NAME_CHARS {
+                        return Err(DocError::Invalid(format!("an intent field name is 1 to {MAX_FIELD_NAME_CHARS} characters")));
+                    }
+                    if matches!(field, Self::Fields { .. }) {
+                        return Err(DocError::Invalid("an intent value's fields are numbers, text or flags, not more fields".into()));
+                    }
+                    field.check()?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 /// What an item is about: a body and the exact names of its faces.
@@ -276,14 +335,8 @@ impl Document {
         if long(kind) || long(body) || faces.is_empty() || faces.len() > MAX_TARGET_FACES || faces.iter().any(|f| long(f)) {
             return Err(DocError::Invalid("an intent item needs its kind, its body's name and 1 to 16 face names (1 to 512 characters each)".into()));
         }
-        match &value {
-            ValueChange::Set(_, IntentValue::Text { value }) if value.chars().count() > MAX_TEXT_CHARS => {
-                return Err(DocError::Invalid(format!("an intent value holds at most {MAX_TEXT_CHARS} characters of text")));
-            }
-            ValueChange::Set(_, IntentValue::Number { value }) if !value.is_finite() => {
-                return Err(DocError::Invalid("an intent value must be a finite number".into()));
-            }
-            _ => {}
+        if let ValueChange::Set(_, v) = &value {
+            v.check()?;
         }
         let items = &mut self.manufacturing_intent.items;
         let first = faces.first().map(String::as_str).unwrap_or_default();

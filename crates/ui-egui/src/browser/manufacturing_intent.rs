@@ -13,6 +13,7 @@ use crate::SolveApp;
 fn kind_label(app: &SolveApp, kind: &str) -> String {
     match kind {
         "print_bridge" => tr!(app, "ui.intent.kind_print_bridge").to_string(),
+        "hole_process" => tr!(app, "ui.intent.kind_hole_process").to_string(),
         other => other.replace('_', " "),
     }
 }
@@ -22,7 +23,9 @@ pub(super) fn rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, _acts:
     if mode.is_none() {
         return;
     }
-    let entries = crate::dialogs_intent::computed(app, mode).entries.clone();
+    let mut entries = crate::dialogs_intent::computed(app, mode).entries.clone();
+    // A kind that only lists candidates (every hole) shows the ones the user chose.
+    entries.retain(|e| !solidcraft_engine::intent::is_candidate(e));
     if entries.is_empty() {
         return;
     }

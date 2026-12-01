@@ -25,9 +25,10 @@ use std::any::Any;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use solidcraft_doc::{Document, FabricationMode, IntentState, ModelBody, ModelState};
+use solidcraft_doc::{Document, FabricationMode, IntentState, IntentValue, ModelBody, ModelState};
 use solidcraft_io::Format;
 
+pub mod hole_process;
 pub mod print_bridge;
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -162,6 +163,22 @@ impl ExportCopy<'_> {
     }
 }
 
+/// A named set of values a kind offers for a mode (an insert's bore, say), listed by
+/// `intent.presets`.
+#[derive(Clone, Debug)]
+pub struct Preset {
+    /// What a value names it by (`m3`).
+    pub id: String,
+    /// The mode it is for.
+    pub mode: FabricationMode,
+    /// What the user sees (`M3`).
+    pub label: String,
+    /// The values it sets, by field name, in mm.
+    pub values: Vec<(String, f64)>,
+    /// Where the numbers come from.
+    pub source: String,
+}
+
 /// One kind of manufacturing intent.
 pub trait IntentKind: Sync {
     /// The kind's name in the design file and the commands (`print_bridge`).
@@ -177,6 +194,24 @@ pub trait IntentKind: Sync {
         &[]
     }
 
+    /// Whether an item still in `auto` applies (default yes: the kind's rules decide). A kind
+    /// whose search only lists candidates (every hole, not the ones that are inserts) says no:
+    /// its items apply only once the user switches them `on`, and a pick turns one on.
+    fn auto_applies(&self) -> bool {
+        true
+    }
+
+    /// Whether `value` is one this kind takes for `mode` (checked before it is saved). Default
+    /// accepts any value.
+    fn check_value(&self, _mode: FabricationMode, _value: &IntentValue) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// The presets this kind offers, for `intent.presets`. Default none.
+    fn presets(&self) -> Vec<Preset> {
+        Vec::new()
+    }
+
     /// Search the exact model for the things this kind's rules find in `cx.mode`.
     fn detect(&self, cx: &Ctx) -> Result<Vec<Suggestion>, String>;
 
@@ -190,7 +225,7 @@ pub trait IntentKind: Sync {
 }
 
 /// Every kind there is. Adding a kind: one module and one line here.
-pub static REGISTRY: &[&dyn IntentKind] = &[&print_bridge::PrintBridge];
+pub static REGISTRY: &[&dyn IntentKind] = &[&print_bridge::PrintBridge, &hole_process::HoleProcess];
 
 #[cfg(test)]
 thread_local! {
@@ -215,6 +250,28 @@ pub fn kinds() -> Vec<&'static dyn IntentKind> {
 /// The kind with this id.
 pub fn kind(id: &str) -> Option<&'static dyn IntentKind> {
     kinds().into_iter().find(|k| k.id() == id)
+}
+
+/// The state a pick on an item of kind `id` in state `state` turns it to. A kind whose items
+/// apply by themselves (`auto`) cycles auto, off, on, auto; a kind that applies only what is
+/// switched on cycles off or auto, on, off.
+pub fn toggled(id: &str, state: IntentState) -> IntentState {
+    if kind(id).is_some_and(|k| !k.auto_applies()) {
+        match state {
+            IntentState::On => IntentState::Off,
+            IntentState::Auto | IntentState::Off => IntentState::On,
+        }
+    } else {
+        state.next()
+    }
+}
+
+/// Whether `entry` is only a candidate: its kind lists what it could apply to without applying
+/// any of it ([`IntentKind::auto_applies`]), and the user has not switched it on or off. A
+/// candidate is reported by `intent.detect` and `intent.list` but neither drawn nor listed in
+/// the Browser.
+pub fn is_candidate(entry: &Entry) -> bool {
+    entry.state == IntentState::Auto && kind(&entry.kind).is_some_and(|k| !k.auto_applies())
 }
 
 /// Every thing the kinds find in `mode`, with the user's choice for each, then the saved items
@@ -243,7 +300,11 @@ pub fn report(doc: &Document, state: &ModelState, mode: FabricationMode, only: O
                 state: choice,
                 visible,
                 detected: true,
-                active: choice != IntentState::Off,
+                active: match choice {
+                    IntentState::Off => false,
+                    IntentState::On => true,
+                    IntentState::Auto => k.auto_applies(),
+                },
                 suggestion: Some(s),
             });
             if out.len() >= solidcraft_doc::manufacturing_intent::MAX_ITEMS {
@@ -280,7 +341,7 @@ pub fn overlays(doc: &Document, state: &ModelState, mode: FabricationMode) -> Re
 pub fn overlays_of(doc: &Document, state: &ModelState, mode: FabricationMode, entries: &[Entry]) -> Overlays {
     let cx = Ctx { doc, state, mode };
     let mut out = Overlays::default();
-    for e in entries.iter().filter(|e| e.detected) {
+    for e in entries.iter().filter(|e| e.detected && !is_candidate(e)) {
         out.found += 1;
         if e.active {
             out.active += 1;

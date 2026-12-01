@@ -206,8 +206,10 @@ pub(crate) fn overlay(app: &SolveApp, painter: &Painter, proj: &Proj) {
     let t = Tokens::get();
     let at = |p: [f64; 3]| proj.to_screen(Vec3::new(p[0], p[1], p[2]));
     for item in &computed(app, mode).overlays.items {
-        let fill = if item.active { t.preview_add.gamma_multiply(0.45) } else { t.warning.gamma_multiply(0.2) };
-        let line = if item.active { t.preview_add } else { t.warning };
+        // A heat-set insert's bore has a colour of its own, apart from the blue of a preview.
+        let accent = if item.kind == "hole_process" && mode == FabricationMode::Fdm { t.intent_insert } else { t.preview_add };
+        let fill = if item.active { accent.gamma_multiply(0.45) } else { t.warning.gamma_multiply(0.2) };
+        let line = if item.active { accent } else { t.warning };
         for shape in &item.shapes {
             match shape {
                 OverlayShape::Triangles(triangles) => {

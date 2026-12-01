@@ -5926,10 +5926,49 @@ mod tests {
             None,
         )
         .unwrap();
+        // A hole's value for each mode holds several named fields (the hole process kind): a thread for CNC, an insert for FDM.
+        let fields = |pairs: &[(&str, IntentValue)]| IntentValue::Fields { fields: pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect() };
+        let hole = ["F5:cylinder".to_string()];
+        doc.set_intent_item(
+            "hole_process",
+            "Body1",
+            &hole,
+            IntentState::On,
+            ValueChange::Set(
+                FabricationMode::Cnc,
+                fields(&[("thread", IntentValue::Text { value: "M3x0.5".into() }), ("depth", IntentValue::Number { value: 6.0 })]),
+            ),
+            None,
+        )
+        .unwrap();
+        doc.set_intent_item(
+            "hole_process",
+            "Body1",
+            &hole,
+            IntentState::On,
+            ValueChange::Set(
+                FabricationMode::Fdm,
+                fields(&[("preset", IntentValue::Text { value: "m3".into() }), ("bore_diameter", IntentValue::Number { value: 4.2 })]),
+            ),
+            None,
+        )
+        .unwrap();
+        assert!(String::from_utf8_lossy(&crate::write_design(&doc).unwrap()).contains("\"fields\""), "saved as tagged fields");
         let back = crate::read_design(&crate::write_design(&doc).unwrap()).unwrap();
         assert_eq!(back.manufacturing_intent, doc.manufacturing_intent);
         assert_eq!(crate::read_design(&write_design_container(&doc).unwrap()).unwrap().manufacturing_intent, doc.manufacturing_intent);
-        assert_eq!(back.manufacturing_intent.items.len(), 3);
+        let held = back.manufacturing_intent.item("hole_process", "Body1", "F5:cylinder").unwrap();
+        assert_eq!(held.values.len(), 2, "both modes' values live on the one hole");
+        assert_eq!(held.values[&FabricationMode::Cnc].field_text("thread"), Some("M3x0.5"));
+        assert_eq!(held.values[&FabricationMode::Fdm].field_number("bore_diameter"), Some(4.2));
+        // Nested fields, a field that is not finite and too many fields are refused when kept.
+        let nested = fields(&[("a", fields(&[]))]);
+        assert!(doc.set_intent_item("hole_process", "Body1", &hole, IntentState::On, ValueChange::Set(FabricationMode::Cnc, nested), None).is_err());
+        let nan = fields(&[("a", IntentValue::Number { value: f64::NAN })]);
+        assert!(doc.set_intent_item("hole_process", "Body1", &hole, IntentState::On, ValueChange::Set(FabricationMode::Cnc, nan), None).is_err());
+        let many = IntentValue::Fields { fields: (0..40).map(|i| (format!("f{i}"), IntentValue::Flag { value: true })).collect() };
+        assert!(doc.set_intent_item("hole_process", "Body1", &hole, IntentState::On, ValueChange::Set(FabricationMode::Cnc, many), None).is_err());
+        assert_eq!(back.manufacturing_intent.items.len(), 4);
         // A design written before manufacturing intent existed opens with mode none, the FDM defaults and no items.
         let old = crate::read_design(&crate::write_design(&Document::new("Old")).unwrap()).unwrap();
         assert!(old.manufacturing_intent.is_default());
@@ -5940,9 +5979,9 @@ mod tests {
         // A choice goes back to auto by being forgotten, not by being saved as auto; a hidden or valued item stays.
         let mut again = back;
         again.set_intent_item("print_bridge", "Body1", &["F2:cylinder".to_string()], IntentState::Auto, ValueChange::Keep, None).unwrap();
-        assert_eq!(again.manufacturing_intent.items.len(), 2);
+        assert_eq!(again.manufacturing_intent.items.len(), 3);
         again.set_intent_item("print_bridge", "Body1", &["F3:cylinder".to_string()], IntentState::Auto, ValueChange::Keep, None).unwrap();
-        assert_eq!(again.manufacturing_intent.items.len(), 2, "still hidden, so still saved");
+        assert_eq!(again.manufacturing_intent.items.len(), 3, "still hidden, so still saved");
     }
 
     #[test]

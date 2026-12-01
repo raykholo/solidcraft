@@ -1,0 +1,34 @@
+{
+  "ar": {
+    "cmd.intent.presets": "سرد الإعدادات المسبقة لنية التصنيع",
+    "ui.intent.kind_hole_process": "عملية الثقب (سنّ أو حشوة)"
+  },
+  "de": {
+    "cmd.intent.presets": "Voreinstellungen der Fertigungsabsicht auflisten",
+    "ui.intent.kind_hole_process": "Lochprozess (Gewinde oder Einsatz)"
+  },
+  "en": {
+    "cmd.intent.presets": "List Manufacturing Intent Presets",
+    "ui.intent.kind_hole_process": "Hole process (thread or insert)"
+  },
+  "he": {
+    "cmd.intent.presets": "רשימת הגדרות מוכנות של כוונת ייצור",
+    "ui.intent.kind_hole_process": "תהליך חור (הברגה או תותב)"
+  },
+  "ja": {
+    "cmd.intent.presets": "製造意図のプリセットを一覧表示",
+    "ui.intent.kind_hole_process": "穴の加工方法（ねじまたはインサート）"
+  },
+  "ko": {
+    "cmd.intent.presets": "제조 의도 프리셋 목록",
+    "ui.intent.kind_hole_process": "구멍 공정(나사 또는 인서트)"
+  },
+  "vi": {
+    "cmd.intent.presets": "Liệt kê các cài đặt sẵn về ý định chế tạo",
+    "ui.intent.kind_hole_process": "Quy trình lỗ (ren hoặc ống lót)"
+  },
+  "zh": {
+    "cmd.intent.presets": "列出制造意图预设",
+    "ui.intent.kind_hole_process": "孔的工艺（螺纹或嵌件）"
+  }
+}
