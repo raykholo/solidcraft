@@ -39,11 +39,11 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
 use solidcraft_doc::thread_forms::{ThreadForm, ThreadHand};
 use solidcraft_doc::{Document, FabricationMode, FdmSettings, IntentSetup, IntentValue, ModelBody, TappedThread, TappedThreadFamily, ThreadInfo};
 use solidcraft_geom::prelude::*;
 use solidcraft_io::Format;
+use solidcraft_kernel::api::{Loop2, Plane, Region2, Vec2, Vec3};
 use solidcraft_kernel::{BoolOp, PointClass};
 
 use super::{Ctx, Entry, ExportCopy, IntentKind, OverlayShape, Preset, Solids, Suggestion};
@@ -290,32 +290,15 @@ fn holes(b: &ModelBody, up: Vec3) -> Vec<(usize, HoleData)> {
         if out.len() >= 4096 {
             break;
         }
-        let Some(c) = solidcraft_kernel::cylinder_between_rims(&b.body, face) else { continue };
-        if !c.internal || !(c.radius.is_finite() && c.radius > 1e-6) || !(c.end - c.start > 1e-6) {
-            continue;
-        }
-        let axis = Vec3::from(c.axis);
-        let (low, high) = (c.axis_point + axis * c.start, c.axis_point + axis * c.end);
-        let open = |p: Vec3| matches!(b.body.classify_point(p), Ok(PointClass::Outside));
-        let (low_open, high_open) = (open(low), open(high));
-        // The entry end, and the direction from it into the hole.
-        let from_low = match (low_open, high_open) {
-            (false, false) => continue,
-            (true, false) => true,
-            (false, true) => false,
-            (true, true) => low.dot(up) >= high.dot(up),
-        };
-        let (entry, inward) = if from_low { (low, axis) } else { (high, -axis) };
-        out.push((face, HoleData { entry, inward, radius: c.radius, length: c.end - c.start }));
+        let Some(h) = solidcraft_kernel::round_hole(&b.body, face, up) else { continue };
+        out.push((face, HoleData { entry: h.entry, inward: h.inward, radius: h.radius, length: h.length }));
     }
     out
 }
 
 /// Two unit vectors across the hole's axis.
 fn across(inward: Vec3) -> (Vec3, Vec3) {
-    let u = inward.any_perp().normalized().unwrap_or(Vec3::X);
-    let v = inward.cross(u).normalized().unwrap_or(Vec3::Y);
-    (u, v)
+    solidcraft_kernel::perpendicular_pair(inward)
 }
 
 /// A dashed ring set along the hole: the callout of a thread.

@@ -509,6 +509,47 @@ pub fn cylinder_between_rims(b: &Body, face: usize) -> Option<CylinderFace> {
     (end > start).then_some(CylinderFace { axis_point: o, axis, radius: r, start, end, internal: !convex })
 }
 
+/// A round hole as the kernel reads it off a face: where it is entered, which way it goes in and
+/// how big it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoundHole {
+    /// The centre of the entry rim.
+    pub entry: Vec3,
+    /// The unit direction from the entry into the hole.
+    pub inward: Vec3,
+    pub radius: f64,
+    /// The hole's length along its axis.
+    pub length: f64,
+}
+
+/// The round hole at an indexed face: an internal cylinder between two circular rims with an
+/// open end (a point on the axis at the rim lies outside the body). The entry is the open rim; of
+/// a through hole, the one nearer the top along `up`. `None` when the face is not such a hole.
+pub fn round_hole(b: &Body, face: usize, up: Vec3) -> Option<RoundHole> {
+    let c = cylinder_between_rims(b, face)?;
+    if !c.internal || !(c.radius.is_finite() && c.radius > 1e-6) || !(c.end - c.start > 1e-6) {
+        return None;
+    }
+    let axis = Vec3::from(c.axis);
+    let (low, high) = (c.axis_point + axis * c.start, c.axis_point + axis * c.end);
+    let open = |p: Vec3| matches!(b.classify_point(p), Ok(crate::PointClass::Outside));
+    let from_low = match (open(low), open(high)) {
+        (false, false) => return None,
+        (true, false) => true,
+        (false, true) => false,
+        (true, true) => low.dot(up) >= high.dot(up),
+    };
+    let (entry, inward) = if from_low { (low, axis) } else { (high, -axis) };
+    Some(RoundHole { entry, inward, radius: c.radius, length: c.end - c.start })
+}
+
+/// Two unit vectors across `dir`, perpendicular to it and to each other (`dir` need not be a unit).
+pub fn perpendicular_pair(dir: Vec3) -> (Vec3, Vec3) {
+    let u = dir.any_perp().normalized().unwrap_or(Vec3::X);
+    let v = dir.cross(u).normalized().unwrap_or(Vec3::Y);
+    (u, v)
+}
+
 pub fn cylinder_face_at(b: &Body, p: Vec3) -> Option<CylinderFace> {
     let size = b.size();
     let tol = (size * 1e-3).max(1e-3);
