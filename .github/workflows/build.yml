@@ -1,0 +1,30 @@
+name: intentmac2 macOS
+on:
+  push:
+    branches: ["intentmac2"]
+permissions:
+  contents: read
+jobs:
+  macos:
+    name: macOS dmg (Apple Silicon)
+    runs-on: macos-15
+    timeout-minutes: 360
+    env:
+      SOLIDCRAFT_0.53.0-test+7149e098c: VERSION
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 7149e098cd85fd21f1d991763a6642f9c55e5b58
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: aarch64-apple-darwin
+      - name: Build and package (dmg, ad-hoc signed)
+        run: packaging/macos/package.sh --arch aarch64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: intentmac2-macos-dmg
+          path: dist/release/*.dmg
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
