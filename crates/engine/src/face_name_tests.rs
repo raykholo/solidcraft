@@ -1068,3 +1068,18 @@ fn a_hole_on_the_face_a_kept_tool_cut_leaves_finds_the_face_it_enters() {
         assert!((clip - clip_want).abs() < 0.5, "the clip: {clip} vs {clip_want}");
     }
 }
+
+/// #25455: the front and rear outer rounds keep their face-pair edge references
+/// picked at 3 mm when the battery case wall moves to 4 mm.
+/// Public battery-tpu-case-v3.json attachment from #1669, supplied with #25455.
+#[test]
+fn battery_case_outer_fillets_follow_wall_thickness() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/battery-tpu-case-v3.sc");
+    let mut s = Session::default();
+    run(&mut s, "doc.open", json!({"path": path.to_string_lossy()}));
+    for wall in ["3 mm", "3.5 mm", "4 mm"] {
+        run(&mut s, "parameters.change", json!({"name": "wall", "expression": wall}));
+        let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.as_ref().map(|e| (&r.name, e))).collect();
+        assert!(errors.is_empty(), "at {wall}: {errors:?}");
+    }
+}

@@ -682,3 +682,26 @@ fn qualifier_status_tracks_surviving_and_missing_context_for_whole_and_split_fac
     assert_eq!(split_with_bare_sibling.faces[1], "side");
     assert_eq!(crate::name_lookup::unique_resuffixed_on_body(&split_with_bare_sibling, "side#[bevel,hole1,hole2,hole3]"), Some(0));
 }
+
+/// #25455: a split made after copying qualifies the copied face, rather than
+/// copying a face that already had a qualifier.
+#[test]
+fn a_face_split_after_copying_keeps_its_copied_parent() {
+    let names = qualify(
+        named(&[
+            "F2:start@F5.1#[F11:side:l2]",
+            "F2:start@F5.1#[F11:side:l2]#[F14:side:l1]",
+            "F2:start@F5.2#[F11:side:l2]",
+            "F2:start#[F11:side:l2]",
+            "F2:start@F5.1@F13.1#[F11:side:l2]",
+        ]),
+        &[],
+    );
+    assert_eq!(matches(&names, 0, "F2:start@F5.1"), Some(Match::Piece));
+    assert_eq!(matches(&names, 1, "F2:start@F5.1"), Some(Match::Piece));
+    assert_eq!(matches(&names, 1, "F2:start@F5.1#[F11:side:l2]"), Some(Match::Piece));
+    assert_eq!(matches(&names, 2, "F2:start@F5.1"), None, "another copy");
+    assert_eq!(matches(&names, 3, "F2:start@F5.1"), None, "the original");
+    assert_eq!(matches(&names, 4, "F2:start@F5.1"), None, "a later copy");
+    assert_eq!(matches(&names, 4, "F2:start@F5.1@F13.1"), Some(Match::Piece));
+}

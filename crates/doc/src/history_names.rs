@@ -927,6 +927,12 @@ pub(crate) fn matches_read(names: &Names, index: usize, name: &str, wanted: Opti
     if info.is_some_and(|i| i.aliases.iter().any(|a| a == name)) {
         return Some(Match::Alias);
     }
+    // A later operation can split a copied face: its qualifier then follows the copy
+    // suffix, rather than preceding it. Follow that exact parent name before separating
+    // trailing instances, or the saved copy appears to belong to a different instance.
+    if descends(current, name) {
+        return Some(Match::Piece);
+    }
     // A pattern copy's faces carry their instance after the name (`…@F9.1`, after any
     // qualifier): the names compare as the original's do, within the same copy only.
     let ((name, at), (current, here)) = (instance_suffix(name), instance_suffix(current));
