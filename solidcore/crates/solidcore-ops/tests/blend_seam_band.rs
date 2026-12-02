@@ -451,3 +451,44 @@ fn a_swept_cut_rounds_at_the_cylinder_seam() {
         assert!(stock_seams > 0, "stock seam at {seam}°");
     }
 }
+
+/// The notch and both picks rotate together; the sphere is invariant under this rotation.
+/// The seam must therefore have no effect on whether the rim can be rounded (#25576).
+#[test]
+fn a_cut_sphere_notch_rounds_beside_the_seam() {
+    all_fixes();
+    let mut reference = None;
+    for degrees in [0.0_f64, 20.0, 45.0] {
+        let (s, c) = degrees.to_radians().sin_cos();
+        let turn = |[x, y, z]: [f64; 3]| [c * x - s * y, s * x + c * y, z];
+        let ball = make_sphere([0.0; 3], 2.0).unwrap();
+        let cap = make_box([-3.0, -3.0, 1.2], [6.0, 6.0, 2.0]).unwrap();
+        let flat = boolean(ball, cap, BooleanOp::Subtract).unwrap().unwrap();
+        let notch = make_cylinder(
+            turn([1.588729631161595, 0.18957362440261083, -0.40000000000000013]),
+            0.19,
+            1.6,
+        )
+        .unwrap();
+        let part = boolean(flat, notch, BooleanOp::Subtract).unwrap().unwrap();
+        let picks = [
+            edge_near(&part, turn([0.0, -1.6, 1.2])),
+            edge_near(&part, turn([1.4000679874611557, 0.16706175650480082, 1.2])),
+        ];
+        blend(&part, Blend::Round, &picks, &[0.22], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("notch turned {degrees} degrees: {e:?}"));
+        part.check_solid().unwrap();
+        assert!(part.check(CheckLevel::All).unwrap().is_valid());
+        // Compare rotations rather than blessing the issue's numerical volume as an oracle.
+        let volume = part.volume(1e-8).unwrap();
+        assert!(volume.is_finite() && volume > 0.0);
+        if let Some(expected) = reference {
+            assert!(
+                rel(volume, expected) < 1e-7,
+                "notch turned {degrees} degrees: {volume} vs {expected}"
+            );
+        } else {
+            reference = Some(volume);
+        }
+    }
+}

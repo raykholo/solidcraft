@@ -408,29 +408,21 @@ pub fn classify_exact_blend(
                 BlendFailure::InputMissing(BlendInput::SupportSurface { rail: i }),
             )
         })?;
-        let face = BlendQuadric::from_surface(k, slot.surface.base_surface(), uv, tol)?;
+        let q = slot.surface.surface.evaluate_point_extending(k, uv)?;
+        let at = slot.surface.surface.evaluated_uv(k, uv)?;
+        let face = BlendQuadric::from_surface(k, slot.surface.base_surface(), at, tol)?;
         if face.kind == QuadricKind::None && !any_faces {
             return Ok(blend);
         }
-        let q = slot.surface.surface.evaluate_point_extending(k, uv)?;
-        // A station past the face's edge is read where its offset was: on the extension
-        // just made, which a base surface does not reach (its point there clamps to the
-        // edge, and `q - p` is no offset). Not the fork (SolidCraft #19679): and at the
-        // point the offset read, which past a periodic seam (a sphere's or cone's section
-        // beside its seam) is `uv` wrapped across it; read at `uv` itself the base clamps
-        // to the seam, and `q - p` was the offset only to 1.7e-8 (a 0.22 round 0.0036 of a
-        // turn past it): the class built from it put its spine that far off the face's
-        // offset, and the section's arc failed.
-        let at = slot.surface.surface.evaluated_uv(k, uv)?;
-        let base = slot.surface.base_surface();
-        let (p, n) = slot
-            .surface
-            .surface
-            .with_extended_base_surface(|ext| point_and_normal(k, ext.unwrap_or(base), at))?;
+        // The signed distance is part of the offset's definition. Recovering it from
+        // (offset point - foot).normal introduces evaluation and extension error into
+        // an exact quadric's radius, especially beside a periodic seam (#25576).
+        // Keep the evaluated point for locating the spine, but classify its offsets
+        // from the distances the solver actually set.
         if let (Some(f), Some(u), Some(o)) = (faces.get_mut(i), uvs.get_mut(i), offs.get_mut(i)) {
             *f = face;
-            *u = uv;
-            *o = (q - p).dot(n);
+            *u = at;
+            *o = slot.surface.surface.offset_distance();
         }
         if i == 0 {
             centre = q;
