@@ -1022,10 +1022,33 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
         print_json(&results, json_out)?;
     } else if json_out.is_some() || !args.iter().any(|a| a == "--quiet") {
         // `--quiet` silences stdout; a file that was asked for is still written.
-        let m = s.execute("inspect.measure", &json!({})).map_err(|e| e.to_string())?;
+        let mut m = s.execute("inspect.measure", &json!({})).map_err(|e| e.to_string())?;
+        mark_incomplete_measurement(&mut m);
         print_json(&m, json_out)?;
     }
     Ok(())
+}
+
+/// Mark partial totals as an error in CLI reports, including when no body measured.
+/// Keep the partial figures and the per-body reasons available for diagnosis.
+fn mark_incomplete_measurement(report: &mut Value) {
+    let failures: Vec<String> = report
+        .get("bodies")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|body| {
+            let reason = body.get("error")?.as_str()?;
+            let name = body.get("name").and_then(Value::as_str).unwrap_or("unnamed body");
+            Some(format!("{name}: {reason}"))
+        })
+        .collect();
+    if failures.is_empty() {
+        return;
+    }
+    if let Some(total) = report.get_mut("total").and_then(Value::as_object_mut) {
+        total.insert("error".into(), json!(format!("Incomplete totals: bodies could not be measured: {}", failures.join("; "))));
+    }
 }
 
 /// What an export's note for a body it could not mesh has after the body's name.
@@ -1431,7 +1454,8 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         &overrides,
         &mut Vec::new(),
     )?;
-    let m = s.execute("inspect.measure", &json!({})).map_err(|e| e.to_string())?;
+    let mut m = s.execute("inspect.measure", &json!({})).map_err(|e| e.to_string())?;
+    mark_incomplete_measurement(&mut m);
     let d = s.execute("document.inspect", &json!({})).map_err(|e| e.to_string())?;
     let mut out = json!({
         "body_count": m["body_count"],
@@ -2255,6 +2279,24 @@ mod tests {
     use solidcraft_engine::Session;
 
     use super::{MCP_SWITCH_FLAGS, MCP_VALUED_FLAGS, export_chord, known_args, parse_exec_args, read_session, skipped_body_lines};
+
+    #[test]
+    fn measurement_report_marks_failed_and_partial_totals_as_errors() {
+        for measured_volume in [-0.0, 0.0, 24.0] {
+            let mut report = serde_json::json!({
+                "bodies": [{"name": "Part", "error": "mass integration failed"}],
+                "total": {"volume_mm3": measured_volume, "faces": 0}
+            });
+            super::mark_incomplete_measurement(&mut report);
+            assert!(report["total"]["error"].as_str().unwrap().contains("Part: mass integration failed"));
+            assert_eq!(report["total"]["volume_mm3"], measured_volume);
+        }
+        for bodies in [serde_json::json!([]), serde_json::json!([{"name": "Part", "volume_mm3": 24.0}])] {
+            let mut report = serde_json::json!({"bodies": bodies, "total": {"volume_mm3": 24.0}});
+            super::mark_incomplete_measurement(&mut report);
+            assert!(report["total"].get("error").is_none());
+        }
+    }
 
     /// A file removed when the test ends, failed or not.
     struct Temp(std::path::PathBuf);
