@@ -122,6 +122,82 @@ pub struct CurveBoundedSurface {
     implicit_outer: bool,
 }
 
+/// A target-bounded minimum and the certified lower bound on everything omitted.
+/// Infinity means no empty answer depends on a target cutoff. The bound concerns the solve domain,
+/// not merely the local solver's candidate (which need not be a global minimum).
+pub(crate) struct BoundedSurfaceMinimum {
+    pub answers: crate::geom::solution_array::SolutionArray<crate::surface::surface::p4::NoObject>,
+    pub omitted_lower_bound: f64,
+}
+
+impl Surface {
+    /// Solve a point projection with a checked target cutoff and trim testing off.
+    ///
+    /// A convex-hull distance enclosure over the entire domain is also a lower
+    /// bound over every subset discarded by a bounded solve. Only that certificate
+    /// authorises an empty bounded answer. Otherwise solve without a target: no
+    /// answer is lost merely because the local solver's candidate was too far away.
+    pub(crate) fn bounded_point_minimum(
+        &self,
+        k: &Kernel,
+        domain: &Extent2d,
+        point: Point3,
+        tolerance: f64,
+        target: f64,
+    ) -> Result<BoundedSurfaceMinimum> {
+        use crate::geom::global_solver::{SolutionRequested, SolverOperation};
+        use crate::surface::surface::p4::NoObject;
+
+        if !(target.is_finite() && target >= 0.0) {
+            return Err(SolidError::invalid_input(OP_NEW, "invalid distance target"));
+        }
+        let solve = |target| {
+            self.global_point_solve_point_test_off::<NoObject>(
+                k,
+                Some(NoObject),
+                domain,
+                SolverOperation::Minimize,
+                point,
+                tolerance,
+                target,
+                SolutionRequested::Single,
+            )
+        };
+        let answers = solve(Some(target))?;
+        if !answers.is_empty() {
+            // Single minimum already answered: no empty answer is justified by
+            // target exclusion, and there is no omitted minimum to certify.
+            return Ok(BoundedSurfaceMinimum {
+                answers,
+                omitted_lower_bound: f64::INFINITY,
+            });
+        }
+        // Ask strictly past the target: the enclosure stops as soon as it reaches
+        // its requested value, and equality does not certify a strict exclusion.
+        let want = target.next_up();
+        let bound = crate::query::distance_bound::surface_distance_lower_bound(
+            k, self, Some(domain), point, want,
+        );
+        match bound {
+            Ok(lo) if lo > target => {
+                return Ok(BoundedSurfaceMinimum {
+                    answers: crate::geom::solution_array::SolutionArray::new(),
+                    omitted_lower_bound: lo,
+                });
+            }
+            Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => {
+                return Err(e);
+            }
+            _ => {}
+        }
+        let answers = solve(None)?;
+        Ok(BoundedSurfaceMinimum {
+            answers,
+            omitted_lower_bound: f64::INFINITY,
+        })
+    }
+}
+
 impl From<CurveBoundedSurface> for Surface {
     fn from(s: CurveBoundedSurface) -> Self {
         Self::new(SurfaceKind::CurveBounded(s))
@@ -718,6 +794,38 @@ mod tests {
             true,
         )
         .unwrap()
+    }
+
+    /// The patch is [0,2] x [0,3] in z=0. Its exact distance from
+    /// (1,1,h) is |h|, so a cutoff at 1 may omit h=2 but must keep h=1/2
+    /// and the boundary h=1. No golden value is used as an oracle.
+    #[test]
+    fn bounded_minimum_returns_a_checked_omission_bound() {
+        let k = Kernel::default();
+        let s = Surface::from(
+            BSplineSurface::create_bilinear_surface(
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(0.0, 3.0, 0.0),
+                Point3::new(2.0, 3.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let domain = s.natural_uv_domain_with_nurb(&k).unwrap();
+        let far = s
+            .bounded_point_minimum(&k, &domain, Point3::new(1.0, 1.0, 2.0), 1e-6, 1.0)
+            .unwrap();
+        assert!(far.answers.is_empty());
+        assert!(far.omitted_lower_bound > 1.0);
+        assert!(far.omitted_lower_bound <= 2.0);
+        for h in [0.5, 1.0] {
+            let kept = s
+                .bounded_point_minimum(&k, &domain, Point3::new(1.0, 1.0, h), 1e-6, 1.0)
+                .unwrap();
+            assert!(!kept.answers.is_empty());
+            assert_eq!(kept.omitted_lower_bound, f64::INFINITY);
+            assert!((kept.answers.as_slice()[0].start.solution_value - h).abs() < 1e-6);
+        }
     }
 
     #[test]

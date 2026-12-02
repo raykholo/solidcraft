@@ -3304,7 +3304,8 @@ fn surface_approximate_size(k: &Kernel, surface: &Surface) -> Result<Vec2> {
 }
 
 /// `SmSurface::GlobalPointSolve(domain, SM_SO_MINIMIZE, point, 0.001 * |size|, &maxDrop,
-/// SM_SR_SINGLE, sols)` over the natural domain (`maxDrop` is `1.0`): the gap and UV
+/// SM_SR_SINGLE, sols)` over the natural domain (`maxDrop` is `1.0`), with a certified
+/// target cutoff (an uncertified cutoff is replaced by an unbounded solve): the gap and UV
 /// point of the first solution, if any. The status is ignored (`SmCurveClass.cpp:1045`
 /// checks only the solution count), so a failed solve is an empty result. Upstream
 /// switches the surface cache's point test off for the solve (`m_bPointTestEnabled`,
@@ -3317,19 +3318,24 @@ fn surface_global_point_solve(
     point: Point3,
 ) -> Result<Option<(f64, Point2)>> {
     let tol = 0.001 * size.length();
-    let solutions = ignored(
-        surface.global_point_solve_point_test_off::<crate::surface::surface::p4::NoObject>(
-            k,
-            Some(crate::surface::surface::p4::NoObject),
-            &surface.natural_uv_domain_with_nurb(k)?,
-            SolverOperation::Minimize,
-            point,
-            tol,
-            Some(1.0),
-            SolutionRequested::Single,
-        ),
-    )?
-    .unwrap_or_default();
+    let target = 1.0;
+    let answer = ignored(surface.bounded_point_minimum(
+        k,
+        &surface.natural_uv_domain_with_nurb(k)?,
+        point,
+        tol,
+        target,
+    ))?;
+    let Some(answer) = answer else {
+        return Ok(None);
+    };
+    if !(answer.omitted_lower_bound > target) {
+        return Err(SolidError::invalid_input(
+            OP_CC,
+            "bounded surface minimum did not certify its omitted answers",
+        ));
+    }
+    let solutions = answer.answers;
     Ok(solutions.as_slice().first().map(|s| {
         (
             s.start.solution_value,
@@ -3344,6 +3350,32 @@ fn surface_global_point_solve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classification_checks_bounded_minimum() {
+        let k = Kernel::default();
+        let surface = Surface::from(
+            crate::nurbs::b_spline_surface::BSplineSurface::create_bilinear_surface(
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(0.0, 3.0, 0.0),
+                Point3::new(2.0, 3.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let size = Vec2::new(2.0, 3.0);
+        assert!(surface_global_point_solve(
+            &k, &surface, size, Point3::new(1.0, 1.0, 2.0),
+        )
+        .unwrap()
+        .is_none());
+        let (gap, _) = surface_global_point_solve(
+            &k, &surface, size, Point3::new(1.0, 1.0, 0.5),
+        )
+        .unwrap()
+        .unwrap();
+        assert!((gap - 0.5).abs() < 1e-6);
+    }
 
     /// Something the kernel built that is not there is a defect keeping the null pointer
     /// status of the `NER` it replaces.
