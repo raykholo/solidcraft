@@ -19,7 +19,7 @@ use solidcraft_engine::{
     drawing_scene,
     geom::{Seg2Geom, Vec2Geom},
 };
-use solidcraft_kernel::api::record::{Seg2, Vec2, Vec3};
+use solidcraft_kernel::api::record::{Seg2, Vec2};
 use solidcraft_kernel::hlr::Source;
 use solidcraft_theme::Tokens;
 
