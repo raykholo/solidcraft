@@ -301,3 +301,44 @@ fn two_faces_on_one_plane_are_one_surface_inside_their_box_and_an_inverted_box_i
         Err(Error::Refused { .. })
     ));
 }
+
+#[test]
+fn rational_half_walls_compare_by_revolved_profile() {
+    use solidcore_ops::face_surface::same_freeform;
+    use solidcore_record::brep::Surface;
+    let wall = |sign: f64, bulge: f64| {
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let homogeneous = [
+            (1.0, 0.0, 1.0),
+            (1.0, 1.0, w),
+            (0.0, 1.0, 1.0),
+            (-1.0, 1.0, w),
+            (-1.0, 0.0, 1.0),
+        ]
+        .into_iter()
+        .map(|(x, y, w)| {
+            [(20.0, 0.0), (20.0 + bulge, 15.0), (20.0, 30.0)]
+                .into_iter()
+                .map(|(r, z)| [sign * x * r * w, sign * y * r * w, z * w, w])
+                .collect()
+        })
+        .collect();
+        Surface::RationalSpline {
+            u_knots: vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+            v_knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            homogeneous,
+        }
+    };
+    for bulge in [0.0, 8.0] {
+        let a = wall(1.0, bulge);
+        let b = wall(-1.0, bulge);
+        assert!(same_freeform(&a, &b, 1e-6));
+        assert!(same_freeform(&b, &a, 1e-6));
+        assert!(!same_freeform(&a, &wall(-1.0, bulge + 1.0), 1e-6));
+        let mut different_knots = b.clone();
+        if let Surface::RationalSpline { v_knots, .. } = &mut different_knots {
+            *v_knots = vec![0.0, 0.0, 0.5, 1.0, 1.0, 1.0];
+        }
+        assert!(!same_freeform(&a, &different_knots, 1e-6));
+    }
+}

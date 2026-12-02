@@ -461,3 +461,34 @@ pub fn analytic_on_written_form(
         None => Ok(None),
     }
 }
+
+/// Whether two spline records are standard half-circle forms of one revolved profile.
+/// Identical records retain their existing meaning even outside that representation.
+pub fn same_freeform(a: &Surface, b: &Surface, tol: f64) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a, b) {
+        (
+            Surface::RationalSpline {
+                u_knots: au,
+                v_knots: av,
+                homogeneous: a,
+            },
+            Surface::RationalSpline {
+                u_knots: bu,
+                v_knots: bv,
+                homogeneous: b,
+            },
+        ) => {
+            // Five quadratic controls, two quarter spans; parameterisation of
+            // the shared profile must agree exactly.
+            let half = [0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0];
+            au == &half
+                && bu == &half
+                && av == bv
+                && solidcore::query::same_surface::same_revolved_halves(a, b, tol)
+        }
+        _ => false,
+    }
+}

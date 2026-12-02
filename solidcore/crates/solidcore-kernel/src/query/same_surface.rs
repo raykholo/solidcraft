@@ -61,6 +61,101 @@ use crate::Vec3;
 
 const OP: &str = "query::same_surface";
 
+/// Prove two standard rational quadratic half-circle tensor nets have the same
+/// revolved profile. This checks coefficients, never sampled surface points.
+/// Each column must be C + r (cos(theta) X + sin(theta) Y), with C on
+/// one common axis and the standard two-quarter-circle weights. The profile
+/// knots and weights must agree. Other representations remain undecided.
+pub fn same_revolved_halves(a: &[Vec<[f64; 4]>], b: &[Vec<[f64; 4]>], tol: f64) -> bool {
+    fn profile(net: &[Vec<[f64; 4]>], eps: f64) -> Option<Vec<(Vec3, f64, f64, Vec3)>> {
+        let [r0, r1, r2, r3, r4] = net else {
+            return None;
+        };
+        let n = r0.len();
+        if n < 2 || [r1, r2, r3, r4].iter().any(|r| r.len() != n) {
+            return None;
+        }
+        let mut result = Vec::new();
+        let mut frame: Option<(Vec3, Vec3, Vec3)> = None;
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        for j in 0..n {
+            let mut points = Vec::new();
+            let weight = r0.get(j)?.get(3).copied()?;
+            if !weight.is_finite() || weight <= 0.0 {
+                return None;
+            }
+            for (row, factor) in [(r0, 1.0), (r1, w), (r2, 1.0), (r3, w), (r4, 1.0)] {
+                let h = row.get(j)?;
+                let [x, y, z, wt] = *h;
+                if h.iter().any(|v| !v.is_finite()) || wt <= 0.0 {
+                    return None;
+                }
+                let p = Vec3::new(x / wt, y / wt, z / wt);
+                // Weight errors also move the rational curve. Charge them at
+                // coordinate scale, in addition to the control-point residual.
+                let scale = 1.0 + p.length();
+                if !scale.is_finite()
+                    || gamma(64) * scale > eps
+                    || (wt / weight - factor).abs() * scale > eps
+                {
+                    return None;
+                }
+                points.push(p);
+            }
+            let [p0, p1, p2, p3, p4] = points.as_slice() else {
+                return None;
+            };
+            let c = (*p0 + *p4) * 0.5;
+            let x = *p0 - c;
+            let y = *p2 - c;
+            let radius = x.length();
+            if !radius.is_finite() || radius <= eps {
+                return None;
+            }
+            let ux = x / radius;
+            let uy = y / radius;
+            if (y.length() - radius).abs() > eps
+                || ux.dot(uy).abs() * radius > eps
+                || (*p1 - (c + x + y)).length() > eps
+                || (*p3 - (c - x + y)).length() > eps
+            {
+                return None;
+            }
+            if let Some((origin, fx, fy)) = frame {
+                let axis = fx.cross(fy);
+                let d = c - origin;
+                if (ux - fx).length() * radius > eps
+                    || (uy - fy).length() * radius > eps
+                    || (d - axis * d.dot(axis)).length() > eps
+                {
+                    return None;
+                }
+            } else {
+                frame = Some((c, ux, uy));
+            }
+            result.push((c, radius, weight, ux.cross(uy)));
+        }
+        Some(result)
+    }
+    if !tol.is_finite() || tol <= 0.0 {
+        return false;
+    }
+    // Reserve ample room for both coefficient residuals and arithmetic rounding.
+    let eps = tol / 64.0;
+    let (Some(a), Some(b)) = (profile(a, eps), profile(b, eps)) else {
+        return false;
+    };
+    a.len() == b.len()
+        && a.iter()
+            .zip(&b)
+            .all(|((ca, ra, wa, za), (cb, rb, wb, zb))| {
+                (*ca - *cb).length() <= eps
+                    && (ra - rb).abs() <= eps
+                    && wa == wb
+                    && za.cross(*zb).length() * ra.max(*rb) <= eps
+            })
+}
+
 /// An analytic surface by its parameters. Directions need not be unit; they must be finite
 /// and not zero.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -300,6 +395,52 @@ mod tests {
 
     fn plane(point: Vec3, normal: Vec3) -> Analytic {
         Analytic::Plane { point, normal }
+    }
+
+    #[test]
+    fn rational_revolution_halves_share_only_their_own_support() {
+        fn net(turn: bool, bulge: f64) -> Vec<Vec<[f64; 4]>> {
+            let sign = if turn { -1.0 } else { 1.0 };
+            let w = std::f64::consts::FRAC_1_SQRT_2;
+            [
+                (1.0, 0.0, 1.0),
+                (1.0, 1.0, w),
+                (0.0, 1.0, 1.0),
+                (-1.0, 1.0, w),
+                (-1.0, 0.0, 1.0),
+            ]
+            .into_iter()
+            .map(|(x, y, w)| {
+                [(20.0, 0.0), (20.0 + bulge, 15.0), (20.0, 30.0)]
+                    .into_iter()
+                    .map(|(r, z)| [sign * x * r * w, sign * y * r * w, z * w, w])
+                    .collect()
+            })
+            .collect()
+        }
+        for bulge in [0.0, 8.0] {
+            let a = net(false, bulge);
+            let b = net(true, bulge);
+            assert!(super::same_revolved_halves(&a, &b, 1e-6));
+            assert!(!super::same_revolved_halves(
+                &a,
+                &net(true, bulge + 1.0),
+                1e-6
+            ));
+            let mut bad = b.clone();
+            bad[1][1][0] += 0.01;
+            assert!(!super::same_revolved_halves(&a, &bad, 1e-6));
+            let shifted: Vec<_> = b
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|h| [h[0] + h[3], h[1], h[2], h[3]])
+                        .collect()
+                })
+                .collect();
+            assert!(!super::same_revolved_halves(&a, &shifted, 1e-6));
+        }
+        assert!(!super::same_revolved_halves(&[], &[], 1e-6));
     }
 
     #[test]

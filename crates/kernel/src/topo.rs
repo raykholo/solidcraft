@@ -226,17 +226,17 @@ impl<'a> Faces<'a> {
     }
 
     /// Do faces `a` and `b` lie on one surface: the same analytic surface, or the very same
-    /// free-form surface record (pieces cut from one surface)?
+    /// free-form surface record, or matching rational half-circle revolved profiles?
     fn same(&self, a: usize, b: usize) -> bool {
         match (self.surf(a), self.surf(b)) {
             (Some(x), Some(y)) => x.same(y, self.tol),
             (None, None) => match &self.shape {
                 Shape::Record(r) => match (r.faces.get(a), r.faces.get(b)) {
-                    (Some(x), Some(y)) => x.surface == y.surface,
+                    (Some(x), Some(y)) => solidcore_ops::face_surface::same_freeform(&x.surface, &y.surface, self.tol),
                     _ => false,
                 },
                 Shape::Held(h) => match (h.exact(a), h.exact(b)) {
-                    (Some(x), Some(y)) => x.surface == y.surface,
+                    (Some(x), Some(y)) => solidcore_ops::face_surface::same_freeform(&x.surface, &y.surface, self.tol),
                     _ => false,
                 },
             },
