@@ -50,7 +50,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&ROW_EDIT_CONTRACT)
         .output(output_schema_for::<ConfigTableReply>)
         .params(
-        "name (a row's name, or its id from config.table); from? (row to copy, by name or id; default current values); values?: {column key: expression, suppression, material name, appearance name or Look object}; rename?; index? (move the row to this place, 0 = first); delete?: bool"
+        "name (a row's name, or its id from config.table); from? (row to copy, by name or id; default current values); values?: {column key: expression, suppression, material name, appearance name or Look object}; rename?; identity?: u64 (stable nonzero identity for a new row; reuse the same value across script builds); index? (move the row to this place, 0 = first); delete?: bool"
     ),
     CommandSpec::new("config.activate", "Activate Configuration", crate::checked!("config.activate", activate))
         .icon("activate")
@@ -377,6 +377,24 @@ fn row(s: &mut Session, p: &Value) -> Result<Value> {
             (s.doc.configs.rows.iter().position(|r| r.name == name), name)
         }
     };
+    // An explicit identity is an author's promise that separate script builds describe
+    // the same row. Never let an edit silently replace an existing row's identity.
+    let identity = p
+        .get("identity")
+        .map(|v| v.as_u64().filter(|id| *id != 0).ok_or_else(|| bad(cmd, "`identity` must be a nonzero u64")))
+        .transpose()?;
+    if let Some(identity) = identity {
+        if bool_(p, "delete").unwrap_or(false) || p.get("index").is_some() {
+            return Err(bad(cmd, "`identity` cannot be combined with delete or index"));
+        }
+        let row_id = idx.and_then(|i| s.doc.configs.rows.get(i)).map(|r| r.id);
+        if row_id.is_some_and(|id| s.doc.configs.row_identity(id) != Some(identity)) {
+            return Err(bad(cmd, "an existing row's identity cannot be changed"));
+        }
+        if s.doc.configs.row_identities.iter().any(|(id, value)| Some(*id) != row_id && *value == identity) {
+            return Err(bad(cmd, "configuration identity already exists"));
+        }
+    }
     if bool_(p, "delete").unwrap_or(false) {
         let i = idx.ok_or_else(|| bad(cmd, format!("no row `{name}`")))?;
         if s.doc.configs.rows.len() == 1 && !s.doc.configs.rules.is_empty() {
@@ -519,7 +537,10 @@ fn row(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         None => {
-            s.doc_mut().add_configuration_row(name, cells).map_err(|e| bad(cmd, e.to_string()))?;
+            let id = s.doc_mut().add_configuration_row(name, cells).map_err(|e| bad(cmd, e.to_string()))?;
+            if let Some(identity) = identity {
+                s.doc_mut().configs.row_identities.insert(id, identity);
+            }
         }
     }
     if !s.doc.configs.rules.is_empty() {
@@ -1263,6 +1284,39 @@ mod tests {
     /// Rows have fixed ids (#14750): `config.table` lists them, and activate, preview and row take
     /// a row by its id or its name. A rename keeps the id and the active row, a row named after
     /// another's id is still that name, and a new row never takes a deleted row's id.
+    #[test]
+    fn configuration_explicit_identities_are_unique_immutable_and_undoable() {
+        let mut s = Session::default();
+        run(&mut s, "parameters.add", json!({"name": "L", "expression": "20 mm"}));
+        run(&mut s, "config.configure", json!({"params": ["L"]}));
+        run(&mut s, "config.row", json!({"name": "Long", "identity": 4242}));
+        let row = s.doc.configs.rows.iter().find(|r| r.name == "Long").unwrap().id;
+        assert_eq!(s.doc.configs.row_identity(row), Some(4242));
+        run(&mut s, "config.row", json!({"name": row, "identity": 4242, "rename": "Longer"}));
+        assert_eq!(s.doc.configs.row_identity(row), Some(4242));
+        let before = s.doc.clone();
+        for params in [
+            json!({"name": "Other", "identity": 4242}),
+            json!({"name": row, "identity": 4243}),
+            json!({"name": row, "identity": 4242, "delete": true}),
+            json!({"name": row, "identity": 4242, "index": 0}),
+            json!({"name": "Other", "identity": 0}),
+            json!({"name": "Other", "identity": -1}),
+            json!({"name": "Other", "identity": null}),
+            json!({"name": "Other", "identity": "4243"}),
+        ] {
+            assert!(s.execute("config.row", &params).is_err(), "{params}");
+            assert_eq!(s.doc, before);
+        }
+        let restored = solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap();
+        assert_eq!(restored.configs.row_identity(row), Some(4242));
+        run(&mut s, "edit.undo", json!({}));
+        run(&mut s, "edit.undo", json!({}));
+        assert!(s.doc.configs.rows.iter().all(|r| r.id != row));
+        run(&mut s, "edit.redo", json!({}));
+        assert_eq!(s.doc.configs.row_identity(row), Some(4242));
+    }
+
     #[test]
     fn rows_are_named_by_their_id_or_their_name() {
         let mut s = Session::default();

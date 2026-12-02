@@ -178,6 +178,12 @@ pub struct ConfigRowEditParams {
     #[serde(deserialize_with = "row_name")]
     #[schemars(schema_with = "row_name_schema")]
     pub name: RowRef,
+    /// Stable nonzero identity for a new row, unique in this table. Use the same value and
+    /// row creation order across script rebuilds to preserve configured links. Omit for a
+    /// random identity. An existing row accepts only its current identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u64", range(min = 1))]
+    pub identity: Option<u64>,
     /// A row to copy the cells of, by name or id. Default: the row's own cells, or the design's
     /// current values for a new row.
     #[serde(default, deserialize_with = "from_row", skip_serializing_if = "Option::is_none")]

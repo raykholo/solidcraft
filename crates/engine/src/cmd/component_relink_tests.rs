@@ -1866,6 +1866,41 @@ fn linked_configurations_keep_distinct_sizes_through_reuse_updates_and_offline_r
 }
 
 #[test]
+fn linked_configurations_follow_explicit_identity_across_script_rebuilds() {
+    let dir = folder("configuration-script-identity");
+    let file = dir.join("part.sc");
+    let assembly = dir.join("assembly.sc");
+    let build = |length: u64| {
+        let mut source = Session::default();
+        run(&mut source, "parameters.add", json!({"name": "L", "expression": "20 mm"}));
+        run(&mut source, "solid.box", json!({"length": "L", "width": 10, "height": 10}));
+        run(&mut source, "config.configure", json!({"params": ["L"]}));
+        run(&mut source, "config.row", json!({"name": "Long", "identity": 4242, "values": {"param:L": format!("{length} mm")}}));
+        run(&mut source, "file.save", json!({"path": file}));
+    };
+    build(40);
+    let mut s = Session::default();
+    let inserted = run(&mut s, "component.insert_design", json!({"path": file, "configuration": "Long"}));
+    let component = inserted["component"].as_u64().unwrap();
+    let occurrence = inserted["occurrence"].as_u64().unwrap();
+    assert_eq!(s.doc.links[&component].configuration_identity, Some(4242));
+    run(&mut s, "file.save", json!({"path": assembly}));
+    let mut reopened = Session::default();
+    run(&mut reopened, "doc.open", json!({"path": assembly}));
+    for length in [40, 50] {
+        build(length);
+        let result = run(&mut reopened, "component.update_links", json!({}));
+        assert_eq!(result["failed"], json!([]), "{result}");
+        assert_eq!(result["warnings"], json!([]), "{result}");
+        assert_variant_length(&mut reopened, occurrence, length as f64);
+        assert_eq!(reopened.doc.links[&component].configuration_identity, Some(4242));
+        let again = run(&mut reopened, "component.update_links", json!({}));
+        assert_eq!(again["unchanged"].as_array().unwrap().len(), 1, "{again}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn linked_configurations_reject_invalid_or_deleted_rows_without_retargeting() {
     let dir = folder("configuration-errors");
     let file = dir.join("family.sc");
