@@ -80,7 +80,14 @@ fn print_face(s: &mut Session, p: &Value) -> Result<Value> {
             None
         }
         Some(point) => {
-            let index = solidcraft_doc::appearance::face_index_at(body, point).ok_or_else(|| bad(cmd, "no face of the body at `point`"))?;
+            // Use the exact trimmed faces, as sketch attachment does. Display triangles
+            // can assign a pick on an annular cap to a different face after a cut.
+            let tolerance = solidcraft_doc::appearance::pick_tolerance(body);
+            let index = body
+                .body
+                .face_within(point, tolerance)
+                .map_err(|e| bad(cmd, e.to_string()))?
+                .ok_or_else(|| bad(cmd, "no face of the body at `point`"))?;
             let target = s.doc.print_face_target(body, index).map_err(|e| bad(cmd, e.to_string()))?;
             let face = target.name.clone();
             s.doc_mut().print_faces.insert(key, target);
@@ -216,6 +223,27 @@ mod tests {
             Ok(v) => v,
             Err(e) => panic!("{id} {p}: {e}"),
         }
+    }
+
+    #[test]
+    fn coaxial_blind_cut_keeps_annular_print_face() {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"name":"Foot", "body_name":"Foot", "base":[0,0,0], "diameter":26, "height":14, "operation":"new_body"}));
+        run(
+            &mut s,
+            "solid.cylinder",
+            json!({"name":"Insert hole", "base":[0,0,5], "diameter":5.6, "height":10, "operation":"cut", "participants":["Foot"]}),
+        );
+        let world = s.world_state().unwrap();
+        let body = world.body("Foot").unwrap();
+        let point = Vec3::new(10., 0., 14.);
+        let exact = body.body.faces_within(point, 1e-5).unwrap();
+        assert_eq!(exact.len(), 1, "{exact:?}");
+        run(&mut s, "body.print_face", json!({"body":"Foot", "point":[10,0,14]}));
+        let world = s.world_state().unwrap();
+        let face = s.doc.print_face(&world, world.body("Foot").unwrap()).unwrap().unwrap();
+        assert!((face.point.z - 14.).abs() < 1e-7, "{face:?}");
+        assert!(face.normal.dot(Vec3::Z) > 1. - 1e-8, "{face:?}");
     }
 
     /// A box `L` x 10 x 5 (L = 20 mm) from the origin, called Block.
