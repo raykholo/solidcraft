@@ -6568,7 +6568,6 @@ dependencies = [
 name = "solidcraft-hole-process"
 version = "0.54.0"
 dependencies = [
- "solidcraft-doc",
  "solidcraft-geom",
  "solidcraft-kernel",
 ]

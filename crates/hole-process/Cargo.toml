@@ -11,6 +11,5 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-solidcraft-kernel = { workspace = true }
-solidcraft-doc = { workspace = true }
 solidcraft-geom = { workspace = true }
+solidcraft-kernel = { workspace = true }

@@ -4,8 +4,6 @@
 //! entry selection, bore profiles, wall checks and display annotations belong here.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
-use solidcraft_doc::ModelBody;
-use solidcraft_doc::thread_forms::ScrewThread;
 use solidcraft_geom::prelude::*;
 use solidcraft_kernel::PointClass;
 use solidcraft_kernel::api::{Loop2, Plane, Region2, Vec2, Vec3};
@@ -23,7 +21,10 @@ pub struct HoleData {
 }
 #[derive(Clone, Debug)]
 pub struct Cnc {
-    pub thread: ScrewThread,
+    /// Thread callout text.
+    pub designation: String,
+    /// Major diameter in mm, used for the display rings.
+    pub major_diameter: f64,
     pub depth: f64,
 }
 #[derive(Clone, Debug)]
@@ -36,16 +37,16 @@ pub struct Fdm {
 pub fn arr(p: Vec3) -> [f64; 3] {
     [p.x, p.y, p.z]
 }
-pub fn holes(b: &ModelBody, up: Vec3) -> Vec<(usize, HoleData)> {
+pub fn holes(b: &solidcraft_kernel::Body, up: Vec3) -> Vec<(usize, HoleData)> {
     let mut out = Vec::new();
-    if b.body.is_mesh() {
+    if b.is_mesh() {
         return out;
     }
-    for face in 0..b.body.face_count() {
+    for face in 0..b.face_count() {
         if out.len() >= 4096 {
             break;
         }
-        let Some(h) = round_hole(&b.body, face, up) else { continue };
+        let Some(h) = round_hole(b, face, up) else { continue };
         out.push((face, h));
     }
     out
@@ -83,7 +84,7 @@ pub fn thread_shapes(hole: &HoleData, cnc: &Cnc) -> Vec<Shape> {
     const RINGS: usize = 6;
     const DASHES: usize = 12;
     let (u, v) = across(hole.inward);
-    let r = cnc.thread.major_diameter / 2.0;
+    let r = cnc.major_diameter / 2.0;
     let at = |s: f64, a: f64| hole.entry + hole.inward * s + (u * a.cos() + v * a.sin()) * r;
     let mut out = Vec::new();
     for k in 0..RINGS {
@@ -95,7 +96,7 @@ pub fn thread_shapes(hole: &HoleData, cnc: &Cnc) -> Vec<Shape> {
             out.push(Shape::Polyline { points, closed: false });
         }
     }
-    out.push(Shape::Label { at: arr(hole.entry + u * (r * 1.6 + 1.0)), text: cnc.thread.designation.clone() });
+    out.push(Shape::Label { at: arr(hole.entry + u * (r * 1.6 + 1.0)), text: cnc.designation.clone() });
     out
 }
 pub fn bore_tool(hole: &HoleData, fdm: &Fdm, ext: f64) -> Result<solidcraft_kernel::Body, String> {
@@ -126,7 +127,7 @@ pub fn bore_shapes(hole: &HoleData, fdm: &Fdm) -> Vec<Shape> {
     shapes.push(Shape::Label { at: arr(hole.entry + u * (r * 1.4 + 1.0)), text: fdm.label.clone() });
     shapes
 }
-pub fn keeps_wall(old: &ModelBody, hole: &HoleData, fdm: &Fdm, min_wall: f64) -> bool {
+pub fn keeps_wall(old: &solidcraft_kernel::Body, hole: &HoleData, fdm: &Fdm, min_wall: f64) -> bool {
     if min_wall <= 0.0 {
         return true;
     }
@@ -137,7 +138,7 @@ pub fn keeps_wall(old: &ModelBody, hole: &HoleData, fdm: &Fdm, min_wall: f64) ->
         for i in 0..16 {
             let a = TAU * f64::from(i) / 16.0;
             let p = hole.entry + hole.inward * (depth * s) + (u * a.cos() + v * a.sin()) * reach;
-            if matches!(old.body.classify_point(p), Ok(PointClass::Outside)) {
+            if matches!(old.classify_point(p), Ok(PointClass::Outside)) {
                 return false;
             }
         }

@@ -40,7 +40,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use solidcraft_doc::thread_forms::{ScrewThread, ThreadHand, ThreadItem};
 use solidcraft_doc::{Document, FabricationMode, FdmSettings, IntentSetup, IntentValue, ModelBody, ThreadInfo};
-use solidcraft_hole_process::{Cnc, Fdm, HoleData, bore_tool, holes, keeps_wall};
+use solidcraft_hole_process::{Cnc as ThreadDisplay, Fdm, HoleData, bore_tool, holes, keeps_wall};
 use solidcraft_io::Format;
 use solidcraft_kernel::BoolOp;
 use solidcraft_kernel::api::Vec3;
@@ -112,6 +112,19 @@ fn thread_by_diameter(diameter: f64) -> Option<ScrewThread> {
 
 /// The hole process kind.
 pub struct HoleProcess;
+
+/// Resolved document thread; only its display data crosses into the feature crate.
+#[derive(Clone, Debug)]
+struct Cnc {
+    thread: ScrewThread,
+    depth: f64,
+}
+
+impl Cnc {
+    fn display(&self) -> ThreadDisplay {
+        ThreadDisplay { designation: self.thread.designation.clone(), major_diameter: self.thread.major_diameter, depth: self.depth }
+    }
+}
 
 /// Millimetres to a nanometre (and no negative zero): readable output.
 fn round(x: f64) -> f64 {
@@ -328,7 +341,7 @@ impl IntentKind for HoleProcess {
         let mut out = Vec::new();
         for b in &cx.state.bodies {
             let names = solidcraft_doc::naming::face_names(b);
-            for (face, hole) in holes(b, up) {
+            for (face, hole) in holes(&b.body, up) {
                 let Some(name) = names.get(face).map(|n| solidcraft_doc::naming::strip_piece(n).to_string()) else { continue };
                 let body = b.definition_name().to_string();
                 // What this hole is in the mode being read: its thread, its insert, or a plain hole.
@@ -361,7 +374,7 @@ impl IntentKind for HoleProcess {
                 Err(reason) => return Some((reason, None)),
             };
             let body = cx.state.bodies.iter().find(|b| b.name == entry.instance)?;
-            if !keeps_wall(body, hole, &fdm, cx.profile.min_wall) {
+            if !keeps_wall(&body.body, hole, &fdm, cx.profile.min_wall) {
                 return Some(("the insert bore would leave less than the setup's minimum wall".into(), None));
             }
         } else if let Err(reason) = resolve_cnc(cx.doc, &entry.body, first, hole) {
@@ -375,7 +388,7 @@ impl IntentKind for HoleProcess {
         let first = entry.target.first().map_or("", String::as_str);
         match cx.mode {
             FabricationMode::Cnc => resolve_cnc(cx.doc, &entry.body, first, hole)
-                .map(|c| solidcraft_hole_process::thread_shapes(hole, &c).into_iter().map(shape).collect())
+                .map(|c| solidcraft_hole_process::thread_shapes(hole, &c.display()).into_iter().map(shape).collect())
                 .unwrap_or_default(),
             FabricationMode::Fdm => resolve_fdm(cx.doc, &entry.body, first, hole)
                 .map(|f| solidcraft_hole_process::bore_shapes(hole, &f).into_iter().map(shape).collect())
@@ -443,7 +456,7 @@ fn bore(copy: &mut ExportCopy, instance: &str, hole: &HoleData, fdm: &Fdm, profi
     let depth = fdm.bore_depth.min(hole.length);
     let at = copy.state.bodies.iter().position(|b| b.name == instance).ok_or("the body is not in the export")?;
     let old = copy.state.bodies.get(at).ok_or("the body is not in the export")?;
-    if !keeps_wall(old, hole, fdm, profile.min_wall) {
+    if !keeps_wall(&old.body, hole, fdm, profile.min_wall) {
         return Err(format!("the bore would leave a wall thinner than the setup's minimum of {} mm", round(profile.min_wall)));
     }
     let ext = (old.body.size() * 1e-4).max(1e-3);
