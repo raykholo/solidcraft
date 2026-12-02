@@ -105,7 +105,7 @@ fn a_tapered_ellipse_shells_closed_to_steiners_volume() {
     // error for the perimeter at 4096 intervals per quadrant.
     let n = 4096;
     let h = (PI / 2.0) / f64::from(n);
-    let speed = |u: f64| (900.0 * u.sin().powi(2) + 400.0 * u.cos().powi(2)).sqrt();
+    let speed = |u: f64| (900.0 * det::sin(u).powi(2) + 400.0 * det::cos(u).powi(2)).sqrt();
     let sum: f64 = (1..n)
         .map(|i| (if i % 2 == 0 { 2.0 } else { 4.0 }) * speed(f64::from(i) * h))
         .sum();
@@ -118,7 +118,7 @@ fn a_tapered_ellipse_shells_closed_to_steiners_volume() {
         (1.0, 1.9),
     ] {
         let angle = degrees.to_radians();
-        let t = angle.tan();
+        let t = det::tan(angle);
         let integral = |lo: f64, hi: f64, inset: f64| {
             let constant = 600.0 * PI - perimeter * inset + PI * inset * inset;
             let linear = -perimeter * t + 2.0 * PI * inset * t;
@@ -126,7 +126,8 @@ fn a_tapered_ellipse_shells_closed_to_steiners_volume() {
                 + linear * (hi * hi - lo * lo) / 2.0
                 + PI * t * t * (hi.powi(3) - lo.powi(3)) / 3.0
         };
-        let expected = integral(0.0, 25.0, 0.0) - integral(wall, 25.0 - wall, wall / angle.cos());
+        let expected =
+            integral(0.0, 25.0, 0.0) - integral(wall, 25.0 - wall, wall / det::cos(angle));
         let b = extrude(
             &[profile.clone()],
             [0.0, 0.0, 1.0],

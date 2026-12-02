@@ -288,7 +288,7 @@ mod tests {
             trim: None,
         })?;
         let k = Kernel::default();
-        let distance = 25.0 * 3.0_f64.to_radians().tan();
+        let distance = 25.0 * crate::math::det::tan(3.0_f64.to_radians());
         let exact = Curve::from(OffsetCurve::new(
             3,
             Curve::from(ellipse.clone()),
