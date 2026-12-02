@@ -406,6 +406,24 @@ impl TightCornerSpec {
         Ok(self.axis_origin + b * ((self.round_radius - self.corner_radius) / ch))
     }
 
+    /// Exact floor control row for radius `q`, including the collapsed `q = 0` row.
+    ///
+    /// # Errors
+    /// Invalid input when `q` is outside `[0, r]`, or the bisector is degenerate.
+    pub fn floor_row(&self, q: f64) -> Result<[Point3; 3]> {
+        if !q.is_finite() || q < 0.0 || q > self.corner_radius {
+            return Err(SolidError::invalid_input(
+                OP_CREATE,
+                "floor radius must lie between zero and the corner radius",
+            ));
+        }
+        let b = self.bisector()?;
+        let ch = self.half_turn_cos();
+        let h = self.base_apex()? + b * (q / ch);
+        let [n0, n1] = self.wall_normals;
+        Ok([h - n0 * q, h - b * (q / ch), h - n1 * q])
+    }
+
     /// Wall-floor tangent contact points `[V_1, V_2] = [O_r - r n_1, O_r - r n_2]` on `F`.
     #[must_use]
     pub fn wall_contacts(&self) -> [Point3; 2] {
@@ -501,13 +519,29 @@ impl TightCornerSpec {
         v_sharp: Point3,
         p_apex: Point3,
     ) -> Result<BSplineSurface> {
+        self.patch_with_floor_row(base_is_rail0, v_sharp, [p_apex; 3])
+    }
+
+    /// Builds the exact patch with a circular floor rail of radius `q`.
+    ///
+    /// # Errors
+    /// Those of floor-row validation and patch construction.
+    pub fn patch_with_floor_radius(&self, base_is_rail0: bool, q: f64) -> Result<BSplineSurface> {
+        self.patch_with_floor_row(base_is_rail0, self.sharp_corner()?, self.floor_row(q)?)
+    }
+
+    fn patch_with_floor_row(
+        &self,
+        base_is_rail0: bool,
+        v_sharp: Point3,
+        pole_row: [Point3; 3],
+    ) -> Result<BSplineSurface> {
         let ch = self.half_turn_cos();
         let [v0, v1] = self.wall_contacts();
         let up = self.base_normal * self.round_radius;
 
         let base_row = [v0, v_sharp, v1];
         let top_row = [v0 + up, v_sharp + up, v1 + up];
-        let pole_row = [p_apex, p_apex, p_apex];
         let wu = [1.0, ch, 1.0];
         let wv = [1.0, FRAC_1_SQRT_2, 1.0];
 
@@ -557,6 +591,20 @@ impl TightCornerSpec {
     ///
     /// `InvalidInput` if `side > 1`; those of [`Self::base_apex`] and curve creation.
     pub fn seam_curve(&self, side: usize, from_wall_to_floor: bool) -> Result<BSplineCurve> {
+        self.seam_curve_with_floor_radius(side, from_wall_to_floor, 0.0)
+    }
+
+    /// Exact side seam for the chosen circular floor rail.
+    ///
+    /// # Errors
+    /// Those of floor-row validation and seam construction.
+    pub fn seam_curve_with_floor_radius(
+        &self,
+        side: usize,
+        from_wall_to_floor: bool,
+        q: f64,
+    ) -> Result<BSplineCurve> {
+        let floor = self.floor_row(q)?;
         let [v0, v1] = self.wall_contacts();
         let [u0, u1] = self.wall_rail_ends();
         let (v_pt, u_pt) = match side {
@@ -569,7 +617,7 @@ impl TightCornerSpec {
                 ))
             }
         };
-        let p_apex = self.base_apex()?;
+        let p_apex = if side == 0 { floor[0] } else { floor[2] };
         let pts = if from_wall_to_floor {
             [u_pt, v_pt, p_apex]
         } else {
@@ -756,8 +804,34 @@ impl TightCornerSpec {
         base_is_rail0: bool,
         tol: f64,
     ) -> Result<FilletGeomParts> {
+        self.build_fillet_geom_parts_with_floor_radius(
+            k,
+            base,
+            cylinder,
+            walls,
+            base_is_rail0,
+            tol,
+            0.0,
+        )
+    }
+
+    /// Builds a certified corner with the chosen floor radius.
+    ///
+    /// # Errors
+    /// Those of support certification and patch construction.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_fillet_geom_parts_with_floor_radius(
+        &self,
+        k: &Kernel,
+        base: &Surface,
+        cylinder: &Surface,
+        walls: [&Surface; 2],
+        base_is_rail0: bool,
+        tol: f64,
+        q: f64,
+    ) -> Result<FilletGeomParts> {
         use crate::surface::procedural_blend::corner::CornerDefinition;
-        let (derived, v_sharp, p_apex) = Self::derive_from_supports(
+        let (derived, _v_sharp, _p_apex) = Self::derive_from_supports(
             k,
             base,
             cylinder,
@@ -767,7 +841,7 @@ impl TightCornerSpec {
             self.wall_normals,
             tol,
         )?;
-        let net = derived.patch_from_points(base_is_rail0, v_sharp, p_apex)?;
+        let net = derived.patch_with_floor_radius(base_is_rail0, q)?;
         let mut surface = Surface::from(net);
         let definition = CornerDefinition::tight_corner(k, base, cylinder, walls, derived, tol)?;
         surface.set_corner_definition(definition);
@@ -798,6 +872,15 @@ impl TightCornerSpec {
     ///
     /// `InvalidInput` if `half_turn_cos` is degenerate.
     pub fn patch_volume_delta(&self) -> Result<f64> {
+        self.patch_volume_with_floor_radius(0.0)
+    }
+
+    /// Exact integral of height over the patch's projection onto the floor.
+    ///
+    /// # Errors
+    /// Those of floor-row validation.
+    pub fn patch_volume_with_floor_radius(&self, q: f64) -> Result<f64> {
+        self.floor_row(q)?;
         let ch = self.half_turn_cos();
         if ch <= MIN_HALF_TURN_COS {
             return Err(SolidError::invalid_input(
@@ -809,8 +892,10 @@ impl TightCornerSpec {
         let theta_0 = 2.0 * det::acos(ch.clamp(-1.0, 1.0));
         let r = self.corner_radius;
         let big_r = self.round_radius;
-        let base_area = r * (big_r - r) * (sh / ch) + 0.5 * r * r * theta_0;
-        Ok(big_r * base_area / 3.0)
+        Ok(big_r
+            * (2.0 * r + (10.0 - 3.0 * core::f64::consts::PI) * q)
+            * ((big_r + q - r) * (sh / ch) + (r - q) * theta_0 / 2.0)
+            / 6.0)
     }
 
     /// Exact closed-form total solid volume added in the virtual sharp-corner kite `V_0 Q_1 P Q_2`

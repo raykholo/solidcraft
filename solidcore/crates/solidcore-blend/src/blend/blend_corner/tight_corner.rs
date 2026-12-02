@@ -86,6 +86,8 @@ const OP_BRIDGE: &str = "blend::blend_corner::tight_corner";
 pub struct TightCornerBridge {
     /// Exact corner geometry (`wall_normals[0]` at `vertices[0]`, `wall_normals[1]` at `vertices[1]`).
     pub spec: TightCornerSpec,
+    /// Floor outline radius, zero for a mitred tight corner.
+    pub floor_radius: f64,
     /// Solver on the tight vertical cylinder / base arc edge.
     pub bridge_solver: FilletSolverId,
     /// Flanking straight-edge solvers `[s_0, s_1]` at `[vertices[0], vertices[1]]`.
@@ -718,6 +720,7 @@ pub fn detect_bridge_for_solver<'s>(
 
     Ok(Some(TightCornerBridge {
         spec,
+        floor_radius: 0.0,
         bridge_solver: bridge_solver_id,
         flank_solvers: [fs0, fs1],
         vertices: [v_start, v_end],
@@ -746,6 +749,7 @@ pub fn classify_tight_corners<'s>(
     target: &mut Brep,
     live_solvers: &[(FilletSolverId, bool, &'s FilletSolver)],
     corners: &mut [FilletCorner],
+    turns: crate::blend::blend_corner::TurnChoice,
 ) -> Result<()> {
     // Map each target vertex that currently holds an ordinary Join corner to its corner index.
     let mut join_corner_at: BTreeMap<VertexId, usize> = BTreeMap::new();
@@ -807,11 +811,20 @@ pub fn classify_tight_corners<'s>(
         return Ok(());
     }
 
+    if turns != crate::blend::blend_corner::TurnChoice::Mitre {
+        for bridge in &mut found {
+            bridge.floor_radius = bridge.spec.corner_radius;
+        }
+    }
+
     // Cross-bridge room proof: when two tight corners share a flanking straight edge, the sum
     // of their base-apex setbacks must stay strictly below that edge's length.
     let mut edge_demand: BTreeMap<EdgeId, (f64, f64, f64)> = BTreeMap::new();
     for bridge in &found {
-        let setback = bridge.spec.base_setback_from_tangent()?;
+        let ch = bridge.spec.half_turn_cos();
+        let setback = (bridge.spec.round_radius + bridge.floor_radius - bridge.spec.corner_radius)
+            * (1.0 - ch * ch).max(0.0).sqrt()
+            / ch;
         for (&fe, &len) in bridge.flank_edges.iter().zip(&bridge.flank_edge_lengths) {
             let entry = edge_demand.entry(fe).or_insert((0.0, len, bridge.tol));
             entry.0 += setback;
@@ -819,13 +832,66 @@ pub fn classify_tight_corners<'s>(
             entry.2 = entry.2.max(bridge.tol);
         }
     }
+    let fitting_radius = edge_demand
+        .values()
+        .fold(f64::INFINITY, |fit, (sum, len, tol)| {
+            // For q = r, every demand is R tan(theta/2); uniform scaling of R
+            // therefore gives the exact shared-edge limit.
+            fit.min(
+                found
+                    .iter()
+                    .map(|b| b.spec.round_radius)
+                    .fold(f64::INFINITY, f64::min)
+                    * (len - tol)
+                    / sum,
+            )
+        });
     let overcrowded: BTreeSet<EdgeId> = edge_demand
         .into_iter()
         .filter_map(|(fe, (sum, len, tol))| (sum >= len - tol).then_some(fe))
         .collect();
 
+    // This Auto reclassification is bounded to one call: Mitre never enters it.
+    // No construction has run yet; the choice follows the room event alone.
+    if !overcrowded.is_empty() && turns == crate::blend::blend_corner::TurnChoice::Auto {
+        return classify_tight_corners(
+            k,
+            target,
+            live_solvers,
+            corners,
+            crate::blend::blend_corner::TurnChoice::Mitre,
+        );
+    }
+    for bridge in &found {
+        if bridge.floor_radius > 0.0 {
+            let row = bridge.spec.floor_row(bridge.floor_radius)?;
+            let midpoint = (row[0] + row[1] * bridge.spec.half_turn_cos() * 2.0 + row[2])
+                / (2.0 + 2.0 * bridge.spec.half_turn_cos());
+            for point in [row[0], midpoint, row[2]] {
+                if !contact_in_face(k, target, bridge.base_face, point, true)? {
+                    if turns == crate::blend::blend_corner::TurnChoice::Auto {
+                        return classify_tight_corners(
+                            k,
+                            target,
+                            live_solvers,
+                            corners,
+                            crate::blend::blend_corner::TurnChoice::Mitre,
+                        );
+                    }
+                    return Err(SolidError::invalid_input(
+                        OP_BRIDGE,
+                        "swept tight corner floor outline is outside the trimmed floor",
+                    ));
+                }
+            }
+        }
+    }
     for bridge in found {
         if bridge.flank_edges.iter().any(|fe| overcrowded.contains(fe)) {
+            if bridge.floor_radius > 0.0 {
+                return Err(SolidError::invalid_input(OP_BRIDGE,
+                    format!("swept tight corner floor outline does not fit the flanking walls; a round radius below {fitting_radius} fits")));
+            }
             continue;
         }
         let [v0, v1] = bridge.vertices;
@@ -935,7 +1001,8 @@ pub fn set_bridge_join_vertices(
         1 => (u1, q1, flank_floor1),
         _ => return Ok(false),
     };
-    let p_apex = bridge.spec.base_apex()?;
+    let row = bridge.spec.floor_row(bridge.floor_radius)?;
+    let p_apex = if side == 0 { row[0] } else { row[2] };
 
     // 1. Wall vertex U_i on vertical tangent side edge.
     let side_edge = eu1::edge(target, side_eu)?
@@ -1122,13 +1189,14 @@ pub fn build_bridge_solver_geom(
     let w1_surf = face2::surface(target, wf1)?
         .ok_or_else(|| SolidError::invalid_input(OP_BRIDGE, "wall 1 face without surface"))?;
 
-    let parts = oriented.build_fillet_geom_parts(
+    let parts = oriented.build_fillet_geom_parts_with_floor_radius(
         k,
         base_surf,
         cyl_surf,
         [w0_surf, w1_surf],
         bridge.base_is_rail0,
         bridge.tol,
+        bridge.floor_radius,
     )?;
     store_parts(bridge_solver, pseudo, None, parts)
 }
@@ -1213,7 +1281,11 @@ pub fn build_bridge_join_edge(
             continue;
         };
 
-        let curve_3d = Curve::from(bridge.spec.seam_curve(side, from_wall_to_floor)?);
+        let curve_3d = Curve::from(bridge.spec.seam_curve_with_floor_radius(
+            side,
+            from_wall_to_floor,
+            bridge.floor_radius,
+        )?);
         let patch_side = if u_reversed { 1 - side } else { side };
         let oriented = bridge.oriented_spec(u_reversed);
         let uv_bridge = Curve::from(oriented.patch_seam_uv_curve(
@@ -1274,6 +1346,64 @@ mod tests {
             big_r,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn tight_corner_swept_floor_is_circular_and_tangent() {
+        let k = Kernel::default();
+        for deg in [60.0, 90.0, 120.0, 166.0] {
+            let spec = make_spec_angle(deg * PI / 180.0, 2.0, 5.0);
+            let q = spec.corner_radius;
+            let patch = Surface::from(spec.patch_with_floor_radius(false, q).unwrap());
+            let h =
+                spec.base_apex().unwrap() + spec.bisector().unwrap() * (q / spec.half_turn_cos());
+            for i in 0..=16 {
+                let u = f64::from(i) / 16.0;
+                let e = patch
+                    .evaluate(&k, Point2::new(u, 1.0), 1, 1, EvaluateFlags::default())
+                    .unwrap();
+                assert!(((e[0][0] - h).length() - q).abs() < 1e-11);
+                assert!((e[0][0] - spec.axis_origin).dot(spec.base_normal).abs() < 1e-11);
+                assert!(
+                    e[1][0]
+                        .cross(e[0][1])
+                        .unitize()
+                        .unwrap()
+                        .cross(spec.base_normal)
+                        .length()
+                        < 1e-10
+                );
+            }
+            // q = r simplifies the issue's integral to R^2 r (12 - 3 pi) tan(theta/2) / 6.
+            let expected = 25.0 * q * (12.0 - 3.0 * PI) * (deg * PI / 360.0).tan() / 6.0;
+            assert!((spec.patch_volume_with_floor_radius(q).unwrap() - expected).abs() < 1e-10);
+            let n = 100;
+            let step = 1.0 / f64::from(n);
+            let mut volume = 0.0;
+            for i in 0..n {
+                for j in 0..n {
+                    let e = patch
+                        .evaluate(
+                            &k,
+                            Point2::new((f64::from(i) + 0.5) * step, (f64::from(j) + 0.5) * step),
+                            1,
+                            1,
+                            EvaluateFlags::default(),
+                        )
+                        .unwrap();
+                    volume += (e[0][0].z - spec.axis_origin.z)
+                        * e[1][0].cross(e[0][1]).z.abs()
+                        * step
+                        * step;
+                }
+            }
+            assert!(
+                (volume - expected).abs() < expected * 1e-3,
+                "{deg}: {volume} vs {expected}"
+            );
+            assert!(spec.floor_row(-1.0).is_err());
+            assert!(spec.floor_row(q + 1.0).is_err());
+        }
     }
 
     #[test]

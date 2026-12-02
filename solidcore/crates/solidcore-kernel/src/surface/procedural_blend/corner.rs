@@ -280,7 +280,7 @@ impl TightCornerDefinition {
     /// verifies agreement with the stored specification, and proves `net` matches the derived
     /// patch within `self.tol`. As an exact corner kind, returns `Ok(0.0)`.
     fn recertify(&self, k: &Kernel, net: &Surface) -> Result<f64> {
-        let (derived, v_sharp, p_apex) = TightCornerSpec::derive_from_supports(
+        let (derived, _v_sharp, _p_apex) = TightCornerSpec::derive_from_supports(
             k,
             &self.base,
             &self.cylinder,
@@ -304,13 +304,18 @@ impl TightCornerDefinition {
                 "a tight corner's stored spec disagrees with its support faces",
             ));
         }
-        let patch = derived.patch_from_points(false, v_sharp, p_apex)?;
-        match net_distance(&patch, &form_of(k, net)?) {
-            Some(d) if d <= self.tol => Ok(0.0),
-            _ => Err(refuse(
-                "a tight corner's net is not its exact biquadratic patch",
-            )),
+        let form = form_of(k, net)?;
+        // Both shapes are exact constructions from the same supports. Certify the entire
+        // net (including weights), never infer a shape from a sampled pole alone.
+        for q in [0.0, derived.corner_radius] {
+            let patch = derived.patch_with_floor_radius(false, q)?;
+            if net_distance(&patch, &form).is_some_and(|d| d <= self.tol) {
+                return Ok(0.0);
+            }
         }
+        Err(refuse(
+            "a tight corner's net is not its exact biquadratic patch",
+        ))
     }
 }
 

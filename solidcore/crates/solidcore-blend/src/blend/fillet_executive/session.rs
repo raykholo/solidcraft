@@ -3174,6 +3174,7 @@ impl<'target> FilletSession<'target> {
             target,
             solvers,
             corners,
+            turns,
             ..
         } = &mut self.objects;
         let live: Vec<(FilletSolverId, bool, &FilletSolver)> = solvers
@@ -3186,7 +3187,9 @@ impl<'target> FilletSession<'target> {
                 Some((FilletSolverId(id_u32), rolls && !law, solver.base()))
             })
             .collect();
-        crate::blend::blend_corner::tight_corner::classify_tight_corners(k, target, &live, corners)
+        crate::blend::blend_corner::tight_corner::classify_tight_corners(
+            k, target, &live, corners, *turns,
+        )
     }
 
     /// Build one actual `NByOne` corner's pseudo-topology.
