@@ -12265,3 +12265,95 @@ fn fillet_on_slot_cut_by_wide_planar_sheet_reimports_and_certifies() {
         );
     }
 }
+
+/// #25066 / stress S0772 and S0839: the same periodic cubic wall, drafted
+/// three degrees and rounded 1.6 mm, in both orders. A typed refusal is allowed;
+/// neither operation may get stuck rebuilding the spline wall.
+#[test]
+fn spline_wall_draft_and_top_round_return_in_both_orders() {
+    all_fixes();
+    let points = [
+        [30.0, 0.0],
+        [22.7, 15.1],
+        [0.0, 18.0],
+        [-22.7, 15.1],
+        [-30.0, 0.0],
+        [-19.7, -13.1],
+        [0.0, -22.0],
+        [19.7, -13.1],
+        [30.0, 0.0],
+    ];
+    let p: Vec<_> = points
+        .iter()
+        .map(|p| solidcore_record::Vec2::new(p[0], p[1]))
+        .collect();
+    let cubics = solidcore_ops::fit_projection::fit_beziers(&p, true).unwrap();
+    let profile: Vec<_> = cubics
+        .iter()
+        .map(|c| Curve::Nurbs {
+            degree: 3,
+            points: c.iter().map(|p| [p.x, p.y, 0.0, 1.0]).collect(),
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        })
+        .collect();
+    for draft_first in [true, false] {
+        let b = extrude(
+            &profile,
+            [0.0, 0.0, 1.0],
+            25.0,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap();
+        for do_draft in [draft_first, !draft_first] {
+            eprintln!("#25066 draft_first={draft_first}, draft={do_draft}");
+            let (record, order) = b.to_record().unwrap();
+            let result = if do_draft {
+                let sides: Vec<_> = (0..record.faces.len())
+                    .filter(|&f| {
+                        let heights: Vec<_> = record
+                            .edges
+                            .iter()
+                            .filter(|e| e.uses.iter().any(|u| u.face as usize == f))
+                            .flat_map(|e| e.vertices)
+                            .map(|v| record.vertices[v as usize].point[2])
+                            .collect();
+                        heights.iter().any(|&z| z < 1e-6)
+                            && heights.iter().any(|&z| z > 20.0)
+                    })
+                    .collect();
+                assert!(!sides.is_empty());
+                solidcore_ops::draft(
+                    &b,
+                    &order,
+                    &sides,
+                    [0.0; 3],
+                    [0.0, 0.0, 1.0],
+                    [0.0, 0.0, 1.0],
+                    3.0_f64.to_radians(),
+                )
+            } else {
+                let top: Vec<_> = record
+                    .edges
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| {
+                        e.vertices.iter().all(|&v| {
+                            (record.vertices[v as usize].point[2] - 25.0).abs() < 1e-6
+                        })
+                    })
+                    .map(|(i, _)| i)
+                    .collect();
+                assert!(!top.is_empty());
+                blend(&b, Blend::Round, &top, &[1.6], &[], Corners::Filled).map(|_| ())
+            };
+            if let Err(e) = result {
+                eprintln!("#25066 refusal: {e:?}");
+                assert!(!matches!(e, Error::Internal(_)), "{e:?}");
+                break;
+            }
+            assert!(b.check(CheckLevel::All).unwrap().is_valid());
+        }
+    }
+}
