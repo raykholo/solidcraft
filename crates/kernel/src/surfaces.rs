@@ -826,6 +826,14 @@ pub fn reverse_faces(body: &Body, at: &[Vec3]) -> Result<Body> {
     taken(body, r, &(0..r.faces.len()).map(|f| (f, chosen.contains(&f))).collect::<Vec<_>>())
 }
 
+/// Remove the faces picked by points, leaving their boundaries open. Resolve every
+/// pick with the same exact trimmed-face queries used by Copy Face and Unstitch.
+pub fn remove_picked_faces(body: &Body, at: &[Vec3]) -> Result<Body> {
+    body.require_brep("Delete Face")?;
+    let chosen = picked_faces(body, at)?;
+    remove_faces(body, &chosen)
+}
+
 /// A body with some of its faces (indices in its face order) taken away and the gap left open: a
 /// surface body of the faces left. Deleting every face is refused. The history is over `[body]`:
 /// each face left is the body's.

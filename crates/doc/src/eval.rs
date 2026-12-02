@@ -23448,24 +23448,31 @@ fn eval_feature_kind(
             // The shell, and the operands of the operation that made it.
             let (nb, operands) = match direction.as_str() {
                 "" | "inside" => (kernel::shell(&mb.body, &open, t)?, vec![input]),
+                "outside" | "both" if !open.is_empty() => {
+                    if !(t > 1e-6) {
+                        return Err(DocError::Invalid("shell thickness must be positive".into()));
+                    }
+                    // The openings are boundaries of the retained skin, not stationary
+                    // neighbours of moving walls. A local face move would have to extend
+                    // an opening's tangent round past its extremum to meet the moved wall.
+                    // Remove those faces first and let the sheet offset construct the
+                    // outer/inner skins and their rims together.
+                    let skin = Traced::step(kernel::surfaces::remove_picked_faces(&mb.body, &open)?, &[&input]);
+                    let walls = kernel::thicken(&skin.body, t, direction == "both")?;
+                    (walls, vec![skin])
+                }
                 "outside" | "both" => {
-                    // Walls grown out of the faces (or half out, half in): an offset body less a
-                    // cavity, the open faces pushed out of the way.
+                    // A closed hollow body: all faces move together, so the outer
+                    // offset less the cavity needs no rims or stationary neighbours.
                     if !(t > 1e-6) {
                         return Err(DocError::Invalid("shell thickness must be positive".into()));
                     }
                     let (out, inn) = if direction == "outside" { (t, 0.0) } else { (t / 2.0, t / 2.0) };
-                    let samples = face_samples(&mb);
-                    let opened =
-                        |p: &Vec3| open.iter().any(|q| crate::appearance::face_index_at(&mb, *q) == crate::appearance::face_index_at(&mb, *p));
-                    let walls: Vec<Vec3> = samples.iter().filter(|p| !opened(p)).copied().collect();
+                    let walls = face_samples(&mb);
                     let outer = Traced::step(kernel::offset_faces(&mb.body, &walls, out)?, &[&input]);
                     // The cavity's faces are the shell's inner walls, named after the faces they offset.
                     let inner = mb.before_as(crate::lineage::Operand::Inner(mb.name.clone()));
                     let cavity = if inn > 0.0 { Traced::step(kernel::offset_faces(&mb.body, &walls, -inn)?, &[&inner]) } else { inner };
-                    // The open faces pushed out of the way (none: the cavity stays sealed inside).
-                    let cavity =
-                        if open.is_empty() { cavity } else { Traced::step(kernel::offset_faces(&cavity.body, &open, 2.0 * t + 1.0)?, &[&cavity]) };
                     let cut = kernel::boolean(&outer.body, &cavity.body, BoolOp::Cut)?
                         .ok_or_else(|| DocError::Invalid("the shell removed everything".into()))?;
                     (cut, vec![outer, cavity])
