@@ -260,41 +260,40 @@ fn updates(updates: &mut Updates, ctx: &egui::Context) {
     let mut later = false;
     let mut now = false;
     let mut done = false;
-    let closed =
-        ui_kit::Window::new(egui::Id::unique("sc3000_updates"), "help", solidcraft_ui_text::tr!("sc3000.helper.update_title")).show_body(ctx, |ui| {
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-            match updates.progress {
-                None => {
-                    let text = ui.label(
-                        egui::RichText::new(match updates.level {
-                            0 => solidcraft_ui_text::tr!("sc3000.helper.update_1", version = &version),
-                            1 => solidcraft_ui_text::tr!("sc3000.helper.update_2", version = &version),
-                            2 => solidcraft_ui_text::tr!("sc3000.helper.update_3", version = &version),
-                            3 => solidcraft_ui_text::tr!("sc3000.helper.update_4", version = &version),
-                            _ => solidcraft_ui_text::tr!("sc3000.helper.update_5", version = &version),
-                        })
-                        .strong(),
-                    );
-                    crate::scenario::publish_rect("sc3000_updates:text", text.rect);
-                    ui.horizontal_wrapped(|ui| {
-                        now |= button(ui, "sc3000.helper.update_now", ui_kit::Button::Primary, "sc3000_updates:now");
-                        later |= button(ui, "sc3000.helper.later", ui_kit::Button::Normal, "sc3000_updates:later");
-                    });
-                }
-                Some(progress) if progress < 1.0 => {
-                    ui.label(solidcraft_ui_text::tr!("sc3000.helper.installing", version = &version));
-                    ui.add(egui::ProgressBar::new(progress as f32).show_percentage());
+    let closed = ui_kit::Window::new(egui::Id::unique("sc3000_updates"), "help", crate::tr!("sc3000.helper.update_title")).show_body(ctx, |ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        match updates.progress {
+            None => {
+                let text = ui.label(
+                    egui::RichText::new(match updates.level {
+                        0 => crate::tr!("sc3000.helper.update_1", version = &version),
+                        1 => crate::tr!("sc3000.helper.update_2", version = &version),
+                        2 => crate::tr!("sc3000.helper.update_3", version = &version),
+                        3 => crate::tr!("sc3000.helper.update_4", version = &version),
+                        _ => crate::tr!("sc3000.helper.update_5", version = &version),
+                    })
+                    .strong(),
+                );
+                crate::scenario::publish_rect("sc3000_updates:text", text.rect);
+                ui.horizontal_wrapped(|ui| {
+                    now |= button(ui, "sc3000.helper.update_now", ui_kit::Button::Primary, "sc3000_updates:now");
                     later |= button(ui, "sc3000.helper.later", ui_kit::Button::Normal, "sc3000_updates:later");
-                }
-                Some(_) => {
-                    let text = ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.helper.installed", version = &version)).strong());
-                    crate::scenario::publish_rect("sc3000_updates:installed", text.rect);
-                    done |= button(ui, "sc3000.account.close", ui_kit::Button::Primary, "sc3000_updates:close");
-                }
+                });
             }
-            ui.separator();
-            ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.helper.update_parody")).strong().color(t.warning));
-        });
+            Some(progress) if progress < 1.0 => {
+                ui.label(crate::tr!("sc3000.helper.installing", version = &version));
+                ui.add(egui::ProgressBar::new(progress as f32).show_percentage());
+                later |= button(ui, "sc3000.helper.later", ui_kit::Button::Normal, "sc3000_updates:later");
+            }
+            Some(_) => {
+                let text = ui.label(egui::RichText::new(crate::tr!("sc3000.helper.installed", version = &version)).strong());
+                crate::scenario::publish_rect("sc3000_updates:installed", text.rect);
+                done |= button(ui, "sc3000.account.close", ui_kit::Button::Primary, "sc3000_updates:close");
+            }
+        }
+        ui.separator();
+        ui.label(egui::RichText::new(crate::tr!("sc3000.helper.update_parody")).strong().color(t.warning));
+    });
     if done || (closed && updates.installed()) {
         updates.done();
     } else if later || closed {
@@ -348,7 +347,7 @@ fn helper(helper: &mut Helper, ctx: &egui::Context) {
                     crate::scenario::publish_rect("sc3000_helper:face", face);
                     ui.vertical(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.helper.name")).strong().color(t.accent));
+                        ui.label(egui::RichText::new(crate::tr!("sc3000.helper.name")).strong().color(t.accent));
                         let text = ui.label(tr_by_id(tip));
                         crate::scenario::publish_rect("sc3000_helper:tip", text.rect);
                         ui.horizontal_wrapped(|ui| {
@@ -356,7 +355,7 @@ fn helper(helper: &mut Helper, ctx: &egui::Context) {
                             not_now |= button(ui, "sc3000.account.not_now", ui_kit::Button::Normal, "sc3000_helper:not_now");
                             long |= button(ui, "sc3000.helper.break", ui_kit::Button::Normal, "sc3000_helper:break");
                         });
-                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.helper.parody")).small().color(t.text_dim));
+                        ui.label(egui::RichText::new(crate::tr!("sc3000.helper.parody")).small().color(t.text_dim));
                     });
                 });
             });
