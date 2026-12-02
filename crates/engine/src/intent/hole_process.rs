@@ -40,7 +40,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use solidcraft_doc::thread_forms::{ScrewThread, ThreadHand, ThreadItem};
 use solidcraft_doc::{Document, FabricationMode, FdmSettings, IntentSetup, IntentValue, ModelBody, ThreadInfo};
-use solidcraft_hole_process::{Cnc, Fdm, HoleData, arr, bore_tool, holes, keeps_wall};
+use solidcraft_hole_process::{Cnc, Fdm, HoleData, bore_tool, holes, keeps_wall};
 use solidcraft_io::Format;
 use solidcraft_kernel::BoolOp;
 use solidcraft_kernel::api::Vec3;
