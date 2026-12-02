@@ -344,6 +344,10 @@ pub(crate) fn command_completed(app: &mut SolveApp, id: &str) {
     }
     if matches!(id, "form.prototype.close" | "form.prototype.commit") {
         *app.forms_prototype = State::default();
+        // Form callbacks replace the shared renderer's model and overlay batches.
+        // Even cancelling leaves the document unchanged, so its cached scene keys
+        // cannot tell us that those batches need uploading again.
+        app.viewport.invalidate_view_uploads();
     }
     if matches!(id, "form.prototype.parameters" | "form.prototype.undo" | "form.prototype.redo") {
         controls::sync(app);
@@ -2659,6 +2663,54 @@ mod tests {
         assert!(app.forms_prototype.repair_entry.is_none());
         assert_eq!(serde_json::to_value(app.session.doc.as_ref()).unwrap(), changed);
     }
+    #[test]
+    fn cancelling_a_form_rearms_model_uploads_for_new_and_existing_forms() {
+        for editing in [false, true] {
+            let mut app = SolveApp::new(Default::default(), Default::default());
+            app.home.open = false;
+            app.run("form.prototype.create", json!({"primitive":"face","segments":[1,1,1],"levels":0})).unwrap();
+            if editing {
+                let saved = app.run("form.prototype.commit", json!({"name":"Skin","tolerance":0.05})).unwrap();
+                app.run("form.edit", json!({"feature":saved["feature"]})).unwrap();
+            }
+            let document = app.session.doc.clone();
+            let point = app.session.forms_prototype.as_ref().unwrap().cage.points[0];
+            app.run("form.prototype.set_vertices", json!({"vertices":[0],"positions":[[point.x,point.y,point.z+1.0]]})).unwrap();
+            // The normal viewport's uploads have already been consumed. Its keys
+            // survive while Form painting replaces the shared renderer's batches.
+            app.viewport.key = 71;
+            app.viewport.hl_key = 72;
+            app.viewport.gpu = Some(crate::gpu::GpuTarget {
+                format: egui_wgpu::wgpu::TextureFormat::Rgba8Unorm,
+                depth: Some(egui_wgpu::wgpu::TextureFormat::Depth32Float),
+                samples: 1,
+                tess: false,
+                oit: false,
+                edges: false,
+            });
+            let ctx = egui::Context::default();
+            let rect = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 700.0));
+            let projection = crate::viewport::projection(&app, rect);
+            let _ = crate::test_support::frame(&ctx, egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
+                render(&mut app, ui, &projection);
+            });
+            let preview = viewport_frame(&app, &projection, 1.0, app.forms_prototype.uploaded);
+            assert!(!preview.slot.lock().unwrap().take().unwrap().tris.is_empty());
+            assert!(preview.hl_slot.lock().unwrap().take().is_some());
+
+            // Exercise both the panel's command path and the general UI path.
+            if editing {
+                app.run("form.prototype.close", json!({})).unwrap();
+            } else {
+                assert!(run(&mut app, "form.prototype.close", json!({})));
+            }
+            assert!(app.session.forms_prototype.is_none());
+            assert!(Arc::ptr_eq(&document, &app.session.doc), "cancel must preserve the committed document");
+            assert_eq!(app.viewport.key, 0, "the committed model (including an empty scene) must be uploaded again");
+            assert_eq!(app.viewport.hl_key, 0, "Form highlights must be replaced too");
+        }
+    }
+
     #[test]
     fn returning_to_a_form_tab_rearms_consumed_gpu_model_and_overlay_uploads() {
         for other_form in [false, true] {
