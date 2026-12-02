@@ -5325,7 +5325,6 @@ pub(super) fn brief(text: &str) -> String {
 }
 
 /// ISO 273's clearance holes for metric bolts: (size, close, normal, loose fit), M1.6 to M64.
-
 pub fn clearance_sizes() -> Vec<String> {
     solidcraft_hole_fits::clearance_sizes()
 }
