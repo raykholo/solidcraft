@@ -249,13 +249,13 @@ pub fn hole_at(b: &solidcraft_kernel::Body, face: usize) -> Option<Hole> {
     if b.is_mesh() || face >= b.face_count() {
         return None;
     }
-    let FaceSurface::Cylinder { radius, .. } = solidcraft_kernel::face_surface(&b, face)? else { return None };
+    let FaceSurface::Cylinder { radius, .. } = solidcraft_kernel::face_surface(b, face)? else { return None };
     if !(radius.is_finite() && radius > 1e-9) {
         return None;
     }
-    let rims: Vec<_> = solidcraft_kernel::face_edge_indices(&b, face)
+    let rims: Vec<_> = solidcraft_kernel::face_edge_indices(b, face)
         .into_iter()
-        .filter_map(|e| solidcraft_kernel::edge_circle(&b, e))
+        .filter_map(|e| solidcraft_kernel::edge_circle(b, e))
         .filter(|c| (c.radius - radius).abs() <= 1e-6 * (1.0 + radius))
         .collect();
     let first = rims.first()?;
@@ -290,7 +290,7 @@ pub fn widen(b: &solidcraft_kernel::Body, hole: &Hole, allowance: f64) -> Result
     }
     let mut why = String::from("the kernel could not move the wall");
     for sign in [-1.0, 1.0] {
-        match solidcraft_kernel::offset_faces(&b, &[hole.wall], sign * allowance / 2.0) {
+        match solidcraft_kernel::offset_faces(b, &[hole.wall], sign * allowance / 2.0) {
             Ok(made) if made.classify_point(between).ok() == Some(PointClass::Outside) && made.validity().is_empty() => return Ok(made),
             Ok(_) => {}
             Err(e) => why = e.to_string(),
