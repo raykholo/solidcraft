@@ -1239,6 +1239,17 @@ impl OffsetExecutive {
             &mut cuts,
         )?;
         if num_crossings == 0 {
+            // #24675: a carried hole can have passed wholly outside the narrowed
+            // outer wall. No loops cross at the final height, but stitching these
+            // nested-loop roles unchanged leaves an inner loop outside its outer
+            // loop (face check 37). The local operation cannot keep those walls
+            // without trimming them, just as for an unresolved crossing lens.
+            if !one_loop
+                && self.operation() == OffsetOperation::LocalOperation
+                && !crate::topology::face::p4::assert_test_face37(kernel, b, f)?
+            {
+                return Err(unresolved(LoopCrossing::Unmerged));
+            }
             // (not upstream) a loop crossing nowhere bounds the face unless it winds round
             // the other way: the whole face turned inside out
             let inverted = one_loop

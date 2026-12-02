@@ -7643,3 +7643,60 @@ fn a_pipe_with_a_chord_rounded_branch_shells_inward() {
         "volume {got:.4} outside [{lo:.4}, {hi:.4}] (sharp tee shelled {sharp:.4})"
     );
 }
+
+/// S0389 (#24675): at z=3.8 the unrounded cone has radius 11/15,
+/// crossing a hole spanning radii 0.73..0.97 (or 0.7599..0.9999).
+/// The moved top must trim the crossing walls and rebuild its rim round.
+#[test]
+fn a_cones_top_round_pierced_by_a_blind_hole_moves_up() {
+    all_fixes();
+    let mut failures = Vec::new();
+    for c in [0.50, 0.85, 0.8799] {
+        let part = crate::make_cone([0.0; 3], 2.0, 1.0, 3.0).unwrap();
+        let rim = edge_at(&part, [0.0, -1.0, 3.0]);
+        blend(&part, Blend::Round, &[rim], &[0.1], &[], Corners::Filled).unwrap();
+        let hole = seamed_cylinder([c, 0.0, 2.0], 0.12, 1.0);
+        let body = crate::boolean::boolean(part, hole, crate::BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let o = order(&body);
+        let top = face(&body, &o, |bx| {
+            (bx.min().z - 3.0).abs() < 1e-9 && (bx.max().z - 3.0).abs() < 1e-9
+        });
+        if let Err(e) = offset_faces(&body, &o, &[top], 0.8) {
+            failures.push(format!("hole at {c}: {e:?}"));
+            continue;
+        }
+        let report = body.check(crate::CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "hole at {c}: {}", report.text);
+        assert!(body.is_manifold_solid().unwrap());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A hole wholly outside the moved cone rim must name the unresolved loop
+/// arrangement rather than leaking the final body's face-containment check.
+#[test]
+fn a_cones_top_moved_past_its_hole_refuses_naming_the_loops() {
+    all_fixes();
+    let part = crate::make_cone([0.0; 3], 2.0, 1.0, 3.0).unwrap();
+    let rim = edge_at(&part, [0.0, -1.0, 3.0]);
+    blend(&part, Blend::Round, &[rim], &[0.1], &[], Corners::Filled).unwrap();
+    let hole = seamed_cylinder([0.8799, 0.0, 2.0], 0.12, 1.0);
+    let body = crate::boolean::boolean(part, hole, crate::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    let before = volume(&body);
+    let o = order(&body);
+    let top = face(&body, &o, |bx| {
+        (bx.min().z - 3.0).abs() < 1e-9 && (bx.max().z - 3.0).abs() < 1e-9
+    });
+    assert!(matches!(
+        offset_faces(&body, &o, &[top], 0.8),
+        Err(Error::OffsetRefused {
+            why: crate::OffsetRefusal::LoopsCross { .. },
+            ..
+        })
+    ));
+    assert!(rel(volume(&body), before) < 1e-12);
+}
