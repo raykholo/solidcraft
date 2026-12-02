@@ -308,6 +308,10 @@ pub struct TrimParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Point2")]
     pub at: Option<Vec2>,
+    /// Optional exact world pick on a 3D curve, disambiguating points above one another
+    /// on the sketch plane. `at` remains the planar pick for existing callers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at3: Option<[f64; 3]>,
     /// The sketch (default: the one being edited).
     #[serde(default)]
     pub sketch: Option<SketchTarget>,
@@ -319,10 +323,14 @@ fn trim_required(schema: &mut Schema) {
 
 impl TrimParams {
     fn read(p: &Value) -> Read<Self> {
+        let at3 = p
+            .get("at3")
+            .map(|v| params::vec3(v).map(|p| [p.x, p.y, p.z]).ok_or_else(|| "`at3` must be a world point [x,y,z]".to_string()))
+            .transpose()?;
         let at = point(p, "at", "`at` must be a point [x, y]")?;
         let sketch = sketch_of(p)?;
         let curve = text(p, "curve", "`curve` must be a curve id")?;
-        Ok(TrimParams { curve, at, sketch })
+        Ok(TrimParams { curve, at, at3, sketch })
     }
 }
 
@@ -455,6 +463,10 @@ pub struct ExtendParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ExtendAt")]
     pub at: Option<ExtendAt>,
+    /// Optional exact world pick on a 3D curve, disambiguating points above one another
+    /// on the sketch plane. `at` remains the planar pick for existing callers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at3: Option<[f64; 3]>,
     /// The sketch (default: the one being edited).
     #[serde(default)]
     pub sketch: Option<SketchTarget>,
@@ -467,6 +479,10 @@ fn extend_required(schema: &mut Schema) {
 
 impl ExtendParams {
     fn read(p: &Value) -> Read<Self> {
+        let at3 = p
+            .get("at3")
+            .map(|v| params::vec3(v).map(|p| [p.x, p.y, p.z]).ok_or_else(|| "`at3` must be a world point [x,y,z]".to_string()))
+            .transpose()?;
         if let Some(list) = p.get("curves") {
             if p.get("curve").is_some() {
                 return Err("give `curve` with `at` (one curve) or `curves` (two curves), not both".to_string());
@@ -487,12 +503,12 @@ impl ExtendParams {
                 }
             };
             let sketch = sketch_of(p)?;
-            return Ok(ExtendParams { curve: None, curves: Some(ids), at, sketch });
+            return Ok(ExtendParams { curve: None, curves: Some(ids), at, at3, sketch });
         }
         let at = point(p, "at", "`at` must be a point [x, y]")?.map(ExtendAt::End);
         let sketch = sketch_of(p)?;
         let curve = text(p, "curve", "`curve` must be a curve id")?;
-        Ok(ExtendParams { curve, curves: None, at, sketch })
+        Ok(ExtendParams { curve, curves: None, at, at3, sketch })
     }
 }
 

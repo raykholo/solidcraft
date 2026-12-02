@@ -692,6 +692,18 @@ fn trim(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "sketch.trim";
     let at = req_vec2(cmd, p, "at")?;
     let model_edit = !s.sheet_sketching();
+    if model_edit
+        && let Some(wire) = str_(p, "curve")
+        && sketch_store::read(&s.doc, sketch_store::target(s, p, cmd)?)?.wire_index(wire).is_some()
+    {
+        let (pieces, info) = super::sketch_3d::modify_drawn(s, p, cmd, wire, at, false)?;
+        let result = if pieces.is_empty() {
+            TrimOutcome::Deleted { deleted: wire.to_string(), offset_released: Vec::new() }
+        } else {
+            TrimOutcome::Freeform { trimmed: wire.to_string(), pieces: Some(pieces), offset_released: Vec::new() }
+        };
+        return reply(cmd, TrimResult { result, sketch: info, created: None, param_warnings: Vec::new() });
+    }
     let (out, info) = edit(s, p, cmd, false, |sk, doc| {
         let ci = curve_arg(sk, p, cmd)?;
         let released = release_trim_offsets(sk, doc, ci, cmd)?;
@@ -1741,6 +1753,14 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     let on_sheet = s.sheet_sketching();
     let pair = pair_request(p, cmd)?;
     let at = if pair.is_none() { req_vec2(cmd, p, "at")? } else { Vec2::default() };
+    if !on_sheet
+        && pair.is_none()
+        && let Some(wire) = str_(p, "curve")
+        && sketch_store::read(&s.doc, sketch_store::target(s, p, cmd)?)?.wire_index(wire).is_some()
+    {
+        let (_, info) = super::sketch_3d::modify_drawn(s, p, cmd, wire, at, true)?;
+        return reply(cmd, ExtendResult { moved: wire.to_string(), sketch: info, param_warnings: Vec::new() });
+    }
     let (out, info) = edit(s, p, cmd, true, |sk, doc| {
         // The sheet receiver has already solved the exact paper-owned sketch.
         // Model-only parameter evaluation would discard sheet expressions.

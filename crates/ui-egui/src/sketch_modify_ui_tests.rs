@@ -1652,3 +1652,25 @@ fn starting_a_drawing_tool_closes_the_open_sketch_window() {
     let (x, y) = (span(ends.iter().map(|p| p.x).collect()), span(ends.iter().map(|p| p.y).collect()));
     assert!((x - 20.0).abs() < 1e-6 && (y - 30.0).abs() < 1e-6, "typed 20 by 30, drawn {x} by {y}");
 }
+
+#[test]
+fn sketch_3d_trim_extend_click_on_vertical_wire_uses_world_pick() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("sketch.create3d", json!({})).unwrap();
+    let line = h.app.run("sketch.line3d", json!({"points":[[20,20,10],[20,20,30]]})).unwrap()["curves"][0].as_str().unwrap().to_string();
+    h.app.run("sketch.line3d", json!({"points":[[10,20,20],[30,20,20]]})).unwrap();
+    h.app.set_origin_shown(false);
+    h.call("ui.view", json!({"view":"home"}));
+    h.call("ui.view", json!({"view":"fit"}));
+    h.settle();
+    h.step(&json!({"start":"sketch.trim"})).unwrap();
+    h.step(&json!({"click":{"world":[20,20,26]}})).unwrap();
+    h.settle();
+    let sid = h.app.session.active_sketch.unwrap();
+    let state = h.app.session.model.state();
+    let wire = state.sketch(sid).unwrap().sketch.wires.iter().find(|w| w.id == line).unwrap();
+    assert!((wire.fit[0].z - 10.0).abs() < 1e-6, "{:?}", wire.fit);
+    assert!((wire.fit[1].z - 20.0).abs() < 1e-6, "{:?}", wire.fit);
+    h.step(&json!({"key":"Escape"})).unwrap();
+}

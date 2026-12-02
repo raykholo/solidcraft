@@ -214,6 +214,50 @@ pub(super) fn break_drawn(s: &mut Session, p: &Value, cmd: &str, wire: &str, at:
     })
 }
 
+/// Trim/Extend shares Break's coordinate convention: `at` is a pick on the sketch
+/// plane, while the cuts and stops are intersections in the wire's actual 3D space.
+pub(super) fn modify_drawn(s: &mut Session, p: &Value, cmd: &str, wire: &str, at: Vec2, extend: bool) -> Result<(Vec<String>, Value)> {
+    let id = sketch_store::target(s, p, cmd)?;
+    let world = s.world_state()?.sketch(id).map(|ss| ss.plane).ok_or_else(|| bad(cmd, "the sketch has no plane"))?;
+    let owner = owner_frame(s, id, cmd)?;
+    let inverse = inverse_owner_frame(s, p, cmd)?;
+    let component = solidcraft_kernel::api::record::Plane {
+        origin: solidcraft_doc::apply_point(&inverse, world.origin),
+        x: solidcraft_doc::apply_vector(&inverse, world.x),
+        y: solidcraft_doc::apply_vector(&inverse, world.y),
+    };
+    edit(s, p, cmd, false, |sk, doc| {
+        off_traces(doc, id, std::iter::once(wire), cmd)?;
+        let target = sk.wire_index(wire).and_then(|i| sk.wires.get(i)).ok_or_else(|| bad(cmd, format!("unknown curve `{wire}`")))?;
+        let space = target.space;
+        let plane = if space == WireSpace::Component { component } else { world };
+        let mut cutters = sk.planar_wire_cutters(&plane)?;
+        for other in sk.wires.iter().filter(|w| w.id != wire && w.ink_diameter.is_none()) {
+            let mut other = other.clone();
+            if other.space != space {
+                let frame = if space == WireSpace::Component { &inverse } else { &owner };
+                other.map(|p| solidcraft_doc::apply_point(frame, p), |v| solidcraft_doc::apply_vector(frame, v));
+            }
+            cutters.extend(solidcraft_sketch::Sketch::wire_curve_pieces(&other)?);
+        }
+        let at3 = p
+            .get("at3")
+            .map(|v| vec3(v).ok_or_else(|| bad(cmd, "`at3` must be a world point [x,y,z]")))
+            .transpose()?
+            .map(|point| if space == WireSpace::Component { solidcraft_doc::apply_point(&inverse, point) } else { point });
+        let pieces = if extend {
+            sk.extend_drawn_wire_over(wire, &plane, at, at3, &cutters)?;
+            vec![wire.to_string()]
+        } else {
+            sk.trim_drawn_wire_over(wire, &plane, at, at3, &cutters)?
+        };
+        if !pieces.is_empty() {
+            join_in(sk, doc, id, &pieces)?;
+        }
+        Ok(pieces)
+    })
+}
+
 /// World command inputs belong to the target sketch's owner, which may differ from the
 /// active component when a script supplies an explicit sketch.
 fn inverse_owner_frame(s: &Session, p: &Value, cmd: &str) -> Result<solidcraft_doc::Mat> {

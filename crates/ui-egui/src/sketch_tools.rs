@@ -2026,7 +2026,19 @@ pub fn on_click(app: &mut SolveApp, tool: &mut Tool, proj: &Proj, pos: Pos2) {
                     tool.picks.clear();
                     tool.point_picks.clear();
                     let p = if cmd == "sketch.break" { picked_shared_end(app, &id, &hits).unwrap_or(p) } else { p };
-                    let _ = app.run(cmd, json!({"curve": id, "at": xy(p)}));
+                    let mut params = json!({"curve": id, "at": xy(p)});
+                    if matches!(cmd, "sketch.trim" | "sketch.extend") {
+                        let state = crate::open_meshing::session_world(&app.session);
+                        if let Some(wire) =
+                            active_sketch(app).and_then(|sid| state.sketch(sid)).and_then(|ss| ss.sketch.wires.iter().find(|w| w.id == id))
+                        {
+                            let (origin, direction) = proj.ray(pos);
+                            if let Ok(Some(point)) = solidcraft_engine::sketch::Sketch::wire_point_on_ray(wire, origin, direction) {
+                                params["at3"] = json!([point.x, point.y, point.z]);
+                            }
+                        }
+                    }
+                    let _ = app.run(cmd, params);
                 }
             }
         }

@@ -657,6 +657,287 @@ impl Sketch {
         Ok(n)
     }
 
+    /// The exact point under a viewport ray. This is only a pick: the editing operation
+    /// still finds cuts and extension stops in space, independently of the camera.
+    pub fn wire_point_on_ray(w: &Wire, origin: Vec3, direction: Vec3) -> Result<Option<Vec3>> {
+        let mut best: Option<(f64, Vec3)> = None;
+        for c in Self::wire_curve_pieces(w)? {
+            if let Some(q) = solidcraft_kernel::curves::closest_to_ray(
+                &c.curve,
+                [origin.x, origin.y, origin.z],
+                [direction.x, direction.y, direction.z],
+                BREAK_GAP,
+            )
+            .map_err(wire_query_error)?
+            {
+                if wire_in_interval(q.parameter, c.interval) && best.is_none_or(|(gap, _)| q.distance < gap) {
+                    best = Some((q.distance, Vec3::new(q.point[0], q.point[1], q.point[2])));
+                }
+            }
+        }
+        Ok(best.map(|(_, p)| p))
+    }
+
+    /// Exact planar curves placed in the coordinate space of a 3D edit.
+    pub fn planar_wire_cutters(&self, plane: &Plane) -> Result<Vec<WireCurve>> {
+        use solidcraft_kernel::api::record::brep::{Curve, Frame};
+        let xyz = |p: Vec3| [p.x, p.y, p.z];
+        let mut out = Vec::new();
+        for (i, curve) in self.curves.iter().enumerate() {
+            if curve.construction || self.is_control_polygon_segment(i) {
+                continue;
+            }
+            if let Some(shape) = self.shape(i) {
+                let piece = match shape {
+                    crate::Shape::Line { a, b } => {
+                        WireCurve { curve: Curve::Line { start: xyz(plane.to_world(a)), end: xyz(plane.to_world(b)) }, interval: [0.0, 1.0] }
+                    }
+                    crate::Shape::Round { c, r, start, sweep } => {
+                        let direction = Vec2::from_angle(start);
+                        let x = plane.x * direction.x + plane.y * direction.y;
+                        let y = plane.x.cross(plane.y).cross(x);
+                        WireCurve {
+                            curve: Curve::Circle { frame: Frame { origin: xyz(plane.to_world(c)), x_axis: xyz(x), y_axis: xyz(y) }, radius: r },
+                            interval: [0.0, sweep],
+                        }
+                    }
+                };
+                out.push(piece);
+            } else if let Some(segs) = self.exact_segs(i) {
+                for seg in segs {
+                    if let Some(curve) = solidcraft_kernel::curves::seg_curve(&seg, plane).map_err(wire_query_error)? {
+                        out.push(WireCurve { curve, interval: [0.0, 1.0] });
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Exact pieces of a wire, including the analytic definition of a drawn spline.
+    /// Display samples are deliberately not used for curve decisions.
+    pub fn wire_curve_pieces(w: &Wire) -> Result<Vec<WireCurve>> {
+        use solidcraft_kernel::api::record::brep::{Curve, Frame};
+        let xyz = |p: Vec3| [p.x, p.y, p.z];
+        if !w.exact.is_empty() {
+            return Ok(w.exact.clone());
+        }
+        if let Some(arc) = w.arc {
+            let x = (arc.start - arc.center).normalized().ok_or_else(|| SketchError::Invalid("invalid 3D arc".into()))?;
+            return Ok(vec![WireCurve {
+                curve: Curve::Circle {
+                    frame: Frame { origin: xyz(arc.center), x_axis: xyz(x), y_axis: xyz(arc.normal.cross(x)) },
+                    radius: arc.radius,
+                },
+                interval: [0.0, arc_sweep(&arc)],
+            }]);
+        }
+        if let Some(c) = w.control_curve() {
+            return Ok(vec![c]);
+        }
+        if let [a, b] = w.fit.as_slice() {
+            return Ok(vec![WireCurve { curve: Curve::Line { start: xyz(*a), end: xyz(*b) }, interval: [0.0, 1.0] }]);
+        }
+        let spans = solidcraft_geom::catmull_rom::beziers(&w.fit).ok_or_else(|| SketchError::Invalid("invalid 3D spline".into()))?;
+        Ok(spans
+            .into_iter()
+            .map(|p| WireCurve {
+                curve: Curve::Spline { knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], points: p.into_iter().map(xyz).collect() },
+                interval: [0.0, 1.0],
+            })
+            .collect())
+    }
+
+    /// Remove the piece around the pick, bounded by actual spatial crossings with `cutters`.
+    /// `plane` and every cutter are in the target wire's coordinate space.
+    /// Returns the retained pieces, in curve order (empty if the whole curve went).
+    pub fn trim_drawn_wire_over(&mut self, id: &str, plane: &Plane, at: Vec2, at3: Option<Vec3>, cutters: &[WireCurve]) -> Result<Vec<String>> {
+        let w = self.editable_wire(id)?;
+        let pieces = Self::wire_curve_pieces(&w)?;
+        let picked = wire_pick_parameter(&pieces, plane, at, at3)?;
+        let mut cuts = Vec::new();
+        let mut work = 0usize;
+        for (i, piece) in pieces.iter().enumerate() {
+            for cutter in cutters {
+                wire_edit_work(&mut work)?;
+                for hit in solidcraft_kernel::curves::crossings(&piece.curve, &cutter.curve, None, BREAK_GAP).map_err(wire_query_error)? {
+                    if wire_in_interval(hit.a, piece.interval) && wire_in_interval(hit.b, cutter.interval) {
+                        let f = i as f64 + (hit.a - piece.interval[0]) / (piece.interval[1] - piece.interval[0]);
+                        if f > 1e-9 && f < pieces.len() as f64 - 1e-9 {
+                            cuts.push(f);
+                        }
+                    }
+                }
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        let lo = cuts.iter().copied().rfind(|f| *f < picked).unwrap_or(0.0);
+        let hi = cuts.iter().copied().find(|f| *f >= picked).unwrap_or(pieces.len() as f64);
+        let mut kept = Vec::new();
+        for (a, b) in [(0.0, lo), (hi, pieces.len() as f64)] {
+            if b - a <= 1e-9 {
+                continue;
+            }
+            let mut exact = Vec::new();
+            for (i, piece) in pieces.iter().enumerate() {
+                let start = a.max(i as f64);
+                let end = b.min(i as f64 + 1.0);
+                if end <= start {
+                    continue;
+                }
+                let [t0, t1] = piece.interval;
+                exact.push(WireCurve {
+                    curve: piece.curve.clone(),
+                    interval: [t0 + (t1 - t0) * (start - i as f64), t0 + (t1 - t0) * (end - i as f64)],
+                });
+            }
+            let mut part = wire_restricted(&w, exact)?;
+            part.id = if kept.is_empty() { id.to_string() } else { self.fresh("w")? };
+            kept.push(part);
+        }
+        let ids = kept.iter().map(|w| w.id.clone()).collect();
+        self.replace_edited_wire(id, kept)?;
+        Ok(ids)
+    }
+
+    /// Grow the nearer end of a drawn line along its support, or an arc along its circle,
+    /// to the first spatial crossing. With no stop, use the planar tool's 50 mm reach.
+    pub fn extend_drawn_wire_over(&mut self, id: &str, plane: &Plane, at: Vec2, at3: Option<Vec3>, cutters: &[WireCurve]) -> Result<()> {
+        use solidcraft_kernel::api::record::brep::Curve;
+        let w = self.editable_wire(id)?;
+        let pieces = Self::wire_curve_pieces(&w)?;
+        let [piece] = pieces.as_slice() else {
+            return Err(SketchError::Invalid("only lines and arcs can be extended".into()));
+        };
+        let picked = wire_pick_parameter(&pieces, plane, at, at3)?;
+        let end = picked >= 0.5;
+        let [t0, t1] = piece.interval;
+        let mut grown = piece.clone();
+        let (base, sign, fallback) = match &piece.curve {
+            Curve::Line { start, end: finish } if w.control.is_none() && w.fit.len() == 2 => {
+                let a = Vec3::new(start[0], start[1], start[2]);
+                let b = Vec3::new(finish[0], finish[1], finish[2]);
+                let dir = (b - a).normalized().ok_or_else(|| SketchError::Invalid("zero length 3D line".into()))?;
+                let origin = if end { b } else { a };
+                // A curve is no farther from origin than its start's distance plus its
+                // arc length. This bounds the search without an arbitrary long support.
+                let mut reach: f64 = 50.0;
+                for c in cutters {
+                    let p = wire_eval(c, c.interval[0])?;
+                    let length = solidcraft_kernel::curves::arc_length(&c.curve, Some(c.interval)).map_err(wire_query_error)?;
+                    reach = reach.max(origin.dist(p) + length + BREAK_GAP);
+                }
+                let finish = origin + dir * (if end { reach } else { -reach });
+                grown.curve = Curve::Line { start: [origin.x, origin.y, origin.z], end: [finish.x, finish.y, finish.z] };
+                grown.interval = [0.0, 1.0];
+                (0.0, 1.0, 50.0 / reach)
+            }
+            Curve::Circle { .. } if w.arc.is_some() => {
+                grown.interval = [0.0, std::f64::consts::TAU];
+                (
+                    if end { t1 } else { t0 },
+                    if end { 1.0 } else { -1.0 },
+                    (50.0 / w.arc.map_or(1.0, |a| a.radius)).min((std::f64::consts::TAU - (t1 - t0)) * 0.5),
+                )
+            }
+            _ => return Err(SketchError::Invalid("only lines and arcs can be extended".into())),
+        };
+        let circular = w.arc.is_some();
+        let available = if circular { std::f64::consts::TAU - (t1 - t0) } else { 1.0 + BREAK_GAP };
+        let mut stop: Option<f64> = None;
+        let mut work = 0usize;
+        for cutter in cutters {
+            wire_edit_work(&mut work)?;
+            for hit in solidcraft_kernel::curves::crossings(&grown.curve, &cutter.curve, None, BREAK_GAP).map_err(wire_query_error)? {
+                if !wire_in_interval(hit.b, cutter.interval) {
+                    continue;
+                }
+                let mut distance = (hit.a - base) * sign;
+                if circular {
+                    distance = distance.rem_euclid(std::f64::consts::TAU);
+                }
+                if distance > 1e-9 && distance < available - 1e-9 && stop.is_none_or(|old| distance < old) {
+                    stop = Some(distance);
+                }
+            }
+        }
+        let distance = stop.unwrap_or(fallback);
+        let mut exact = piece.clone();
+        if circular {
+            exact.interval = if end { [t0, t1 + distance] } else { [t0 - distance, t1] };
+        } else {
+            let p = wire_eval(&grown, distance)?;
+            let Curve::Line { start, end: finish } = &piece.curve else {
+                return Err(SketchError::Invalid("invalid 3D line".into()));
+            };
+            let q = [p.x, p.y, p.z];
+            exact.curve = Curve::Line { start: if end { *start } else { q }, end: if end { q } else { *finish } };
+            exact.interval = [0.0, 1.0];
+        }
+        let part = wire_restricted(&w, vec![exact])?;
+        self.replace_edited_wire(id, vec![part])
+    }
+
+    fn editable_wire(&self, id: &str) -> Result<Wire> {
+        let w = self.wire_index(id).and_then(|i| self.wires.get(i)).ok_or_else(|| SketchError::Unknown(id.to_string()))?;
+        if w.link.is_some() || w.ink_diameter.is_some() {
+            return Err(SketchError::Invalid("break the 3D curve's link before editing it".into()));
+        }
+        if Self::wire_curve_pieces(w)?.is_empty() {
+            return Err(SketchError::Invalid("a 3D point has no curve to trim or extend".into()));
+        }
+        Ok(w.clone())
+    }
+
+    fn replace_edited_wire(&mut self, id: &str, parts: Vec<Wire>) -> Result<()> {
+        let wi = self.wire_index(id).ok_or_else(|| SketchError::Unknown(id.to_string()))?;
+        let points = parts.iter().map(|w| w.pts.len().saturating_add(w.fit.len())).fold(0usize, usize::saturating_add);
+        let kept = self.wires.iter().filter(|w| w.id != id);
+        let count = kept.clone().count().saturating_add(parts.len());
+        let total = kept.map(|w| w.pts.len().saturating_add(w.fit.len())).fold(points, usize::saturating_add);
+        if count > crate::link::MAX_LINK_ENTITIES || total > 1_000_000 {
+            return Err(SketchError::Invalid("3D curves exceed the stored geometry budget".into()));
+        }
+        // Release constraints on changed extents, while retaining constraints whose point
+        // operands are unchanged (in particular a Fix on the untouched end).
+        let old = self.wires.get(wi).ok_or_else(|| SketchError::Unknown(id.to_string()))?;
+        let retained = parts.iter().find(|w| w.id == id);
+        self.wire_constraints.retain(|c| {
+            if !c.kind.wires().contains(&id) {
+                return true;
+            }
+            let Some(part) = retained else {
+                return false;
+            };
+            // Restricting a line or circle leaves its support and direction unchanged.
+            if !part.fit.is_empty()
+                && matches!(
+                    c.kind,
+                    WireConstraintKind::AlongAxis { .. }
+                        | WireConstraintKind::Radius { .. }
+                        | WireConstraintKind::Angle { .. }
+                        | WireConstraintKind::Parallel { .. }
+                        | WireConstraintKind::Perpendicular { .. }
+                        | WireConstraintKind::Collinear { .. }
+                        | WireConstraintKind::ParallelToPlane { .. }
+                        | WireConstraintKind::PlaneAngle { .. }
+                )
+            {
+                return true;
+            }
+            c.kind
+                .points()
+                .iter()
+                .filter(|p| p.wire == id)
+                .all(|p| old.fit.get(p.index).zip(part.fit.get(p.index)).is_some_and(|(a, b)| a.dist(*b) < BREAK_GAP))
+        });
+        self.wires.splice(wi..=wi, parts);
+        self.prune_wire_constraints();
+        self.prune_links();
+        Ok(())
+    }
+
     /// Remove wires by id.
     pub fn remove_wires(&mut self, ids: &[String]) {
         self.wires.retain(|w| !ids.contains(&w.id));
@@ -873,6 +1154,114 @@ impl Sketch {
 /// the sketch plane.
 const BREAK_GAP: f64 = 1e-6;
 
+fn wire_edit_work(work: &mut usize) -> Result<()> {
+    *work = work.saturating_add(1);
+    if *work > 1_000_000 {
+        return Err(SketchError::Invalid("3D curve editing exceeds the intersection work budget".into()));
+    }
+    Ok(())
+}
+
+fn wire_query_error(e: solidcraft_kernel::api::curves::CurveRefused) -> SketchError {
+    SketchError::Invalid(e.to_string())
+}
+
+fn wire_in_interval(t: f64, [a, b]: [f64; 2]) -> bool {
+    t >= a - 1e-9 && t <= b + 1e-9
+}
+
+fn wire_eval(c: &WireCurve, t: f64) -> Result<Vec3> {
+    let q = solidcraft_kernel::curves::curve_points(&c.curve, &[t])
+        .and_then(|v| v.first().copied().flatten())
+        .ok_or_else(|| SketchError::Invalid("the exact 3D curve could not be evaluated".into()))?;
+    Ok(Vec3::new(q[0], q[1], q[2]))
+}
+
+/// The pick chooses a piece in projection; crossings themselves always use space, never view.
+fn wire_pick_parameter(pieces: &[WireCurve], plane: &Plane, at: Vec2, at3: Option<Vec3>) -> Result<f64> {
+    let origin = plane.to_world(at);
+    let normal = plane.x.cross(plane.y);
+    let mut best: Option<(f64, f64)> = None;
+    for (i, c) in pieces.iter().enumerate() {
+        let [t0, t1] = c.interval;
+        let mut candidates = vec![t0, t1];
+        if let Some(p) = at3 {
+            if let Some(q) = solidcraft_kernel::curves::closest_point(&c.curve, [p.x, p.y, p.z], BREAK_GAP).map_err(wire_query_error)? {
+                if wire_in_interval(q.parameter, c.interval) {
+                    candidates.push(q.parameter);
+                }
+            }
+        }
+        for d in [normal, -normal].into_iter().filter(|_| at3.is_none()) {
+            if let Some(q) = solidcraft_kernel::curves::closest_to_ray(&c.curve, [origin.x, origin.y, origin.z], [d.x, d.y, d.z], BREAK_GAP)
+                .map_err(wire_query_error)?
+            {
+                if wire_in_interval(q.parameter, c.interval) {
+                    candidates.push(q.parameter);
+                }
+            }
+        }
+        for t in candidates {
+            let point = wire_eval(c, t)?;
+            let gap = at3.map_or_else(|| plane.to_local(point).dist(at), |p| p.dist(point));
+            let parameter = i as f64 + (t - t0) / (t1 - t0);
+            if best.is_none_or(|(old, _)| gap < old) {
+                best = Some((gap, parameter));
+            }
+        }
+    }
+    best.map(|(_, t)| t).ok_or_else(|| SketchError::Invalid("no 3D curve under the pick".into()))
+}
+
+/// Materialise a restriction on its original definition: analytic lines/arcs keep editable
+/// fit points, and splines keep their exact pieces and intervals, never a refit of samples.
+fn wire_restricted(old: &Wire, exact: Vec<WireCurve>) -> Result<Wire> {
+    use solidcraft_kernel::api::record::brep::Curve;
+    let mut w = old.clone();
+    w.fit.clear();
+    w.arc = None;
+    w.control = None;
+    if exact.len() > MAX_WIRE_POINTS / 25 {
+        return Err(SketchError::Invalid("3D curve pieces exceed the stored geometry budget".into()));
+    }
+    w.exact = exact;
+    w.pts.clear();
+    for c in &w.exact {
+        let [a, b] = c.interval;
+        for i in 0..=24 {
+            w.pts.push(wire_eval(c, a + (b - a) * i as f64 / 24.0)?);
+        }
+    }
+    if let [c] = w.exact.as_slice() {
+        let [a, b] = c.interval;
+        let start = wire_eval(c, a)?;
+        let end = wire_eval(c, b)?;
+        match &c.curve {
+            Curve::Line { .. } => {
+                w.fit = vec![start, end];
+                w.pts = w.fit.clone();
+            }
+            Curve::Circle { frame, radius } => {
+                let center = Vec3::new(frame.origin[0], frame.origin[1], frame.origin[2]);
+                let x = Vec3::new(frame.x_axis[0], frame.x_axis[1], frame.x_axis[2]);
+                let y = Vec3::new(frame.y_axis[0], frame.y_axis[1], frame.y_axis[2]);
+                let arc = WireArc { center, normal: x.cross(y), radius: *radius, start, end };
+                w.fit = vec![start, wire_eval(c, (a + b) * 0.5)?, end];
+                w.pts = arc_polyline(&arc, ARC_TOL);
+                w.arc = Some(arc);
+            }
+            _ => {}
+        }
+    }
+    if !w.fit.is_empty() {
+        w.exact.clear();
+    }
+    if w.pts.iter().any(|p| !in_range3(*p)) {
+        return Err(SketchError::Invalid("3D point out of range".into()));
+    }
+    Ok(w)
+}
+
 /// The point of the polyline `pts` that lies over `q` on `plane`: the nearest to `q` once both
 /// are seen along the plane's normal. An affine projection keeps a segment's parameter, so the
 /// point is found on the segment in 3D at the parameter found on its shadow. With `refuse_past`,
@@ -942,6 +1331,82 @@ mod tests {
     use solidcraft_kernel::api::record::Vec2;
 
     use super::*;
+
+    #[test]
+    fn spatial_edit_trim_line_uses_spatial_crossings_not_projected_crossings() {
+        let mut sk = Sketch::new();
+        let line = sk.add_drawn_wire(&[Vec3::new(0.0, 0.0, 10.0), Vec3::new(20.0, 0.0, 30.0)]).unwrap();
+        let cut = sk.add_drawn_wire(&[Vec3::new(10.0, -5.0, 20.0), Vec3::new(10.0, 5.0, 20.0)]).unwrap();
+        let cutters = Sketch::wire_curve_pieces(&sk.wires[sk.wire_index(&cut).unwrap()]).unwrap();
+        let kept = sk.trim_drawn_wire_over(&line, &Plane::XY, Vec2::new(15.0, 0.0), None, &cutters).unwrap();
+        assert_eq!(kept, vec![line.clone()]);
+        let fit = &sk.wires[sk.wire_index(&line).unwrap()].fit;
+        assert!(fit[0].dist(Vec3::new(0.0, 0.0, 10.0)) < 1e-6);
+        assert!(fit[1].dist(Vec3::new(10.0, 0.0, 20.0)) < 1e-6);
+        // Same view crossing, a millimetre above the real intersection: no cut.
+        let mut sk = Sketch::new();
+        let line = sk.add_drawn_wire(&[Vec3::new(0.0, 0.0, 10.0), Vec3::new(20.0, 0.0, 30.0)]).unwrap();
+        let cut = sk.add_drawn_wire(&[Vec3::new(10.0, -5.0, 21.0), Vec3::new(10.0, 5.0, 21.0)]).unwrap();
+        let cutters = Sketch::wire_curve_pieces(&sk.wires[sk.wire_index(&cut).unwrap()]).unwrap();
+        assert!(sk.trim_drawn_wire_over(&line, &Plane::XY, Vec2::new(15.0, 0.0), None, &cutters).unwrap().is_empty());
+    }
+
+    #[test]
+    fn spatial_edit_extend_line_meets_first_spatial_cutter_at_either_end() {
+        for end in [false, true] {
+            let mut sk = Sketch::new();
+            let line = sk.add_drawn_wire(&[Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 20.0)]).unwrap();
+            let x = if end { 20.0 } else { -10.0 };
+            let cut = sk.add_drawn_wire(&[Vec3::new(x, -5.0, x + 10.0), Vec3::new(x, 5.0, x + 10.0)]).unwrap();
+            let cutters = Sketch::wire_curve_pieces(&sk.wires[sk.wire_index(&cut).unwrap()]).unwrap();
+            sk.extend_drawn_wire_over(&line, &Plane::XY, Vec2::new(if end { 10.0 } else { 0.0 }, 0.0), None, &cutters).unwrap();
+            let fit = &sk.wires[sk.wire_index(&line).unwrap()].fit;
+            assert!(fit[usize::from(end)].dist(Vec3::new(x, 0.0, x + 10.0)) < 1e-6);
+        }
+    }
+
+    #[test]
+    fn spatial_edit_trim_spline_restricts_the_original_definition() {
+        let mut sk = Sketch::new();
+        let spline = sk
+            .add_drawn_control_in(
+                &[Vec3::new(0.0, 0.0, 10.0), Vec3::new(6.0, 0.0, 16.0), Vec3::new(12.0, 0.0, 22.0), Vec3::new(18.0, 0.0, 28.0)],
+                3,
+                WireSpace::World,
+            )
+            .unwrap();
+        let original = Sketch::wire_curve_pieces(&sk.wires[sk.wire_index(&spline).unwrap()]).unwrap();
+        let cutter = sk.add_drawn_wire(&[Vec3::new(9.0, -5.0, 19.0), Vec3::new(9.0, 5.0, 19.0)]).unwrap();
+        let cutters = Sketch::wire_curve_pieces(&sk.wires[sk.wire_index(&cutter).unwrap()]).unwrap();
+        sk.trim_drawn_wire_over(&spline, &Plane::XY, Vec2::new(15.0, 0.0), None, &cutters).unwrap();
+        let w = &sk.wires[sk.wire_index(&spline).unwrap()];
+        assert_eq!(w.exact.len(), 1);
+        assert_eq!(w.exact[0].curve, original[0].curve);
+        assert!((w.exact[0].interval[1] - 0.5).abs() < 1e-6);
+        assert!(wire_eval(&w.exact[0], w.exact[0].interval[1]).unwrap().dist(Vec3::new(9.0, 0.0, 19.0)) < 1e-6);
+        sk.validate_wires().unwrap();
+        let restored: Sketch = serde_json::from_str(&serde_json::to_string(&sk).unwrap()).unwrap();
+        assert_eq!(restored.wires, sk.wires);
+    }
+
+    #[test]
+    fn spatial_edit_trim_and_extend_arc_keep_its_circle() {
+        let mut sk = Sketch::new();
+        let arc = sk.add_drawn_arc_in(&[Vec3::new(10.0, 0.0, 0.0), Vec3::new(6.0, 0.0, 8.0), Vec3::new(0.0, 0.0, 10.0)], WireSpace::World).unwrap();
+        let cut = sk.add_drawn_wire(&[Vec3::new(6.0, -5.0, 8.0), Vec3::new(6.0, 5.0, 8.0)]).unwrap();
+        let cutters = Sketch::wire_curve_pieces(&sk.wires[sk.wire_index(&cut).unwrap()]).unwrap();
+        sk.trim_drawn_wire_over(&arc, &Plane::XY, Vec2::new(1.0, 0.0), None, &cutters).unwrap();
+        let w = &sk.wires[sk.wire_index(&arc).unwrap()];
+        assert!(w.arc.unwrap().end.dist(Vec3::new(6.0, 0.0, 8.0)) < 1e-6);
+        assert!(w.arc.unwrap().center.dist(Vec3::ZERO) < 1e-6);
+        let stop = sk.add_drawn_wire(&[Vec3::new(0.0, -5.0, 10.0), Vec3::new(0.0, 5.0, 10.0)]).unwrap();
+        let cutters = Sketch::wire_curve_pieces(&sk.wires[sk.wire_index(&stop).unwrap()]).unwrap();
+        sk.extend_drawn_wire_over(&arc, &Plane::XY, Vec2::new(6.0, 0.0), None, &cutters).unwrap();
+        let arc = sk.wires[sk.wire_index(&arc).unwrap()].arc.unwrap();
+        assert!(arc.end.dist(Vec3::new(0.0, 0.0, 10.0)) < 1e-6);
+        assert!(arc.center.dist(Vec3::ZERO) < 1e-6);
+        assert!((arc.radius - 10.0).abs() < 1e-6);
+    }
 
     #[test]
     fn wire_space_defaults_and_preserves_detached_provenance() {

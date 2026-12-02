@@ -7534,3 +7534,53 @@ fn a_bad_translate_is_named_as_a_move_not_a_point() {
         assert!(e.contains("`translate` must be a move [x, y]"), "{cmd}: {e}");
     }
 }
+
+#[test]
+fn sketch_3d_trim_extend_dispatches_wire_ids_and_undo_restores_geometry() {
+    let mut s = new_sketch();
+    run(&mut s, "sketch.options", json!({"sketch_3d": true}));
+    let line = ids(&run(&mut s, "sketch.line3d", json!({"points": [[0,0,10],[20,0,30]]}))["curves"])[0].clone();
+    run(&mut s, "sketch.line3d", json!({"points": [[10,-5,20],[10,5,20]]}));
+    let before = wire_fit(&s, &line);
+    let undo = s.undo.len();
+    let result = run(&mut s, "sketch.trim", json!({"curve": line, "at": [15,0]}));
+    assert_eq!(result["result"]["trimmed"], line, "{result}");
+    assert_eq!(wire_fit(&s, &line), vec![[0.0, 0.0, 10.0], [10.0, 0.0, 20.0]]);
+    assert_eq!(s.undo.len(), undo + 1);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(wire_fit(&s, &line), before);
+
+    let short = ids(&run(&mut s, "sketch.line3d", json!({"points": [[0,20,10],[5,20,15]]}))["curves"])[0].clone();
+    run(&mut s, "sketch.line3d", json!({"points": [[10,15,20],[10,25,20]]}));
+    let before = wire_fit(&s, &short);
+    let undo = s.undo.len();
+    run(&mut s, "sketch.extend", json!({"curve": short, "at": [5,20]}));
+    assert_eq!(wire_fit(&s, &short), vec![[0.0, 20.0, 10.0], [10.0, 20.0, 20.0]]);
+    assert_eq!(s.undo.len(), undo + 1);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(wire_fit(&s, &short), before);
+}
+
+#[test]
+fn sketch_3d_trim_extend_uses_planar_curves_as_spatial_cutters() {
+    let mut s = new_sketch();
+    run(&mut s, "sketch.options", json!({"sketch_3d": true}));
+    let line = ids(&run(&mut s, "sketch.line3d", json!({"points": [[0,0,10],[20,0,-10]]}))["curves"])[0].clone();
+    run(&mut s, "sketch.line", json!({"points": [[10,-5],[10,5]], "infer":false}));
+    run(&mut s, "sketch.trim", json!({"curve": line, "at": [15,0]}));
+    assert_eq!(wire_fit(&s, &line), vec![[0.0, 0.0, 10.0], [10.0, 0.0, 0.0]]);
+}
+
+#[test]
+fn sketch_3d_trim_extend_world_pick_disambiguates_vertical_endpoints() {
+    let mut s = new_sketch();
+    run(&mut s, "sketch.options", json!({"sketch_3d":true}));
+    let line = ids(&run(&mut s, "sketch.line3d", json!({"points":[[20,20,10],[20,20,30]]}))["curves"])[0].clone();
+    run(&mut s, "sketch.line3d", json!({"points":[[10,20,20],[30,20,20]]}));
+    run(&mut s, "sketch.trim", json!({"curve":line,"at":[20,20],"at3":[20,20,26]}));
+    assert_eq!(wire_fit(&s, &line), vec![[20.0, 20.0, 10.0], [20.0, 20.0, 20.0]]);
+    let stop = ids(&run(&mut s, "sketch.line3d", json!({"points":[[10,20,40],[30,20,40]]}))["curves"])[0].clone();
+    run(&mut s, "sketch.extend", json!({"curve":line,"at":[20,20],"at3":[20,20,19]}));
+    assert_eq!(wire_fit(&s, &line), vec![[20.0, 20.0, 10.0], [20.0, 20.0, 40.0]]);
+    assert!(!wire_fit(&s, &stop).is_empty());
+}

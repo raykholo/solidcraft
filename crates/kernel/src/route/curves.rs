@@ -172,6 +172,13 @@ pub fn pcurve_eval(c: &Curve2, t: f64) -> Option<[f64; 2]> {
     }
 }
 
+/// Evaluate the record's exact curve at its own parameters.
+pub fn curve_points(curve: &Curve, ts: &[f64]) -> Option<Vec<Option<[f64; 3]>>> {
+    match which(OpKind::Curves) {
+        Which::Solidcore => Solidcore.curve_points(curve, ts),
+    }
+}
+
 /// Sketch segment `seg` placed in space on `plane` (sketch x, y and zero) as the record's curve;
 /// `None` for a zero-sweep arc, a conic whose weight is not finite and positive, or a Bézier of a
 /// degree the record does not hold.
