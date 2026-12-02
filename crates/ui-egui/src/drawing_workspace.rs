@@ -999,9 +999,9 @@ fn show_sheet_menu(app: &mut SolveApp, ctx: &egui::Context) {
             #[cfg(feature = "sc3000")]
             items.extend([
                 Item::sep(),
-                Item::action("export-svg", app.tr_by_id("sc3000.export_svg"), "export"),
-                Item::action("export-png", app.tr_by_id("sc3000.export_png"), "export"),
-                Item::action("export-pdf", app.tr_by_id("sc3000.export_pdf"), "export"),
+                Item::action("export-svg", solidcraft_ui_text::tr!(app, "sc3000.export_svg"), "export"),
+                Item::action("export-png", solidcraft_ui_text::tr!(app, "sc3000.export_png"), "export"),
+                Item::action("export-pdf", solidcraft_ui_text::tr!(app, "sc3000.export_pdf"), "export"),
             ]);
             items
         }
