@@ -17,9 +17,10 @@
 //! Pivot endpoint failures propagate through both pivot policies instead of using
 //! undefined points (#483).
 //!
-//! The degree reduction, the curve transforms and evaluations and `MatchWeights` pass
+//! The curve transforms and evaluations and `MatchWeights` pass
 //! their statuses on, as the fork does (WR-662, tangency-labs/smlib c8f6a31); upstream
-//! drops them.
+//! drops them. The fitted offset keeps its degree: positional degree reduction
+//! can destroy tangent continuity at a smooth section joint (#25333).
 //!
 
 use crate::curve::composite_curve::OffsetMapAttribute;
@@ -49,7 +50,7 @@ fn out_of_range(index: u64, len: usize) -> SolidError {
 /// Tolerances and placement for an offset ruled surface.
 #[derive(Debug, Clone, Copy)]
 pub struct OffsetRuleOptions {
-    /// B-rep tolerance, also used in degree reduction and sliver rejection.
+    /// B-rep tolerance, also used in sliver rejection.
     pub tolerance: f64,
     /// Tighter tolerance for pivot selection and knot compatibility.
     pub same_point_tolerance: f64,
@@ -65,7 +66,7 @@ pub struct OffsetRuleOptions {
 /// `generators` are the composite's parent curves; `intervals` are the original
 /// input array's first two domains (upstream intentionally uses those domains).
 /// `unmarried` records whether each original generator remains unused.
-/// A missing map returns `SM_ERR` after reducing the offset's degree.
+/// A missing map returns `SM_ERR`.
 pub fn ruled_surface_from_offset(
     k: &Kernel,
     offset_curve: &mut BSplineCurve,
@@ -78,7 +79,10 @@ pub fn ruled_surface_from_offset(
     options: OffsetRuleOptions,
 ) -> Result<(BSplineSurface, Option<OffsetMapAttribute>)> {
     // fork c8f6a31 (WR-662): the statuses below are passed on (`SER`).
-    offset_curve.degree_reduction(options.tolerance, true)?;
+    // The offset fitter preserves the section's endpoint derivatives. Positional
+    // degree reduction does not: it can turn a smooth closed section into a
+    // creased wall (#25333). Compatibility below elevates degrees exactly, so
+    // there is no need to lower the fitted section's degree first.
     let map = map.ok_or_else(|| SolidError::primitive(OP, PrimitiveFailure::OffsetMapMissing))?;
     let index =
         usize::try_from(map.curve).map_err(|_| out_of_range(map.curve, generators.len()))?;
@@ -251,6 +255,85 @@ fn pivot_nearest_corner(
 mod tests {
     use super::*;
     use crate::geom::extent1d::Extent1d;
+
+    /// An ellipse's regular inward offset has the same tangent direction as the
+    /// ellipse, including at the closed seam and at its rational quarter joints.
+    #[test]
+    fn tapered_ellipse_keeps_the_offset_section_tangents() -> Result<()> {
+        use crate::curve::curve::{ApproximateCurveOptions, CurveKind};
+        use crate::curve::offset_curve::OffsetCurve;
+        use crate::nurbs::b_spline_curve::p1::{CanonicalData, KnotType};
+
+        let points = [
+            Vec3::new(30.0, 0.0, 0.0),
+            Vec3::new(30.0, 20.0, 0.0),
+            Vec3::new(0.0, 20.0, 0.0),
+            Vec3::new(-30.0, 20.0, 0.0),
+            Vec3::new(-30.0, 0.0, 0.0),
+            Vec3::new(-30.0, -20.0, 0.0),
+            Vec3::new(0.0, -20.0, 0.0),
+            Vec3::new(30.0, -20.0, 0.0),
+            Vec3::new(30.0, 0.0, 0.0),
+        ];
+        let q = std::f64::consts::FRAC_1_SQRT_2;
+        let ellipse = BSplineCurve::create_canonical(&CanonicalData {
+            dim: 3,
+            degree: 2,
+            control_points: &points,
+            form: BSplineCurveForm::Unspecified,
+            knot_multiplicities: &[3, 2, 2, 2, 3],
+            knots: &[0.0, 1.0, 2.0, 3.0, 4.0],
+            knot_type: KnotType::Unspecified,
+            weights: Some(&[1.0, q, 1.0, q, 1.0, q, 1.0, q, 1.0]),
+            trim: None,
+        })?;
+        let k = Kernel::default();
+        let distance = 25.0 * 3.0_f64.to_radians().tan();
+        let exact = Curve::from(OffsetCurve::new(
+            3,
+            Curve::from(ellipse.clone()),
+            ellipse.natural_interval(),
+            Vec3::Z,
+            -distance,
+            true,
+        )?);
+        let fit = exact.approximate_curve(
+            &k,
+            &[0.0, 1.0, 2.0, 3.0, 4.0],
+            1e-8,
+            &ApproximateCurveOptions::default(),
+        )?;
+        let CurveKind::BSpline(mut offset) = fit.curve.kind().clone() else {
+            panic!("expected a B-spline offset");
+        };
+        let mut movement = Axis2Placement::IDENTITY;
+        movement.translate(25.0 * Vec3::Z);
+        ruled_surface_from_offset(
+            &k,
+            &mut offset,
+            Some(OffsetMapAttribute::new(0, false, false, 0, 0, 0, None, 0.0)),
+            &mut [ellipse.clone()],
+            [ellipse.natural_interval(); 2],
+            true,
+            &mut [true],
+            &mut false,
+            OffsetRuleOptions {
+                tolerance: 1e-5,
+                same_point_tolerance: 1e-8,
+                offset: distance,
+                movement,
+                surface_intersection: false,
+            },
+        )?;
+        for t in [0.0, 1.0, 2.0, 3.0, 4.0] {
+            for left in [false, true] {
+                let expected = exact.evaluate(&k, t, 1, left, true)?[1].unitize()?;
+                let actual = offset.evaluate(t, 1, left, true)?[1].unitize()?;
+                assert!((actual - expected).length() < 1e-10, "t={t}, left={left}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn missing_face_keeps_the_transform_and_marriage_side_effect() -> Result<()> {
