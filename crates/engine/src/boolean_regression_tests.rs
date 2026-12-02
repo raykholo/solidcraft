@@ -4369,3 +4369,42 @@ fn ribbed_tube_and_ring_volume(z: f64, tr: f64) -> f64 {
     let bore_overlap = 4.0 * lz * area(22.0, 19.5, 1.5);
     v_ann + v_tube_ribs + v_ring + v_rr - ring_in_ring - ring_in_wall - bore_overlap
 }
+
+/// #25632: the imported spline tool's rim lies in the panel's top face.
+/// The STEP nets and knot values are those supplied in the issue. Integrating each
+/// polynomial knot span independently gives 84946.84945586 mm³ for the tool and
+/// 58652.64425607 mm³ removed from the panel. At fixed v the cross-section area is
+/// 2 ∫(z x_u - x z_u) du over one quadrant; integrate A(v) (-y_v) from the round's
+/// second y=0 root to the bore's y=-18 root. Eight-point Gauss integration is exact
+/// for these polynomial span integrands (degree at most eight).
+#[test]
+fn imported_flared_hole_tool_cuts_panel_at_its_rim() {
+    let mut s = Session::default();
+    s.execute(
+        "solid.box",
+        &json!({"corner": [-60, -18, -60], "length": 120, "width": 18, "height": 120, "body_name": "Panel"}),
+    )
+    .unwrap();
+    s.execute(
+        "timeline.add",
+        &json!({"feature": {
+            "type": "import", "name": "Tool", "file": "tool.step", "body_names": ["Tool"],
+            "step": include_str!("tests/fixtures/flared-hole-tool.step")
+        }}),
+    )
+    .unwrap();
+    let tool = s.model.state().body("Tool").unwrap().body.clone();
+    assert_eq!(tool.face_count(), 14);
+    assert!(tool.validity().is_empty(), "{:?}", tool.validity());
+    let tool_volume = volume(&s, "Tool");
+    println!("imported tool volume: {tool_volume}");
+    assert!((tool_volume - 84_946.849_455_86).abs() < 0.02, "{tool_volume}");
+    let cut = s.execute("solid.combine", &json!({"target": "Panel", "tools": ["Tool"], "operation": "cut"}));
+    let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
+    assert!(cut.is_ok() && errors.is_empty(), "cut: {cut:?}; feature errors: {errors:?}");
+    let panel = s.model.state().body("Panel").unwrap().body.clone();
+    assert!(panel.validity().is_empty(), "{:?}", panel.validity());
+    assert_eq!(panel.shell_count(), 1);
+    let remaining = volume(&s, "Panel");
+    assert!((remaining - 200_547.355_743_93).abs() < 0.02, "{remaining}");
+}
