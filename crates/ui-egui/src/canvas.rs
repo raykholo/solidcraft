@@ -508,10 +508,7 @@ fn quick_measure_paths(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Pa
 pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj) {
     let _tool_window = ToolWindow::enter(app);
     crate::extrude_face_snap::set(None);
-    // While OK computes, the inputs hold what it computes: no arrow to drag, no box to type in.
-    if app.applying.is_some() {
-        return;
-    }
+    // While Apply computes, normal arrows remain visible but cannot change the pending inputs.
     quick_measure_paths(app, ui, painter, proj);
     let Some(mut d) = app.dialog.take() else { return };
     own_box_drag(ui.ctx(), d.opened);
@@ -530,6 +527,10 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj
         return;
     }
     draw_normal_arrows(app, ui, painter, proj, &mut d);
+    if app.applying.is_some() {
+        app.dialog = Some(d);
+        return;
+    }
     if let Kind::Measure { result, show, labels, dual_units, .. } = &mut d.kind {
         labels.start_frame();
         if !ui.input(|i| i.pointer.primary_down()) {
@@ -3620,7 +3621,7 @@ pub(crate) fn normal_arrows(app: &SolveApp, d: &Dialog) -> Vec<(Vec3, Vec3)> {
     normal_arrow_faces(app, d).into_iter().map(|(_, _, at, n)| (at, n)).collect()
 }
 
-fn normal_arrow_faces(app: &SolveApp, d: &Dialog) -> Vec<(String, usize, Vec3, Vec3)> {
+pub(crate) fn normal_arrow_faces(app: &SolveApp, d: &Dialog) -> Vec<(String, usize, Vec3, Vec3)> {
     use crate::dialogs_surface::Surf;
     let sides: &[f64] = match &d.kind {
         Kind::Surface(Surf::ReverseNormal) => &[-1.0],
@@ -3645,7 +3646,9 @@ fn normal_arrow_faces(app: &SolveApp, d: &Dialog) -> Vec<(String, usize, Vec3, V
         }
         for (face, at) in picks {
             if let Ok(Some(n)) = b.body.face_normal_at(face, at) {
-                out.extend(sides.iter().map(|s| (name.clone(), face, at, n * *s)));
+                let unchanged = matches!(d.kind, Kind::Surface(Surf::ReverseNormal))
+                    && crate::dialogs_surface::normal_unchanged(d, name, face);
+                out.extend(sides.iter().map(|s| (name.clone(), face, at, n * if unchanged { 1.0 } else { *s })));
             }
         }
     }
@@ -3672,24 +3675,30 @@ fn face_spots(body: &solidcraft_engine::kernel::Body) -> Vec<(usize, Vec3)> {
         .collect()
 }
 
-fn normal_arrow_handles(app: &SolveApp, proj: &Proj, d: &Dialog) -> Vec<(String, Vec3, Pos2, Pos2)> {
+fn normal_arrow_handles(app: &SolveApp, proj: &Proj, d: &Dialog) -> Vec<(String, usize, Pos2, Pos2)> {
     let step = app.cam.half_height() * 0.01;
-    normal_arrow_faces(app, d).into_iter().filter_map(|(body, _face, at, n)| {
+    normal_arrow_faces(app, d).into_iter().filter_map(|(body, face, at, n)| {
         let a = proj.to_screen(at)?;
         let b = proj.to_screen(at + n * step)?;
         let pixels = (b - a).length();
-        (pixels >= 1e-3).then(|| (body, at, a, a + (b - a) * (48.0 / pixels)))
+        (pixels >= 1e-3).then(|| (body, face, a, a + (b - a) * (48.0 / pixels)))
     }).collect()
 }
 
 /// Apply arrow gestures through the same command and parameter paths as the tool panel.
-pub(crate) fn flip_normal_arrow(app: &mut SolveApp, d: &mut Dialog, body: &str, at: Vec3) {
+pub(crate) fn flip_normal_arrow(_app: &mut SolveApp, d: &mut Dialog, body: &str, face: usize) {
     use crate::dialogs_surface::Surf;
     match &mut d.kind {
         Kind::Surface(Surf::ReverseNormal) => {
-            if let Err(error) = app.run("surface.reverse_normal", serde_json::json!({"body": body, "faces": [[at.x, at.y, at.z]]})) {
-                d.error = Some(error.to_string());
+            let key = serde_json::json!([body, face]);
+            let mut unchanged =
+                d.extra.get(crate::dialogs_surface::NORMAL_UNCHANGED).and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+            if unchanged.contains(&key) {
+                unchanged.retain(|item| item != &key);
+            } else {
+                unchanged.push(key);
             }
+            d.extra.insert(crate::dialogs_surface::NORMAL_UNCHANGED.into(), serde_json::json!(unchanged));
         }
         Kind::Surface(Surf::Thicken { thickness, symmetric, .. }) => {
             // Preserve expressions and units, including named design parameters.
@@ -3710,7 +3719,7 @@ fn draw_normal_arrows(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Pai
         crate::scenario::publish_handle(&format!("surface_normal_{i}"), end);
         let ink = if response.hovered() { Tokens::get().accent } else { Tokens::get().manipulator };
         arrow(painter, a, end, ink);
-        if response.clicked() {
+        if response.clicked() && app.applying.is_none() {
             flip_normal_arrow(app, d, &body, face);
         }
     }

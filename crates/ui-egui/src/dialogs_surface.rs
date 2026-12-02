@@ -774,6 +774,13 @@ pub(crate) fn boundary_loop(s: &solidcraft_engine::Session, join: bool, inputs: 
     looped.then(|| crate::dialogs::picks_sketch_in(s, picks, None)).flatten()
 }
 
+/// Runtime arrow choices, discarded with the dialog rather than saved as command parameters.
+pub(crate) const NORMAL_UNCHANGED: &str = "normal_unchanged";
+
+pub(crate) fn normal_unchanged(d: &crate::dialogs::Dialog, body: &str, face: usize) -> bool {
+    d.extra.get(NORMAL_UNCHANGED).and_then(Value::as_array).is_some_and(|items| items.contains(&json!([body, face])))
+}
+
 /// The command a surface dialog makes.
 pub fn commands(app: &SolveApp, k: &Surf, inputs: &[SelInput], extra: &Map<String, Value>) -> Result<Vec<(String, Value)>, String> {
     let need = |i: usize, what: &str| if items(inputs, i).is_empty() { Err(format!("select {what} first")) } else { Ok(()) };

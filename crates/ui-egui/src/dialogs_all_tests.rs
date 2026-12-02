@@ -4754,9 +4754,9 @@ fn reverse_normal_and_thicken_show_the_surface_normal_as_an_arrow() {
         *thickness = "2".into();
     }
     assert_eq!(dirs(&h, &thicken), [1]);
-    crate::canvas::flip_normal_arrow(&mut h.app, &mut thicken, "Sheet", solidcore_record::Vec3::new(5.0, 5.0, 0.0));
+    crate::canvas::flip_normal_arrow(&mut h.app, &mut thicken, "Sheet", 0);
     assert_eq!(dirs(&h, &thicken), [-1], "clicking the arrow reverses the growth side");
-    crate::canvas::flip_normal_arrow(&mut h.app, &mut thicken, "Sheet", solidcore_record::Vec3::new(5.0, 5.0, 0.0));
+    crate::canvas::flip_normal_arrow(&mut h.app, &mut thicken, "Sheet", 0);
     assert_eq!(dirs(&h, &thicken), [1]);
     if let Kind::Surface(Surf::Thicken { thickness, .. }) = &mut thicken.kind {
         *thickness = "-2".into();
@@ -4766,8 +4766,46 @@ fn reverse_normal_and_thicken_show_the_surface_normal_as_an_arrow() {
         *symmetric = true;
     }
     assert_eq!(dirs(&h, &thicken), [1, -1]);
-    let reverse = Dialog::for_command(&h.app, "surface.reverse_normal").unwrap();
+    let mut reverse = Dialog::for_command(&h.app, "surface.reverse_normal").unwrap();
+    assert!(repeatable(&reverse));
+    assert!(repeatable(&thicken));
     assert_eq!(dirs(&h, &reverse), [-1], "the arrow shows the way the face will point");
-    h.app.run("surface.reverse_normal", json!({"body": "Sheet"})).unwrap();
-    assert_eq!(dirs(&h, &Dialog::for_command(&h.app, "surface.reverse_normal").unwrap()), [1]);
+    let face = crate::canvas::normal_arrow_faces(&h.app, &reverse)[0].1;
+    let before = h.app.session.doc.to_json();
+    crate::canvas::flip_normal_arrow(&mut h.app, &mut reverse, "Sheet", face);
+    assert_eq!(dirs(&h, &reverse), [1]);
+    assert!(apply_commands(&h.app, &reverse).unwrap().is_empty(), "the original direction is a no-op, not reverse-all");
+    assert_eq!(h.app.session.doc.to_json(), before, "clicking changes only pending state");
+    crate::canvas::flip_normal_arrow(&mut h.app, &mut reverse, "Sheet", face);
+    assert_eq!(dirs(&h, &reverse), [-1]);
+    assert_eq!(apply_commands(&h.app, &reverse).unwrap().len(), 1);
+    run_dialog(&mut h.app, &reverse).unwrap();
+    reset_after_apply(&mut h.app, &mut reverse);
+    assert_eq!(dirs(&h, &reverse), [-1], "Apply retains the arrow on the committed normal");
+    assert!(apply_commands(&h.app, &reverse).unwrap().is_empty(), "Apply must not reverse the face twice");
+    let committed = h.app.session.doc.to_json();
+    crate::canvas::flip_normal_arrow(&mut h.app, &mut reverse, "Sheet", face);
+    assert_eq!(dirs(&h, &reverse), [1], "the arrow stays usable after Apply");
+    h.app.dialog = Some(reverse);
+    h.frames(4);
+    h.step(&json!({"click": {"handle": "dialog:close"}})).unwrap();
+    assert!(h.app.dialog.is_none());
+    assert_eq!(h.app.session.doc.to_json(), committed, "Cancel discards the next pending reversal");
+
+    // Thicken follows the shared repeat flow: Apply leaves the tool ready for a new
+    // surface pick, and Cancel discards a newly flipped thickness expression.
+    h.app.session.selection = vec![Sel::Body { name: "Sheet".into() }];
+    let mut next = Dialog::for_command(&h.app, "surface.thicken").unwrap();
+    let before = h.app.session.doc.to_json();
+    crate::canvas::flip_normal_arrow(&mut h.app, &mut next, "Sheet", face);
+    h.app.dialog = Some(next);
+    h.frames(4);
+    h.step(&json!({"click": {"handle": "dialog:close"}})).unwrap();
+    assert!(h.app.dialog.is_none());
+    assert_eq!(h.app.session.doc.to_json(), before);
+    reset_after_apply(&mut h.app, &mut thicken);
+    assert!(thicken.inputs.iter().all(|input| input.items.is_empty()));
+    assert!(crate::canvas::normal_arrows(&h.app, &thicken).is_empty());
+    thicken.inputs[0].items = vec![Sel::Body { name: "Sheet".into() }];
+    assert_eq!(dirs(&h, &thicken).len(), 2, "new picks show arrows in the active tool after Apply");
 }

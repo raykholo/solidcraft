@@ -4012,7 +4012,10 @@ fn repeatable(d: &Dialog) -> bool {
     match &d.kind {
         Kind::SketchModify(k) => crate::sketch_modify_ui::repeatable(k),
         Kind::Extrude { .. } => !press_pull_extrude(d),
-        Kind::Revolve { .. } | Kind::Fillet { .. } | Kind::Hole { .. } => true,
+        Kind::Revolve { .. }
+        | Kind::Fillet { .. }
+        | Kind::Hole { .. }
+        | Kind::Surface(crate::dialogs_surface::Surf::ReverseNormal | crate::dialogs_surface::Surf::Thicken { .. }) => true,
         // A new section: Apply keeps it and leaves the dialog open, its plane cleared, for the next one.
         Kind::Section { add, .. } => *add,
         _ => false,
@@ -6330,24 +6333,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         }
     }
     if applied && apply_again {
-        for input in &mut d.inputs {
-            input.items.clear();
-        }
-        // The edges picked for the feature just applied belong to it: a Tangent Chain toggle must
-        // not bring them back into the next one.
-        d.picked_edges.clear();
-        d.active = 0;
-        d.error = None;
-        d.refused = None;
-        d.repeat_after_apply = false;
-        // The next section starts square to its plane, turning about the view's centre.
-        if let Kind::Section { rx, ry, .. } = &mut d.kind {
-            (*rx, *ry) = ("0 deg".into(), "0 deg".into());
-            for key in ["turn0", "pivot", "pivot_grab"] {
-                d.extra.remove(key);
-            }
-        }
-        let _ = app.session.execute("select.clear", &json!({}));
+        reset_after_apply(app, &mut d);
     }
     if applied && d.editing.is_none() {
         remember(app, &d);
@@ -6403,6 +6389,38 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if let Some(id) = then_start {
         app.start(id);
     }
+}
+
+/// Shared Apply continuation: leave the tool active, discard the committed pending choices.
+fn reset_after_apply(app: &mut SolveApp, d: &mut Dialog) {
+    let reverse = matches!(d.kind, Kind::Surface(crate::dialogs_surface::Surf::ReverseNormal));
+    if reverse {
+        // Keep feedback on the committed faces while the tool remains active. Their
+        // new normals are now the pending direction, so Apply again is a no-op.
+        let unchanged: Vec<Value> =
+            crate::canvas::normal_arrow_faces(app, d).into_iter().map(|(body, face, _, _)| json!([body, face])).collect();
+        d.extra.insert(crate::dialogs_surface::NORMAL_UNCHANGED.into(), json!(unchanged));
+    } else {
+        for input in &mut d.inputs {
+            input.items.clear();
+        }
+        d.extra.remove(crate::dialogs_surface::NORMAL_UNCHANGED);
+    }
+    // The edges picked for the feature just applied belong to it: a Tangent Chain toggle must
+    // not bring them back into the next one.
+    d.picked_edges.clear();
+    d.active = 0;
+    d.error = None;
+    d.refused = None;
+    d.repeat_after_apply = false;
+    // The next section starts square to its plane, turning about the view's centre.
+    if let Kind::Section { rx, ry, .. } = &mut d.kind {
+        (*rx, *ry) = ("0 deg".into(), "0 deg".into());
+        for key in ["turn0", "pivot", "pivot_grab"] {
+            d.extra.remove(key);
+        }
+    }
+    let _ = app.session.execute("select.clear", &json!({}));
 }
 
 /// The values retained after a command succeeds; selection-dependent values are refreshed.
@@ -8231,6 +8249,23 @@ fn path_sels(
 
 /// The commands (id, parameters) a dialog's OK runs.
 fn dialog_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, String> {
+    if matches!(d.kind, Kind::Surface(crate::dialogs_surface::Surf::ReverseNormal))
+        && d.extra.contains_key(crate::dialogs_surface::NORMAL_UNCHANGED)
+    {
+        // An empty face list means the whole body to the engine, so omit bodies with
+        // no pending reversals entirely. Never send an empty list for a no-op gesture.
+        let mut bodies = std::collections::BTreeMap::<String, Vec<Value>>::new();
+        for (body, face, at, _) in crate::canvas::normal_arrow_faces(app, d) {
+            if !crate::dialogs_surface::normal_unchanged(d, &body, face) {
+                let points = bodies.entry(body).or_default();
+                let point = json!([at.x, at.y, at.z]);
+                if !points.contains(&point) {
+                    points.push(point);
+                }
+            }
+        }
+        return Ok(bodies.into_iter().map(|(body, faces)| ("surface.reverse_normal".into(), json!({"body": body, "faces": faces}))).collect());
+    }
     let s = &app.session;
     let need = |i: usize, what: &str| -> Result<(), String> { if sels(d, i).is_empty() { Err(format!("select {what} first")) } else { Ok(()) } };
     let profiles = || -> (Value, Value) {
