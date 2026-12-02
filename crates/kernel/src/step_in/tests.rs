@@ -9038,3 +9038,25 @@ fn hidden_bodies_and_reads_of_one_body_are_not_checked() {
     assert_eq!(one.bodies.len(), 1);
     assert!(!one.warnings.iter().any(|w| w.contains("the file states")), "{:?}", one.warnings);
 }
+
+/// Manual diagnosis of #25006 using the supplied attachment, kept outside the repository.
+/// Ordinary CI has no copy of the attachment and skips this probe. This is a diagnostic,
+/// not the public regression that a geometry fix must supply.
+#[test]
+fn diagnose_hub_import_25006() {
+    let path = "/var/home/ray/builds/repro/25006/x/Hub_202061201.step";
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("STEP diagnosis skipped: supply {path}");
+            return;
+        }
+        Err(error) => panic!("cannot read STEP diagnosis attachment: {error}"),
+    };
+    let imported = step_import(&text).unwrap();
+    eprintln!("STEP diagnosis: {} bodies", imported.bodies.len());
+    for warning in &imported.warnings {
+        eprintln!("{warning}");
+    }
+    assert!(!imported.bodies.is_empty(), "the attachment must import bodies");
+}
