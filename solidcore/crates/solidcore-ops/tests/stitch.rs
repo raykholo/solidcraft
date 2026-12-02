@@ -204,14 +204,7 @@ fn sheet_junctions_sew_every_wing_to_one_non_manifold_edge() {
     all_fixes();
     let wings: Vec<Body> = [[-10., 0.], [10., 0.], [0., 10.], [0., -10.]]
         .into_iter()
-        .map(|[x, y]| {
-            sheet(&[
-                [0., 0., 0.],
-                [x, y, 0.],
-                [x, y, 10.],
-                [0., 0., 10.],
-            ])
-        })
+        .map(|[x, y]| sheet(&[[0., 0., 0.], [x, y, 0.], [x, y, 10.], [0., 0., 10.]]))
         .collect();
     // T and X junctions; vary which pair the manifold pass joins first.
     for indices in [
@@ -227,11 +220,7 @@ fn sheet_junctions_sew_every_wing_to_one_non_manifold_edge() {
         assert_eq!(sewn.body.counts().unwrap(), [n, 3 * n + 1, 2 * n + 2]);
         assert_eq!(sewn.open_edges.len(), 3 * n);
         let (record, _) = sewn.body.to_record().unwrap();
-        let shared: Vec<_> = record
-            .edges
-            .iter()
-            .filter(|e| e.uses.len() > 1)
-            .collect();
+        let shared: Vec<_> = record.edges.iter().filter(|e| e.uses.len() > 1).collect();
         assert_eq!(shared.len(), 1);
         assert_eq!(shared[0].uses.len(), n);
         for &v in &shared[0].vertices {
