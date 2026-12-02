@@ -762,3 +762,57 @@ fn a_bottom_moves_out_past_two_pins_overlapping_or_apart() {
         bottom_moved_past_two_pins(y, 0.07);
     }
 }
+
+/// #25317, reduced from the saved design's hole and revolved 45-degree lip.
+/// The cone is r + z = 13.8. Its outward offset by d is
+/// r + z = 13.8 + sqrt(2) d, so at the unchanged bore (r = 2.5)
+/// its top is z = 11.3 + sqrt(2) d. At d = 1.6 its base passes
+/// the plate's sides, five millimetres from the axis.
+#[test]
+fn conical_hole_lip_offset_crosses_plate_sides() {
+    use solidcore::primitive::api_primitives::create_cone;
+    use solidcore::surface::surface::SurfaceKind;
+
+    let mut k = Kernel::default();
+    let plate = create_box(&mut k, Point3::ZERO, 20.0, 10.0, 10.0).unwrap();
+    let lip = create_cone(&mut k, Point3::new(5.0, 5.0, 10.0), 3.8, 2.5, 1.3).unwrap();
+    let joined = boolean_union(&mut k, plate, lip).unwrap();
+    let bore = create_cylinder(&mut k, Point3::new(5.0, 5.0, -1.0), 2.5, 16.0).unwrap();
+    let mut b = solidcore::boolean::api_brep::boolean_difference(&mut k, joined, bore).unwrap();
+    assert!(brep_is_manifold_solid(&b).unwrap());
+    let cone = *b
+        .face_list()
+        .iter()
+        .find(|&&f| {
+            face2::surface(&b, f)
+                .unwrap()
+                .is_some_and(|s| matches!(s.kind(), SurfaceKind::Cone(_)))
+        })
+        .unwrap();
+    let before = volume(&k, &mut b);
+    let mut ex = OffsetFacesExecutive::new();
+    ex.offset_faces(&mut k, &mut b, &[cone], 1.6).unwrap();
+    assert_eq!(ex.refusal(), OffsetFacesRefusal::None);
+    assert!(brep_is_manifold_solid(&b).unwrap());
+    // Above z=10 the annular cone is clipped by three sides, each 5 from
+    // the axis. Their circular segments are disjoint (R < sqrt(50)).
+    // Integrating r^2 acos(5/r) - 5 sqrt(r^2 - 25) from 5 to R gives cap.
+    let r = 3.8 + 1.6 * 2.0_f64.sqrt();
+    let cap = r.powi(3) / 3.0 * (5.0 / r).acos()
+        - 10.0 * r / 3.0 * (r * r - 25.0).sqrt()
+        + 125.0 / 3.0 * (r / 5.0).acosh();
+    let want_volume = 2000.0 - PI * 2.5_f64.powi(2) * 10.0
+        + PI * ((r.powi(3) - 2.5_f64.powi(3)) / 3.0 - 6.25 * (r - 2.5))
+        - 3.0 * cap;
+    let got = volume(&k, &mut b);
+    assert!(got > before);
+    assert!(near(got, want_volume, 1e-8), "volume {got}, want {want_volume}");
+    let highest = b
+        .face_list()
+        .iter()
+        .flat_map(|&f| face_points(&b, f))
+        .map(|p| p.z)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let want = 11.3 + 1.6 * 2.0_f64.sqrt();
+    assert!((highest - want).abs() < 1e-7, "top {highest}, want {want}");
+}

@@ -47,6 +47,8 @@
 //! that narrows as it goes up), the two walls pass through each other between two
 //! crossings, round a lens the loops wind the other way: each wall is cut along the curve
 //! where the two faces meet, and its piece over the lens goes (`cut_passing_walls`).
+//! Edges of both the crossing face and its cut walls leave the kept-edge sets before
+//! their source mappings change, so no shortened or deleted edge is restored whole.
 //! Where such loops cross at an angle below the tolerance for parallel directions (a hole
 //! whose rim touched the outer rim, the two split apart before the offset), they still cross
 //! where each passes through the other and they meet again away from there
@@ -1296,20 +1298,7 @@ impl OffsetExecutive {
             // the face is rebuilt from its stretches, each edge new (cut at a crossing, or
             // run the other way round a region turned over): no edge of it is kept as it
             // was ([`OffsetExecutive::keep_unmoved_edges`])
-            for &edgeuse in &edgeuses {
-                for offset_use in [Some(edgeuse), eu::mate(b, edgeuse)?].into_iter().flatten() {
-                    for source in self.edgeuse_to_edgeuses.firsts(offset_use) {
-                        let Some(e) = eu::edge(original, source)? else {
-                            continue;
-                        };
-                        if self.kept_edges.remove(&e) {
-                            for u in edge::edgeuses(original, e, None, None)? {
-                                self.kept_edgeuses.remove(&u);
-                            }
-                        }
-                    }
-                }
-            }
+            self.release_kept_edges(original, b, &edgeuses)?;
             if !parted {
                 passing = Some(crossings);
             }
@@ -2361,7 +2350,7 @@ impl OffsetExecutive {
                 });
             }
             for (wall, beyond) in [(wall_s, s.mid), (wall_t, t.mid)] {
-                self.cut_wall(kernel, b, wall, &meeting, beyond, tol_3d, notifications)?;
+                self.cut_wall(kernel, original, b, wall, &meeting, beyond, tol_3d, notifications)?;
             }
         }
         Ok(())
@@ -2404,6 +2393,31 @@ impl OffsetExecutive {
         found.ok_or_else(|| unresolved(LoopCrossing::Unmerged))
     }
 
+    /// A crossing rebuilds or cuts these offset edges. Their source edges must no
+    /// longer be restored whole, even where another use of the source still survives.
+    fn release_kept_edges(
+        &mut self,
+        original: &Brep,
+        b: &Brep,
+        edgeuses: &[EdgeuseId],
+    ) -> Result<()> {
+        for &edgeuse in edgeuses {
+            for offset_use in [Some(edgeuse), eu::mate(b, edgeuse)?].into_iter().flatten() {
+                for source in self.edgeuse_to_edgeuses.firsts(offset_use) {
+                    let Some(e) = eu::edge(original, source)? else {
+                        continue;
+                    };
+                    if self.kept_edges.remove(&e) {
+                        for u in edge::edgeuses(original, e, None, None)? {
+                            self.kept_edgeuses.remove(&u);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// (not in the fork, solidcraft#18301) Splits offset face `wall` along the curves of
     /// `meeting`, in the order they run (each from its vertex at one end to its vertex at
     /// the other; a point of the curves that is no vertex of the wall is one once the wall's
@@ -2426,6 +2440,7 @@ impl OffsetExecutive {
     fn cut_wall(
         &mut self,
         kernel: &mut Kernel,
+        original: &Brep,
         b: &mut Brep,
         wall: FaceId,
         meeting: &[Meeting],
@@ -2433,6 +2448,12 @@ impl OffsetExecutive {
         tol_3d: f64,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
+        // #25317: the wall's old boundary may be shortened or deleted by the
+        // cut. Release its kept-edge claims before splitting loses source mappings;
+        // restoring one surviving use to the whole old edge is equally incorrect.
+        for e in face_edges(b, wall)? {
+            self.release_kept_edges(original, b, &edge::edgeuses(b, e, None, None)?)?;
+        }
         let key_of = notifications.result_key_of;
         let mut pieces = vec![wall];
         let mut cuts: Vec<EdgeId> = Vec::new();
