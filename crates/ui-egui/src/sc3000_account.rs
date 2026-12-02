@@ -83,16 +83,16 @@ impl Rule {
 
     pub fn text(self) -> String {
         match self {
-            Rule::Fillet => solidcraft_ui_text::tr!("sc3000.account.rule_fillet").to_string(),
-            Rule::Thousand => solidcraft_ui_text::tr!("sc3000.account.rule_3000").to_string(),
+            Rule::Fillet => crate::tr!("sc3000.account.rule_fillet").to_string(),
+            Rule::Thousand => crate::tr!("sc3000.account.rule_3000").to_string(),
             Rule::NoLetter(letter, typed) => {
                 if typed {
-                    solidcraft_ui_text::tr!("sc3000.account.rule_letter", letter = &letter.to_string())
+                    crate::tr!("sc3000.account.rule_letter", letter = &letter.to_string())
                 } else {
-                    solidcraft_ui_text::tr!("sc3000.account.rule_letter_reserved", letter = &letter.to_string())
+                    crate::tr!("sc3000.account.rule_letter_reserved", letter = &letter.to_string())
                 }
             }
-            Rule::Longer(length) => solidcraft_ui_text::tr!("sc3000.account.rule_longer", length = &length.to_string()),
+            Rule::Longer(length) => crate::tr!("sc3000.account.rule_longer", length = &length.to_string()),
         }
     }
 }
@@ -318,8 +318,7 @@ impl Account {
             }
         }
         if self.name.trim().is_empty() {
-            self.name =
-                if self.saved.name.is_empty() { solidcraft_ui_text::tr!("sc3000.account.default_id").to_string() } else { self.saved.name.clone() };
+            self.name = if self.saved.name.is_empty() { crate::tr!("sc3000.account.default_id").to_string() } else { self.saved.name.clone() };
         }
         self.saved = Saved {
             name: self.name.trim().to_string(),
@@ -397,7 +396,7 @@ impl Account {
 pub fn strip(app: &mut SolveApp, ui: &mut egui::Ui) {
     let account = &mut app.help.sc3000_account;
     let t = solidcraft_theme::Tokens::get();
-    let text = if account.saved.signed_in { strip_name(&account.saved.name) } else { solidcraft_ui_text::tr!("sc3000.account.sign_in").to_string() };
+    let text = if account.saved.signed_in { strip_name(&account.saved.name) } else { crate::tr!("sc3000.account.sign_in").to_string() };
     // One piece, never wrapped or squeezed against the window's edge.
     let link = ui
         .scope(|ui| {
@@ -434,7 +433,7 @@ fn limit(text: &mut String, limit: usize) {
 
 /// The Cloud ID field; returns whether Enter was pressed in it.
 fn name_field(ui: &mut egui::Ui, text: &mut String) -> bool {
-    let (enter, response) = ui_kit::text_field_reserving(ui, text, solidcraft_ui_text::tr!("sc3000.account.cloud_id_hint"), 0.0);
+    let (enter, response) = ui_kit::text_field_reserving(ui, text, crate::tr!("sc3000.account.cloud_id_hint"), 0.0);
     limit(text, NAME_LIMIT);
     crate::scenario::publish_target("sc3000_account:id", response.rect);
     enter
@@ -460,7 +459,7 @@ fn button(ui: &mut egui::Ui, id: &str, kind: ui_kit::Button, handle: &str) -> bo
 fn footer(ui: &mut egui::Ui, kept: bool) {
     let t = solidcraft_theme::Tokens::get();
     ui.separator();
-    let parody = ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.account.parody")).strong().color(t.warning));
+    let parody = ui.label(egui::RichText::new(crate::tr!("sc3000.account.parody")).strong().color(t.warning));
     crate::scenario::publish_rect("sc3000_account:parody", parody.rect);
     ui.label(egui::RichText::new(tr_by_id(if kept { "sc3000.account.kept" } else { "sc3000.account.kept_tab" })).small().color(t.text_dim));
 }
@@ -493,16 +492,16 @@ fn window(account: &mut Account, credits: &mut crate::sc3000_credits::Credits, c
     let Some(screen) = account.screen else { return };
     let t = solidcraft_theme::Tokens::get();
     let title = match screen {
-        Screen::Expired => solidcraft_ui_text::tr!("sc3000.account.expired_title"),
-        Screen::Reset => solidcraft_ui_text::tr!("sc3000.account.reset"),
-        Screen::SignIn | Screen::Account => solidcraft_ui_text::tr!("sc3000.account.title"),
+        Screen::Expired => crate::tr!("sc3000.account.expired_title"),
+        Screen::Reset => crate::tr!("sc3000.account.reset"),
+        Screen::SignIn | Screen::Account => crate::tr!("sc3000.account.title"),
     };
     let mut close = false;
     let closed = ui_kit::Window::new(egui::Id::unique("sc3000_account"), "help", title).show_body(ctx, |ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         match screen {
             Screen::Expired => {
-                ui.label(solidcraft_ui_text::tr!("sc3000.account.expired_body"));
+                ui.label(crate::tr!("sc3000.account.expired_body"));
                 ui.horizontal_wrapped(|ui| {
                     if button(ui, "sc3000.account.sign_in", ui_kit::Button::Primary, "sc3000_account:expired:sign_in") {
                         account.name = account.saved.name.clone();
@@ -512,9 +511,9 @@ fn window(account: &mut Account, credits: &mut crate::sc3000_credits::Credits, c
                 });
             }
             Screen::SignIn => {
-                ui.label(solidcraft_ui_text::tr!("sc3000.account.cloud_id"));
+                ui.label(crate::tr!("sc3000.account.cloud_id"));
                 let name_entered = name_field(ui, &mut account.name);
-                ui.label(solidcraft_ui_text::tr!("sc3000.account.password"));
+                ui.label(crate::tr!("sc3000.account.password"));
                 let (_, password_entered) = password_field(ui, &mut account.password, "sc3000_account:password");
                 if let Some(error) = account.error {
                     ui.label(egui::RichText::new(tr_by_id(error)).strong().color(t.error));
@@ -524,7 +523,7 @@ fn window(account: &mut Account, credits: &mut crate::sc3000_credits::Credits, c
                     submit |= button(ui, "sc3000.account.sign_in", ui_kit::Button::Primary, "sc3000_account:submit");
                     close |= button(ui, "sc3000.account.not_now", ui_kit::Button::Normal, "sc3000_account:cancel");
                 });
-                let reset = ui.link(solidcraft_ui_text::tr!("sc3000.account.reset"));
+                let reset = ui.link(crate::tr!("sc3000.account.reset"));
                 crate::scenario::publish_target("sc3000_account:reset", reset.rect);
                 if submit {
                     account.sign_in();
@@ -541,11 +540,11 @@ fn window(account: &mut Account, credits: &mut crate::sc3000_credits::Credits, c
                         t.error
                     }));
                     if message == "sc3000.account.existing" {
-                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.account.existing_note")).small().color(t.text_dim));
+                        ui.label(egui::RichText::new(crate::tr!("sc3000.account.existing_note")).small().color(t.text_dim));
                     }
                 }
                 if !reset.rules.is_empty() {
-                    ui.label(solidcraft_ui_text::tr!("sc3000.account.rules"));
+                    ui.label(crate::tr!("sc3000.account.rules"));
                     for (index, rule) in reset.rules.iter().enumerate() {
                         let broken = reset.broken == Some(index);
                         let text = std::format!("{} {}", if broken { "✗" } else { "•" }, rule.text());
@@ -553,7 +552,7 @@ fn window(account: &mut Account, credits: &mut crate::sc3000_credits::Credits, c
                         crate::scenario::publish_rect(&std::format!("sc3000_account:rule:{index}"), shown.rect);
                     }
                 }
-                ui.label(solidcraft_ui_text::tr!("sc3000.account.new_password"));
+                ui.label(crate::tr!("sc3000.account.new_password"));
                 let (password, mut submit) = password_field(ui, &mut account.password, "sc3000_account:new_password");
                 ui.horizontal_wrapped(|ui| {
                     submit |= button(ui, "sc3000.account.change", ui_kit::Button::Primary, "sc3000_account:change");
@@ -568,8 +567,8 @@ fn window(account: &mut Account, credits: &mut crate::sc3000_credits::Credits, c
                 if let Some(notice) = account.notice {
                     ui.label(egui::RichText::new(tr_by_id(notice)).strong().color(t.accent));
                 }
-                ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.account.signed_in_as", name = &account.saved.name)).strong());
-                ui.label(solidcraft_ui_text::tr!(
+                ui.label(egui::RichText::new(crate::tr!("sc3000.account.signed_in_as", name = &account.saved.name)).strong());
+                ui.label(crate::tr!(
                     "sc3000.account.password_facts",
                     length = &account.saved.password_length.to_string(),
                     date = &date(account.saved.password_set_at)
@@ -594,17 +593,17 @@ fn window(account: &mut Account, credits: &mut crate::sc3000_credits::Credits, c
 fn recovery(account: &mut Account, ctx: &egui::Context) {
     let t = solidcraft_theme::Tokens::get();
     let mut close = false;
-    let closed = ui_kit::Window::new(egui::Id::unique("sc3000_account_recovery"), "help", solidcraft_ui_text::tr!("sc3000.account.recovery_title"))
-        .show_body(ctx, |ui| {
+    let closed =
+        ui_kit::Window::new(egui::Id::unique("sc3000_account_recovery"), "help", crate::tr!("sc3000.account.recovery_title")).show_body(ctx, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-            ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.account.recovery")).strong());
-            ui.label(solidcraft_ui_text::tr!("sc3000.account.recovery_note"));
+            ui.label(egui::RichText::new(crate::tr!("sc3000.account.recovery")).strong());
+            ui.label(crate::tr!("sc3000.account.recovery_note"));
             ui.horizontal_wrapped(|ui| {
                 close |= button(ui, "sc3000.account.restore", ui_kit::Button::Primary, "sc3000_account:recovery:restore");
                 close |= button(ui, "sc3000.account.close", ui_kit::Button::Normal, "sc3000_account:recovery:close");
             });
             ui.separator();
-            ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.account.parody")).strong().color(t.warning));
+            ui.label(egui::RichText::new(crate::tr!("sc3000.account.parody")).strong().color(t.warning));
         });
     if close || closed {
         account.recovery = false;
@@ -619,24 +618,14 @@ fn nag(ctx: &egui::Context) -> Option<bool> {
     let screen = ctx.content_rect();
     // Above the status bar and the view's own toasts' usual place.
     let free = egui::Rect::from_min_max(screen.min + egui::vec2(t.space_16, 0.0), screen.max - egui::vec2(t.space_16, t.space_24 * 3.0));
-    let actions =
-        [(solidcraft_ui_text::tr!("sc3000.account.save_now"), Action::Primary), (solidcraft_ui_text::tr!("sc3000.account.not_now"), Action::Dismiss)];
-    let extras =
-        Extras { close: Some("sc3000_account_nag"), close_label: Some(solidcraft_ui_text::tr!("sc3000.account.not_now")), ..Extras::default() };
+    let actions = [(crate::tr!("sc3000.account.save_now"), Action::Primary), (crate::tr!("sc3000.account.not_now"), Action::Dismiss)];
+    let extras = Extras { close: Some("sc3000_account_nag"), close_label: Some(crate::tr!("sc3000.account.not_now")), ..Extras::default() };
     let shown = ui_kit::Container::new(ctx, ui_kit::Surface::Popup)
         .area(egui::Id::unique("sc3000_account_nag"))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
-            ui_kit::toast::show(
-                ui,
-                free,
-                Place::Centre,
-                solidcraft_ui_text::tr!("sc3000.account.nag").to_string(),
-                Lead::Dot(false),
-                &actions,
-                extras,
-            )
+            ui_kit::toast::show(ui, free, Place::Centre, crate::tr!("sc3000.account.nag").to_string(), Lead::Dot(false), &actions, extras)
         })
         .inner?;
     crate::scenario::publish_rect("sc3000_account:nag", shown.rect);
