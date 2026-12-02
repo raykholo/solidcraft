@@ -686,3 +686,34 @@ fn tight_corner_display_mesh_near_apex_has_no_slivers_or_flipped_normals() {
         );
     }
 }
+
+/// #24664: the reported drill points have a 59 degree half-angle. Their height is
+/// r / tan(59 degrees). Exercise the coarse export chords at the assembly's scale;
+/// this is synthetic coverage, not a reproduction of the unavailable STEP assembly.
+#[test]
+fn drill_points_mesh_at_coarse_chords_and_assembly_scale() {
+    for radius in [6.0, 8.65] {
+        let height = radius / 59.0f64.to_radians().tan();
+        for origin in [[0.0, 0.0, 0.0], [1047.0, 17.0, -31.0]] {
+            let (mut record, _) = solidcore_ops::make_cone(origin, radius, 0.0, height)
+                .and_then(|b| b.to_record())
+                .expect("synthetic drill point");
+            record.tolerance = 0.01;
+            for edge in &mut record.edges {
+                edge.tolerance = 0.01;
+            }
+            for vertex in &mut record.vertices {
+                vertex.tolerance = 0.01;
+            }
+            for chord in [0.1, 0.15, 0.2, 0.25, 0.3, 0.5, 1.0] {
+                let (p, stats) = plan(&record, &MeshTolerance::chord(chord), 1047.0)
+                    .unwrap_or_else(|e| panic!("r={radius}, origin={origin:?}, chord={chord}: {e}"));
+                assert!(stats.unmeshed.is_empty(), "{stats:?}");
+                assert!(stats.lenient.is_empty(), "strict triangulation: {stats:?}");
+                let (m, refused) = p.evaluate();
+                assert!(refused.is_empty(), "{refused:?}");
+                assert!(!m.triangles.is_empty());
+            }
+        }
+    }
+}
