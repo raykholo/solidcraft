@@ -12715,3 +12715,87 @@ fn fillet_on_slot_cut_by_wide_planar_sheet_reimports_and_certifies() {
         );
     }
 }
+
+/// #25628 / S4162: a square notch cut through a 0.2 round on a periodic spline rim.
+/// The chamfer's section is 0.4 * 0.198 / 2 = 0.0396 mm². Its back wall is 0.48
+/// long and the two side-wall edges on the top are each about 0.04 long, so less
+/// than 0.03 mm³ is removed. The tangent part of the top loop removes nothing.
+#[test]
+fn s4162_notch_through_a_rounded_spline_rim_chamfers() {
+    all_fixes();
+    let points: Vec<solidcore::math::Vec2> = [
+        [500.0, 0.0],
+        [379.0, 75.7],
+        [0.0, 90.0],
+        [-379.0, 75.7],
+        [-500.0, 0.0],
+        [-329.0, -65.7],
+        [0.0, -110.0],
+        [329.0, -65.7],
+        [500.0, 0.0],
+    ]
+    .into_iter()
+    .map(|[x, y]| solidcore::math::Vec2::new(x, y))
+    .collect();
+    let profile: Vec<Curve> = solidcore::curve::fit_projection::fit_splines(&points, true, 500)
+        .unwrap()
+        .into_iter()
+        .map(|s| Curve::Nurbs {
+            degree: s.degree,
+            points: s.points.iter().map(|p| [p.x, p.y, 0.0, 1.0]).collect(),
+            knots: s.knots,
+        })
+        .collect();
+    let part = extrude(
+        &profile,
+        [0.0, 0.0, 1.0],
+        1.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let rim = edge_at(&part, [0.0, -110.0, 1.0]);
+    blend(&part, Blend::Round, &[rim], &[0.2], &[], Corners::Filled).unwrap();
+    let tool = make_box([-0.24, 89.76, 0.5], [0.48, 0.48, 0.5]).unwrap();
+    let part = solidcore_ops::boolean::boolean(part, tool, solidcore_ops::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    let before = volume(&part);
+    assert!((before - 160544.12706517).abs() < 0.001, "before: {before}");
+    // Select the top face's actual edge loop, including the smooth rail. The
+    // issue's old rim probe lies outside the top loop after rounding; selecting
+    // by its planar support avoids depending on the command's pick tolerance.
+    let (k, b) = kernel_copy(&part);
+    let mut picked = Vec::new();
+    for (i, &e) in b.edge_list().to_vec().iter().enumerate() {
+        let faces = solidcore::query::edge::edge_faces(&b, e).unwrap();
+        let on_top = faces.into_iter().any(|f| {
+            let bounds = face_bounding_box(&k, &b, f, true).unwrap();
+            (bounds.min().z - 1.0).abs() < 1e-6 && (bounds.max().z - 1.0).abs() < 1e-6
+        });
+        if on_top {
+            picked.push(i);
+        }
+    }
+    assert!(
+        picked.len() >= 4,
+        "the top loop includes the tangent rail and three notch edges: {picked:?}"
+    );
+    chamfer_sides_facing(
+        &part,
+        &picked,
+        0.4,
+        ChamferSecond::Distance(0.198),
+        [0.0, 0.0, 1.0],
+    )
+    .unwrap();
+    let after = volume(&part);
+    assert!(
+        after > 160544.10 && after < before,
+        "after: {after}, before: {before}"
+    );
+    assert!(before - after < 0.03, "removed: {}", before - after);
+    let report = part.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{report:?}");
+}
