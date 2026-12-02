@@ -2879,13 +2879,31 @@ impl FilletBrep {
                     }
                     pieces.push((index, bin2));
                 }
-                // The fillet's side at the rail is the chord to the other rail, square to
-                // this one ([`fillet_side_at_rail`]); where the chord has no side, the
-                // fillet face's binormal as before ([`chosen_piece`]).
+                // Choose the piece under the blend, square to the rail tangent
+                // (fillet_side_at_rail). Chamfers cut towards their joint edge;
+                // rolling-ball sections use the opposite rail.
                 let inside = chosen_piece(&pieces, fillet_eval.binormal, || {
-                    Ok(self
-                        .other_rail_point(k, geom, ii, mid_pnt)?
-                        .and_then(|o| fillet_side_at_rail(mid_pnt, fillet_eval.tangent, o)))
+                    // A chamfer deletes the piece towards its joint edge. The chord
+                    // to the opposite rail can point away from that piece when the
+                    // opposite auxiliary offset is negative, or square to it at zero.
+                    let toward = if fs.chamfer.is_some() {
+                        match fs.edgeuse(ii)? {
+                            Some(u) => match eu1::edge(target, u)? {
+                                Some(e) => Some(
+                                    crate::query::api_queries::edge_closest_point(
+                                        k, target, e, mid_pnt,
+                                    )?
+                                    .closest
+                                    .point,
+                                ),
+                                None => None,
+                            },
+                            None => None,
+                        }
+                    } else {
+                        self.other_rail_point(k, geom, ii, mid_pnt)?
+                    };
+                    Ok(toward.and_then(|o| fillet_side_at_rail(mid_pnt, fillet_eval.tangent, o)))
                 })?;
                 // (a loop, not a lookup, so the marking below keeps upstream's shape)
                 for (index, &eu) in edgeuses.iter().enumerate().step_by(2) {
@@ -3142,8 +3160,9 @@ fn roll_over_chain_start(
     Ok(None)
 }
 
-/// The side of a rail a fillet lies on (#15129): the unit chord from `at` on the rail to
-/// `other` on the other rail, less its part along the rail's `tangent`. `None` where the
+/// The side of a rail towards a reference point (#15129): the unit chord from `at`
+/// to `other`, less its part along the rail's `tangent`. A chamfer uses its joint edge
+/// as the reference; a positive-offset rolling blend uses the other rail. `None` where the
 /// tangent vanishes or the chord runs along the rail.
 ///
 /// Why the chord and not the fillet face's binormal: at a station the rails are
@@ -4585,6 +4604,25 @@ mod tests {
     /// Face 1's direction square to the edge from its rail towards the edge: into its piece
     /// under the fillet, between the rail and the edge.
     const INTO: Vec3 = Vec3::new(-1.0, 0.0, 0.0);
+
+    /// Signed auxiliary offsets do not change the piece a chamfer cuts off: on
+    /// either support it is the piece from its positive setback towards the joint.
+    #[test]
+    fn a_chamfer_trims_towards_its_joint_even_when_the_chord_points_away() {
+        use crate::surface::procedural_blend::chamfer::{ChamferDefinition, ChamferSize};
+        let w = 35_f64.to_radians();
+        for d in [[0.5, 0.2], [0.2, 0.5], [0.5, 0.5 * det::cos(w)]] {
+            let c = ChamferDefinition::new(ChamferSize::Distances(d), w).unwrap();
+            let [r1, r2] = c.offsets().unwrap();
+            let (a, b) = wedge(w, r1, r2);
+            let into_b = Vec3::new(-det::cos(w), -det::sin(w), 0.0);
+            for (foot, into) in [(a, INTO), (b, into_b)] {
+                let side =
+                    fillet_side_at_rail(foot, Vec3::new(0.0, 0.0, 1.0), Point3::ZERO).unwrap();
+                assert_eq!(inside_piece(side, &[(0, into), (2, -into)]), Some(0));
+            }
+        }
+    }
 
     /// Between planes the chord from rail 1 points into face 1's piece under the fillet by
     /// `r2 sin(w)` (its unit part by that over the chord's length) for wedges from 10 to 170

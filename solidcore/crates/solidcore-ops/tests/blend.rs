@@ -12038,7 +12038,9 @@ fn an_unequal_chamfer_of_a_sharp_lip_cuts_the_triangle_of_its_feet() {
     assert!((volume(&ring()) - original).abs() < 1e-9);
     // At theta + wedge = pi the two feet have no finite second setback.
     let degenerate = ring();
-    let e = edge_at(&degenerate, [4.0, 0.0, 0.0]);
+    // Pick away from the revolution seam: the point at angle zero also belongs
+    // to the longitudinal seam edges, which edge_at can return first.
+    let e = edge_at(&degenerate, [0.0, 4.0, 0.0]);
     let [(f0, z0), (f1, z1)] = edge_faces_along(&degenerate, e, [0.0, 0.0, 1.0]).unwrap();
     let cone = if z0.abs() > z1.abs() { f0 } else { f1 };
     assert!(chamfer_sides(
@@ -12060,7 +12062,7 @@ fn an_unequal_chamfer_of_a_sharp_lip_cuts_the_triangle_of_its_feet() {
         (0.5, ChamferSecond::Angle(15_f64.to_radians())),
     ] {
         let b = ring();
-        let e = edge_at(&b, [4.0, 0.0, 0.0]);
+        let e = edge_at(&b, [0.0, 4.0, 0.0]);
         // The bore's normal is radial; the cone's has a nonzero axial component.
         let [(f0, z0), (f1, z1)] = edge_faces_along(&b, e, [0.0, 0.0, 1.0]).unwrap();
         let cone = if z0.abs() > z1.abs() { f0 } else { f1 };
@@ -12068,7 +12070,8 @@ fn an_unequal_chamfer_of_a_sharp_lip_cuts_the_triangle_of_its_feet() {
             ChamferSecond::Distance(d) => d,
             ChamferSecond::Angle(a) => d1 * det::sin(a) / det::sin(w + a),
         };
-        chamfer_sides(&b, &[e], &[cone], d1, second).unwrap();
+        chamfer_sides(&b, &[e], &[cone], d1, second)
+            .unwrap_or_else(|error| panic!("cone setback {d1}, {second:?}: {error:?}"));
         assert!(b.check(CheckLevel::All).unwrap().is_valid());
         let removed = 0.5 * d1 * d2 * det::sin(w) * 2.0 * PI * (4.0 + d1 * det::sin(w) / 3.0);
         assert!(

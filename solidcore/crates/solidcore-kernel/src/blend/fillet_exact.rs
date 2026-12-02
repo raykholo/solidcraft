@@ -1380,6 +1380,14 @@ pub fn classify_blend_spine(centre: Point3, tol: f64, blend: &mut ExactBlend) {
     // the reach: how far the spine lies from the quadrics' points (at least the ball's
     // radius), over which an angle of tol / reach moves a point by tol
     let mut reach = tol.max(blend.radius);
+    // A chord has two independent offsets. The second can vanish without
+    // making the support planes parallel: use both offsets for tol / reach,
+    // independently of the radius retained for circular-section construction.
+    if let Some(inputs) = &blend.inputs {
+        for offset in inputs.offsets {
+            reach = reach.max(offset.abs());
+        }
+    }
     for q in [&a, &b] {
         if q.kind != Q::Plane {
             reach = reach.max(centre.distance(q.point));
