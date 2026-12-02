@@ -1,0 +1,36 @@
+name: intentall test builds
+"on":
+  push:
+    branches:
+    - r25209build
+permissions:
+  contents: read
+env:
+  SOLIDCRAFT_VERSION: 0.53.0-test+8182d8820
+jobs:
+  linux:
+    name: Linux AppImage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+    - uses: actions/checkout@8182d882012eaaed57f4dbf2f39d94f168d651fa
+      with:
+        ref: 8182d8820e3f14591a817e01d9c23f56c136c454
+        persist-credentials: false
+    - name: Install packaging tools
+      run: 'sudo apt-get update
+
+        sudo apt-get install -y --no-install-recommends desktop-file-utils appstream
+        zsync
+
+        '
+    - uses: dtolnay/rust-toolchain@1.99.1
+    - name: Build and package (AppImage)
+      run: packaging/linux/package.sh --formats appimage
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: solidcraft-r25209build-8182d8820-linux-appimage
+        path: dist/release/*.AppImage
+        retention-days: 7
+        compression-level: 0
+        if-no-files-found: error
