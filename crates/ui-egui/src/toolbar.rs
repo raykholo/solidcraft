@@ -1596,10 +1596,11 @@ fn open_ribbon(app: &mut SolveApp, ui: &mut egui::Ui, available: Rect, folded: R
     });
     crate::scenario::publish_rect("ribbon:open", r);
     let ctx = ui.ctx().clone();
-    // A panel's drop-down, a menu or a dragged button keep the panels open while the pointer is
-    // on them, away from the panels.
+    // Panel drop-downs, shared menus (including shape variants) and dragged buttons keep
+    // their parent ribbon visible when the pointer moves outside its bounds.
     let busy = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique("sc_panel_open")).is_some())
         || app.viewport.context_menu.is_some()
+        || ui_kit::Menu::any_open(&ctx)
         || ribbon::dragging(&ctx);
     let left = ctx.input(|i| i.pointer.latest_pos()).is_none_or(|p| !r.expand(t.space_4).contains(p));
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
@@ -5743,6 +5744,36 @@ mod dropdown_toggle_tests {
             assert!(h.app.run("view.ribbon_tabs_only", json!({"on": true})).is_ok());
             assert!(h.app.preferences.ribbon_tabs_only, "{layout}: `on` sets it");
             assert!(h.app.session.undo.is_empty(), "{layout}: a window setting, not a design change");
+        }
+    }
+
+    #[test]
+    fn ribbon_tabs_only_keeps_shape_variants_open_outside_the_ribbon() {
+        for layout in ["compact", "floating"] {
+            let mut h = Harness::new();
+            h.app.home.open = false;
+            h.call("ui.resize", json!({"width":1600,"height":1000}));
+            h.app.run("view.layout", json!({"mode":layout})).unwrap();
+            h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+            h.app.start("view.ribbon_tabs_only");
+            h.frames(3);
+            h.step(&json!({"click":{"handle":"toolbar_tab:SKETCH"}})).unwrap();
+            h.frames(3);
+            h.step(&json!({"click":{"handle":"family:Rectangle"}})).unwrap();
+            h.frames(3);
+            let ribbon = rect_of("ribbon:open").unwrap();
+            let row = crate::scenario::handle_at("dropdown:sketch.rectangle.center").unwrap();
+            assert!(
+                !ribbon.expand(crate::theme::Tokens::get().space_4).contains(row),
+                "{layout}: exercise a row outside the ribbon"
+            );
+            h.step(&json!({"move":[row.x,row.y]})).unwrap();
+            h.frames(4);
+            assert!(h.app.ui.ribbon_open, "{layout}: the variant menu keeps its parent visible");
+            h.step(&json!({"click":{"handle":"dropdown:sketch.rectangle.center"}})).unwrap();
+            assert_eq!(h.app.tool.as_ref().map(|tool| tool.cmd), Some("sketch.rectangle.center"));
+            h.frames(3);
+            assert!(!h.app.ui.ribbon_open, "{layout}: choosing a tool closes the ribbon");
         }
     }
 
