@@ -120,14 +120,71 @@ pub(crate) struct View {
 impl View {
     /// The features of the components in `within`, or all of them, leaving out those of the
     /// components marked out of the History bar unless `show_hidden` asks for them (#10393).
+    /// A boolean also belongs in each recipient body's component history, without duplicating
+    /// its feature or changing its authoring component.
     pub(crate) fn of(doc: &solidcraft_engine::doc::Document, within: Option<&HashSet<u64>>, show_hidden: bool) -> Self {
         let hides = !show_hidden && doc.components.iter().any(|c| c.history_hidden);
         let shown = (within.is_some() || hides).then(|| {
+            use solidcraft_engine::doc::{BodyName, CellGridMode, FeatureKind, Operation};
+
+            // Names are pinned on the producing feature. Read ownership from the document,
+            // not the current model: rolling back must not hide a later cut's recipients.
+            let mut owners: HashMap<&str, u64> = HashMap::new();
+            let visible = |component| within.is_none_or(|w| w.contains(&component)) && (!hides || !doc.component_history_hidden(component));
             doc.features
                 .iter()
                 .enumerate()
-                .filter(|(_, f)| within.is_none_or(|w| w.contains(&f.component)))
-                .filter(|(_, f)| !hides || !doc.component_history_hidden(f.component))
+                .filter(|(_, f)| {
+                    for name in &f.body_names {
+                        owners.entry(name.as_str()).or_insert_with(|| doc.body_components.get(name).copied().unwrap_or(f.component));
+                    }
+                    if !f.suppressed
+                        && let FeatureKind::BodyTransfer { bodies, to, .. } = &f.kind
+                    {
+                        for body in bodies {
+                            owners.insert(body.as_ref(), *to);
+                        }
+                    }
+                    if visible(f.component) {
+                        return true;
+                    }
+                    let operation = match &f.kind {
+                        FeatureKind::Hole { .. } => Some(Operation::Cut),
+                        FeatureKind::Form { operation, .. } => Some(*operation),
+                        FeatureKind::CellGrid { mode, .. } => Some(match mode {
+                            CellGridMode::Cut => Operation::Cut,
+                            CellGridMode::Raised => Operation::Join,
+                        }),
+                        _ => solidcraft_engine::doc::feature_operation(f),
+                    };
+                    if !matches!(operation, Some(Operation::Join | Operation::Cut | Operation::Intersect)) {
+                        return false;
+                    }
+                    let targets: &[BodyName] = match &f.kind {
+                        FeatureKind::Extrude { targets, .. }
+                        | FeatureKind::Form { targets, .. }
+                        | FeatureKind::Revolve { targets, .. }
+                        | FeatureKind::Pipe { targets, .. }
+                        | FeatureKind::Loft { targets, .. }
+                        | FeatureKind::Sweep { targets, .. }
+                        | FeatureKind::Coil { targets, .. }
+                        | FeatureKind::CellGrid { targets, .. } => targets,
+                        _ => &[],
+                    };
+                    // Explicit targets override participants, as they do during evaluation.
+                    let takes = |name: &str| {
+                        if name == "*" {
+                            owners.values().copied().any(visible)
+                        } else {
+                            owners.get(name).copied().is_some_and(visible)
+                        }
+                    };
+                    if targets.is_empty() {
+                        f.participants.iter().any(|name| takes(name))
+                    } else {
+                        targets.iter().any(|name| takes(name.as_ref()))
+                    }
+                })
                 .map(|(i, _)| i)
                 .collect()
         });
@@ -873,6 +930,71 @@ mod tests {
 
     fn component(id: u64, parent: u64) -> Component {
         Component { id, name: format!("C{id}"), parent, ..Component::default() }
+    }
+
+    #[test]
+    fn multi_component_cut_is_shown_in_each_recipient_history() {
+        use serde_json::json;
+        use std::collections::HashSet;
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("component.create", json!({"name":"Alpha"})).unwrap();
+        let alpha = h.app.session.active_component;
+        h.app.run("solid.box", json!({"length":5,"width":5,"height":5,"body_name":"A"})).unwrap();
+        h.app.run("component.activate", json!({"component":"root"})).unwrap();
+        h.app.run("component.create", json!({"name":"Beta"})).unwrap();
+        let beta = h.app.session.active_component;
+        h.app.run("solid.box", json!({"corner":[10,0,0],"length":5,"width":5,"height":5,"body_name":"B"})).unwrap();
+        h.app.run("component.activate", json!({"component":"Alpha"})).unwrap();
+        h.app
+            .run(
+                "solid.box",
+                json!({"corner":[-1,2,2],"length":17,"width":1,"height":4,"operation":"cut","targets":["A","B"],"name":"SharedCut"}),
+            )
+            .unwrap();
+        h.app.run("sketch.create", json!({"plane":"XY","name":"Slot"})).unwrap();
+        h.app.run("sketch.rectangle.two_point", json!({"p0":[-1,0.5],"p1":[16,1.5]})).unwrap();
+        h.app.run("sketch.finish", json!({})).unwrap();
+        h.app
+            .run(
+                "solid.extrude",
+                json!({"sketch":"Slot","distance":6,"operation":"cut","targets":["A","B"],"name":"ExtrudedCut"}),
+            )
+            .unwrap();
+        h.app.run("component.activate", json!({"component":"root"})).unwrap();
+        h.app.run("component.create", json!({"name":"Unrelated"})).unwrap();
+        let unrelated = h.app.session.active_component;
+        h.app.run("solid.box", json!({"corner":[30,0,0],"length":5,"width":5,"height":5,"body_name":"C"})).unwrap();
+        let mut doc = (*h.app.session.doc).clone();
+        for name in ["SharedCut", "ExtrudedCut"] {
+            let cut = doc.features.iter().position(|f| f.name == name).unwrap();
+            let count = |doc: &solidcraft_engine::doc::Document, component: Option<u64>, show_hidden| {
+                let view = super::View::of(doc, component.map(|id| HashSet::from([id])).as_ref(), show_hidden);
+                (0..view.len()).filter(|&k| view.index(k) == cut).count()
+            };
+            for component in [alpha, beta] {
+                assert_eq!(count(&doc, Some(component), false), 1, "{name} missing from component {component}");
+            }
+            assert_eq!(count(&doc, None, false), 1, "one feature in the whole design's history");
+            assert_eq!(count(&doc, Some(unrelated), false), 0);
+            doc.marker = Some(cut);
+            assert_eq!(count(&doc, Some(beta), false), 1, "rollback keeps the recipient's history");
+            doc.marker = None;
+            doc.components.iter_mut().find(|c| c.id == alpha).unwrap().history_hidden = true;
+            assert_eq!(count(&doc, Some(beta), false), 1, "hiding the author leaves the recipient's entry");
+            doc.components.iter_mut().find(|c| c.id == beta).unwrap().history_hidden = true;
+            assert_eq!(count(&doc, Some(beta), false), 0);
+            assert_eq!(count(&doc, Some(beta), true), 1);
+            for c in &mut doc.components {
+                c.history_hidden = false;
+            }
+        }
+        let cut = doc.features.iter_mut().find(|f| f.name == "SharedCut").unwrap();
+        cut.participants = vec!["*".into()];
+        let cut = doc.features.iter().position(|f| f.name == "SharedCut").unwrap();
+        for (component, expected) in [(beta, true), (unrelated, false)] {
+            let view = super::View::of(&doc, Some(&HashSet::from([component])), false);
+            assert_eq!((0..view.len()).any(|k| view.index(k) == cut), expected, "wildcard recipient {component}");
+        }
     }
 
     /// A short history shows every feature, whatever their components.
