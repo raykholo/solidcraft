@@ -16,7 +16,7 @@
 
 use super::{FilletBody, FilletObject, FilletSession, FilletSurfaceGenerator};
 use crate::blend::blend_refusal::{chains_among, setback_below_resolution, BlendRefusal};
-use crate::blend::chamfer_side::widest_wedge_bound;
+use crate::blend::chamfer_side::{narrowest_wedge_station, widest_wedge_bound};
 use crate::blend::fillet_executive::p2::FilletParametersAccess;
 use crate::blend::fillet_solver::p5::is_knife_edge;
 use crate::math::det;
@@ -606,6 +606,7 @@ impl FilletSession<'_> {
         // each edge's wedge: its chain's, past where unequal sizes fold (`unfolded_wedge`)
         let mut measured = Vec::new();
         let mut widest: Vec<Option<f64>> = vec![None; edges.len()];
+        let mut narrowest: Vec<Option<f64>> = vec![None; edges.len()];
         for index in 0..edges.len() {
             if knife.get(index).copied().unwrap_or(false) {
                 measured.push((0.0, false));
@@ -643,6 +644,25 @@ impl FilletSession<'_> {
                 }
             }
             let planes = |i: &usize| between_planes.get(*i).copied().unwrap_or(false);
+            // A seam changes edge midpoints, but cannot change this geometric minimum.
+            // Planar anchors retain their wedge; open and closed unanchored chains use
+            // the same measurement, including the endpoints of an open chain.
+            if !on_chain.iter().any(planes) {
+                wedge = crate::math::PI;
+                for &other in &on_chain {
+                    let id = edges.get(other).copied().ok_or_else(|| {
+                        defect(OP_ALONG, "the chain's members are indices of the edges")
+                    })?;
+                    let w = match narrowest.get(other).copied().flatten() {
+                        Some(w) => w,
+                        None => narrowest_wedge_station(k, target, id)?,
+                    };
+                    if let Some(slot) = narrowest.get_mut(other) {
+                        *slot = Some(w);
+                    }
+                    wedge = wedge.min(w);
+                }
+            }
             let setbacks = ChamferDefinition::new(size, wedge).map(|c| c.setbacks());
             if let (false, Ok([d1, d2])) = (on_chain.iter().any(planes), setbacks) {
                 if d1 != d2 {

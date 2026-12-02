@@ -377,3 +377,63 @@ fn a_near_square_cut_bar_chamfer_stays_constant_offset() {
         .count();
     assert_eq!(equal_setback_faces, 0);
 }
+
+/// An open, unanchored quarter-ellipse rim on the slanted cap. Its cylinder normal
+/// runs from -Z to -X, so the minimum wedge is acos(slope / hypot(1, slope)),
+/// at the -X endpoint, rather than the parameter midpoint. Equal setbacks d
+/// give equal offsets d tan(wedge / 2). No measured kernel output sets this answer.
+#[test]
+fn an_open_curved_chamfer_uses_its_narrowest_wedge() {
+    for (slope, split) in [
+        (SLANTED_END, None),
+        (0.25, None),
+        (0.25, Some(0.2)),
+        (0.25, Some(0.7)),
+    ] {
+        let mut k = kernel();
+        let mut body = bar_with_cut_end(&mut k, slope);
+        let across = std::f64::consts::FRAC_1_SQRT_2;
+        let x = -19.0 - across;
+        let edge = nearest(&k, &body, Point3::new(x, 20.0 + slope * x, 5.0 + across));
+        let edges = if let Some(fraction) = split {
+            use solidcore::geom::object::ObjectRef;
+            use solidcore::topology::brep::{p2, p9};
+            use solidcore::topology::loopuse::notify_ref;
+            use solidcore::EntityRef;
+            let t = body.edge(edge).unwrap().interval.evaluate(fraction);
+            body.set_editing_enabled(true);
+            let mut state = p2::ArenaNotifyState::new(&body);
+            let pieces = p9::make_vertex_split_edge(
+                &mut k,
+                &mut body,
+                edge,
+                t,
+                &mut state.env(None),
+                &|edge, kind| ObjectRef {
+                    key: notify_ref(EntityRef::Edge(edge)).key,
+                    type_code: kind,
+                },
+            )
+            .unwrap()
+            .edges
+            .unwrap();
+            body.refresh_cached_topology();
+            assert_eq!(pieces.len(), 2);
+            pieces.to_vec()
+        } else {
+            vec![edge]
+        };
+        let width = 0.0123;
+        let wedge = det::acos(slope / det::hypot(1.0, slope));
+        let want = width * det::tan(0.5 * wedge);
+        let mut session = FilletSession::new(&mut k, &mut body).unwrap();
+        let offsets = session
+            .prepare_chamfers_along(&k, &edges, &[ChamferSize::Distances([width; 2])], &[])
+            .unwrap();
+        for pair in offsets {
+            for offset in pair {
+                assert!((offset - want).abs() < 1e-8, "{slope}: {offset} vs {want}");
+            }
+        }
+    }
+}

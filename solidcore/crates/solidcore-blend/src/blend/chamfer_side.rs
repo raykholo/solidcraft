@@ -465,6 +465,31 @@ fn normals_cos_over(sides: &[Side; 2], t: Ivl) -> Result<Ivl> {
 /// that is no B-spline, a face with no net or one whose normal's side cannot be told; those of
 /// the enclosures.
 pub fn widest_wedge_bound(k: &Kernel, b: &mut Brep, e: EdgeId, gap: f64) -> Result<WedgeBound> {
+    extreme_wedge(k, b, e, gap, 1.0).map(|(bound, _)| bound)
+}
+
+/// The narrowest wedge's evaluated station, independent of the edge's midpoint.
+/// Enclose the negative normals' cosine using the same branch and bound as the widest
+/// wedge. Return an actual station rather than the enclosure end, which may be zero
+/// while the piece budget is exhausted. Endpoints participate, including open-chain ends.
+pub(crate) fn narrowest_wedge_station(k: &Kernel, b: &mut Brep, e: EdgeId) -> Result<f64> {
+    let (_, t) = extreme_wedge(k, b, e, 1e-9, -1.0)?;
+    let u0 =
+        edge::blend_edgeuse(k, b, e)?.ok_or_else(|| invalid("the edge has no blend edge use"))?;
+    let u1 = eu1::radial(b, u0)?.ok_or_else(|| invalid("the edge lies on one face only"))?;
+    let (_, a) = outward(k, b, u0, t)?;
+    let (_, c) = outward(k, b, u1, t)?;
+    Ok(det::acos((-a.dot(c)).clamp(-1.0, 1.0)))
+}
+
+/// Maximise the cosine for the widest wedge, or its negative for the narrowest.
+fn extreme_wedge(
+    k: &Kernel,
+    b: &mut Brep,
+    e: EdgeId,
+    gap: f64,
+    sign: f64,
+) -> Result<(WedgeBound, f64)> {
     let u0 =
         edge::blend_edgeuse(k, b, e)?.ok_or_else(|| invalid("the edge has no blend edge use"))?;
     let u1 = eu1::radial(b, u0)?.ok_or_else(|| invalid("the edge lies on one face only"))?;
@@ -474,10 +499,26 @@ pub fn widest_wedge_bound(k: &Kernel, b: &mut Brep, e: EdgeId, gap: f64) -> Resu
     let (t0, t1) = (interval.evaluate(0.0), interval.evaluate(1.0));
     let (t0, t1) = (t0.min(t1), t0.max(t1));
     // the largest cosine proved at one parameter: a lower bound on the largest of all
-    let mut least = normals_cos_over(&sides, Ivl::from(t_mid))?.lo;
+    let cosine = |t| -> Result<Ivl> {
+        let c = normals_cos_over(&sides, t)?;
+        Ok(if sign > 0.0 {
+            c
+        } else {
+            Ivl::new(-c.hi, -c.lo)
+        })
+    };
+    let mut station = t_mid;
+    let mut least = cosine(Ivl::from(t_mid))?.lo;
+    for t in [t0, t1].into_iter().filter(|_| sign < 0.0) {
+        let c = cosine(Ivl::from(t))?.lo;
+        if c > least {
+            least = c;
+            station = t;
+        }
+    }
     let mut pieces = BinaryHeap::new();
     pieces.push(Piece {
-        hi: normals_cos_over(&sides, Ivl::new(t0, t1))?.hi,
+        hi: cosine(Ivl::new(t0, t1))?.hi,
         a: t0,
         z: t1,
     });
@@ -493,19 +534,26 @@ pub fn widest_wedge_bound(k: &Kernel, b: &mut Brep, e: EdgeId, gap: f64) -> Resu
             pieces.push(piece);
             break;
         }
-        least = least.max(normals_cos_over(&sides, Ivl::from(m))?.lo);
+        let c = cosine(Ivl::from(m))?.lo;
+        if c > least {
+            least = c;
+            station = m;
+        }
         for (a, z) in [(a, m), (m, z)] {
-            let hi = normals_cos_over(&sides, Ivl::new(a, z))?.hi;
+            let hi = cosine(Ivl::new(a, z))?.hi;
             pieces.push(Piece { hi, a, z });
         }
     }
     let top = pieces.iter().fold(f64::NEG_INFINITY, |t, p| t.max(p.hi));
     // the wedge is pi less the normals' angle: acos(-c), rounded up; a cosine enclosed at 1 or
     // above (or not at all) is clamped to -1, a wedge of pi
-    Ok(WedgeBound {
-        wedge: round_up(det::acos((-top).max(-1.0))).min(crate::math::PI),
-        pieces: pieces.len(),
-    })
+    Ok((
+        WedgeBound {
+            wedge: round_up(det::acos((-top).max(-1.0))).min(crate::math::PI),
+            pieces: pieces.len(),
+        },
+        station,
+    ))
 }
 
 #[cfg(test)]

@@ -122,8 +122,8 @@
     "edges": 24,
     "vertices": 15,
     "source": "analytic",
-    "method": "Integrate the volume of both symmetric offset wedges between the cylindrical bore and the revolved cut. Subtract 272.7938832 mm³ from the unchamfered analytic volume of 741105.5166023 mm³. Two chamfer faces connect the existing eight faces.",
-    "volume_mm3": 740832.7227191,
+    "method": "Integrate both symmetric offset wedges between the cylindrical bore and the revolved cut, measuring the 1 mm equal setbacks at the narrowest wedge (70.53 degrees), rather than the seam-dependent edge middles (141.56 degrees). The unchamfered analytic volume is 741105.5166023 mm³; the narrowest-wedge result reported in #25654 is 741088.05 mm³. Two chamfer faces connect the existing eight faces.",
+    "volume_mm3": 741088.05,
     "tolerance": {
       "abs_mm": 0.03
     }
