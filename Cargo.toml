@@ -91,6 +91,7 @@ solidcore-kernel = { path = "solidcore/crates/solidcore-kernel" }
 cad-values = { path = "solidcore/crates/cad-values" }
 # Geometry as data (solidcore's layers §1, "Record"): the B-rep record, its structural validation
 # and the native body file. Vendored with solidcore, in the same subtree.
+solidcore-failure = { path = "solidcore/crates/solidcore-failure" }
 solidcore-record = { path = "solidcore/crates/solidcore-record" }
 # The modelling layer (solidcore's layers §1, "Ops"): the record-level calls SolidCraft makes into the
 # kernel, converting through solidcore-convert.

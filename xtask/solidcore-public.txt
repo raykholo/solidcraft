@@ -11,3 +11,6 @@ solidcore-step
 # into records through solidcore-step's assembly stage, until that stage is reached through an ops recipe as STEP
 # import will be (RFC 0003, 1.6).
 solidcore-cadir
+
+# Plain failure data, shared with kernel-api (no kernel or ops dependency).
+solidcore-failure

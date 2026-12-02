@@ -457,9 +457,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "solidcore-failure"
+version = "0.1.0"
+
+[[package]]
 name = "solidcore-kernel"
 version = "1.0.1"
 dependencies = [
+ "solidcore-failure",
  "serde",
  "serde_json",
  "spade",
@@ -480,6 +485,7 @@ dependencies = [
 name = "solidcore-ops"
 version = "0.1.0"
 dependencies = [
+ "solidcore-failure",
  "flate2",
  "serde",
  "serde_json",

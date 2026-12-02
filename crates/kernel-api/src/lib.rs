@@ -449,3 +449,6 @@ mod tests {
         assert_eq!(serde_json::from_str::<BoolOp>("\"intersect\"").ok(), Some(BoolOp::Intersect));
     }
 }
+
+/// Kernel-neutral failure values, shared structurally with the modelling API.
+pub use solidcore_failure as failure;

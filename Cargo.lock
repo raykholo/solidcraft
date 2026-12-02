@@ -6118,9 +6118,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "solidcore-failure"
+version = "0.1.0"
+
+[[package]]
 name = "solidcore-kernel"
 version = "1.0.1"
 dependencies = [
+ "solidcore-failure",
  "serde",
  "spade",
  "thiserror 2.0.21",
@@ -6139,6 +6144,7 @@ dependencies = [
 name = "solidcore-ops"
 version = "0.1.0"
 dependencies = [
+ "solidcore-failure",
  "serde",
  "solidcore",
  "solidcore-convert",
@@ -6676,6 +6682,7 @@ dependencies = [
 name = "solidcraft-kernel-api"
 version = "0.54.0"
 dependencies = [
+ "solidcore-failure",
  "cad-values",
  "serde",
  "serde_json",

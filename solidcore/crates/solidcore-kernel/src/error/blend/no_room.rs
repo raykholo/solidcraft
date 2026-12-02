@@ -250,17 +250,7 @@ pub enum NoRoomReason {
 }
 
 /// What a refusal's fit sizes (the fork's `SM_FIT_RADIUS`, `SM_FIT_SCALE`, `SM_FIT_CHORD`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FitKind {
-    /// `SM_FIT_CHORD`: a chord width.
-    Chord = 2,
-    /// `SM_FIT_RADIUS`: a constant ball's radius (a round's radius, an equal chamfer's
-    /// solver radius).
-    #[default]
-    Radius = 0,
-    /// `SM_FIT_SCALE`: the factor on two unequal offsets (a chamfer of two distances).
-    Scale = 1,
-}
+pub use solidcore_failure::FitKind;
 
 /// The largest size that builds a refused blend (the fork's `GetFitRadius`, `GetFitEdge`,
 /// `GetFitKind`; [`FilletExecutive::fit_size`]).

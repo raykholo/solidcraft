@@ -520,59 +520,11 @@ pub enum Error {
 ///
 /// The session gives it for every failed call it runs but a cancelled one
 /// ([`crate::session::take_failure_code`], [`crate::session::Failure::code`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FailureCode {
-    /// The ops call that failed: the session's call name (`"fillet"`, `"boolean"`, ...), as
-    /// [`crate::session::current_call`] gives it while it runs.
-    pub call: &'static str,
-    /// The kernel's [`solidcore::error::ErrorKind::code`] of the error the call failed with,
-    /// never changing meaning once released; [`FailureCode::OPS`] (0) for a failure ops itself
-    /// decided, with no kernel error behind it (an argument refused before the kernel saw it, a
-    /// result the call's own checks refuse, a caught panic).
-    pub kind: u16,
-    /// The kernel routine that failed ([`solidcore::SolidError::operation`], a module path such
-    /// as `"blend::fillet_executive::…"`); for a failure ops decided ([`FailureCode::OPS`]),
-    /// the name of its [`Error`] variant ([`Error::name`]).
-    pub operation: &'static str,
-    /// The kernel's class of the error the call failed with ([`SolidError::class`]: a refusal,
-    /// a defect or a port failure), as solidcore gives it, so a caller never keeps its own
-    /// table of the kinds. [`ErrorClass::Unclassed`] for a kind solidcore does not class and
-    /// for a failure ops decided itself ([`FailureCode::OPS`]).
-    pub class: ErrorClass,
-}
-
-impl FailureCode {
-    /// The kind of a failure ops itself decided, with no kernel error behind it.
-    pub const OPS: u16 = 0;
-
-    /// The code of `call` failing with the kernel's error `e`.
-    #[must_use]
-    pub fn of_kernel(call: &'static str, e: &SolidError) -> Self {
-        Self {
-            call,
-            kind: e.kind().code(),
-            operation: e.operation(),
-            class: e.class(),
-        }
-    }
-
-    /// The code of `call` failing with `e`, an error ops decided itself ([`FailureCode::OPS`]).
-    #[must_use]
-    pub fn of_ops(call: &'static str, e: &Error) -> Self {
-        Self {
-            call,
-            kind: Self::OPS,
-            operation: e.name(),
-            class: ErrorClass::Unclassed,
-        }
-    }
-}
-
-/// `call · kind · operation`, as a failure signature writes it (`fillet · 108 · blend::…`).
-impl std::fmt::Display for FailureCode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} · {} · {}", self.call, self.kind, self.operation)
-    }
+pub use solidcore_failure::FailureCode;
+impl solidcore_failure::FailureSource for Error {
+    fn failure_kind(&self) -> u16 { FailureCode::OPS }
+    fn failure_operation(&self) -> &'static str { self.name() }
+    fn failure_class(&self) -> ErrorClass { ErrorClass::Unclassed }
 }
 
 impl Error {

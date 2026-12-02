@@ -1,0 +1,9 @@
+[package]
+name = "solidcore-failure"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Kernel-neutral failure data and stable kind registry"
+
+[lints]
+workspace = true

@@ -16,6 +16,7 @@ test-support = []
 profile = []
 
 [dependencies]
+solidcore-failure = { path = "../solidcore-failure" }
 serde = { version = "1", features = ["derive"] }
 spade = { version = "2.15", default-features = false, features = ["std"] }
 thiserror.workspace = true
