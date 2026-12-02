@@ -172,7 +172,7 @@ impl ChamferDefinition {
 
     /// Hold the same setback in the tangent planes at every pair of support feet.
     /// The stored wedge describes the reference section for reporting the sizes.
-    pub(crate) fn at_every_station(mut self) -> Result<Self> {
+    pub fn at_every_station(mut self) -> Result<Self> {
         self.stationwise = true;
         self.validate()?;
         Ok(self)
@@ -180,7 +180,7 @@ impl ChamferDefinition {
 
     /// The setback that fixes the rolling radius at each station, if specified.
     #[must_use]
-    pub(crate) fn constant_setback(self) -> Option<f64> {
+    pub fn constant_setback(self) -> Option<f64> {
         match self.size {
             ChamferSize::Distances([d, _]) if self.stationwise => Some(d),
             _ => None,
@@ -252,7 +252,8 @@ impl ChamferDefinition {
 
     /// Compare offsets along support normals whose orientations are independent of
     /// the wedge. Geometry retains their signs; only this size check uses magnitudes.
-    pub(crate) fn holds_magnitudes(&self, offsets: [f64; 2]) -> bool {
+    #[must_use]
+    pub fn holds_magnitudes(&self, offsets: [f64; 2]) -> bool {
         let Ok(r) = self.offsets() else {
             return false;
         };
