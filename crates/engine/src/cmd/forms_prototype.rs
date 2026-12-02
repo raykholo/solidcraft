@@ -1297,6 +1297,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quadball_form_shells_at_two_and_four_mm() {
+        let mut session = Session::default();
+        session.execute("form.prototype.create", &json!({"primitive":"quadball","size":40.0})).unwrap();
+        let definition = session.forms_prototype.as_ref().unwrap().definition();
+        let (body, _) = crate::doc::forms::convert(&definition, 0.01).unwrap();
+        for thickness in [2.0, 4.0] {
+            let shelled = crate::kernel::shell(&body, &[], thickness)
+                .unwrap_or_else(|e| panic!("quadball wall {thickness}: {e:?}"));
+            assert!(!shelled.is_surface());
+            assert!(shelled.validity().is_empty());
+        }
+    }
+
+    #[test]
     fn cancelled_form_command_restores_source_and_edit_history() {
         use crate::doc::progress::{Progress, watch};
         use std::sync::Arc;
