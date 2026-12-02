@@ -2350,7 +2350,16 @@ impl OffsetExecutive {
                 });
             }
             for (wall, beyond) in [(wall_s, s.mid), (wall_t, t.mid)] {
-                self.cut_wall(kernel, original, b, wall, &meeting, beyond, tol_3d, notifications)?;
+                self.cut_wall(
+                    kernel,
+                    original,
+                    b,
+                    wall,
+                    &meeting,
+                    beyond,
+                    tol_3d,
+                    notifications,
+                )?;
             }
         }
         Ok(())

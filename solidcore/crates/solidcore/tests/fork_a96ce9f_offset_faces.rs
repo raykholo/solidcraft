@@ -798,15 +798,17 @@ fn conical_hole_lip_offset_crosses_plate_sides() {
     // the axis. Their circular segments are disjoint (R < sqrt(50)).
     // Integrating r^2 acos(5/r) - 5 sqrt(r^2 - 25) from 5 to R gives cap.
     let r = 3.8 + 1.6 * 2.0_f64.sqrt();
-    let cap = r.powi(3) / 3.0 * (5.0 / r).acos()
-        - 10.0 * r / 3.0 * (r * r - 25.0).sqrt()
+    let cap = r.powi(3) / 3.0 * (5.0 / r).acos() - 10.0 * r / 3.0 * (r * r - 25.0).sqrt()
         + 125.0 / 3.0 * (r / 5.0).acosh();
     let want_volume = 2000.0 - PI * 2.5_f64.powi(2) * 10.0
         + PI * ((r.powi(3) - 2.5_f64.powi(3)) / 3.0 - 6.25 * (r - 2.5))
         - 3.0 * cap;
     let got = volume(&k, &mut b);
     assert!(got > before);
-    assert!(near(got, want_volume, 1e-8), "volume {got}, want {want_volume}");
+    assert!(
+        near(got, want_volume, 1e-8),
+        "volume {got}, want {want_volume}"
+    );
     let highest = b
         .face_list()
         .iter()
