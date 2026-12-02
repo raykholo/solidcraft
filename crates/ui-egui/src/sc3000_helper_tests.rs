@@ -98,9 +98,9 @@ fn the_windows_show_and_close_in_one_click() {
     h.app.help.sc3000_updates.due_now();
     h.frames(4);
     assert!(rect_of("sc3000_helper:face").is_some(), "Cumulo shows, with its face");
-    assert!(h.widget(solidcraft_ui_text::tr!("sc3000.helper.hello")).is_some());
+    assert!(h.widget(crate::tr!("sc3000.helper.hello")).is_some());
     click(&mut h, "sc3000_helper:more");
-    assert!(h.widget(solidcraft_ui_text::tr!("sc3000.helper.tip_general_1")).is_some());
+    assert!(h.widget(crate::tr!("sc3000.helper.tip_general_1")).is_some());
     click(&mut h, "sc3000_helper:not_now");
     assert_eq!(h.app.help.sc3000_helper.tip, None);
     assert!(h.widget("SolidCraft 3000 3000.0.1 is available. Update now?").is_some());
