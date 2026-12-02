@@ -1,4 +1,6 @@
 //! Hole fit tables and exact export-copy compensation.
+pub mod face_fits;
+
 use solidcraft_geom::Vec3Geom;
 use solidcraft_kernel::{FaceSurface, PointClass};
 /// Most characters of a fit's text.

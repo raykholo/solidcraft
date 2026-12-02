@@ -107,7 +107,8 @@ fn failed(what: &str, e: impl crate::Cause) -> KernelError {
 }
 
 /// A point inside face `face` of `body`: computed directly from SMLib's exact face internal point.
-pub(crate) fn face_point(body: &Body, face: usize) -> Result<Vec3> {
+/// An interior point on the exact trimmed face, in the body's public face order.
+pub fn face_point(body: &Body, face: usize) -> Result<Vec3> {
     let (sb, ob) = smlib_body_ordered(body)?;
     let smlib_face = match &ob {
         Some(order) if !order.faces.is_empty() => order.faces.iter().position(|&f| f == face).unwrap_or(face),

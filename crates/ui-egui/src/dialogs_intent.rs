@@ -42,13 +42,17 @@ pub struct Intent {
     /// The style a pick gives a print bridge: 0 leaves it as it is, 1 criss-cross, 2 floor.
     pub style: usize,
     pub fit: String,
+    pub face_fit: String,
 }
 
 pub fn start(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     if id != COMMAND {
         return None;
     }
-    Some((Kind::Intent(Intent { state: 0, style: 0, fit: String::new() }), vec![SelInput::new("ui.intent.items", EDGES | FACES, true)]))
+    Some((
+        Kind::Intent(Intent { state: 0, style: 0, fit: String::new(), face_fit: String::new() }),
+        vec![SelInput::new("ui.intent.items", EDGES | FACES, true)],
+    ))
 }
 
 pub fn title() -> &'static str {
@@ -64,6 +68,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, c: &mut Intent) -> bool {
         &[tr!(app, "ui.intent.next"), tr!(app, "ui.intent.auto"), tr!(app, "ui.intent.on"), tr!(app, "ui.intent.off")],
     );
     crate::ui_kit::text_row(ui, tr!(app, "ui.intent.hole_fit"), &mut c.fit, "");
+    crate::ui_kit::text_row(ui, tr!(app, "ui.intent.face_fit"), &mut c.face_fit, tr!(app, "ui.intent.face_fit_hint"));
     let mode = app.session.doc.fabrication_mode();
     // A print bridge's style is a value of the FDM process.
     if mode == solidcraft_engine::doc::FabricationMode::Fdm {
@@ -101,6 +106,10 @@ pub fn commands(app: &SolveApp, c: &Intent, inputs: &[SelInput]) -> Result<Vec<(
         if !c.fit.trim().is_empty() {
             p["kind"] = json!("hole_fit");
             p["value"] = json!({"mode": "none", "text": c.fit.trim()});
+        }
+        if !c.face_fit.trim().is_empty() {
+            p["kind"] = json!("face_fit");
+            p["value"] = json!({"mode":"none", "text":c.face_fit.trim()});
         }
         out.push((COMMAND.to_string(), p));
     }

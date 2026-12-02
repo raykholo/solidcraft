@@ -36,6 +36,7 @@ use std::sync::Arc;
 use solidcraft_doc::{Document, FabricationMode, FdmSettings, IntentSetup, IntentState, IntentValue, ModelBody, ModelState, SetupTarget};
 use solidcraft_io::Format;
 
+pub mod face_fit;
 pub mod hole_fit;
 pub mod print_bridge;
 #[cfg(test)]
@@ -355,7 +356,7 @@ pub trait IntentKind: Sync {
 }
 
 /// Every kind there is. Adding a kind: one module and one line here.
-pub static REGISTRY: &[&dyn IntentKind] = &[&print_bridge::PrintBridge, &hole_fit::HoleFit];
+pub static REGISTRY: &[&dyn IntentKind] = &[&print_bridge::PrintBridge, &hole_fit::HoleFit, &face_fit::FaceFit];
 
 #[cfg(test)]
 thread_local! {

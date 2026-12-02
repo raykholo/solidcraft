@@ -1093,3 +1093,47 @@ fn hole_fit_states_profiles_and_lost_targets() {
     let report = run(&mut s, "intent.list", json!({"kind":"hole_fit"}));
     assert_eq!(report["items"][0]["status"], "lost");
 }
+
+#[test]
+fn face_fit_offsets_only_the_fdm_copy_and_cnc_has_a_callout() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":30,"width":20,"height":10,"corner":[0,0,0],"body_name":"Block"}));
+    run(&mut s, "solid.box", json!({"length":10,"width":22,"height":6,"corner":[10,-1,5],"body_name":"Slot"}));
+    run(&mut s, "solid.combine", json!({"target":"Block","tools":["Slot"],"operation":"cut"}));
+    run(&mut s, "intent.setup.add", json!({"name":"Print","process":"fdm"}));
+    let before: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    run(
+        &mut s,
+        "intent.set",
+        json!({"kind":"face_fit","body":"Block","point":[15,10,5],"state":"on","value":{"mode":"none","text":"clearance normal"}}),
+    );
+    let world = s.world_state().unwrap();
+    let nominal = world.body("Block").unwrap().body.volume_at(1e-6).unwrap();
+    let setup = s.doc.active_setup().unwrap().clone();
+    let mut copy = (*world).clone();
+    let added = crate::intent::apply_on_copy(&s.doc, &mut copy, &[], solidcraft_io::Format::Step, &setup).unwrap();
+    assert!(added.skipped.is_empty(), "{:?}", added.skipped);
+    assert!((nominal - copy.body("Block").unwrap().body.volume_at(1e-6).unwrap() - 200.0 * 0.2).abs() < 1e-4);
+    let mut cnc = setup;
+    cnc.process = FabricationMode::Cnc;
+    let mut copy = (*world).clone();
+    let added = crate::intent::apply_on_copy(&s.doc, &mut copy, &[], solidcraft_io::Format::Step, &cnc).unwrap();
+    assert!(added.notes.iter().any(|n| n.contains("mating face clearance normal")));
+    assert_eq!(copy.body("Block").unwrap().body.volume_at(1e-6).unwrap(), nominal);
+    assert_eq!(s.world_state().unwrap().body("Block").unwrap().body.volume_at(1e-6).unwrap(), nominal);
+    assert_eq!(before["features"], serde_json::from_str::<Value>(&s.doc.to_json()).unwrap()["features"]);
+}
+
+#[test]
+fn face_fit_reports_no_longer_fits_and_lost() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":30,"width":20,"height":10,"corner":[0,0,0],"body_name":"Block"}));
+    run(&mut s, "intent.setup.add", json!({"name":"Print","process":"fdm"}));
+    run(&mut s, "intent.set", json!({"kind":"face_fit","body":"Block","point":[15,10,10],"value":{"mode":"none","text":"clearance normal"}}));
+    assert_eq!(run(&mut s, "intent.list", json!({"kind":"face_fit"}))["items"][0]["status"], "ok");
+    run(&mut s, "intent.setup.set", json!({"min_wall":20}));
+    assert_eq!(run(&mut s, "intent.list", json!({"kind":"face_fit"}))["items"][0]["status"], "no_longer_fits");
+    let feature = s.doc.features.first().expect("the defining box feature").id;
+    run(&mut s, "timeline.delete", json!({"feature":feature}));
+    assert_eq!(run(&mut s, "intent.list", json!({"kind":"face_fit"}))["items"][0]["status"], "lost");
+}

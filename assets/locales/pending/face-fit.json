@@ -1,0 +1,6 @@
+{
+  "en": {
+    "ui.intent.face_fit": "Mating face fit",
+    "ui.intent.face_fit_hint": "clearance close / normal / loose, transition, press, or allowance 0.2 mm"
+  }
+}

@@ -42,6 +42,7 @@ const STATES: &[&str] = &["auto", "on", "off"];
 /// What the Browser calls a kind.
 fn kind_label(app: &SolveApp, kind: &str) -> String {
     match kind {
+        "face_fit" => tr!(app, "ui.intent.face_fit").to_string(),
         "hole_fit" => tr!(app, "ui.intent.hole_fit").to_string(),
         "print_bridge" => tr!(app, "ui.intent.kind_print_bridge").to_string(),
         other => other.replace('_', " "),
@@ -213,7 +214,7 @@ pub(crate) fn item_items(app: &SolveApp, kind: &str, body: &str, face: &str) -> 
     out.push(cmd(app, "intent.set", "Show/Hide").with(set(&pick, json!({"visible": !e.visible}))));
     let saved = app.session.doc.manufacturing_intent.item(&e.kind, &e.body, face).is_some();
     let mut forget = json!({"state": "auto"});
-    if e.kind == "hole_fit" {
+    if matches!(e.kind.as_str(), "hole_fit" | "face_fit") {
         forget["value"] = json!({"mode": "none"});
     }
     if e.style.is_some() {
@@ -255,7 +256,7 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
         if picked && let Some(state) = STATES.get(state) {
             changes.push(set(&pick, json!({"state": state})));
         }
-        if e.kind == "hole_fit" {
+        if matches!(e.kind.as_str(), "hole_fit" | "face_fit") {
             let saved = app
                 .session
                 .doc
@@ -267,9 +268,10 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
                     _ => None,
                 })
                 .unwrap_or_default();
-            let key = egui::Id::unique(("hole_fit_draft", &pick.body, &pick.face, &saved));
+            let key = egui::Id::unique(("fit_draft", &e.kind, &pick.body, &pick.face, &saved));
             let mut fit = ui.ctx().data_mut(|d| d.get_temp::<String>(key)).unwrap_or(saved);
-            let (enter, _) = ui_kit::text_row(ui, tr!(app, "ui.intent.hole_fit"), &mut fit, "");
+            let hint = if e.kind == "face_fit" { tr!(app, "ui.intent.face_fit_hint") } else { "" };
+            let (enter, _) = ui_kit::text_row(ui, &kind_label(app, &e.kind), &mut fit, hint);
             ui.ctx().data_mut(|d| d.insert_temp(key, fit.clone()));
             if enter {
                 changes.push(set(&pick, json!({"value": {"mode": "none", "text": fit}})));

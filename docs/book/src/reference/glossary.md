@@ -1298,3 +1298,7 @@ its display name. Replies and scripts use the design-file key (`timeline.inspect
 ## Gusset
 
 A reinforcing plate fitted between two structural support faces. SolidCraft keeps it as a separate fabrication body with its own dimensions and persistent attachments.
+
+## Mating face fit
+
+Process-neutral intent on a planar or cylindrical face: clearance, transition, press or an explicit allowance in millimetres. FDM applies the allowance to an export copy; CNC carries a callout. The nominal model stays unchanged.

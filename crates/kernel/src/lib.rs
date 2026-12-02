@@ -756,6 +756,7 @@ pub use surface_trim::trim;
 pub use surface_trim::trim_dropped_keep;
 pub use surface_trim::trim_sheet_keep;
 pub use surface_untrim::UntrimHoles;
+pub use surface_untrim::face_point as face_interior_point;
 pub use surface_untrim::untrim;
 pub use surfaces::SpaceLoftSection;
 pub use surfaces::copy_faces;
