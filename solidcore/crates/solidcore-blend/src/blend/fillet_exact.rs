@@ -508,8 +508,8 @@ pub enum CollapsedBallZone {
 
 /// Not the fork's (#2401): for a constant ball of
 /// `radius` (`None`: the solver's own) whose offset of one of its faces collapses (the face
-/// a cylinder or sphere as wide as the ball, the ball inside it: its offset is the axis or
-/// the centre, [`QuadricKind::Line`] or [`QuadricKind::Point`]), the radius of that face
+/// a cylinder, sphere or torus as wide as the ball, the ball inside it: its offset is the
+/// axis, centre or centre circle), the radius of that face
 /// where the zone the ball sweeps is open at an end of the edge; `None` where no offset
 /// collapses, the edge is closed, or each end closes it.
 ///
@@ -677,7 +677,12 @@ pub fn ball_zone_state(
             *o = offset;
         }
     }
-    let collapsed = |q: &BlendQuadric| matches!(q.kind, QuadricKind::Line | QuadricKind::Point);
+    let collapsed = |q: &BlendQuadric| {
+        matches!(
+            q.kind,
+            QuadricKind::Line | QuadricKind::Point | QuadricKind::Circle
+        )
+    };
     let Some(c) = offsets.iter().position(collapsed) else {
         return Ok(CollapsedBallZone::Unclassified);
     };
@@ -749,6 +754,12 @@ pub fn ball_zone_state(
             here.kind == QuadricKind::Point
                 || here.dir.dot(along).abs() <= EFF_ZERO_SQRT
                 || other.distance(here.point) <= approx
+        } else if axis.kind == QuadricKind::Circle {
+            // A toroidal round collapses onto its centre circle, not an axis.
+            // Its intersection with the other offset is the fixed ball centre;
+            // test that centre against the end section just as for a point offset.
+            fixed_centre(&axis, &other, v)
+                .is_some_and(|p| (p - v).dot(along).abs() <= approx)
         } else if axis.kind == QuadricKind::Point {
             (axis.point - v).dot(along).abs() <= approx
         } else {
@@ -786,14 +797,20 @@ fn touches_at_one_point(other: &BlendQuadric) -> bool {
 }
 
 /// Not the fork's (#18190): the fixed centre of a ball whose offset of one face is
-/// `collapsed` (a point, or a line: an axis) and of the other `other` (a plane, sphere,
+/// `collapsed` (a point, an axis or a torus's centre circle) and of the other `other` (a plane, sphere,
 /// cylinder or cone): that point, or where the line crosses `other`, from `other`'s implicit
 /// form `x.A.x + 2 b.x + c = 0` along the line (a quadratic, linear for a plane); of two
 /// crossings, the one nearest `near` (the end of the edge judged). `None` where they do not
-/// cross.
+/// cross. A circle uses the exact blend classifier's bounded curve/quadric solve.
 fn fixed_centre(collapsed: &BlendQuadric, other: &BlendQuadric, near: Point3) -> Option<Point3> {
     match collapsed.kind {
         QuadricKind::Point => Some(collapsed.point),
+        QuadricKind::Circle => crate::blend::fillet_exact::class::curve_crosses_quadric(
+            collapsed,
+            other,
+            near,
+            EFF_ZERO_SQRT,
+        ),
         QuadricKind::Line => {
             // in a frame at the line's point, so `other`'s implicit constant is read from its
             // own place relative to the line, not from a world origin far away
@@ -823,7 +840,7 @@ fn fixed_centre(collapsed: &BlendQuadric, other: &BlendQuadric, near: Point3) ->
                 if disc < 0.0 {
                     return None;
                 }
-                let s = disc.sqrt();
+                let s = crate::math::det::sqrt(disc);
                 [(-qb - s) / qa, (-qb + s) / qa]
             };
             roots
@@ -2534,6 +2551,30 @@ mod tests {
             side,
             ..BlendQuadric::default()
         }
+    }
+
+    /// A torus offset by its tube radius leaves its centre circle. A transverse
+    /// plane fixes a ball centre at either circle/plane crossing, just as a
+    /// cylinder's collapsed axis fixes one at its crossing with a plane.
+    #[test]
+    fn a_collapsed_torus_has_a_fixed_ball_centre() {
+        let circle = BlendQuadric {
+            kind: QuadricKind::Circle,
+            radius: 5.0,
+            dir: Vec3::new(0.0, 0.0, 1.0),
+            ..BlendQuadric::default()
+        };
+        let wall = plane(Point3::new(0.0, 3.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        // x² + 3² = 5², hence x = ±4, without taking expectations from a run.
+        for x in [-4.0, 4.0] {
+            let expected = Point3::new(x, 3.0, 0.0);
+            let near = Point3::new(x * 1.05, 3.0, 0.0);
+            let centre = fixed_centre(&circle, &wall, near).unwrap();
+            assert!(centre.distance(expected) < 1e-12, "{centre:?}");
+        }
+        // A coplanar circle has no isolated crossing and fixes no single ball.
+        let coplanar = plane(Point3::ZERO, Vec3::new(0.0, 0.0, 1.0));
+        assert!(fixed_centre(&circle, &coplanar, Point3::new(5.0, 0.0, 0.0)).is_none());
     }
 
     #[test]
