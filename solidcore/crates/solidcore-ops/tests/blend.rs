@@ -9939,6 +9939,38 @@ fn a_round_ends_on_a_side_a_hair_off_its_cylinders_tangent_plane() {
     }
 }
 
+/// #25641: uniform scaling must preserve the tangent-end construction. The
+/// base case has R12.5 and r2; its volume scales cubically, including the
+/// toroidal round cut by the continued side planes.
+#[test]
+fn a_round_at_a_tangent_side_builds_above_radius_twenty() {
+    rig_fixes();
+    for big in [12.5, 20.0, 20.5, 28.0] {
+        let scale = big / 12.5;
+        let cylinder = make_cylinder([0.0; 3], big, 50.0 * scale).unwrap();
+        let block = make_box([0.0, -big, 0.0], [50.0 * scale, 2.0 * big, 25.0 * scale])
+            .unwrap();
+        let b = solidcore_ops::boolean::boolean(cylinder, block, solidcore_ops::BooleanOp::Union)
+            .unwrap()
+            .unwrap();
+        let x = big / det::sqrt(2.0);
+        let edges = [
+            nearest_edge(&b, [x, x, 25.0 * scale]),
+            nearest_edge(&b, [x, -x, 25.0 * scale]),
+        ];
+        assert_ne!(edges[0], edges[1]);
+        blend(&b, Blend::Round, &edges, &[2.0 * scale], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("R{big}: {e:?}"));
+        let report = b.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "R{big}: {report}");
+        assert!(b.is_manifold_solid().unwrap(), "R{big}");
+        b.check_solid().unwrap();
+        let want = tangent_box_round_volume(0.0) * scale * scale * scale;
+        let got = b.volume(1e-10).unwrap();
+        assert!(rel(got, want) < 1e-9, "R{big}: {got} vs {want}");
+    }
+}
+
 /// SolidCraft #19967, case 1: the 13 x 24 x 9 block from x = -1 inside the cylinder of radius
 /// R = 81.25 about the line x = R, y = 4, which alone bounds it towards x = 0 (no face of the
 /// block touches it); the cylinder's edge on the floor (z = 0) chamfered 2, which
