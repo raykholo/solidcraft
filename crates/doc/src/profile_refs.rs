@@ -365,6 +365,27 @@ fn selection_indices(ss: &SolvedSketch, selection: &ProfileSel, mut notes: Optio
                                 }
                                 continue;
                             }
+                            // Saved sides are part of the pick's identity. An unsided closest
+                            // match can lie across a saved boundary and cut the wrong region.
+                            if let (Some(sided), Some(notes)) = (saved, notes.as_deref_mut()) {
+                                let want = sided.iter().map(|side| (side.curve.as_str(), side.side)).collect();
+                                let found = match sided_indices(ss, &[sided.to_vec()], None) {
+                                    Ok(found) => found,
+                                    Err(_) => {
+                                        let Some((found, note)) = sided_pieces(ss, &want) else {
+                                            return Err(crate::curve_pick_error(error, curves, &ss.name));
+                                        };
+                                        notes.push(note);
+                                        found
+                                    }
+                                };
+                                for index in found {
+                                    if !indices.contains(&index) {
+                                        indices.push(index);
+                                    }
+                                }
+                                continue;
+                            }
                             // A curve now cuts the region the saved sides name: its pieces, together.
                             let pieces = || {
                                 let want = saved?.iter().map(|sided| (sided.curve.as_str(), sided.side)).collect();
@@ -1331,6 +1352,57 @@ mod tests {
         assert!(profile_fallback_notes(&whole, &loops).is_empty());
         let few = ProfileSel::Curves { loops: vec![vec!["a".into(), "x".into(), "y".into(), "z".into(), "w".into()]], sides: Vec::new() };
         assert!(crate::select_profiles(&whole, &few).is_err());
+    }
+
+    #[test]
+    fn stale_curve_pick_does_not_fall_back_across_its_saved_sides() {
+        // Radius 3 circle and inscribed hexagon, as in #25529. No region lies
+        // outside the circle while also lying left of every CCW hexagon edge.
+        let mut sketch = Sketch::new();
+        let points: Vec<_> = (0..6)
+            .map(|k| {
+                let angle = std::f64::consts::TAU * k as f64 / 6.;
+                sketch.add_point(Vec2::new(3. * angle.cos(), 3. * angle.sin()), None).unwrap()
+            })
+            .collect();
+        let mut curves = Vec::new();
+        for k in 0..6 {
+            let id = format!("h{k}");
+            sketch.add_line_pts(points[k], points[(k + 1) % 6], Some(&id)).unwrap();
+            curves.push(id);
+        }
+        sketch.add_circle(Vec2::new(0., 0.), 3., None, Some("c4")).unwrap();
+        curves.push("c4".into());
+        let report = solve(&mut sketch);
+        let profiles = find_profiles(&sketch);
+        let ss = SolvedSketch {
+            feature: 1,
+            name: "Sketch14".into(),
+            plane: Plane::XY,
+            sketch,
+            report,
+            profiles,
+            profiles_3d: Vec::new(),
+            ends: Default::default(),
+        };
+        assert_eq!(ss.profiles.len(), 7);
+        let sides = curves
+            .iter()
+            .map(|curve| SidedCurve { curve: curve.clone(), side: if curve == "c4" { CurveSide::Outside } else { CurveSide::Left } })
+            .collect();
+        let stored = ProfileSel::Curves { loops: vec![curves], sides: vec![sides] };
+        let saved = serde_json::to_string(&stored).unwrap();
+        let reopened: ProfileSel = serde_json::from_str(&saved).unwrap();
+        let error = crate::select_profiles(&ss, &reopened).unwrap_err().to_string();
+        assert!(error.contains("Sketch14") && error.contains("c4") && error.contains("no profile"), "{error}");
+        // The six crescent regions remain selectable by points.
+        let points = (0..6)
+            .map(|k| {
+                let angle = std::f64::consts::TAU * (k as f64 + 0.5) / 6.;
+                Vec2::new(2.9 * angle.cos(), 2.9 * angle.sin())
+            })
+            .collect();
+        assert_eq!(crate::select_profiles(&ss, &ProfileSel::Points { points }).unwrap().len(), 6);
     }
 
     #[test]
