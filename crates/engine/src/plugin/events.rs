@@ -125,7 +125,10 @@ pub fn design_notifications(session: &mut Session, design: Option<DesignToken>, 
             let mut manifest = package.manifest.clone();
             let Some(runtime) = manifest.runtime.as_mut() else { continue };
             // These independent budgets never borrow time/fuel from the action that notified us.
-            runtime.limits.fuel = runtime.limits.fuel.min(1_000_000);
+            // Refresh uses the package request under the current approved host ceiling,
+            // just like an explicit invocation; no reinstall is needed after a policy change.
+            let ceilings = host_limits_for(session, &id, &package.approval);
+            runtime.limits.fuel = runtime.limits.fuel.min(ceilings.max_fuel);
             runtime.limits.memory_mib = runtime.limits.memory_mib.min(16);
             runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(100);
             runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));

@@ -3127,6 +3127,38 @@ mod native {
     }
 
     #[test]
+    fn refresh_listener_uses_changed_fuel_policy_without_reinstall() {
+        // Six instructions per iteration consume more than the old one-million cap,
+        // but fewer than the manifest's ten million. Return the event envelope unchanged.
+        let f = Fixture::new(
+            "(local $work_left i32)
+             i32.const 300000 local.set $work_left
+             (loop $work local.get $work_left i32.const 1 i32.sub local.tee $work_left br_if $work)
+             i32.const 4 local.get 2 i32.store i32.const 8 local.get 3 i32.store",
+        );
+        let mut m = manifest();
+        m["capabilities"] = json!(["commands@0.2", "design@0.1"]);
+        m["runtime"]["commands"] = json!([]);
+        m["runtime"]["entries"] = json!([{"name":"refresh","effect":"read","input_schema":{"type":"object"}}]);
+        m["runtime"]["listeners"] = json!([{"entry":"refresh","on":["design.changed"]}]);
+        m["runtime"]["limits"] = json!({"fuel":10_000_000,"memory_mib":2,"deadline_ms":5000});
+        std::fs::write(f.0.join("sample/plugin.json"), m.to_string()).unwrap();
+        let mut s = Session::default();
+        f.install(&mut s, json!({}));
+        let token = s.design_token();
+        let history = s.undo.len();
+        s.plugin_limits.max_fuel = 1_000_000;
+        design_changed(&mut s, Some(token.clone()));
+        assert!(s.plugin_state.listener_failures["sample"].contains("fuel"));
+        s.plugin_limits.max_fuel = 10_000_000;
+        design_changed(&mut s, Some(token.clone()));
+        assert!(s.plugin_state.listener_failures.is_empty(), "{:?}", s.plugin_state.listener_failures);
+        assert!(s.plugin_state.listener_data.contains_key("sample.refresh"));
+        assert_eq!(s.design_token(), token);
+        assert_eq!(s.undo.len(), history);
+    }
+
+    #[test]
     fn listener_success_clears_only_that_entrys_failure() {
         let f = Fixture::new(
             "local.get 0 i32.load8_u i32.const 102 i32.eq if unreachable end
