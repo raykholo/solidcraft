@@ -2859,8 +2859,7 @@ fn add_and_repair_answer_with_the_layout_inspect_gives() {
 }
 
 /// A layout follows the drawing's units in its text alone: the top front edge's length in an inch
-/// drawing reads "3.1496" (80 / 25.4; an inch length shows at least three decimals, four when the
-/// fourth counts, whatever the record's decimals: `display_units::length_precision`), with the lines
+/// drawing reads "3.15" (80 / 25.4 rounded to the dimension's default two decimals), with the lines
 /// and arrows it has in millimetres, and each box as wide as its own text measures over the same
 /// middle (x 200).
 #[test]
@@ -2869,7 +2868,7 @@ fn a_layout_follows_the_drawings_units() {
     let mm = add(&mut s, view, json!({"length": {"edge": [40, 0, 30]}}));
     run(&mut s, "drawing.set", json!({"units": "in"}));
     let inches = run(&mut s, INSPECT, json!({"dimension": mm["dimension"]}));
-    assert_eq!(inches["text"], json!("3.1496"), "{inches}");
+    assert_eq!(inches["text"], json!("3.15"), "{inches}");
     for key in ["extension_lines", "dimension_lines"] {
         assert_eq!(layout_lines(&inches, key), layout_lines(&mm, key), "{key}");
     }
@@ -2879,7 +2878,7 @@ fn a_layout_follows_the_drawings_units() {
         let corners = &layout_boxes(reply)[0];
         (corners[1].x - corners[0].x, (corners[0].x + corners[1].x) * 0.5)
     };
-    for (reply, text) in [(&inches, "3.1496"), (&mm, "80.00")] {
+    for (reply, text) in [(&inches, "3.15"), (&mm, "80.00")] {
         let (width, middle) = across(reply);
         assert!((width - measured(text)).abs() < 1e-9 && (middle - 200.0).abs() < 1e-9, "{text}: {reply}");
     }
@@ -3686,4 +3685,31 @@ fn dimensions_follow_greek_mu_drawing_units_across_templates_undo_and_reopen() {
     let mut opened = reopened(&mut s, drawing, "greek-mu-units.solidcraft");
     assert_eq!(run(&mut opened, "drawing.inspect", json!({}))["units"], json!({"fixed": {"unit": "\u{3bc}m"}}));
     assert_texts(&mut opened, "25400.00", "L = 25400.00", "Ø6000.00", "2× Ø6000.00 THRU");
+}
+
+/// A 38.1 mm box is 1.5 inches: add, inspect and edit must all use the dimension's
+/// decimals, including a {value} template's measured number.
+#[test]
+fn inch_dimension_commands_honour_decimals() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 38.1, "width": 20, "height": 10, "body_name": "Box"}));
+    let (mut s, view) = drawn_from_the_front(s);
+    run(&mut s, "drawing.set", json!({"units": "in"}));
+    for (decimals, expected) in [(0, "2"), (1, "1.5"), (2, "1.50"), (3, "1.500")] {
+        let reply = run(
+            &mut s,
+            ADD,
+            json!({"view": ids::encode(view), "kind": {"length": {"edge": [19.05, 0, 10]}}, "decimals": decimals}),
+        );
+        reads(&reply, 38.1, expected);
+        assert_eq!(reply["measured_text"], expected);
+        let id = reply["dimension"].clone();
+        let inspected = run(&mut s, INSPECT, json!({"dimension": id}));
+        reads(&inspected, 38.1, expected);
+        assert_eq!(inspected["record"]["decimals"], decimals);
+        edit(&mut s, &id, json!({"override_text": "L = {value}"}));
+        let edited = run(&mut s, INSPECT, json!({"dimension": id}));
+        reads(&edited, 38.1, &format!("L = {expected}"));
+        assert_eq!(edited["measured_text"], expected);
+    }
 }

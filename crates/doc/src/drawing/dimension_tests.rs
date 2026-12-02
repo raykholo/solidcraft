@@ -1067,3 +1067,26 @@ fn a_free_edge_across_the_contour_is_refused_with_its_cause() {
     let refused = |why: &str| why.contains("without exactly one face across it") && why.ends_with("give a radius another way");
     assert!(matches!(&got, Err(Status::Unmeasurable(why)) if refused(why)), "{got:?}");
 }
+
+/// Dimension precision is exact in every length unit, including inch aliases. General display
+/// labels may retain extra inch digits, but a dimension must honour its specified decimals.
+#[test]
+fn dimension_labels_honour_inch_decimals() {
+    for units in ["in", "inch"] {
+        for (decimals, expected) in [(0, "2"), (1, "1.5"), (2, "1.50"), (3, "1.500"), (6, "1.500000")] {
+            for (kind, prefix) in [
+                (LabelKind::Length, ""),
+                (LabelKind::Radius, "R"),
+                (LabelKind::Diameter, "Ø"),
+                (LabelKind::SphericalRadius, "SR"),
+                (LabelKind::SphericalDiameter, "SØ"),
+            ] {
+                assert_eq!(reading_label(kind, 38.1, units, decimals), format!("{prefix}{expected}"));
+            }
+        }
+        // A fourth significant digit cannot silently increase the requested precision.
+        assert_eq!(reading_label(LabelKind::Length, 8.0936 * 25.4, units, 3), "8.094");
+    }
+    assert_eq!(reading_label(LabelKind::Length, 38.1, "mm", 1), "38.1");
+    assert_eq!(reading_label(LabelKind::Length, 38.1, "mm", 0), "38");
+}
