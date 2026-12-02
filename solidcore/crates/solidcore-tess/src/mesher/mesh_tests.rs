@@ -969,3 +969,25 @@ fn a_pole_ring_is_moved_only_off_a_boundary_it_meets() {
     assert!(ring_hits(&[[0.5, 0.0]], &[], [0.5, f64::NAN]).is_empty(), "no pole side: no split");
     assert!(ring_hits(&[[0.5, 0.0]], &[], [0.5, 0.0]).is_empty(), "the pole on the ring line: no split");
 }
+
+/// Six rectangular faces, each split by one diagonal: 6 * 2 = 12 exact triangles.
+#[test]
+fn a_native_export_box_keeps_twelve_triangles() {
+    let b = record(&make_box([0.0; 3], [20.0, 10.0, 5.0]).unwrap());
+    for chord in [0.015, 0.05, 0.1, 0.5] {
+        let (plan, stats) = meshed(&b, &MeshSpec::chord(chord), 525f64.sqrt(), None);
+        let (mesh, refused) = plan.welded().unwrap();
+        assert!(refused.is_empty());
+        assert!(stats.unmeshed.is_empty());
+        assert_eq!(mesh.positions.len(), 8);
+        assert_eq!(mesh.triangles.len(), 12);
+        assert_closed(&mesh, "native export box");
+    }
+    // An explicit analysis size continues to subdivide exact planes.
+    let spec = MeshSpec { size: Some(2.0), ..MeshSpec::chord(0.015) };
+    let (plan, _) = meshed(&b, &spec, 525f64.sqrt(), None);
+    let (mesh, refused) = plan.welded().unwrap();
+    assert!(refused.is_empty());
+    assert!(mesh.triangles.len() > 12);
+    assert_closed(&mesh, "sized box");
+}

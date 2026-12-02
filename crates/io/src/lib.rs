@@ -3434,18 +3434,16 @@ mod tests {
         }
     }
 
-    /// A 10 × 20 × 30 box exported as STL has no triangle sharper than the mesh export's smallest
-    /// angle: every face goes through the mesh path (`solidcraft_kernel::services::tess::mesh`), planar ones too.
-    /// On the display path (`Body::mesh`, before #15622) it was 12 triangles, two per face, 4 of
-    /// them under 25° (the 10 × 30 faces' halves), the smallest 18.43° (atan(10/30)).
+    /// Six rectangular faces need two triangles each, with exact volume 10 * 20 * 30.
+    /// The narrowest face is 10 by 30: its diagonal makes atan(1/3), about 18.43°.
     #[test]
-    fn a_box_exported_as_stl_has_no_triangle_under_the_smallest_angle() {
+    fn a_box_exported_as_stl_keeps_twelve_exact_triangles() {
         let (_, m) = model();
         let bytes = export(&m.state(), &[], Format::StlBinary, "t").unwrap();
         let angles = stl_smallest_angles(&bytes);
+        assert_eq!(angles.len(), 12);
         let smallest = angles.iter().copied().fold(f64::INFINITY, f64::min);
-        let under = angles.iter().filter(|a| **a < EXPORT_MIN_ANGLE - F32_ANGLE_SLACK).count();
-        assert!(under == 0, "{under} of {} triangles under {EXPORT_MIN_ANGLE}°, smallest {smallest}°", angles.len());
+        assert!((smallest - (1.0f64 / 3.0).atan().to_degrees()).abs() < F32_ANGLE_SLACK);
         assert!((stl_volume(&bytes) - 6000.0).abs() < 1e-2);
     }
 

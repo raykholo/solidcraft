@@ -141,8 +141,8 @@ pub(crate) enum Purpose<'a> {
 pub(crate) struct Shape<'a> {
     /// The smallest angle Ruppert refinement aims for (degrees, in (0, 30]).
     pub(crate) min_angle: f64,
-    /// The longest side asked anywhere (mm); `None`: the rules' longest side
-    /// ([`size::Rules::max_len`]).
+    /// The longest side asked anywhere (mm); `None`: the surface's own size,
+    /// capped by the rules' longest side when a size function needs sampling.
     pub(crate) side: Option<f64>,
     /// The caller's size function, where it gives one.
     pub(crate) size_at: Option<size::SizeAt<'a>>,
@@ -723,8 +723,8 @@ fn on_edges(f: &brep::Face, nodes: &[edges::Nodes], sides: &[SplitSide]) -> Vec<
 
 /// Every face's surface, size and boundary and every edge's nodes, as [`plan_at`] reads them
 /// ([`Prepared`]), with chord tolerance `tol` and the facet angle `turn`, for `purpose`: on the
-/// mesh path every face, planar ones included, asks for the spec's side where its surface asks
-/// for no less, and every edge follows the caller's size function too.
+/// mesh path a size request caps each face's side, and every edge follows the caller's
+/// size function too. Without one, flat faces need no side limit.
 pub(crate) fn prepare(
     b: &brep::Brep,
     tol: f64,
@@ -823,7 +823,11 @@ pub(crate) fn prepare(
     let (sizes, size_at) = match purpose {
         Purpose::Display => (sizes, None),
         Purpose::Mesh(shape) => {
-            let side = shape.side.unwrap_or(rules.max_len);
+            let side = shape.side.unwrap_or(if shape.size_at.is_some() {
+                rules.max_len
+            } else {
+                f64::INFINITY
+            });
             (
                 sizes
                     .into_iter()
@@ -3041,7 +3045,14 @@ fn plan_face(
     // The lenient fill is the constrained Delaunay alone: the caller names the face in the stats.
     // What limited the mesh path's shaping of the face, where it was shaped.
     let mut unshaped: Option<Vec<crate::ShapeLimit>> = None;
-    let (extra, triangles) = if let Purpose::Mesh(shape) = purpose {
+    // Without a size request, an exact planar fill needs only its boundary.
+    // Keep shared edge nodes (including those required by curved neighbours).
+    let compact = bare
+        && matches!(purpose, Purpose::Mesh(shape) if shape.side.is_none() && shape.size_at.is_none());
+    let (extra, triangles) = if compact {
+        stats.planar += 1;
+        delaunay()?
+    } else if let Purpose::Mesh(shape) = purpose {
         // The mesh path: every face, planar ones too, by constrained Delaunay with seeds a side
         // apart in 3D, refined for sag and side length, then shaped by its triangles in 3D.
         if planar {

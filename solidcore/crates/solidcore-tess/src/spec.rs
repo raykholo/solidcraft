@@ -1,7 +1,7 @@
 //! The mesh path: a body meshed as a mesh in its own right, for mesh bodies, mesh export (STL,
 //! OBJ, 3MF, PLY) and analysis meshers, never for display. Every face goes through constrained
 //! Delaunay with an equilateral lattice of seeds, refinement for sag and side length, and
-//! Ruppert shaping; it is slow by design.
+//! Ruppert shaping. Unsized planar faces use a compact boundary fill instead.
 
 use solidcore_record::{Vec3, brep};
 
@@ -26,12 +26,14 @@ pub struct MeshSpec {
     /// The farthest a facet or an edge segment may stand off the surface or curve it stands for
     /// (mm), as [`MeshTolerance::chord`]: never finer than a millionth of the body.
     pub chord: f64,
-    /// The longest triangle side asked (mm). `None`: a fifth of the body's extent (twice the
-    /// largest distance of a vertex or an edge's point from their centroid), the longest side the
-    /// display allows. A curved face takes less where its curvature asks for less.
+    /// The longest triangle side asked (mm). `None`: no additional size limit. Curved faces
+    /// still take the curvature-based side limit; planar faces keep their boundary alone when no size
+    /// function is supplied.
     pub size: Option<f64>,
     /// The smallest angle Ruppert refinement aims for (degrees, more than 0 and at most
     /// [`MAX_MESH_MIN_ANGLE`]). A corner of the boundary sharper than it keeps its angle.
+    /// Planar faces without a size request use a compact boundary fill instead of this
+    /// angle target, so exact flat regions do not acquire analysis-mesh subdivisions.
     pub min_angle: f64,
 }
 
