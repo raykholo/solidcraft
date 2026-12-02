@@ -1,5 +1,5 @@
 name: intentall test builds
-true:
+"on":
   push:
     branches:
     - misecshot
