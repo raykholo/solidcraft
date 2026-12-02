@@ -5764,7 +5764,7 @@ mod dropdown_toggle_tests {
             let ribbon = rect_of("ribbon:open").unwrap();
             let row = crate::scenario::handle_at("dropdown:sketch.rectangle.center").unwrap();
             assert!(
-                !ribbon.expand(crate::theme::Tokens::get().space_4).contains(row),
+                !ribbon.expand(solidcraft_theme::Tokens::get().space_4).contains(row),
                 "{layout}: exercise a row outside the ribbon"
             );
             h.step(&json!({"move":[row.x,row.y]})).unwrap();
