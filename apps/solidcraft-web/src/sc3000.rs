@@ -1,7 +1,7 @@
 //! Browser-local cloud theatre. No request or design data enters this state.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 use solidcraft_ui_egui::ui_kit::{self, Container, Surface};
-use solidcraft_ui_text::{format, tr};
+use solidcraft_ui_text::tr_by_id;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Scene {
@@ -219,7 +219,7 @@ impl Cloud {
                     ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
                     ui.vertical(|ui| {
                         ui.set_width(width);
-                        ui.label(egui::RichText::new(tr("sc3000.pdf.station")).monospace().color(t.text_dim));
+                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.pdf.station")).monospace().color(t.text_dim));
                         ui.separator();
                         ui.add_space(t.space_24);
                         // A stalled paper packet between a sheet and three cloud-service slots.
@@ -243,27 +243,27 @@ impl Cloud {
                             ui.painter().rect_stroke(slot, 0.0, pen, egui::StrokeKind::Inside);
                             ui.painter().circle_filled(at(182.0, y + 8.0), 2.5, t.error);
                         }
-                        ui.label(egui::RichText::new(tr("sc3000.pdf.title")).size(t.font_title).strong());
+                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.pdf.title")).size(t.font_title).strong());
                         ui.add_space(t.space_12);
-                        ui.label(tr("sc3000.pdf.body"));
+                        ui.label(solidcraft_ui_text::tr!("sc3000.pdf.body"));
                         ui.add_space(t.space_16);
-                        ui.label(egui::RichText::new(tr("sc3000.pdf.code")).monospace().color(t.error));
-                        ui.label(egui::RichText::new(tr("sc3000.pdf.status")).monospace().small().color(t.text_dim));
+                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.pdf.code")).monospace().color(t.error));
+                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.pdf.status")).monospace().small().color(t.text_dim));
                         ui.add_space(t.space_16);
-                        ui.label(tr("sc3000.pdf.recovery"));
+                        ui.label(solidcraft_ui_text::tr!("sc3000.pdf.recovery"));
                         ui.add_space(t.space_24);
                         ui.horizontal_wrapped(|ui| {
-                            if ui_kit::button(ui, tr("sc3000.pdf.report"), ui_kit::Button::Normal).clicked() {
+                            if ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.pdf.report"), ui_kit::Button::Normal).clicked() {
                                 reported = true;
                             }
-                            relaunch |= ui_kit::button(ui, tr("sc3000.pdf.relaunch"), ui_kit::Button::Normal).clicked();
+                            relaunch |= ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.pdf.relaunch"), ui_kit::Button::Normal).clicked();
                         });
                         if reported {
-                            ui.label(tr("sc3000.pdf.sent"));
+                            ui.label(solidcraft_ui_text::tr!("sc3000.pdf.sent"));
                         }
                         ui.add_space(t.space_24);
                         ui.separator();
-                        ui.label(egui::RichText::new(tr("sc3000.pdf.footer")).small().color(t.text_dim));
+                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.pdf.footer")).small().color(t.text_dim));
                     });
                 });
             });
@@ -325,25 +325,25 @@ impl Cloud {
                 Toast::Salmon => {
                     salmon_swim(ui, (elapsed / toast.seconds()) as f32, elapsed, false);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(tr("sc3000.web.salmon_dispatched"));
-                        dismiss |= ui_kit::button(ui, tr("sc3000.web.dismiss"), ui_kit::Button::Normal).clicked();
+                        ui.label(solidcraft_ui_text::tr!("sc3000.web.salmon_dispatched"));
+                        dismiss |= ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.web.dismiss"), ui_kit::Button::Normal).clicked();
                     });
                 }
                 _ => {
                     ui.horizontal_wrapped(|ui| {
                         match toast {
-                            Toast::Credits => ui.label(tr("sc3000.web.credits")),
-                            Toast::Tip => ui.label(tr(TIPS[self.tip_index % TIPS.len()])),
-                            Toast::Parsecs => ui.label(tr("sc3000.web.parsecs")),
-                            Toast::Phone => ui.label(tr("sc3000.phone.toast")),
+                            Toast::Credits => ui.label(solidcraft_ui_text::tr!("sc3000.web.credits")),
+                            Toast::Tip => ui.label(tr_by_id(TIPS[self.tip_index % TIPS.len()])),
+                            Toast::Parsecs => ui.label(solidcraft_ui_text::tr!("sc3000.web.parsecs")),
+                            Toast::Phone => ui.label(solidcraft_ui_text::tr!("sc3000.phone.toast")),
                             _ => {
                                 let percent = upload_percent(elapsed);
-                                ui.label(format("sc3000.web.upload", &[("percent", &percent.to_string())]));
+                                ui.label(solidcraft_ui_text::tr!("sc3000.web.upload", percent = &percent.to_string()));
                                 ui.add(egui::ProgressBar::new(percent as f32 / 100.0).desired_width(ui.spacing().slider_width));
                                 ui.spinner()
                             }
                         };
-                        dismiss |= ui_kit::button(ui, tr("sc3000.web.dismiss"), ui_kit::Button::Normal).clicked();
+                        dismiss |= ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.web.dismiss"), ui_kit::Button::Normal).clicked();
                     });
                 }
             });
@@ -355,8 +355,8 @@ impl Cloud {
         if self.offline && !self.offline_dismissed {
             let shown = Container::new(ui.ctx(), Surface::Chrome).edge("sc3000_offline", ui_kit::Edge::Bottom).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(tr("sc3000.web.offline"));
-                    if ui_kit::button(ui, tr("sc3000.web.dismiss"), ui_kit::Button::Normal).clicked() {
+                    ui.label(solidcraft_ui_text::tr!("sc3000.web.offline"));
+                    if ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.web.dismiss"), ui_kit::Button::Normal).clicked() {
                         self.offline_dismissed = true;
                     }
                 });
@@ -371,7 +371,7 @@ impl Cloud {
             set_note_lift(lift);
         }
         // And speak the person's language (Preferences, or the browser's).
-        let (before, after) = (tr("sc3000.web.note_before"), tr("sc3000.web.note_after"));
+        let (before, after) = (solidcraft_ui_text::tr!("sc3000.web.note_before"), solidcraft_ui_text::tr!("sc3000.web.note_after"));
         if self.note_text.len() != before.len() + after.len() || !self.note_text.starts_with(before) || !self.note_text.ends_with(after) {
             self.note_text = format!("{before}{after}");
             set_note_text(before, after);
@@ -465,8 +465,8 @@ impl Cloud {
         Container::new(ui.ctx(), Surface::Chrome).edge("sc3000_banner", ui_kit::Edge::Top).show(ui, |ui| {
             ui.add_space(f32::from(self.dismissals.min(8)) * ui.spacing().item_spacing.y * 0.25);
             ui.horizontal_wrapped(|ui| {
-                ui.label(format("sc3000.web.banner", &[("date", &self.date)]));
-                let dismiss = ui_kit::button(ui, tr("sc3000.web.dismiss"), ui_kit::Button::Normal);
+                ui.label(solidcraft_ui_text::tr!("sc3000.web.banner", date = &self.date));
+                let dismiss = ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.web.dismiss"), ui_kit::Button::Normal);
                 self.dismiss = Some(dismiss.rect);
                 if dismiss.clicked() {
                     self.banner_at = ui.input(|i| i.time) + 60.0;
@@ -523,37 +523,37 @@ impl Cloud {
             match scene {
                 Scene::DrawingPdf { .. } => {} // Rendered by the full-window incident desk above.
                 Scene::Update(elapsed) => {
-                    ui.heading(format("sc3000.web.update", &[("build", &self.build)]));
+                    ui.heading(solidcraft_ui_text::tr!("sc3000.web.update", build = &self.build));
                     if elapsed < 10.0 {
                         ui.add(egui::ProgressBar::new(update_progress(elapsed)).show_percentage());
                     } else {
                         for id in ["sc3000.web.change_extrude", "sc3000.web.change_cloud", "sc3000.web.change_fillet"] {
-                            ui.label(tr(id));
+                            ui.label(tr_by_id(id));
                         }
                     }
                 }
                 Scene::Sync(_) => {
-                    ui.label(tr("sc3000.web.sync"));
+                    ui.label(solidcraft_ui_text::tr!("sc3000.web.sync"));
                     ui.spinner();
                 }
                 Scene::Conflict => {
-                    ui.heading(tr("sc3000.web.conflict"));
-                    ui.label(tr("sc3000.web.identical"));
+                    ui.heading(solidcraft_ui_text::tr!("sc3000.web.conflict"));
+                    ui.label(solidcraft_ui_text::tr!("sc3000.web.identical"));
                     for id in ["sc3000.web.yours", "sc3000.web.yours_copy"] {
-                        close |= ui_kit::button(ui, tr(id), ui_kit::Button::Normal).clicked();
+                        close |= ui_kit::button(ui, tr_by_id(id), ui_kit::Button::Normal).clicked();
                     }
                 }
                 Scene::FilletOutage => {
                     salmon(ui);
-                    ui.label(tr("sc3000.web.fillet_outage"));
+                    ui.label(solidcraft_ui_text::tr!("sc3000.web.fillet_outage"));
                 }
                 Scene::Outage(elapsed) => {
-                    ui.heading(tr("sc3000.web.outage"));
+                    ui.heading(solidcraft_ui_text::tr!("sc3000.web.outage"));
                     salmon_swim(ui, (elapsed / 5.0) as f32, elapsed, true);
                     ui.spinner();
                 }
             }
-            close |= ui_kit::button(ui, tr("sc3000.web.continue"), ui_kit::Button::Normal).clicked();
+            close |= ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.web.continue"), ui_kit::Button::Normal).clicked();
         });
         if close || response.should_close() {
             self.scene = None;
@@ -588,11 +588,11 @@ impl solidcraft_ui_egui::sc3000_account::Store for AccountStorage {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn brand(document: &web_sys::Document) {
-    document.set_title(solidcraft_ui_text::tr("sc3000.web.title"));
+    document.set_title(solidcraft_ui_text::tr!("sc3000.web.title"));
     if let Some(loading) = document.get_element_by_id("solidcraft_loading")
         && let Ok(text) = document.create_element("p")
     {
-        text.set_text_content(Some(solidcraft_ui_text::tr("sc3000.web.splash")));
+        text.set_text_content(Some(solidcraft_ui_text::tr!("sc3000.web.splash")));
         let _ = loading.append_child(&text);
         // A rare cameo: about one load in twenty, the same code-drawn salmon swims past.
         if js_sys::Math::random() < 0.05
@@ -674,7 +674,7 @@ fn salmon(ui: &mut egui::Ui) {
     let width = ui.available_width().min(t.form_card_width);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, width * 0.5), egui::Sense::hover());
     draw_salmon(ui.painter(), rect);
-    ui.label(tr("sc3000.web.salmon"));
+    ui.label(solidcraft_ui_text::tr!("sc3000.web.salmon"));
 }
 
 /// The salmon swimming left to right across the available width, bobbing as it goes.
@@ -688,6 +688,6 @@ fn salmon_swim(ui: &mut egui::Ui, progress: f32, elapsed: f64, caption: bool) {
     let rect = egui::Rect::from_min_size(egui::pos2(x, row.min.y + t.space_4 + bob), egui::vec2(fish, fish * 0.5));
     draw_salmon(&ui.painter().with_clip_rect(row.expand(t.space_8)), rect);
     if caption {
-        ui.label(tr("sc3000.web.salmon"));
+        ui.label(solidcraft_ui_text::tr!("sc3000.web.salmon"));
     }
 }
