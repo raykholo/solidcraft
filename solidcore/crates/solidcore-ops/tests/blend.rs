@@ -12715,3 +12715,49 @@ fn fillet_on_slot_cut_by_wide_planar_sheet_reimports_and_certifies() {
         );
     }
 }
+
+/// #25627: translation preserves the volume of a chamfer through a rounded rim.
+/// Bounds: cylinder less the R2 rim is 75292.762 mm³; the notch removes at
+/// most 361.911 and the chamfer at most 502.655 mm³. Translation changes neither.
+#[test]
+fn a_chamfer_through_a_rounded_rim_measures_after_translation() {
+    use solidcore_ops::{boolean::boolean, BooleanOp};
+    all_fixes();
+    let c = make_cylinder([0.0; 3], 20.0, 60.0).unwrap();
+    let rim = nearest_edge(&c, [0.0, -20.0, 60.0]);
+    blend(&c, Blend::Round, &[rim], &[2.0], &[], Corners::Filled).unwrap();
+    let notch = make_cylinder([19.856170322823253, 2.394264001949907, 40.0], 2.4, 20.0)
+        .unwrap();
+    let b = boolean(c, notch, BooleanOp::Subtract).unwrap().unwrap();
+    let top = nearest_edge(&b, [17.473429884084464, 2.1069523217159185, 60.0]);
+    let chain = tangent_chain(&b, None, &[top], &[], PI / 90.0).unwrap();
+    chamfer_sides_facing(
+        &b,
+        &chain.members,
+        4.0,
+        ChamferSecond::Distance(2.0),
+        [0.0, 0.0, 1.0],
+    )
+    .unwrap();
+    let before = b.mass_properties(1e-8).unwrap();
+    assert!(
+        before.volume > 74428.2 && before.volume < 75292.8,
+        "{before:?}"
+    );
+    b.transform(&[
+        [1.0, 0.0, 0.0, 10000.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+    .unwrap();
+    let after = b.mass_properties(1e-8).unwrap();
+    assert!(
+        rel(after.volume, before.volume) < 1e-7,
+        "{before:?} {after:?}"
+    );
+    assert!(
+        rel(after.area, before.area) < 1e-7,
+        "{before:?} {after:?}"
+    );
+}

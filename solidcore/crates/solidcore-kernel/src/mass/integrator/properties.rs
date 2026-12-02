@@ -694,6 +694,16 @@ fn face_properties_in(
         .surface
         .as_ref()
         .ok_or_else(|| SolidError::mass(OP, MassFailure::FaceWithoutSurface))?;
+    // Evaluate in the moment frame, rather than subtracting the origin only after
+    // evaluation. Rational surface derivatives otherwise cancel world-sized terms;
+    // their rounding noise can make adaptive quadrature subdivide indefinitely after
+    // a rigid translation. UV trims and derivatives are unchanged by this motion.
+    let mut local_surface = surface.clone();
+    let shift =
+        crate::geom::axis2_placement::Axis2Placement::from_stored(-origin, Vec3::X, Vec3::Y);
+    local_surface.transform(k, &shift, None)?;
+    let surface = &local_surface;
+    let fbox = Extent3d::from_points(fbox.min() - origin, fbox.max() - origin);
     // set for the integration alone (after the face's box, which may fill the surface's
     // caches), and restored when the guard drops, on every path
     let _unclamped = if closed {
@@ -709,7 +719,7 @@ fn face_properties_in(
         &fbox,
         orientation,
         accuracy,
-        origin,
+        Point3::ZERO,
         estimated_area,
         thickness,
         flags,
