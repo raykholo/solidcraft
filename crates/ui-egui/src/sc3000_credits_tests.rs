@@ -99,7 +99,7 @@ fn top_up_has_nothing_to_buy_and_ok_closes_the_note() {
     h.frames(3);
     click(&mut h, "sc3000_credits:note:top_up");
     assert!(h.app.help.sc3000_credits.top_up && h.app.help.sc3000_credits.note.is_none());
-    assert!(h.widget(tr("sc3000.credits.top_up_body")).is_some());
+    assert!(h.widget(solidcraft_ui_text::tr!("sc3000.credits.top_up_body")).is_some());
     assert!(rect_of("sc3000_credits:top_up:parody").is_some(), "the parody line is on the page");
     click(&mut h, "sc3000_credits:top_up:close");
     assert!(!h.app.help.sc3000_credits.top_up);
@@ -183,13 +183,13 @@ fn every_string_is_in_english_and_german() {
     for (id, text) in english {
         let shown = {
             let _language = solidcraft_ui_text::scope("en");
-            tr(id).to_string()
+            tr_by_id(id).to_string()
         };
         assert_eq!(&shown, text.as_str().unwrap(), "{id}");
         let _language = solidcraft_ui_text::scope("de");
-        assert_eq!(tr(id), german[id].as_str().unwrap(), "{id}");
+        assert_eq!(tr_by_id(id), german[id].as_str().unwrap(), "{id}");
         if !alike.contains(&id.as_str()) {
-            assert_ne!(tr(id), shown, "{id} has German text");
+            assert_ne!(tr_by_id(id), shown, "{id} has German text");
         }
     }
     let source = include_str!("sc3000_credits.rs");

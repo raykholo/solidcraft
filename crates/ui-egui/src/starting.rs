@@ -139,13 +139,13 @@ impl<T> Starting<T> {
             }
             let painter = ui.painter();
             let c = rect.center();
-            let title = if cfg!(feature = "sc3000") { solidcraft_ui_text::tr("sc3000.title") } else { "SolidCraft" };
+            let title = if cfg!(feature = "sc3000") { solidcraft_ui_text::tr!("sc3000.title") } else { "SolidCraft" };
             painter.text(c - vec2(0.0, 28.0), Align2::CENTER_BOTTOM, title, FontId::proportional(t.font_display), t.text);
             #[cfg(feature = "sc3000")]
             painter.text(
                 c - vec2(0.0, 12.0),
                 Align2::CENTER_BOTTOM,
-                solidcraft_ui_text::tr("sc3000.tagline"),
+                solidcraft_ui_text::tr!("sc3000.tagline"),
                 FontId::proportional(t.font_small),
                 t.text_dim,
             );

@@ -98,7 +98,7 @@ fn the_bots_answer_with_escalating_non_answers_and_nothing_leaves_the_app() {
     let (mut h, calls) = harness_counting();
     h.step(&json!({"click":{"handle":"titlebar:discord"}})).unwrap();
     h.frames(3);
-    assert_eq!(said(&h, Who::Support), [tr("sc3000.support.greeting")]);
+    assert_eq!(said(&h, Who::Support), [solidcraft_ui_text::tr!("sc3000.support.greeting")]);
     assert!(said(&h, Who::Support)[0].contains("is your computer switched on?"));
 
     say(&mut h, "My fillet fails");
@@ -182,8 +182,8 @@ fn the_parody_line_sends_real_support_to_solidcrafts_discord_only_when_clicked()
         h.settle();
         h.step(&json!({"click":{"handle":"titlebar:discord"}})).unwrap();
         h.frames(3);
-        assert!(h.widget(&tr("sc3000.support.parody")).is_some(), "{language}");
-        assert!(h.widget(&tr("sc3000.support.real_discord")).is_some(), "{language}");
+        assert!(h.widget(&solidcraft_ui_text::tr!("sc3000.support.parody")).is_some(), "{language}");
+        assert!(h.widget(&solidcraft_ui_text::tr!("sc3000.support.real_discord")).is_some(), "{language}");
         // The sentence's full stop stays on the link's row, right after it.
         let link = rect_of("sc3000_support:real_discord").expect("the link is drawn");
         assert!(
@@ -242,11 +242,11 @@ fn every_line_is_in_english_and_german() {
         let id = format!("sc3000.support.{id}");
         let english = {
             let _language = solidcraft_ui_text::scope("en");
-            tr(&id).to_string()
+            tr_by_id(&id).to_string()
         };
         let german = {
             let _language = solidcraft_ui_text::scope("de");
-            tr(&id).to_string()
+            tr_by_id(&id).to_string()
         };
         assert_ne!(english, id, "{id} has English text");
         if id != "sc3000.support.bot_name" {
@@ -254,7 +254,7 @@ fn every_line_is_in_english_and_german() {
         }
     }
     let _language = solidcraft_ui_text::scope("de");
-    assert_eq!(tr("sc3000.support.title"), "SolidCraft 3000 Community-Support");
+    assert_eq!(solidcraft_ui_text::tr!("sc3000.support.title"), "SolidCraft 3000 Community-Support");
 }
 
 #[test]
@@ -263,9 +263,9 @@ fn no_other_company_is_named() {
     for language in ["en", "de"] {
         let _language = solidcraft_ui_text::scope(language);
         for (_, id, community) in SCRIPT {
-            let mut texts = vec![tr(id).to_lowercase()];
+            let mut texts = vec![tr_by_id(id).to_lowercase()];
             if let Some((_, id)) = community {
-                texts.push(tr(id).to_lowercase());
+                texts.push(tr_by_id(id).to_lowercase());
             }
             for text in texts {
                 for name in ["autodesk", "fusion", "solidworks", "onshape"] {
@@ -304,7 +304,7 @@ fn the_whole_first_exchange_shows_without_a_message_cut_off_under_the_header() {
         assert!(chrome > 0.0, "the app bar reports where the top chrome ends");
         assert!(window.top() >= chrome, "{width}x{height}: the chat {window:?} covers the top chrome ending at {chrome}");
         assert!(window.bottom() <= height as f32, "{width}x{height}: the chat {window:?} runs off the screen");
-        let strip = h.widget(&tr("sc3000.maintenance")).expect("the maintenance strip");
+        let strip = h.widget(&solidcraft_ui_text::tr!("sc3000.maintenance")).expect("the maintenance strip");
         assert!((strip[1] as f32) < window.top(), "{width}x{height}: the maintenance strip at {strip:?} is under the chat {window:?}");
     }
 }
@@ -317,7 +317,7 @@ fn the_start_pages_back_link_names_an_untitled_design_like_its_tab() {
     h.call("ui.resize", json!({"width":1600,"height":900}));
     h.app.home.open = true;
     h.frames(4);
-    assert_eq!(tr("ui.untitled"), "Ohne Titel");
+    assert_eq!(solidcraft_ui_text::tr!("ui.untitled"), "Ohne Titel");
     assert!(h.widget("Zurück zu Ohne Titel").is_some(), "the back link says Ohne Titel, like the tab");
     assert!(h.widget("Zurück zu Untitled").is_none());
 }
@@ -331,7 +331,7 @@ fn the_pages_parody_note_speaks_every_shipped_language() {
     }
     let english = {
         let _language = solidcraft_ui_text::scope("en");
-        (tr("sc3000.web.note_before").to_string(), tr("sc3000.web.note_after").to_string())
+        (solidcraft_ui_text::tr!("sc3000.web.note_before").to_string(), solidcraft_ui_text::tr!("sc3000.web.note_after").to_string())
     };
     assert!(
         english.0.starts_with("SolidCraft 3000 is a parody") && script.contains(&english.0) && script.contains(&english.1),
@@ -346,7 +346,7 @@ fn the_pages_parody_note_speaks_every_shipped_language() {
         }
         let locale = path.file_stem().unwrap().to_string_lossy().into_owned();
         let _language = solidcraft_ui_text::scope(&locale);
-        let (before, after) = (tr("sc3000.web.note_before"), tr("sc3000.web.note_after"));
+        let (before, after) = (solidcraft_ui_text::tr!("sc3000.web.note_before"), solidcraft_ui_text::tr!("sc3000.web.note_after"));
         assert!(before.contains("SolidCraft 3000"), "{locale}: {before}");
         assert!(!before.contains('<') && !after.contains('<'), "{locale}: plain text only");
         if !locale.starts_with("en") {

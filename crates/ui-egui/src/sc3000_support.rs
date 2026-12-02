@@ -9,7 +9,7 @@
 
 use crate::SolveApp;
 use crate::ui_kit;
-use solidcraft_ui_text::tr;
+use solidcraft_ui_text::tr_by_id;
 
 /// SolidCraft's own Discord, where real support is: named in the parody line.
 pub const REAL_DISCORD_URL: &str = crate::links::DISCORD_URL;
@@ -44,7 +44,7 @@ pub struct Line {
 
 impl Line {
     fn bot(who: Who, id: &str) -> Self {
-        Self { who, text: tr(id).to_string() }
+        Self { who, text: tr_by_id(id).to_string() }
     }
 }
 
@@ -133,8 +133,8 @@ fn request_id() -> egui::Id {
 
 fn name(who: Who) -> &'static str {
     match who {
-        Who::You => tr("sc3000.support.you"),
-        Who::Support => tr("sc3000.support.bot_name"),
+        Who::You => solidcraft_ui_text::tr!("sc3000.support.you"),
+        Who::Support => solidcraft_ui_text::tr!("sc3000.support.bot_name"),
         Who::Fan => "CloudFan2003",
         Who::Bumper => "xX_Extrude_Xx",
         Who::Notice => "",
@@ -143,8 +143,8 @@ fn name(who: Who) -> &'static str {
 
 fn role(who: Who) -> &'static str {
     match who {
-        Who::Support => tr("sc3000.support.bot_role"),
-        Who::Fan | Who::Bumper => tr("sc3000.support.member_role"),
+        Who::Support => solidcraft_ui_text::tr!("sc3000.support.bot_role"),
+        Who::Fan | Who::Bumper => solidcraft_ui_text::tr!("sc3000.support.member_role"),
         Who::You | Who::Notice => "",
     }
 }
@@ -179,7 +179,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((at - now).max(0.0)));
     }
     let t = solidcraft_theme::Tokens::get();
-    let title = tr("sc3000.support.title");
+    let title = solidcraft_ui_text::tr!("sc3000.support.title");
     // Below the app bar, the maintenance strip and the page's own banner, never over them: their
     // buttons (the banner's Dismiss) stay clickable while the chat is open.
     let screen = ctx.content_rect();
@@ -193,14 +193,14 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         // The parody line, with a link to SolidCraft's own Discord.
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.label(egui::RichText::new(tr("sc3000.support.parody")).strong().color(t.warning));
+            ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.support.parody")).strong().color(t.warning));
             ui.label(" ");
             // One piece with its full stop: a link split across two rows gets a box spanning both,
             // and its middle is empty space (German puts it at the end of a row).
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                let link = ui.link(egui::RichText::new(tr("sc3000.support.real_discord")).color(t.accent));
+                let link = ui.link(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.support.real_discord")).color(t.accent));
                 crate::scenario::publish_target("sc3000_support:real_discord", link.rect);
                 if link.clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(REAL_DISCORD_URL));
@@ -208,7 +208,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 ui.label(egui::RichText::new(".").strong().color(t.warning));
             });
         });
-        ui.label(egui::RichText::new(tr("sc3000.support.private")).small().color(t.text_dim));
+        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.support.private")).small().color(t.text_dim));
         ui.separator();
         // Tall enough for a whole first exchange (greeting, two questions, the answers and a community
         // reply) on a laptop screen, so nothing starts out cut off under the header.
@@ -241,9 +241,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     }
                     if let Some((who, _)) = chat.typing() {
                         let text = if who == Who::Notice {
-                            tr("sc3000.support.moderating").to_string()
+                            solidcraft_ui_text::tr!("sc3000.support.moderating").to_string()
                         } else {
-                            solidcraft_ui_text::format("sc3000.support.typing", &[("name", name(who))])
+                            solidcraft_ui_text::tr!("sc3000.support.typing", name = name(who))
                         };
                         ui.label(egui::RichText::new(text).italics().color(t.text_dim));
                     }
@@ -254,7 +254,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             let send_width = t.control_height * 3.0;
             let mut output = egui::TextEdit::singleline(&mut chat.input)
-                .hint_text(tr("sc3000.support.hint"))
+                .hint_text(solidcraft_ui_text::tr!("sc3000.support.hint"))
                 .char_limit(INPUT_LIMIT)
                 .desired_width((ui.available_width() - send_width - t.space_8).max(t.control_height))
                 .show(ui);
@@ -263,7 +263,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
             output.state.store(ui.ctx(), output.response.id);
             crate::scenario::publish_target("sc3000_support:input", output.response.rect);
             let entered = output.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let send = ui_kit::button(ui, tr("sc3000.support.send"), ui_kit::Button::Normal);
+            let send = ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.support.send"), ui_kit::Button::Normal);
             crate::scenario::publish_target("sc3000_support:send", send.rect);
             if entered || send.clicked() {
                 chat.send(now);

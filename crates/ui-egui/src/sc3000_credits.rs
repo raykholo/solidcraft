@@ -9,7 +9,8 @@
 //! payment fields, no request leaves the page. Saving and exporting are never charged.
 
 use serde_json::Value;
-use solidcraft_ui_text::{format, tr};
+#[cfg(test)]
+use solidcraft_ui_text::tr_by_id;
 
 use crate::SolveApp;
 use crate::ui_kit;
@@ -72,7 +73,7 @@ pub fn price(app: &SolveApp, id: &str, params: &Value) -> Option<Charge> {
         "solid.extrude" => {
             let length = solidcraft_engine::extrude_reach(&app.session, params)?.abs();
             let cost = (length * PER_MM * 100.0).round() / 100.0;
-            charge(format("sc3000.credits.extrude", &[("cost", &amount(cost)), ("length", &amount(length)), ("rate", &amount(PER_MM))]), cost)
+            charge(solidcraft_ui_text::tr!("sc3000.credits.extrude", cost = &amount(cost), length = &amount(length), rate = &amount(PER_MM)), cost)
         }
         "solid.pattern.circular" | "solid.pattern.rectangular" | "solid.pattern.path" | "sketch.pattern.circular" | "sketch.pattern.rectangular" => {
             let first = number(app, params.get("count").or_else(|| params.get("count1"))).unwrap_or(2.0).round().max(1.0);
@@ -80,18 +81,20 @@ pub fn price(app: &SolveApp, id: &str, params: &Value) -> Option<Charge> {
             let instances = first * second;
             let cost = instances * PER_INSTANCE;
             charge(
-                format(
+                solidcraft_ui_text::tr!(
                     "sc3000.credits.pattern",
-                    &[("cost", &amount(cost)), ("count", &std::format!("{instances}")), ("rate", &amount(PER_INSTANCE))],
+                    cost = &amount(cost),
+                    count = &std::format!("{instances}"),
+                    rate = &amount(PER_INSTANCE)
                 ),
                 cost,
             )
         }
-        "solid.fillet" | "sketch.fillet" => charge(format("sc3000.credits.fillet", &[("cost", &amount(FILLET))]), FILLET),
-        "solid.shell" => charge(format("sc3000.credits.shell", &[("cost", &amount(SHELL))]), SHELL),
+        "solid.fillet" | "sketch.fillet" => charge(solidcraft_ui_text::tr!("sc3000.credits.fillet", cost = &amount(FILLET)), FILLET),
+        "solid.shell" => charge(solidcraft_ui_text::tr!("sc3000.credits.shell", cost = &amount(SHELL)), SHELL),
         "appearance.assign" => {
             let name = params.get("appearance").or_else(|| params.get("name")).and_then(Value::as_str).filter(|name| in_pack(name))?;
-            charge(format("sc3000.credits.appearance", &[("cost", &amount(APPEARANCE)), ("name", name)]), APPEARANCE)
+            charge(solidcraft_ui_text::tr!("sc3000.credits.appearance", cost = &amount(APPEARANCE), name = name), APPEARANCE)
         }
         _ => None,
     }
@@ -109,11 +112,11 @@ pub fn after_command(app: &mut SolveApp, id: &str, params: &Value) {
 /// The balance lines and Top up button on the Cloud Account's page.
 pub fn account_rows(credits: &mut Credits, ui: &mut egui::Ui) {
     let t = solidcraft_theme::Tokens::get();
-    let balance = ui.label(egui::RichText::new(format("sc3000.credits.balance", &[("balance", &amount(0.0))])).strong());
+    let balance = ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.credits.balance", balance = &amount(0.0))).strong());
     crate::scenario::publish_rect("sc3000_credits:balance", balance.rect);
     crate::scenario::publish_handle("sc3000_credits:balance", balance.rect.center());
-    ui.label(egui::RichText::new(format("sc3000.credits.owed", &[("total", &amount(credits.charged))])).small().color(t.text_dim));
-    let response = ui_kit::button(ui, tr("sc3000.credits.top_up"), ui_kit::Button::Normal);
+    ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.credits.owed", total = &amount(credits.charged))).small().color(t.text_dim));
+    let response = ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.credits.top_up"), ui_kit::Button::Normal);
     crate::scenario::publish_target("sc3000_credits:account:top_up", response.rect);
     if response.clicked() {
         credits.top_up = true;
@@ -123,7 +126,11 @@ pub fn account_rows(credits: &mut Credits, ui: &mut egui::Ui) {
 /// A small "PRO" tag in the top-right corner of `rect` (an Appearance Pack swatch).
 pub fn badge(ui: &egui::Ui, rect: egui::Rect) {
     let t = solidcraft_theme::Tokens::get();
-    let galley = ui.painter().layout_no_wrap(tr("sc3000.credits.pro").to_string(), egui::FontId::proportional(t.font_small * 0.8), t.on_accent);
+    let galley = ui.painter().layout_no_wrap(
+        solidcraft_ui_text::tr!("sc3000.credits.pro").to_string(),
+        egui::FontId::proportional(t.font_small * 0.8),
+        t.on_accent,
+    );
     let size = galley.size() + egui::vec2(t.space_4, t.space_2);
     let tag = egui::Rect::from_min_size(egui::pos2(rect.right() - size.x, rect.top()), size);
     ui.painter().rect_filled(tag, t.space_2, t.accent);
@@ -151,19 +158,20 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
 fn top_up(credits: &mut Credits, ctx: &egui::Context) {
     let t = solidcraft_theme::Tokens::get();
     let mut close = false;
-    let closed = ui_kit::Window::new(egui::Id::unique("sc3000_credits_top_up"), "help", tr("sc3000.credits.top_up_title")).show_body(ctx, |ui| {
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        ui.label(egui::RichText::new(format("sc3000.credits.balance", &[("balance", &amount(0.0))])).strong());
-        ui.label(tr("sc3000.credits.top_up_body"));
-        ui.label(egui::RichText::new(tr("sc3000.credits.top_up_note")).small().color(t.text_dim));
-        let response = ui_kit::button(ui, tr("sc3000.account.close"), ui_kit::Button::Primary);
-        crate::scenario::publish_target("sc3000_credits:top_up:close", response.rect);
-        close |= response.clicked();
-        ui.separator();
-        let parody = ui.label(egui::RichText::new(tr("sc3000.account.parody")).strong().color(t.warning));
-        crate::scenario::publish_rect("sc3000_credits:top_up:parody", parody.rect);
-        crate::scenario::publish_handle("sc3000_credits:top_up:parody", parody.rect.center());
-    });
+    let closed = ui_kit::Window::new(egui::Id::unique("sc3000_credits_top_up"), "help", solidcraft_ui_text::tr!("sc3000.credits.top_up_title"))
+        .show_body(ctx, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.credits.balance", balance = &amount(0.0))).strong());
+            ui.label(solidcraft_ui_text::tr!("sc3000.credits.top_up_body"));
+            ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.credits.top_up_note")).small().color(t.text_dim));
+            let response = ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.account.close"), ui_kit::Button::Primary);
+            crate::scenario::publish_target("sc3000_credits:top_up:close", response.rect);
+            close |= response.clicked();
+            ui.separator();
+            let parody = ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.account.parody")).strong().color(t.warning));
+            crate::scenario::publish_rect("sc3000_credits:top_up:parody", parody.rect);
+            crate::scenario::publish_handle("sc3000_credits:top_up:parody", parody.rect.center());
+        });
     if close || closed {
         credits.top_up = false;
     }
@@ -176,9 +184,10 @@ fn note(ctx: &egui::Context, charge: &Charge) -> Option<bool> {
     let t = solidcraft_theme::Tokens::get();
     let screen = ctx.content_rect();
     let free = egui::Rect::from_min_max(screen.min + egui::vec2(t.space_16, 0.0), screen.max - egui::vec2(t.space_16, t.space_24 * 6.0));
-    let text = std::format!("{}\n{}", charge.text, format("sc3000.credits.trial", &[("balance", &amount(0.0))]));
-    let actions = [(tr("sc3000.credits.top_up"), Action::Primary), (tr("sc3000.credits.ok"), Action::Dismiss)];
-    let extras = Extras { close: Some("sc3000_credits_note"), close_label: Some(tr("sc3000.credits.ok")), ..Extras::default() };
+    let text = std::format!("{}\n{}", charge.text, solidcraft_ui_text::tr!("sc3000.credits.trial", balance = &amount(0.0)));
+    let actions =
+        [(solidcraft_ui_text::tr!("sc3000.credits.top_up"), Action::Primary), (solidcraft_ui_text::tr!("sc3000.credits.ok"), Action::Dismiss)];
+    let extras = Extras { close: Some("sc3000_credits_note"), close_label: Some(solidcraft_ui_text::tr!("sc3000.credits.ok")), ..Extras::default() };
     let shown = ui_kit::Container::new(ctx, ui_kit::Surface::Popup)
         .area(egui::Id::unique("sc3000_credits_note"))
         .order(egui::Order::Foreground)
