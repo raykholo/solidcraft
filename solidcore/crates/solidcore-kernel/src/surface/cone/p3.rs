@@ -59,6 +59,10 @@
 //! overlap over the faces' common heights is greatest at an end and within the contact
 //! tolerance, they touch at the end circles' touching points instead of going to the general
 //! intersection, which traced the thin lens between the end circles' crossings.
+//! Oblique cylinder/plane sections use local rational quadratic arcs, projected along the
+//! axis from the circular section. Cap roots and control points use half-angle sagittae,
+//! avoiding the distant centre and semi-axis of a nearly axial ellipse (#24329). Only an
+//! exactly axial plane uses straight generators: a curved tip inside the height is retained.
 //! No input-driven recursion is introduced.
 
 use super::{Cone, ConeStepInversion};
@@ -87,6 +91,7 @@ use crate::math::{max2, min2, EFF_ZERO, EFF_ZERO_SQRT, PI, UNDEF_DOUBLE};
 use crate::nurbs::b_spline_curve::p3::bounded_scale;
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_surface::{BoundingBoxRequest, LocationType};
+use crate::nurbs::math::CPoint;
 use crate::surface::plane::p2::PlaneOwner;
 use crate::surface::plane::Plane;
 use crate::surface::sphere::Sphere;
@@ -533,6 +538,92 @@ fn add_plane_ellipses(k: &Kernel, out: &mut SurfaceIntersection, curves: Vec<Cur
     Ok(())
 }
 
+/// Exact rational quadratic sections of a cylinder, constructed without an ellipse centre.
+/// A circular arc's tangent intersection has weight cos(half sweep); projection along the
+/// cylinder axis onto the plane is affine, hence preserves this rational quadratic exactly
+/// (Piegl and Tiller, The NURBS Book, ch. 7). Split at cap crossings and quarter turns so
+/// every weight is positive and no control point is at the distant ellipse centre.
+fn cylinder_plane_arcs(cone: &Cone, plane: &Plane, normal: Vec3) -> Result<Vec<Curve>> {
+    let frame = cone.rev().position();
+    let axis = frame.z_axis();
+    let step = cone.rev().step_uv_domain();
+    let bottom = frame.origin() + step.v_min() * axis;
+    let height = step.v_max() - step.v_min();
+    let radius = cone.bot_radius();
+    let axial = normal.dot(axis);
+    let radial = normal - axial * axis;
+    let radial_length = radial.length();
+    // Called only for oblique sections: neither divisor can vanish.
+    let distance = (bottom - plane.position().origin()).dot(normal);
+    let sign = if distance > 0.0 { -1.0 } else { 1.0 };
+    let x = sign * radial.unitize_or_z();
+    let y = axis.cross(x);
+    let radial_dot = sign * radial_length;
+    let vertex_angle = det::atan2(x.dot(frame.y_axis()), x.dot(frame.x_axis()));
+    let turn = 2.0 * PI;
+    let start = step.u_min() * PI / 180.0 - vertex_angle;
+    let sweep = (step.u_max() - step.u_min()) * PI / 180.0;
+    let mut cuts = vec![0.0, sweep];
+    let mut cut = |angle: f64| {
+        let t = (angle - start).rem_euclid(turn);
+        if t > 0.0 && t < sweep {
+            cuts.push(t);
+        }
+    };
+    for quarter in 0..4 {
+        cut(f64::from(quarter) * PI / 2.0);
+    }
+    let vertex_distance = (bottom + radius * x - plane.position().origin()).dot(normal);
+    for h in [0.0, height] {
+        let sagitta = (vertex_distance + axial * h) / (radius * radial_dot);
+        if (0.0..=2.0).contains(&sagitta) {
+            let angle = det::atan2(sqrt(sagitta * (2.0 - sagitta)), 1.0 - sagitta);
+            cut(angle);
+            cut(-angle);
+        }
+    }
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup();
+    // Compute cos(theta)-1 from the half angle. Near the vertex, forming cos(theta)
+    // first would discard the very sagitta which sets the section's axial coordinate.
+    let point = |theta: f64, half: f64, weight: f64| {
+        let cosine = det::cos(theta) / weight;
+        let sine = det::sin(theta) / weight;
+        // cos(theta)/cos(half)-1, with no subtraction of nearly equal cosines.
+        let delta =
+            -2.0 * det::sin((theta + half) / 2.0) * det::sin((theta - half) / 2.0) / weight;
+        let h = -(vertex_distance + radius * radial_dot * delta) / axial;
+        bottom + radius * (cosine * x + sine * y) + h * axis
+    };
+    let mut curves = Vec::new();
+    for pair in cuts.windows(2) {
+        let (Some(&a), Some(&b)) = (pair.first(), pair.get(1)) else {
+            continue;
+        };
+        let mid = start + (a + b) / 2.0;
+        let half = (b - a) / 2.0;
+        let h = (point(mid, 0.0, 1.0) - bottom).dot(axis);
+        if !(h >= 0.0 && h <= height) {
+            continue;
+        }
+        let weight = det::cos(half);
+        let points = [
+            CPoint::weighted(point(start + a, 0.0, 1.0), 1.0),
+            CPoint::weighted(point(mid, half, weight), weight),
+            CPoint::weighted(point(start + b, 0.0, 1.0), 1.0),
+        ];
+        curves.push(Curve::from(BSplineCurve::from_data(
+            3,
+            2,
+            5,
+            2,
+            &points,
+            &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        )?));
+    }
+    Ok(curves)
+}
+
 /// `sm_GetEllipseTrimIntervals` ([`super::p2::ellipse_trim_intervals`]) with the
 /// ellipse's angular interval.
 fn ellipse_trim_intervals(
@@ -641,7 +732,9 @@ impl Cone {
         }
         let distance = (bottom - plane_origin).dot(normal);
         let bot_radius = self.bot_radius();
-        if PI / 2.0 - angle < ang_tol {
+        if (self.is_cylinder() && axis.dot(normal) == 0.0)
+            || (!self.is_cylinder() && PI / 2.0 - angle < ang_tol)
+        {
             let ext = self.step_linear_param_extent().0;
             let line_max = ext.length();
             let vec = axis.cross(normal);
@@ -871,6 +964,14 @@ impl Cone {
                     }
                 }
                 return Ok((true, out));
+            }
+            if self.is_cylinder() {
+                let curves = cylinder_plane_arcs(self, plane, normal)?;
+                for curve in curves {
+                    let clipped = plane.trim_curve_to_plane_domain(k, other_domain, &curve, tol)?;
+                    add_plane_ellipses(k, &mut out, clipped)?;
+                }
+                return Ok((false, out));
             }
             let vec = axis.cross(axis.cross(normal)).unitize_or_z();
             let start1 = bottom - bot_radius * vec;
@@ -1779,6 +1880,63 @@ impl Cone {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The plane x + phi (z - 140) = R has its vertex at z = 140, inside
+    /// the 280-high cylinder. The local conic must keep that turn, including when
+    /// the ellipse centre and major radius would both be about 1e12 mm away.
+    #[test]
+    fn near_axial_cylinder_section_keeps_a_local_curved_tip() {
+        let k = Kernel::default();
+        for radius in [7.0, 1000.0] {
+            for phi in [-1e-3_f64, -1e-9, 1e-9, 1e-3] {
+                let mut cone = Cone::new_cylinder_bounded(
+                    Vec3::ZERO,
+                    Vec3::X,
+                    Vec3::Y,
+                    radius,
+                    0.0,
+                    360.0,
+                    280.0,
+                    false,
+                    false,
+                    false,
+                );
+                let normal = Vec3::new(1.0, 0.0, phi).unitize_or_z();
+                let plane = Plane::from_normal(Vec3::new(radius, 0.0, 140.0), normal);
+                let curves = cylinder_plane_arcs(&cone, &plane, normal).unwrap();
+                assert!(!curves.is_empty());
+                let mut tip = false;
+                for curve in curves {
+                    for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                        let p = curve.evaluate_point(&k, t).unwrap();
+                        assert!((p.x.hypot(p.y) - radius).abs() < 1e-9, "{p:?}");
+                        assert!(((p - plane.position().origin()).dot(normal)).abs() < 1e-9);
+                        assert!(p.z >= -1e-6 && p.z <= 280.0 + 1e-6, "{p:?}");
+                        tip |= p.distance(Vec3::new(radius, 0.0, 140.0)) < 1e-6;
+                    }
+                }
+                assert!(tip, "radius {radius}, phi {phi}: missing curved tip");
+                cone.make_nurb(&k).unwrap();
+                let (more, section) = cone
+                    .intersect_with_plane_owned(
+                        &k,
+                        &cone.rev().base().natural_uv_domain(),
+                        &plane,
+                        PlaneOwner::NoFace,
+                        &Extent2d::from_bounds(-2000.0, -2000.0, 2000.0, 2000.0),
+                        None,
+                        [None, None],
+                    )
+                    .unwrap();
+                assert!(!more);
+                assert!(!section.curves_3d.is_empty());
+                assert!(section.curves_3d.iter().all(|curve| !matches!(
+                    curve.kind(),
+                    CurveKind::Line(_) | CurveKind::Ellipse(_)
+                )));
+            }
+        }
+    }
 
     fn cylinder(k: &Kernel, origin: Vec3, reverse: bool, swap: bool, inside: bool) -> Cone {
         let mut c = Cone::new_cylinder_bounded(
