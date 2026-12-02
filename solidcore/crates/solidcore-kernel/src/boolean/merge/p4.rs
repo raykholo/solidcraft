@@ -701,8 +701,10 @@ fn face_gap_to_plane(
         return Ok(None);
     };
     if b.face(f)?.surface.as_ref().is_some_and(|surface| {
-        matches!(surface.kind(), crate::surface::surface::SurfaceKind::BSpline(_))
-            && !surface.net_is_fitted()
+        matches!(
+            surface.kind(),
+            crate::surface::surface::SurfaceKind::BSpline(_)
+        ) && !surface.net_is_fitted()
     }) {
         let domain = crate::topology::face::p1::calculate_uv_domain_from_uv_trim_curves(
             k, b, f, true, false, false,

@@ -1,0 +1,1 @@
+| `crates/engine/src/tests/fixtures/flared-hole-tool.step` | Arnwald | The minimal repro STEP posted in tangency-labs/solidcraft#25632 (a generated flared-tube tool) | Shared by its author in the public issue as the repro for this bug |
