@@ -3220,6 +3220,42 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
     if segs.len() > MAX_EDGES {
         return regions.to_vec();
     }
+    // A neighbouring profile can use only part of a restored spline span (or line).
+    // Put both copies on the same partition before matching opposite boundaries. Use
+    // exact curve projection, not the display chords, and keep each piece's loop id.
+    // Near-end corners retain the existing ENDPOINT_JOIN_TOL matching below.
+    let mut ends: Vec<_> = segs.iter().zip(&loop_ids).flat_map(|(s, id)| [(s.start(), *id), (s.end(), *id)]).collect();
+    ends.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    let mut pieces = Vec::new();
+    let mut piece_loops = Vec::new();
+    for (seg, id) in segs.iter().zip(&loop_ids) {
+        let bounds = seg.bounds().inflated(SAMPLE_TOL + MERGE_TOL);
+        let from = ends.partition_point(|(p, _)| p.x < bounds.min.x);
+        let mut cuts = vec![0.0, 1.0];
+        for &(p, other) in ends.get(from..).unwrap_or(&[]) {
+            if p.x > bounds.max.x {
+                break;
+            }
+            if other == *id || !bounds.contains(p) {
+                continue;
+            }
+            let t = seg.closest_param(p);
+            if (1e-9..1.0 - 1e-9).contains(&t) && seg.point_at(t).dist(p) <= MERGE_TOL && p.dist(seg.start()) > tol && p.dist(seg.end()) > tol {
+                cuts.push(t);
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        for pair in cuts.windows(2) {
+            pieces.push(seg.part(pair[0], pair[1]));
+            piece_loops.push(*id);
+        }
+        if pieces.len() > MAX_EDGES {
+            return regions.to_vec();
+        }
+    }
+    segs = pieces;
+    loop_ids = piece_loops;
     // Drop pairs that run against each other (shared boundaries and exact slits).
     // Pass 1 matches exact opposite segments within MERGE_TOL first (including zero-width slits
     // within a single loop, e.g. a ring cut by a radial seam, while leaving slivers wider than
@@ -3752,6 +3788,87 @@ mod tests {
         let inside = profiles.iter().find(|p| !p.outer_curves.contains(&bulge)).unwrap();
         assert!(lens.area > 0.1 && lens.area < inside.area * 0.2, "{} of {}", lens.area, inside.area);
         assert!(lens.region.outer.joints().all(|(a, b)| a.end().dist(b.start()) < 1e-6), "{:?}", lens.region.outer.segs);
+    }
+
+    /// Two sides can restore the same carrier with different span partitions.
+    #[test]
+    fn profiles_merge_shared_cubic_with_different_partitions() {
+        let curve = Seg2::Cubic { p0: Vec2::new(0., 5.), p1: Vec2::new(3., 7.), p2: Vec2::new(7., 7.), p3: Vec2::new(10., 5.) };
+        let (left, right) = curve.split_at(0.4);
+        let lower = Region2 {
+            outer: Loop2 {
+                segs: vec![
+                    Seg2::Line { a: Vec2::new(0., 0.), b: Vec2::new(10., 0.) },
+                    Seg2::Line { a: Vec2::new(10., 0.), b: curve.end() },
+                    curve.reversed(),
+                    Seg2::Line { a: curve.start(), b: Vec2::new(0., 0.) },
+                ],
+            },
+            holes: Vec::new(),
+        };
+        let upper = Region2 {
+            outer: Loop2 {
+                segs: vec![
+                    left,
+                    right,
+                    Seg2::Line { a: curve.end(), b: Vec2::new(10., 10.) },
+                    Seg2::Line { a: Vec2::new(10., 10.), b: Vec2::new(0., 10.) },
+                    Seg2::Line { a: Vec2::new(0., 10.), b: curve.start() },
+                ],
+            },
+            holes: Vec::new(),
+        };
+        let merged = merge_regions(&[lower, upper]);
+        assert_eq!(merged.len(), 1);
+        assert!(merged[0].holes.is_empty());
+        assert!((merged[0].outer.signed_area() - 100.).abs() < 1e-9);
+        assert!(merged[0].outer.segs.iter().all(|s| matches!(s, Seg2::Line { .. })));
+        assert!(merged[0].outer.joints().all(|(a, b)| a.end().dist(b.start()) < 1e-9));
+    }
+
+    /// Adjacent picks must remove the whole internal spline, including its cut span.
+    #[test]
+    fn profiles_merge_fit_spline_crossed_between_fit_points() {
+        for crossing_is_fit_point in [false, true] {
+            let mut sk = Sketch::new();
+            let fit = if crossing_is_fit_point {
+                vec![(-6., 1.), (0., 0.), (10., 3.), (20., 4.5), (30., 3.), (40., 0.), (44., -2.)]
+            } else {
+                vec![(-6., 1.), (0., 0.), (10., 3.), (20., 4.5), (30., 3.), (39., 0.5), (41., -0.5), (44., -2.)]
+            };
+            let pts = fit.into_iter().map(|(x, y)| sk.add_point(Vec2::new(x, y), None).unwrap()).collect();
+            sk.add_curve(CurveKind::Spline { pts, control: false, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None).unwrap();
+            for (a, b) in [
+                ((44., -2.), (49., -2.)),
+                ((49., -2.), (49., 20.)),
+                ((49., 20.), (-11., 20.)),
+                ((-11., 20.), (-6., 1.)),
+                ((0., 0.), (41., 0.)),
+            ] {
+                sk.add_line(Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), None, None, None).unwrap();
+            }
+            let profiles = find_profiles(&sk);
+            let regions: Vec<_> = [Vec2::new(20., 12.), Vec2::new(20., 2.)]
+                .into_iter()
+                .map(|p| profiles.iter().find(|r| r.contains(p)).unwrap().region.clone())
+                .collect();
+            for region in &regions {
+                let single = solidcraft_kernel::extrude(&solidcraft_kernel::api::record::Plane::XY, std::slice::from_ref(region), 0., 10.).unwrap();
+                assert_eq!(single.len(), 1);
+                assert!(single[0].validity().is_empty());
+            }
+            let area: f64 = regions.iter().map(|r| r.outer.signed_area().abs()).sum();
+            let merged = merge_regions(&regions);
+            assert_eq!(merged.len(), 1);
+            assert!((merged[0].outer.signed_area().abs() - area).abs() < 1e-6);
+            let bodies = solidcraft_kernel::extrude(&solidcraft_kernel::api::record::Plane::XY, &merged, 0., 10.)
+                .unwrap_or_else(|e| panic!("{e}: merged boundary {merged:?}"));
+            assert_eq!(bodies.len(), 1);
+            assert_eq!(bodies[0].shell_count(), 1);
+            assert!(bodies[0].validity().is_empty());
+            let volume = bodies[0].volume_at(1e-6).unwrap();
+            assert!((volume - area * 10.).abs() < 1e-4, "{volume} vs {}", area * 10.);
+        }
     }
 
     /// #20555: a region whose end runs along a spline split in two and a copy of it 0.0004 mm
