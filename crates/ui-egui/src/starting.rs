@@ -139,16 +139,10 @@ impl<T> Starting<T> {
             }
             let painter = ui.painter();
             let c = rect.center();
-            let title = if cfg!(feature = "sc3000") { solidcraft_ui_text::tr!("sc3000.title") } else { "SolidCraft" };
+            let title = if cfg!(feature = "sc3000") { crate::tr!("sc3000.title") } else { "SolidCraft" };
             painter.text(c - vec2(0.0, 28.0), Align2::CENTER_BOTTOM, title, FontId::proportional(t.font_display), t.text);
             #[cfg(feature = "sc3000")]
-            painter.text(
-                c - vec2(0.0, 12.0),
-                Align2::CENTER_BOTTOM,
-                solidcraft_ui_text::tr!("sc3000.tagline"),
-                FontId::proportional(t.font_small),
-                t.text_dim,
-            );
+            painter.text(c - vec2(0.0, 12.0), Align2::CENTER_BOTTOM, crate::tr!("sc3000.tagline"), FontId::proportional(t.font_small), t.text_dim);
             // Steps done of all of them; a step that runs long holds the bar where it is.
             let bar = egui::Rect::from_center_size(c, vec2(240.0, 4.0));
             painter.rect_filled(bar, 2.0, t.border);
