@@ -467,7 +467,10 @@ pub(crate) fn chamfer_face_dirs(app: &SolveApp, d: &Dialog, at: Vec3) -> Option<
 pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, p: Pos2) -> bool {
     // The triad only registers an egui hit widget after a handle is under the pointer.
     // Test its geometry before navigation, including the first frame entering a handle.
-    crate::joint_handles::owns_pointer(app, proj, p)
+    app.dialog.as_ref().is_some_and(|d| normal_arrow_handles(app, proj, d).iter().any(|(_, _, _, end)| {
+        egui::Rect::from_center_size(*end, vec2(20.0, 20.0)).contains(p)
+    }))
+        || crate::joint_handles::owns_pointer(app, proj, p)
         || app.dialog.as_ref().and_then(|d| crate::dialogs_move::triad(app, d)).is_some_and(|t| crate::gizmo::contains_pointer(proj, &t, p))
         || app.dialog.as_ref().and_then(|d| crate::dialogs::section_triad(app, d)).is_some_and(|t| crate::gizmo::contains_pointer(proj, &t, p))
         || app
@@ -526,7 +529,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj
         app.dialog = Some(d);
         return;
     }
-    draw_normal_arrows(app, painter, proj, &d);
+    draw_normal_arrows(app, ui, painter, proj, &mut d);
     if let Kind::Measure { result, show, labels, dual_units, .. } = &mut d.kind {
         labels.start_frame();
         if !ui.input(|i| i.pointer.primary_down()) {
@@ -3612,7 +3615,12 @@ pub(crate) fn projected_rotation_angle(
 /// a point on it, the way it will face once Reverse Normal turns it over, or the way Thicken
 /// grows the wall (both ways when Symmetric, against the normal for a negative thickness). The
 /// mesh only places the arrow on the face; the direction is the face's exact normal there.
+#[cfg(test)]
 pub(crate) fn normal_arrows(app: &SolveApp, d: &Dialog) -> Vec<(Vec3, Vec3)> {
+    normal_arrow_faces(app, d).into_iter().map(|(_, _, at, n)| (at, n)).collect()
+}
+
+fn normal_arrow_faces(app: &SolveApp, d: &Dialog) -> Vec<(String, usize, Vec3, Vec3)> {
     use crate::dialogs_surface::Surf;
     let sides: &[f64] = match &d.kind {
         Kind::Surface(Surf::ReverseNormal) => &[-1.0],
@@ -3637,7 +3645,7 @@ pub(crate) fn normal_arrows(app: &SolveApp, d: &Dialog) -> Vec<(Vec3, Vec3)> {
         }
         for (face, at) in picks {
             if let Ok(Some(n)) = b.body.face_normal_at(face, at) {
-                out.extend(sides.iter().map(|s| (at, n * *s)));
+                out.extend(sides.iter().map(|s| (name.clone(), face, at, n * *s)));
             }
         }
     }
@@ -3664,21 +3672,47 @@ fn face_spots(body: &solidcraft_engine::kernel::Body) -> Vec<(usize, Vec3)> {
         .collect()
 }
 
-fn draw_normal_arrows(app: &SolveApp, painter: &egui::Painter, proj: &Proj, d: &Dialog) {
-    let arrows = normal_arrows(app, d);
-    if arrows.is_empty() {
-        return;
-    }
-    let ink = Tokens::get().manipulator;
+fn normal_arrow_handles(app: &SolveApp, proj: &Proj, d: &Dialog) -> Vec<(String, Vec3, Pos2, Pos2)> {
     let step = app.cam.half_height() * 0.01;
-    for (at, n) in arrows {
-        let (Some(a), Some(b)) = (proj.to_screen(at), proj.to_screen(at + n * step)) else { continue };
-        // The arrow is 48 points long on screen, whatever the zoom.
+    normal_arrow_faces(app, d).into_iter().filter_map(|(body, _face, at, n)| {
+        let a = proj.to_screen(at)?;
+        let b = proj.to_screen(at + n * step)?;
         let pixels = (b - a).length();
-        if pixels < 1e-3 {
-            continue;
+        (pixels >= 1e-3).then(|| (body, at, a, a + (b - a) * (48.0 / pixels)))
+    }).collect()
+}
+
+/// Apply arrow gestures through the same command and parameter paths as the tool panel.
+pub(crate) fn flip_normal_arrow(app: &mut SolveApp, d: &mut Dialog, body: &str, at: Vec3) {
+    use crate::dialogs_surface::Surf;
+    match &mut d.kind {
+        Kind::Surface(Surf::ReverseNormal) => {
+            if let Err(error) = app.run("surface.reverse_normal", serde_json::json!({"body": body, "faces": [[at.x, at.y, at.z]]})) {
+                d.error = Some(error.to_string());
+            }
         }
-        arrow(painter, a, a + (b - a) * (48.0 / pixels), ink);
+        Kind::Surface(Surf::Thicken { thickness, symmetric, .. }) => {
+            // Preserve expressions and units, including named design parameters.
+            *thickness = format!("-({thickness})");
+            *symmetric = false;
+        }
+        _ => {}
+    }
+}
+
+fn draw_normal_arrows(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj, d: &mut Dialog) {
+    for (i, (body, face, a, end)) in normal_arrow_handles(app, proj, d).into_iter().enumerate() {
+        let response = ui.interact(
+            egui::Rect::from_center_size(end, vec2(20.0, 20.0)),
+            egui::Id::unique(("surface_normal", i)),
+            egui::Sense::click(),
+        );
+        crate::scenario::publish_handle(&format!("surface_normal_{i}"), end);
+        let ink = if response.hovered() { Tokens::get().accent } else { Tokens::get().manipulator };
+        arrow(painter, a, end, ink);
+        if response.clicked() {
+            flip_normal_arrow(app, d, &body, face);
+        }
     }
 }
 

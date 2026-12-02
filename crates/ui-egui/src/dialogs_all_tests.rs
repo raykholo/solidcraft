@@ -4754,6 +4754,10 @@ fn reverse_normal_and_thicken_show_the_surface_normal_as_an_arrow() {
         *thickness = "2".into();
     }
     assert_eq!(dirs(&h, &thicken), [1]);
+    crate::canvas::flip_normal_arrow(&mut h.app, &mut thicken, "Sheet", solidcore_record::Vec3::new(5.0, 5.0, 0.0));
+    assert_eq!(dirs(&h, &thicken), [-1], "clicking the arrow reverses the growth side");
+    crate::canvas::flip_normal_arrow(&mut h.app, &mut thicken, "Sheet", solidcore_record::Vec3::new(5.0, 5.0, 0.0));
+    assert_eq!(dirs(&h, &thicken), [1]);
     if let Kind::Surface(Surf::Thicken { thickness, .. }) = &mut thicken.kind {
         *thickness = "-2".into();
     }
