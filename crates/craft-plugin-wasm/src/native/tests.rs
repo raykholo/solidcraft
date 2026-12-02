@@ -19,6 +19,8 @@ struct App {
     cancelled: bool,
     no_design: bool,
     fail_commit: bool,
+    command_error: Option<HostError>,
+    command_calls: usize,
     unchanged_at_commit: Option<PathBuf>,
     /// The sensitive group `app.write` is in, and the groups the user granted.
     write_group: Option<String>,
@@ -83,6 +85,12 @@ impl PluginHost for App {
         ]
     }
     fn run_command(&mut self, name: &str, _: &Value) -> Result<Value> {
+        self.command_calls += 1;
+        if self.command_calls == 2
+            && let Some(error) = &self.command_error
+        {
+            return Err(error.clone());
+        }
         if name == "document.inspect" {
             return Ok(json!({"name":"Bracket","bodies":1}));
         }
@@ -898,6 +906,50 @@ fn edit_commands_commit_as_one_transaction_and_instances_are_fresh() {
     run(&mut app, &manifest(), &component("call $box"), "make", &json!({})).unwrap();
     assert_eq!((app.value, app.begins, app.commits, app.rollbacks), (3, 3, 2, 1));
 }
+// The guest checks that its second call failed, handles it, and calls again. The
+// last reply is its result, so both continuation and transaction publication are observable.
+#[test]
+fn handled_command_refusal_continues_and_commits() {
+    for version in ["0.1.0", "0.2.0"] {
+        let mut app = App {
+            command_error: Some(HostError::CommandFailed { command: "app.write".into(), reason: "invalid parameters".into() }),
+            ..Default::default()
+        };
+        let bytes = component_for(
+            version,
+            "call $box call $box i32.const 0 i32.load i32.const 1 i32.ne if unreachable end call $box",
+        );
+        let result = run(&mut app, &manifest(), &bytes, "make", &json!({})).unwrap();
+        assert_eq!(result, json!({"value":2}));
+        assert_eq!((app.command_calls, app.value, app.commits, app.rollbacks), (3, 2, 1, 0));
+    }
+}
+
+#[test]
+fn unhandled_command_refusal_rolls_back() {
+    let error = HostError::CommandFailed { command: "app.write".into(), reason: "invalid parameters".into() };
+    let mut app = App { value: 7, command_error: Some(error.clone()), ..Default::default() };
+    let result = run(&mut app, &manifest(), &component("call $box call $box"), "make", &json!({}));
+    assert_eq!(result.unwrap_err(), error);
+    assert_eq!((app.value, app.commits, app.rollbacks), (7, 0, 1));
+}
+
+#[test]
+fn handled_host_command_failures_still_poison_the_run() {
+    for error in [
+        HostError::PermissionDenied { permission: "command authority".into() },
+        limit("command budget"),
+        HostError::Cancelled,
+        trap("host failure"),
+    ] {
+        let mut app = App { value: 7, command_error: Some(error.clone()), ..Default::default() };
+        // The third call must not reach the app, even though the guest ignores the error.
+        let result = run(&mut app, &manifest(), &component("call $box call $box call $box"), "make", &json!({}));
+        assert_eq!(result.unwrap_err(), error);
+        assert_eq!((app.command_calls, app.value, app.commits, app.rollbacks), (2, 7, 0, 1));
+    }
+}
+
 #[test]
 fn raised_host_call_budget_commits_three_hundred_calls_and_exhaustion_rolls_back() {
     let bytes = component(&"call $box ".repeat(300));

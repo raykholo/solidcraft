@@ -42,8 +42,11 @@ supplies an owned scratch session and adopts its edits only after a successful c
    `Session::execute` on a scratch session, under an empty file scope (a granted `file` or
    `doc` command sees only the granted folders; see below).
    Explicit paths and implicit reads during feature evaluation cannot inherit the caller's broader
-   file access. Results are bounded JSON. Refused calls poison the transaction, even if guest code
-   catches the error and returns success. A feature that fails to compute is not a refusal: the
+   file access. Results are bounded JSON. A command's own refusal (`command-failed`), such as
+   invalid command parameters or geometry the command cannot build, returns to the guest without
+   ending the run. The guest can handle it and continue; returning the error still rolls back the run.
+   Host refusals (including missing authority, runtime limits and cancellation) poison the
+   transaction even if guest code catches the error and returns success. A feature that fails to compute is not a refusal: the
    command's reply carries the feature and its `error`, as it does from a script, and the run goes
    on. The plugin can delete the feature or change it until it computes.
 6. The result must be valid JSON, every feature the run added or changed must evaluate (unless it
@@ -133,7 +136,7 @@ the user grants it, as folders are:
 
 A manifest that lists a grouped command without its group is refused when it is read. A refused
 call is a typed `permission_denied` error naming the group, and it poisons the transaction like
-any other refusal. Ungrouped commands run under an empty file scope, so even a feature that names
+other host refusals. Ungrouped commands run under an empty file scope, so even a feature that names
 an external font or linked design gets no file access. A granted `file` or `doc` command runs within the approved folders requested by its manifest. Known input-only commands (`component.insert_design` and the link commands above, `file.insert_step`, `file.insert_mesh`, `file.insert_gerber`, `file.gerber_files`, `sketch.insert_dxf`, `sketch.insert_svg`) may read files from read-only grants. Commands that can write files, and commands that have not been reviewed as input-only, keep the stricter scope requiring both read and write approval. A read-only grant never authorizes a save, export, copy, move or delete. In such a command's parameters, any string `grant:<name>/<path>` names a file in the folder granted as `<name>`. The host replaces it with that file's absolute path before the command runs (`SolidCraftHost::run_command`, `solidcraft_io::vfs::grant_path`), so the scope checks above, including links, judge it like any other path. Only the folders this command may use resolve: read grants for an input-only command, read-and-write grants otherwise. The rest must be plain names. Anything else is a `permission_denied` refusal. Outside a plugin's `file` and `doc` commands, `grant:` has no meaning: it is an ordinary path, as before.
 `plugin.install` validates its optional `approve` object against the manifest and stores grants
 by plugin id after successful publication. Each folder approval has `name`, absolute local `path`,
