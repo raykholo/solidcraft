@@ -300,7 +300,7 @@ pub fn alignment_points(selection: &[Sel]) -> Option<[Value; 2]> {
 pub fn coincident_operands(selection: &[Sel]) -> Option<Value> {
     let [a, b] = selection else { return None };
     let operand = |s: &Sel| match s {
-        Sel::SketchPoint { id } | Sel::SketchCurve { id, .. } => Some(json!(id)),
+        Sel::SketchPoint { id } | Sel::SketchCurve { id, .. } | Sel::ExternalSketchPoint { id, .. } => Some(json!(id)),
         Sel::SketchMidpoint { id } => Some(json!({"midpoint": id})),
         // An origin axis, either operand: the command projects it into the sketch.
         Sel::Axis { name } if matches!(name.as_str(), "X" | "Y" | "Z") => Some(json!({"axis": name})),

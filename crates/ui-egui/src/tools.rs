@@ -615,7 +615,8 @@ pub fn on_click(app: &mut SolveApp, proj: &Proj, pos: Pos2, shift: bool) {
             } else {
                 // Keep main's hit order unless the enhanced projection workflow is enabled.
                 hits.iter().find_map(|h| match h {
-                    Hit::SketchPoint { id, .. } | Hit::SketchCurve { id, .. } => Some(id.clone()),
+                    Hit::SketchPoint { sketch, id, .. } if Some(*sketch) == app.session.active_sketch => Some(id.clone()),
+                    Hit::SketchCurve { id, .. } => Some(id.clone()),
                     Hit::Axis { name } => axis_pick(app, &tool, name),
                     _ => None,
                 })
@@ -637,10 +638,10 @@ pub fn on_click(app: &mut SolveApp, proj: &Proj, pos: Pos2, shift: bool) {
                     })
                     .map(|r| r.to_string())
             };
-            if let Some(id) = entity
-                .or_else(model)
-                .or_else(|| if projects && app.ui.project_link_tools { project_pick(app, &hits).map(|(id, _)| id) } else { None })
-                && !tool.picks.contains(&id)
+            if let Some(id) = entity.or_else(model).or_else(|| {
+                let foreign_point = hits.iter().any(|h| matches!(h, Hit::SketchPoint { sketch, .. } if Some(*sketch) != app.session.active_sketch));
+                if projects && (app.ui.project_link_tools || foreign_point) { project_pick(app, &hits).map(|(id, _)| id) } else { None }
+            }) && !tool.picks.contains(&id)
             {
                 tool.picks.push(id);
             }
@@ -1335,6 +1336,7 @@ fn project_pick(app: &mut SolveApp, hits: &[Hit]) -> Option<(String, bool)> {
         Hit::Vertex { body, point } => Some((json!({"vertex": [point.x, point.y, point.z], "body": body}), "vertex")),
         Hit::Edge { body, mid, .. } => Some((json!({"edge": [mid.x, mid.y, mid.z], "body": body}), "edge")),
         Hit::SketchCurve { sketch, id, .. } if *sketch != active => Some((json!({"sketch": sketch, "curve": id}), "curve")),
+        Hit::SketchPoint { sketch, id, .. } if *sketch != active => Some((json!({"sketch": sketch, "point": id}), "vertex")),
         _ => None,
     })?;
     let v = app.run("sketch.project", json!({"refs": [r]})).ok()?;

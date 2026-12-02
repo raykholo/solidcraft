@@ -1048,8 +1048,29 @@ pub(super) fn project_3d_coincident_operands(s: &mut Session, p: &Value, cmd: &s
 }
 
 fn project_operands_with(s: &mut Session, p: &Value, cmd: &str, keys: &[&str], edge_kind: LinkKind) -> Result<Value> {
+    // Recorded constraint commands carry bare ids. Recover a foreign point's sketch
+    // from the selection before resolving that id in the sketch being edited.
+    let mut params = p.clone();
+    for key in keys {
+        let Some(point) = p.get(*key).and_then(Value::as_str) else { continue };
+        if s.selection.iter().any(|pick| matches!(pick, crate::Sel::SketchPoint { id } if id == point)) {
+            continue;
+        }
+        let mut sources = s.selection.iter().filter_map(|pick| match pick {
+            crate::Sel::ExternalSketchPoint { sketch, id } if id == point && Some(*sketch) != s.active_sketch => Some(*sketch),
+            _ => None,
+        });
+        if let Some(sketch) = sources.next() {
+            if sources.any(|other| other != sketch) {
+                return Err(bad(cmd, format!("ambiguous external sketch point `{point}`")));
+            }
+            params[*key] = json!({"sketch": sketch, "point": point});
+        }
+    }
+    let p = &params;
+    let projection_ref = |v: &Value| model_ref(v) || (v.get("sketch").is_some() && v.get("point").is_some());
     let middle_of = |v: &Value| v.get("midpoint").filter(|m| m.get("edge").is_some() && model_ref(m)).cloned();
-    if !keys.iter().any(|k| p.get(*k).is_some_and(|v| model_ref(v) || middle_of(v).is_some())) {
+    if !keys.iter().any(|k| p.get(*k).is_some_and(|v| projection_ref(v) || middle_of(v).is_some())) {
         return Ok(p.clone());
     }
     if s.sheet_sketching() {
@@ -1064,7 +1085,7 @@ fn project_operands_with(s: &mut Session, p: &Value, cmd: &str, keys: &[&str], e
         let Some(v) = p.get(*key) else { continue };
         if let Some(m) = middle_of(v) {
             out[*key] = json!({"midpoint": project_ref(s, &doc, id, &mut sk, &m, cmd, LinkKind::Project)?});
-        } else if model_ref(v) {
+        } else if projection_ref(v) {
             let kind = if v.get("edge").is_some() { edge_kind } else { LinkKind::Project };
             out[*key] = json!(project_ref(s, &doc, id, &mut sk, v, cmd, kind)?);
         }

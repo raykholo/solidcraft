@@ -3083,3 +3083,41 @@ fn symmetry_takes_two_points_and_an_origin_axis_from_the_selection() {
     s.selection = vec![point("p"), point("q"), axis("Y")];
     assert_eq!(spec.for_selection(&s), None);
 }
+
+#[test]
+fn coincident_projects_selected_external_sketch_points() {
+    for reverse in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "YZ"}));
+        let source = s.active_sketch.unwrap();
+        run(&mut s, "sketch.line", json!({"points": [[0, 0], [20, 30]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sketch.create", json!({"plane": "XY"}));
+        run(&mut s, "sketch.circle.center", json!({"center": [0, 40], "radius": 2}));
+        run(
+            &mut s,
+            "select.set",
+            json!({"items": [
+                {"id": "c1.center", "type": "sketch_point"},
+                {"id": "l1.end", "type": "external_sketch_point", "sketch": source}
+            ]}),
+        );
+        assert!(crate::sketch_selection::constraint_params("sketch.constraint.coincident", &s.selection, Some(&sketch(&s))).is_some());
+        let before = s.doc.to_json();
+        let params = if reverse { json!({"a": "l1.end", "b": "c1.center"}) } else { json!({"a": "c1.center", "b": "l1.end"}) };
+        run(&mut s, "sketch.constraint.coincident", params);
+        let sk = sketch(&s);
+        assert_eq!(sk.links.len(), 1);
+        // YZ (20,30) is world (0,20,30), hence XY (0,20).
+        let center = sk.point(sk.resolve_point("c1.center").unwrap()).unwrap();
+        assert!(center.dist(Vec2::new(0.0, 20.0)) < 1e-6, "{center:?}");
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(s.doc.to_json(), before);
+        run(
+            &mut s,
+            "sketch.constraint.coincident",
+            if reverse { json!({"a": "l1.end", "b": "c1.center"}) } else { json!({"a": "c1.center", "b": "l1.end"}) },
+        );
+        run(&mut s, "sketch.finish", json!({}));
+    }
+}
