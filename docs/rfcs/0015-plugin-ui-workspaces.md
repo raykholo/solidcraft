@@ -762,3 +762,94 @@ only after the user starts it, and always gives them back on Escape.
 
 A docked panel showing a screen (the same frames in a plugin panel, with the pointer) builds on the
 same worker and contract, as its own small step.
+
+
+## Proposal: host-drawn 2D pages and tool input (#24231)
+
+**Status: proposed, awaiting maintainer decision.** This section answers the three
+API design questions in [#24231](https://github.com/tangency-labs/solidcraft/issues/24231).
+It does not add a capability to released hosts or approve an implementation.
+A PCB plugin can build its headless commands first; page support must remain an
+optional capability with an explicit unsupported-capability error on older hosts.
+
+### 1. A workspace page
+
+Proposed direction: a workspace may declare a host-drawn 2D central page instead
+of the model viewport. The host retains the ribbon, panels and workspace switcher.
+This is drawing data, not a plugin renderer or a live screen from amendment 3.
+
+- Coordinates are millimetres. Named layers contain stable item ids, lines, arcs,
+  circles, polygons with holes, fills and text. Analytic definitions remain data;
+  display tessellation must not become a modelling or selection authority.
+- The host owns drawing, hit tests, hover and selection. A pick identifies the
+  page, layer and item, so ids need only be unique within their layer. The host
+  uses a documented ordering for overlapping items and draws the highlight itself.
+- Layer replacement is atomic. Invalid data leaves the previous layer intact.
+  Reject non-finite coordinates, duplicate ids and excessive item, text or byte
+  counts before changing retained data. Bound both one update and all retained
+  layers; replacing a layer must release its old buffers.
+- Colours name theme roles. More than eight board layers is a reason to propose
+  additional theme roles with light and dark examples, not arbitrary RGB values.
+  Visibility and labels also distinguish layers without depending on colour alone.
+- Pan and zoom use `navigation::handle`, following the Drawings sheet page.
+  Drawing never invokes the plugin. A pick dispatches an ordinary declared entry,
+  following `viewport-provider.on-pick` and its approval and effect checks.
+- Commands inspect page layers, visibility, items and selection, and export a
+  picture through the host renderer. Pointer-only operations have command paths.
+  Workspace exit, design close and plugin disable release the page and its data.
+
+Reuse the overlay layer vocabulary where its meaning agrees. Do not flatten
+analytic 2D items into a 3D polyline API merely to share a transport. The page's
+versioned contract, budgets and picking rules need review before implementation.
+A first implementation needs web support, command-driven coverage and its own
+1280×720 and small-window pictures.
+
+### 2. Tools on the page
+
+Proposed direction: a separately declared, optional tool-session capability.
+Reuse section 6d of RFC 0002's worker, invocation budgets and cancellation rules;
+a background subscription alone must not grant pointer or keyboard access.
+A session lasts for one active tool, not for the lifetime of the app or design.
+
+- Explicit begin, update, finish and cancel commands drive the same session as
+  pointer and key input. Updates contain page coordinates, modifiers and a
+  sequence number. The host keeps at most one running move and the newest pending
+  move. Click, finish and cancel are ordered boundaries, not disposable moves.
+- A warm instance runs serially on a worker. No callback runs on the window
+  thread, on repaint or while idle. Each call has fuel and deadline limits;
+  retained guest memory and host preview buffers have total limits too.
+- Updates read a design snapshot and return preview layers only. The host refuses
+  design, storage and file writes even if the plugin holds those grants.
+  Replies carry session, design revision and sequence; stale replies are discarded.
+- Finish uses an ordinary declared entry with explicit final parameters. It must
+  not depend on volatile preview memory surviving. The host checks the revision
+  again and adopts a successful edit as one undo step. Failure leaves no edit.
+- Escape belongs to the shared host controls. Cancel, tool replacement, workspace
+  exit, design close, disable, trap and budget exhaustion stop the session and
+  remove previews. Late replies cannot restore them. Text fields keep their keys;
+  tool input is delivered only while the page has focus.
+
+Ship the page and click-to-command path independently. Tool sessions require
+additional review of ordering, cancellation and headless equivalence before they
+can replace that initial interaction.
+
+### 3. Resource limits
+
+Proposed policy: bounded execution, approval and cancellation are fixed design
+requirements. The numeric ceilings are resource policy, not PCB-specific bans.
+A measured proposal can change a ceiling without removing those requirements.
+No ceiling changes in this proposal.
+
+| Limit in the issue | Direction and evidence needed |
+|---|---|
+| 32 entries | Consider growth after counting public commands rather than internal functions. Measure manifest parsing, approval UI and tool discovery with the proposed count. Thousands of commands need usable discovery as well as a larger array. |
+| 64 KiB manifest | Prefer bounded package schema files over one huge manifest. Define path validation, aggregate expanded-schema limits and approval hashing. Existing local `$defs` sharing can reduce duplication today. Output schemas need their own contract and validation proposal; external files alone do not add them. |
+| 1 MiB whole-file calls | Use the existing `folders@0.1` read interface for approved project folders: `folders.size` and `folders.read(grant, path, offset, len)`, with at most 1 MiB per read. This is a read path, not a large-file write API. Chunked writes would need bounded staging and atomic publication on success. |
+| 16 MiB main document; 256 MiB files per design | Keep the main document as compact metadata and references; existing storage supports chunked reads of document data and blobs. Splitting data does not bypass the aggregate quota. Measure save/load, undo retention, browser memory and cancellation before raising either quota. |
+| 600-second deadline | Current host policy already permits configured guest deadlines; importers retain their existing 600,000 ms ceiling unless the user raises it. Measure the actual job path before proposing another change. Long jobs still need progress, cancellation and bounded fuel and memory. A workspace page grants no extra job budget. |
+
+Implementation references for this policy are `crates/craft-plugin/src/lib.rs`
+(manifest and host limits), `crates/craft-plugin/src/schema_refs.rs` (local schema
+sharing), `crates/engine/src/plugin/storage.rs` (document and blob limits), and
+`docs/plugins.md` (folder reads and approvals). These describe current main;
+they do not promise that an older official release exposes every interface.
