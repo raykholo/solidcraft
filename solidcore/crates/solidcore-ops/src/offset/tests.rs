@@ -75,6 +75,79 @@ fn a_block_shells_to_its_closed_forms() {
     assert!(rel(volume(&b), 32.0 * 22.0 * 11.0 - ABC) < 1e-9);
 }
 
+/// #25333: the inward parallel sections of an ellipse have Steiner area
+/// A(d) = 600*pi - L*d + pi*d^2. The cavity's inset is z*tan(theta)
+/// + w/cos(theta), between z=w and z=25-w. All insets here are below
+/// the ellipse's minimum curvature radius, b^2/a = 40/3.
+#[test]
+fn a_tapered_ellipse_shells_closed_to_steiners_volume() {
+    use crate::sweep::{extrude, Curve, DraftCorner};
+
+    all_fixes();
+    let q = std::f64::consts::FRAC_1_SQRT_2;
+    let profile = Curve::Nurbs {
+        degree: 2,
+        points: vec![
+            [30.0, 0.0, 0.0, 1.0],
+            [30.0, 20.0, 0.0, q],
+            [0.0, 20.0, 0.0, 1.0],
+            [-30.0, 20.0, 0.0, q],
+            [-30.0, 0.0, 0.0, 1.0],
+            [-30.0, -20.0, 0.0, q],
+            [0.0, -20.0, 0.0, 1.0],
+            [30.0, -20.0, 0.0, q],
+            [30.0, 0.0, 0.0, 1.0],
+        ],
+        knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
+    };
+    // Composite Simpson integration of the exact ellipse speed. Even a
+    // conservative bound of 1e6 on its fourth derivative gives <1e-8 mm
+    // error for the perimeter at 4096 intervals per quadrant.
+    let n = 4096;
+    let h = (PI / 2.0) / f64::from(n);
+    let speed = |u: f64| (900.0 * u.sin().powi(2) + 400.0 * u.cos().powi(2)).sqrt();
+    let sum: f64 = (1..n)
+        .map(|i| (if i % 2 == 0 { 2.0 } else { 4.0 }) * speed(f64::from(i) * h))
+        .sum();
+    let perimeter = 4.0 * h / 3.0 * (speed(0.0) + speed(PI / 2.0) + sum);
+    for (degrees, wall) in [
+        (0.0_f64, 1.9),
+        (3.0, 1.9),
+        (3.0, 1.0),
+        (3.0, 0.5),
+        (1.0, 1.9),
+    ] {
+        let angle = degrees.to_radians();
+        let t = angle.tan();
+        let integral = |lo: f64, hi: f64, inset: f64| {
+            let constant = 600.0 * PI - perimeter * inset + PI * inset * inset;
+            let linear = -perimeter * t + 2.0 * PI * inset * t;
+            constant * (hi - lo)
+                + linear * (hi * hi - lo * lo) / 2.0
+                + PI * t * t * (hi.powi(3) - lo.powi(3)) / 3.0
+        };
+        let expected = integral(0.0, 25.0, 0.0) - integral(wall, 25.0 - wall, wall / angle.cos());
+        let b = extrude(
+            &[profile.clone()],
+            [0.0, 0.0, 1.0],
+            25.0,
+            angle,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap();
+        shell(&b, &order(&b), &[], -wall).unwrap();
+        b.check_solid().unwrap();
+        // A 1e-5 mm fit over <2e4 mm^2 of boundary contributes <0.2 mm^3;
+        // allow 0.5 mm^3 including volume quadrature and both fitted boundaries.
+        let actual = volume(&b);
+        assert!(
+            (actual - expected).abs() < 0.5,
+            "{degrees} deg, wall {wall}: {actual} vs {expected}"
+        );
+    }
+}
+
 /// A shell keeps its rounds by their definitions. The shell's working copy is the body
 /// itself, definitions included, so a round's offset is the round of the moved radius on the
 /// offset supports (`Surface::create_offset_surface`, solidcore #2487), not a generic offset of
