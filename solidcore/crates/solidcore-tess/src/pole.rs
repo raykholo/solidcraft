@@ -21,7 +21,7 @@
 //!
 //! Either is a display normal and decides nothing a model depends on.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use solidcore::eval::{EvalError, EvalSurface};
 use solidcore_record::Vec3;
@@ -141,40 +141,31 @@ pub(crate) fn limit_normal(
 /// what shading shows.
 const TURN: f64 = 1e-6;
 
-/// The boundary nodes of `f` at a collapsed side where the evaluator gives a normal, at those
-/// points where some incident triangle's limit normal is another one: every node of the face
-/// at such a point. A collapsed side has a node at each of its ends, so only nodes sharing
-/// their point with another are classified. A point the classifier or the limit refuses keeps
-/// the evaluator's normals.
+/// Boundary nodes at a collapsed side whose incident triangles need different limit normals.
+/// Classify the surface, not repeated position bits: a pole can have only one boundary node,
+/// and evaluations of the same translated apex need not round to identical positions.
 fn turning(s: &EvalSurface, f: &FacePlan, reach: f64) -> Vec<u32> {
-    let key = |p: &Vec3| [p.x, p.y, p.z].map(f64::to_bits);
-    let mut shared = BTreeMap::<[u64; 3], Vec<u32>>::new();
-    for (k, p) in (0u32..).zip(&f.fixed) {
-        shared.entry(key(p)).or_default().push(k);
+    let at: Vec<(u32, usize, Vec3)> = (0u32..)
+        .zip(&f.fixed)
+        .filter_map(|(k, _)| {
+            let q = *f.uv.get(k as usize)?;
+            let along = pole_dir(s, q, reach).ok().flatten()?;
+            let (_, n) = s.eval(q[0], q[1]).ok()?;
+            Some((k, along, solidcore_convert::record_vec3(n)))
+        })
+        .collect();
+    let names: Vec<u32> = at.iter().map(|(k, ..)| *k).collect();
+    let turns = at.iter().any(|&(k, along, n)| {
+        f.triangles.iter().filter(|t| t.contains(&k)).any(|t| {
+            limit_normal(s, f, k, t, along, &names, reach)
+                .is_ok_and(|limit| (limit - n).len() > TURN)
+        })
+    });
+    if turns {
+        names
+    } else {
+        Vec::new()
     }
-    let mut out = Vec::new();
-    for nodes in shared.values().filter(|n| n.len() > 1) {
-        let at: Vec<(u32, usize, Vec3)> = nodes
-            .iter()
-            .filter_map(|&k| {
-                let q = *f.uv.get(k as usize)?;
-                let along = pole_dir(s, q, reach).ok().flatten()?;
-                let (_, n) = s.eval(q[0], q[1]).ok()?;
-                Some((k, along, solidcore_convert::record_vec3(n)))
-            })
-            .collect();
-        let names: Vec<u32> = at.iter().map(|(k, ..)| *k).collect();
-        let turns = at.iter().any(|&(k, along, n)| {
-            f.triangles.iter().filter(|t| t.contains(&k)).any(|t| {
-                limit_normal(s, f, k, t, along, &names, reach)
-                    .is_ok_and(|limit| (limit - n).len() > TURN)
-            })
-        });
-        if turns {
-            out.extend(names);
-        }
-    }
-    out
 }
 
 /// The first direction (u, then v) `s` is collapsed along at `q` to within `reach`, as the
@@ -411,4 +402,66 @@ pub(crate) fn apply(
         }
     }
     Ok((kept_p, kept_n, triangles))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use solidcore::eval::EvalCurve;
+
+    #[test]
+    fn translated_cone_apex_normals_do_not_require_duplicate_position_bits() {
+        // The report's 0.7 mm diameter, -55 degree taper at (-15, 17, 1.3).
+        // Height to the apex is r / tan(55 degrees), less than the requested 1 mm.
+        let r = 0.35;
+        let h = r / 55f64.to_radians().tan();
+        let s = EvalSurface::Revolved {
+            profile: EvalCurve::new(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![[0.0, 0.0, h, 1.0], [r, 0.0, 0.0, 1.0]],
+            ),
+            origin: solidcore::Vec3::ZERO,
+            axis: solidcore::Vec3::Z,
+            transform: [
+                [1.0, 0.0, 0.0, -15.0],
+                [0.0, 1.0, 0.0, 17.0],
+                [0.0, 0.0, 1.0, 1.3],
+            ],
+            swap: false,
+        };
+        for separate in [false, true] {
+            let mut f = FacePlan {
+                uv: vec![[0.0, 0.0], [1.0, 0.2], [1.0, 0.6], [1.0, 1.0]],
+                triangles: vec![[0, 1, 2], [0, 2, 3]],
+                ..FacePlan::default()
+            };
+            f.fixed = f
+                .uv
+                .iter()
+                .map(|q| solidcore_convert::record_vec3(s.eval(q[0], q[1]).unwrap().0))
+                .collect();
+            if separate {
+                // Same pole, independently rounded boundary coordinates.
+                f.uv.push([0.0, 0.0]);
+                f.fixed.push(f.fixed[0] + Vec3::new(1e-14, 0.0, 0.0));
+                f.triangles[1][0] = 4;
+            }
+            split_turning(&s, &mut f, 1e-9);
+            assert_ne!(f.triangles[0][0], f.triangles[1][0]);
+            for (t, theta) in f.triangles.iter().zip([0.4f64, 0.8]) {
+                let q = f.uv[t[0] as usize];
+                assert!((q[1] - theta).abs() < 1e-12);
+                let n = s.eval(q[0], q[1]).unwrap().1;
+                // Apex-to-base profile cross angular derivative points outward.
+                let length = r.hypot(h);
+                let exact = solidcore::Vec3::new(
+                    h * theta.cos() / length,
+                    h * theta.sin() / length,
+                    r / length,
+                );
+                assert!((n - exact).length() < 1e-12);
+            }
+        }
+    }
 }
