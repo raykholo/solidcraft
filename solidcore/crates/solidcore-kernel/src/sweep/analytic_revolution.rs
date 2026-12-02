@@ -547,13 +547,24 @@ impl Layout {
             .and_then(|row| row.get(1))
             .copied()
             .unwrap_or(Vec3::ZERO);
-        let centre = surface.evaluate(k, d.evaluate(0.5, 0.5), 1, 0, flags)?;
-        let point = centre.first().and_then(|row| row.first()).copied();
-        let du = centre.get(1).and_then(|row| row.first()).copied();
-        let turn = match (point, du) {
-            (Some(p), Some(du)) => du.dot(axis.cross(p - base_pt)).signum(),
-            _ => 0.0,
-        };
+        // The midpoint can be a horn torus's pole. There du vanishes and
+        // its rounding noise has no orientation. Take the sample furthest from
+        // the axis instead, so the sense is measured on a regular parallel.
+        let mut largest_radius_sq = 0.0;
+        let mut turn = 0.0;
+        for v in [0.25, 0.5, 0.75] {
+            let sample = surface.evaluate(k, d.evaluate(0.5, v), 1, 0, flags)?;
+            let point = sample.first().and_then(|row| row.first()).copied();
+            let du = sample.get(1).and_then(|row| row.first()).copied();
+            if let (Some(p), Some(du)) = (point, du) {
+                let radial = axis.cross(p - base_pt);
+                let radius_sq = radial.dot(radial);
+                if radius_sq > largest_radius_sq {
+                    largest_radius_sq = radius_sq;
+                    turn = du.dot(radial).signum();
+                }
+            }
+        }
         Ok(Self {
             corners,
             start_tangent,
@@ -774,6 +785,37 @@ mod tests {
                         "{name} {angle}"
                     );
                 }
+            }
+        }
+    }
+
+    /// #24225: the midpoint of this full circle is on the horn's axis.
+    /// Solver residuals must not make the orientation test discard its analytic face.
+    #[test]
+    fn near_tangent_circle_keeps_analytic_revolution() {
+        let k = Kernel::default();
+        for offset in [0.0, 1.00481e-10, -1.00481e-10, 0.01] {
+            for direction in [Vec3::Z, -Vec3::Z] {
+                let curve = arc(
+                    Vec3::new(10.0 + offset, 0.0, 15.910385804698615),
+                    Vec3::X,
+                    direction,
+                    10.0,
+                    0.0,
+                    360.0,
+                );
+                let surface = analytic_revolution(
+                    &k,
+                    &curve,
+                    Vec3::ZERO,
+                    Vec3::Z,
+                    360.0,
+                    1e-6,
+                    None,
+                )
+                .unwrap()
+                .expect("analytic torus even when the midpoint is a pole");
+                assert_eq!(kind(&surface), "torus");
             }
         }
     }

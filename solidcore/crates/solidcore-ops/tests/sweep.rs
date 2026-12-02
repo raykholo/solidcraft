@@ -3740,3 +3740,21 @@ fn ends_back_to_back_share_area_only_where_the_section_overlaps_itself() {
         None
     );
 }
+
+/// #24225: a diameter-20 circle dimensioned 10 from Z has a solver residual.
+/// Pappus gives V = (pi r^2)(2 pi R), including the horn limit R = r.
+#[test]
+fn near_tangent_circle_revolves_to_a_solid() {
+    for offset in [0.0, 1.00481e-10, -1.00481e-10, 0.01] {
+        let profile = vec![circle(
+            [10.0 + offset, 0.0, 15.910385804698615],
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            10.0,
+        )];
+        let body = revolve(&profile, [0.0; 3], Z, TAU, true).unwrap();
+        let expected = 2.0 * PI * PI * 100.0 * (10.0 + offset.max(0.0));
+        let volume = body.volume(1e-8).unwrap();
+        assert!(rel(volume, expected) < 1e-9, "offset {offset}: {volume}");
+    }
+}
