@@ -533,13 +533,37 @@ impl FilletSession<'_> {
                 },
             });
         }
-        Ok((edges, sizes, supports))
+        // A face-boundary selection can include the tangent rail of an earlier round.
+        // It has no wedge and must not become a chamfer solver or a corner participant.
+        // Only a whole-edge proof removes it; an undecided edge keeps its construction.
+        let angle = k.tolerances.ang_tol_deg * (crate::math::PI / 180.0);
+        let mut kept_edges = Vec::new();
+        let mut kept_sizes = Vec::new();
+        let mut kept_supports = Vec::new();
+        for (index, &id) in edges.iter().enumerate() {
+            self.blendable_edgeuse(k, id)?;
+            if matches!(
+                crate::query::tangent_edge::tangent_all_along(k, self.objects.target, id, angle)?,
+                Some(crate::query::tangent_edge::Tangency::Tangent)
+            ) {
+                continue;
+            }
+            kept_edges.push(id);
+            kept_sizes.push(value(OP_ALONG, &sizes, index)?);
+            kept_supports.push(value(OP_ALONG, &supports, index)?);
+        }
+        if kept_edges.is_empty() {
+            // A selection with no wedge cannot define a chamfer.
+            return Err(size_invalid(value(OP_ALONG, &edges, 0)?));
+        }
+        Ok((kept_edges, kept_sizes, kept_supports))
     }
 
     /// [`Self::prepare_chamfers`], with each edge's first size along the face `along` names
     /// (empty: support 1 for every edge; else one face per edge, either face of its edge),
     /// and the offsets each edge's solver was given, `[support 1, support 2]` per edge (those
-    /// of `edges` in order, then those of the edges they run on into across seams' vertices,
+    /// of the non-tangent `edges` in order, then those of the edges they run on into across
+    /// seams' vertices,
     /// `chamfers_run_on`). A
     /// size along support 2 is kept as it was asked when it is two distances (swapped onto
     /// the supports); a distance and an angle to support 2 is kept as its two setbacks at the
@@ -804,6 +828,67 @@ impl FilletSession<'_> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// A face loop includes a round's tangent rail as well as real creases (#25628).
+    /// The rail contributes no chamfer; the remaining edge keeps its own size and support.
+    #[test]
+    fn a_chamfer_selection_omits_a_rounds_tangent_rail() {
+        use crate::math::Point3;
+        use crate::query::api_queries::edge_closest_point;
+        let mut k = Kernel::default();
+        let mut body = crate::primitive::api_primitives::create_box(
+            &mut k,
+            Point3::new(0.0, 0.0, 0.0),
+            40.0,
+            30.0,
+            20.0,
+        )
+        .unwrap();
+        let nearest = |k: &Kernel, body: &crate::Brep, point: Point3| {
+            body.edge_list()
+                .iter()
+                .copied()
+                .min_by(|&a, &b| {
+                    let distance = |e| {
+                        edge_closest_point(k, body, e, point).unwrap().closest.distance
+                    };
+                    distance(a).total_cmp(&distance(b))
+                })
+                .unwrap()
+        };
+        let top = nearest(&k, &body, Point3::new(20.0, 0.0, 20.0));
+        crate::blend::fillet_executive::api::fillet_edges(
+            &mut k, &mut body, &[top], 0.2, 1, 1, 1.0,
+        )
+        .unwrap();
+        let smooth = nearest(&k, &body, Point3::new(20.0, 0.2, 20.0));
+        let sharp = nearest(&k, &body, Point3::new(20.0, 30.0, 0.0));
+        let face = edge::faces(&body, sharp, None)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        let smooth_face = edge::faces(&body, smooth, None)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        let mut session = FilletSession::new(&mut k, &mut body).unwrap();
+        let (edges, sizes, supports) = session
+            .chamfers_run_on(
+                &k,
+                &[smooth, sharp],
+                &[
+                    ChamferSize::Distances([0.4, 0.198]),
+                    ChamferSize::Distances([0.3, 0.1]),
+                ],
+                &[smooth_face, face],
+            )
+            .unwrap();
+        assert_eq!(edges, vec![sharp]);
+        assert_eq!(sizes, vec![ChamferSize::Distances([0.3, 0.1])]);
+        assert!(matches!(supports.as_slice(), [Along::Face(f)] if *f == face));
+    }
 
     /// The preparations' refusals of their values are typed, with the status of the bare
     /// `SM_ERR_INVALID_INPUT` they replaced (#13790).
