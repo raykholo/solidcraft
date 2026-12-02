@@ -11,6 +11,7 @@ use serde_json::Value;
 use solidcraft_engine::plugin::{LossReport, LossSeverity};
 use solidcraft_ui_text::tr_by_id;
 
+use crate::ui_kit::BackingTooltipExt;
 use crate::{SolveApp, ui_kit};
 
 /// The last import's report: shown while `open`, kept after OK so it can be read again.
@@ -392,7 +393,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                     let text = line.split_once(": ").map_or(line.as_str(), |(_, text)| text);
                                     row.cell(|ui| {
                                         let response =
-                                            ui_kit::text(ui, text, ui_kit::Text::Value("import_report_item", *severity == LossSeverity::Dropped));
+                                            ui_kit::text(ui, text, ui_kit::Text::Value("import_report_item", *severity == LossSeverity::Dropped))
+                                                .backing_on_hover_text(text);
                                         crate::scenario::publish_rect("dialog:report:import_report_item", response.rect);
                                     });
                                 });
@@ -413,7 +415,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                 for (i, line) in detail_lines(&shown.report).iter().enumerate() {
                                     table.row(ui, &i.to_string(), false, |row| {
                                         row.cell(|ui| {
-                                            let detail = ui_kit::text(ui, line, ui_kit::Text::Cell);
+                                            let detail = ui_kit::text(ui, line, ui_kit::Text::Cell).backing_on_hover_text(line.as_str());
                                             crate::scenario::publish_rect("dialog:note:import_report_detail", detail.rect);
                                         });
                                     });
@@ -573,6 +575,42 @@ mod tests {
         assert!(crate::scenario::rect_of("dialog:column:import_report_outline:Name").is_some());
         assert!(crate::scenario::rect_of("dialog:table:import_report_outline:group:root:0").is_some());
         assert!(report_text(h.app.import_report.as_ref().unwrap()).contains("Features without editable history"));
+    }
+
+    #[test]
+    fn import_report_long_descriptions_are_readable_on_hover() {
+        let note = "The file is passed through the importer with its complete feature history; ".repeat(5)
+            + "this final explanation must be readable inside the report.";
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.preferences.language = "en".into();
+        h.ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.0);
+        let reply = serde_json::json!({"name":"Bracket","plugin":"Sample","loss_report":{"items":[
+            item("info", &note, "", "", "")
+        ]}});
+        offer(&mut h.app, &reply);
+        h.frames(5);
+        let mut clipped = false;
+        for shape in &h.shapes {
+            crate::test_support::each_shape(&shape.shape, &mut |shape| {
+                if let egui::Shape::Text(text) = shape {
+                    clipped |= text.galley.text() == note && text.galley.elided;
+                }
+            });
+        }
+        assert!(clipped, "the note exceeds the description column width");
+        let at = crate::scenario::rect_of("dialog:report:import_report_item").expect("description cell").center();
+        h.frame_with(vec![egui::Event::PointerMoved(at)]);
+        h.frames(4);
+        let mut readable = false;
+        for shape in &h.shapes {
+            crate::test_support::each_shape(&shape.shape, &mut |shape| {
+                if let egui::Shape::Text(text) = shape {
+                    readable |= text.galley.text() == note && !text.galley.elided && text.galley.rows.len() > 1;
+                }
+            });
+        }
+        assert!(readable, "hover paints the complete note as wrapped text");
     }
 
     #[test]
