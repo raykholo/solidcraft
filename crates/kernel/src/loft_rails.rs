@@ -330,10 +330,18 @@ fn railed_ending(sections: &[Section], closed: bool, rails: &[Vec<Vec3>], fit: R
     let tol = (size * 1e-4).max(1e-6);
     let sections = &section_planes(sections, &ctrl, tol);
     // The sections' parameters along the loft: in proportion to the mean distance between their
-    // curves' starts.
+    // corresponding control points. Shared endpoints do not imply coincident sections.
     let mut along = vec![0.0];
     for w in ctrl.windows(2) {
-        let step = w[0].iter().zip(&w[1]).filter_map(|(a, b)| Some(a.first()?.dist(*b.first()?))).sum::<f64>() / n as f64;
+        let step = w[0]
+            .iter()
+            .zip(&w[1])
+            .filter_map(|(a, b)| {
+                let count = a.len().min(b.len());
+                (count > 0).then(|| a.iter().zip(b).map(|(p, q)| p.dist(*q)).sum::<f64>() / count as f64)
+            })
+            .sum::<f64>()
+            / n as f64;
         along.push(along.last().copied().unwrap_or(0.0) + step);
     }
     let total = along.last().copied().unwrap_or(0.0);
@@ -460,7 +468,19 @@ fn railed_ending(sections: &[Section], closed: bool, rails: &[Vec<Vec3>], fit: R
             let f = at(s);
             let (station, pairs) = guided(f, &mut cursors)?;
             let (mid, dir) = middle(v0 + f * (v1 - v0))?;
-            let map = station_map(&pairs, mid, dir, fit, size)?;
+            let fixed = if let ([(p, q)], Some(first), Some(second)) = (&pairs[..], ctrl.get(i), ctrl.get(i + 1)) {
+                let controls = |section: &Vec<Vec<Vec3>>| section.iter().map(|c| c.iter().map(|p| [p.x, p.y, p.z]).collect()).collect::<Vec<_>>();
+                solidcore_ops::sweep::railed::shared_edge_station_map(&controls(first), &controls(second), [p.x, p.y, p.z], [q.x, q.y, q.z])
+                    .map_err(|e| KernelError::Invalid(e.to_string()))?
+            } else {
+                None
+            };
+            let map = if let Some([x, y, z, t]) = fixed {
+                let v = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
+                Affine { from: Vec3::ZERO, to: v(t), m: [v(x), v(y), v(z)] }
+            } else {
+                station_map(&pairs, mid, dir, fit, size)?
+            };
             out.push(station.iter().map(|c| with(c, &points(c).0.iter().map(|p| map.apply(*p)).collect::<Vec<_>>())).collect());
             out_along.push(v0 + f * (v1 - v0));
         }

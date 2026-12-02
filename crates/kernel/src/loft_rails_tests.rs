@@ -1153,3 +1153,30 @@ fn tangent_joints_between_drawn_curves_do_not_crease() {
         assert!(crease < 1e-3, "the walls crease by {crease}°");
     }
 }
+
+/// The arc endpoints lie on the shared Y diameter, but its interior turns through 90 degrees.
+#[test]
+fn hinged_sections_are_not_coincident_and_build_closed_wedges() {
+    use crate::loft_rails::{Section, railed};
+    let segs =
+        vec![Seg2::Arc { center: Vec2::ZERO, radius: 10.0, start: 0.0, sweep: PI }, Seg2::Line { a: Vec2::new(-10.0, 0.0), b: Vec2::new(10.0, 0.0) }];
+    let a = Section::of(&Plane { origin: Vec3::ZERO, x: Vec3::Y, y: Vec3::Z }, &segs, vec![vec![0], vec![1]]).unwrap();
+    let b = Section::of(&Plane { origin: Vec3::ZERO, x: Vec3::Y, y: Vec3::X }, &segs, vec![vec![0], vec![1]]).unwrap();
+    let rail: Vec<_> = (0..=80)
+        .map(|i| {
+            let t = f64::from(i) * PI / 160.0;
+            Vec3::new(10.0 * t.sin(), 0.0, 10.0 * t.cos())
+        })
+        .collect();
+    let rows = railed(&[a.clone(), b.clone()], true, std::slice::from_ref(&rail), RailFit::Scale).unwrap();
+    assert!(rows.len() > 2);
+    let sections = [(a.plane.unwrap(), Loop2 { segs: segs.clone() }), (b.plane.unwrap(), Loop2 { segs })];
+    let plain = loft(&sections).expect("a stationary diameter must join the caps without a zero-area side face");
+    // At height y the ruled wedge has triangular area (r² - y²)/2; integrate from -r to r.
+    assert!(close(volume(&plain), 2000.0 / 3.0, 1e-3), "ruled volume: {}", volume(&plain));
+    let guided = loft_with_rails(&sections, std::slice::from_ref(&rail), RailFit::Scale).expect("hinged sections must loft with a guide rail");
+    // A quarter of 4πr³/3. The rail polyline and skin approximate the circular guide.
+    assert!(close(volume(&guided), 1000.0 * PI / 3.0, 5e-3), "guided volume: {}", volume(&guided));
+    let error = railed(&[a.clone(), a], true, &[rail], RailFit::Scale).unwrap_err();
+    assert!(error.to_string().contains("sit on top"), "{error}");
+}

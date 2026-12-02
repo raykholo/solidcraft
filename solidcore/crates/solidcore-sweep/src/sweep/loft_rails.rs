@@ -18,7 +18,7 @@
 //! | [`certificate`]      | (none) |
 //!
 //! **The stations (SolidCraft's construction, carried over).** The sections are at loft
-//! parameters in proportion to the mean distance between their curves' starts. The plain loft
+//! parameters in proportion to the mean distance between corresponding control points. The plain loft
 //! at a parameter `v` moves each control point of each section curve along the curve through
 //! its counterparts in every section (a line between two sections; the kernel's interpolation
 //! of degree `min(3, sections - 1)` at the sections' parameters across more). A rail meets each
@@ -787,6 +787,68 @@ fn station_map(
     })
 }
 
+/// Affine columns and translation placing `guide` on `target` while fixing a
+/// corresponding stationary straight edge of adjacent sections. `None` if no
+/// such edge exists. The edge is a geometric boundary constraint of the loft.
+///
+/// # Errors
+/// Invalid input if the guide lies on the fixed edge or the map is non-finite.
+pub fn shared_edge_station_map(
+    first: &[Vec<[f64; 3]>],
+    second: &[Vec<[f64; 3]>],
+    guide: [f64; 3],
+    target: [f64; 3],
+) -> Result<Option<[[f64; 3]; 4]>> {
+    let point = |p: [f64; 3]| Point3::new(p[0], p[1], p[2]);
+    for (a, b) in first.iter().zip(second) {
+        if a != b || a.iter().flatten().any(|x| !x.is_finite()) {
+            continue;
+        }
+        let (Some(&start), Some(&end)) = (a.first(), a.last()) else {
+            continue;
+        };
+        let origin = point(start);
+        let axis = point(end) - origin;
+        let Ok(unit) = axis.unitize() else {
+            continue;
+        };
+        if !a.iter().all(|p| {
+            let cross = (point(*p) - origin).cross(axis);
+            cross.x == 0.0 && cross.y == 0.0 && cross.z == 0.0
+        }) {
+            continue;
+        }
+        if guide.iter().chain(&target).any(|x| !x.is_finite()) {
+            return Err(invalid("the shared-edge guide point is not finite"));
+        }
+        let p = point(guide);
+        let delta = point(target) - p;
+        if guide == target {
+            return Ok(Some([
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0; 3],
+            ]));
+        }
+        let offset = p - origin;
+        let transverse = offset - unit * offset.dot(unit);
+        let square = transverse.dot(transverse);
+        if !square.is_finite() || square <= 0.0 {
+            return Err(invalid("a guide point lies on the shared section edge"));
+        }
+        let covector = transverse / square;
+        let columns = [Vec3::X, Vec3::Y, Vec3::Z].map(|e| e + delta * e.dot(covector));
+        let translation = -delta * origin.dot(covector);
+        let out = [columns[0], columns[1], columns[2], translation].map(|v| [v.x, v.y, v.z]);
+        if out.iter().flatten().any(|x| !x.is_finite()) {
+            return Err(invalid("the shared-edge station map is not finite"));
+        }
+        return Ok(Some(out));
+    }
+    Ok(None)
+}
+
 fn shrinks(two: bool) -> SolidError {
     invalid(if two {
         "the two guide rails come together between the sections: the loft would shrink to nothing"
@@ -874,7 +936,8 @@ impl<'a> Loft<'a> {
                 }
             }
         }
-        // the sections' parameters: the mean distance between their curves' starts
+        // Use every corresponding control point: sections can share all curve endpoints
+        // while their interiors differ (for example two half-discs hinged on their diameter).
         let mut along = vec![0.0];
         for w in sections.windows(2) {
             let (Some(a), Some(b)) = (w.first(), w.get(1)) else {
@@ -882,8 +945,17 @@ impl<'a> Loft<'a> {
             };
             let mut step = 0.0;
             for ((pa, _), (pb, _)) in a.iter().zip(b) {
-                if let (Some(x), Some(y)) = (pa.points.first(), pb.points.first()) {
-                    step += x.distance(*y);
+                let count = pa.points.len().min(pb.points.len());
+                if count > 0 {
+                    #[allow(clippy::cast_precision_loss)] // bounded curve control-point count
+                    let mean = pa
+                        .points
+                        .iter()
+                        .zip(&pb.points)
+                        .map(|(x, y)| x.distance(*y))
+                        .sum::<f64>()
+                        / count as f64;
+                    step += mean;
                 }
             }
             #[allow(clippy::cast_precision_loss)] // at most MAX_CURVES
@@ -1071,7 +1143,34 @@ impl<'a> Loft<'a> {
             let plains: Vec<Plain> = station.iter().map(|(c, _)| c.clone()).collect();
             warp_station(&plains, &gs, &pairs, normal, self.size)?
         } else {
-            let map = station_map(&pairs, mid, dir, self.opts.fit, self.size)?;
+            let fixed = if let ([(p, q)], Some(first), Some(second)) =
+                (&pairs[..], self.sections.get(i), self.sections.get(i + 1))
+            {
+                let controls = |section: &Vec<(Plain, NurbCurve)>| {
+                    section
+                        .iter()
+                        .map(|(c, _)| c.points.iter().map(|p| [p.x, p.y, p.z]).collect())
+                        .collect::<Vec<_>>()
+                };
+                shared_edge_station_map(
+                    &controls(first),
+                    &controls(second),
+                    [p.x, p.y, p.z],
+                    [q.x, q.y, q.z],
+                )?
+            } else {
+                None
+            };
+            let map = if let Some([x, y, z, t]) = fixed {
+                let v = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
+                Affine {
+                    from: Point3::new(0.0, 0.0, 0.0),
+                    to: Point3::new(t[0], t[1], t[2]),
+                    m: [v(x), v(y), v(z)],
+                }
+            } else {
+                station_map(&pairs, mid, dir, self.opts.fit, self.size)?
+            };
             station
                 .iter()
                 .map(|(c, _)| c.with(c.points.iter().map(|p| map.apply(*p)).collect()))

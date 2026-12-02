@@ -521,7 +521,26 @@ fn skin_with_scratch(
     }
 
     // When asked - create start and stop cap faces.
-    if cap_ends {
+    if cap_ends && !wire_profiles {
+        // Keep each original closed boundary. A shared section edge sweeps
+        // no side face, but remains part of both caps' boundaries.
+        let first = faces
+            .first()
+            .copied()
+            .ok_or_else(|| broken_link(NO_FIRST_FACE))?;
+        let last = faces
+            .last()
+            .copied()
+            .ok_or_else(|| broken_link(NO_FIRST_FACE))?;
+        for (face, output) in [(first, start_faces), (last, end_faces)] {
+            let composites = a.face_composites(face)?;
+            let mut boundary = Vec::new();
+            for mut composite in composites {
+                boundary.push(Some(Curve::from(composite.make_composite_nurb()?)));
+            }
+            a.planar_faces((brep, region), &mut boundary, approx_tol, output)?;
+        }
+    } else if cap_ends {
         // Only side faces touching the full skin's U endpoints bound the caps.
         let k = a.kernel(brep)?;
         if side_faces.is_empty() {

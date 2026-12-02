@@ -603,6 +603,7 @@ impl PrimitiveCreation {
         let mut untraced: Option<NotTraced> = None;
         let mut previous_section: Option<(Point3, Vec3)> = None;
         let mut previous_loops: Vec<BSplineCurve> = Vec::new();
+        let mut stationary_by_layer: Vec<Vec<(Point3, Point3)>> = Vec::new();
         // (the ends: each section's plane as its faces give it, before any turning)
         let mut section_planes: Vec<Option<(Point3, Vec3)>> = Vec::new();
         for (i, &face) in faces.iter().enumerate() {
@@ -665,6 +666,34 @@ impl PrimitiveCreation {
             }
             let mut current_loops = Vec::new();
             for (j, (mut composite, mut edges)) in composites.into_iter().enumerate() {
+                let mut straight = Vec::new();
+                for segment in composite.segments() {
+                    if let Some(curve) =
+                        super::geometry::bspline_with_nurb(a.kernel(brep)?, &segment.curve)?
+                    {
+                        let (points, _) = curve.control_polygon()?;
+                        if let (Some(&start), Some(&end)) = (points.first(), points.last()) {
+                            let axis = end - start;
+                            if axis.dot(axis) > 0.0
+                                && points.iter().all(|p| {
+                                    let cross = (*p - start).cross(axis);
+                                    cross.x == 0.0 && cross.y == 0.0 && cross.z == 0.0
+                                })
+                            {
+                                straight.push((start, end));
+                            }
+                        }
+                    }
+                }
+                if i == 0 {
+                    stationary_by_layer.push(straight);
+                } else if let Some(shared) = stationary_by_layer.get_mut(j) {
+                    shared.retain(|&(a, b)| {
+                        straight
+                            .iter()
+                            .any(|&(c, d)| (a == c && b == d) || (a == d && b == c))
+                    });
+                }
                 if align {
                     if let Some(previous) = previous_loops.get(j) {
                         align_section_loop(
@@ -814,7 +843,13 @@ impl PrimitiveCreation {
             // (a B-spline surface just made: never lazy)
             let domain = surface.natural_uv_domain_if_built();
             // fork c8f6a31 (WR-662): SER(CreateFacesFromSurface(..)).
-            a.surface_faces(brep, surface, domain, &mut made)?;
+            a.skin_surface_faces(
+                brep,
+                surface,
+                domain,
+                &mut made,
+                stationary_by_layer.get(layer).map_or(&[], Vec::as_slice),
+            )?;
             new_faces.extend_from_slice(&made);
             if trace.is_some() && untraced.is_none() {
                 let sections: Vec<&LoopSpans> = loop_spans

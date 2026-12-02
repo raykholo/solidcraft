@@ -160,6 +160,35 @@ pub trait PrimitiveAccess: SweepAccess {
         faces.extend(made);
         Ok(())
     }
+    /// Skin surfaces with original edges shared by every section. Ordinary
+    /// surfaces retain the usual face construction when no edge is stationary.
+    fn skin_surface_faces(
+        &mut self,
+        brep: BrepId,
+        surface: Surface,
+        domain: Extent2d,
+        faces: &mut Vec<FaceId>,
+        stationary: &[(crate::math::Point3, crate::math::Point3)],
+    ) -> Result<()> {
+        if stationary.is_empty() {
+            return self.surface_faces(brep, surface, domain, faces);
+        }
+        faces.clear();
+        let made = with_face_env(self, brep, |kernel, model, fenv| {
+            crate::topology::brep::p8::create_faces_from_surface_with_stationary_edges(
+                kernel,
+                model,
+                Some(surface),
+                &domain,
+                ContinuityType::G1,
+                fenv,
+                stationary,
+            )
+        })?;
+        faces.extend(made);
+        Ok(())
+    }
+
     /// Create a face, retaining the output slot on failure
     /// (`SmBrep::CreateFaceFromSurface`).
     fn surface_face(

@@ -506,3 +506,18 @@ pub fn open_section_turns(ends: &[[[f64; 3]; 2]]) -> Result<Vec<bool>> {
         Ok(kernel_turns(k, &ends).map_err(status))
     })?
 }
+
+/// Affine columns and translation fixing a shared straight section edge while
+/// placing a station's guide point on its rail; none without a shared edge.
+///
+/// # Errors
+/// The kernel's refusal if the guide lies on the shared edge or is non-finite.
+pub fn shared_edge_station_map(
+    first: &[Vec<[f64; 3]>],
+    second: &[Vec<[f64; 3]>],
+    guide: [f64; 3],
+    target: [f64; 3],
+) -> Result<Option<[[f64; 3]; 4]>> {
+    solidcore::sweep::loft_rails::shared_edge_station_map(first, second, guide, target)
+        .map_err(refused)
+}

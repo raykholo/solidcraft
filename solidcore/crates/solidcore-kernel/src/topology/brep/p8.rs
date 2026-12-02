@@ -375,6 +375,24 @@ pub fn create_faces_from_surface(
     continuity: ContinuityType,
     fenv: &mut FaceBuildEnv<'_, '_>,
 ) -> Result<Vec<FaceId>> {
+    create_faces_from_surface_with_stationary_edges(k, b, surface, uv_domain, continuity, fenv, &[])
+}
+
+/// Skin face construction retaining the original stationary section edges. A
+/// split patch certified inside such an edge's tolerance tube has no side face:
+/// the section caps meet directly along that edge.
+///
+/// # Errors
+/// Those of [`create_faces_from_surface`].
+pub fn create_faces_from_surface_with_stationary_edges(
+    k: &mut Kernel,
+    b: &mut Brep,
+    surface: Option<Surface>,
+    uv_domain: &Extent2d,
+    continuity: ContinuityType,
+    fenv: &mut FaceBuildEnv<'_, '_>,
+    stationary: &[(Point3, Point3)],
+) -> Result<Vec<FaceId>> {
     let _ = uv_domain; // SM_REF1(crUVDomain)
     let surface = surface.ok_or_else(|| failure(TopologyFailure::NoSurfaceGiven))?;
     let mut new_faces = Vec::new();
@@ -424,6 +442,11 @@ pub fn create_faces_from_surface(
         // rail on a face boundary, even when the profile's seam is elsewhere.
         for srf in sub_patches {
             for part in split_pole_lines(k, srf, b.tolerance())? {
+                // Only an original shared boundary can omit a patch. The positive
+                // control hull bounds the endpoint rounding introduced by joining.
+                if control_net_on_stationary_edge(&part, stationary, b.tolerance())? {
+                    continue;
+                }
                 let dom = part.natural_uv_domain_with_nurb(k)?;
                 let region = b.infinite_region();
                 let made =
@@ -434,6 +457,37 @@ pub fn create_faces_from_surface(
         Ok(())
     })?;
     Ok(new_faces)
+}
+
+/// The convex hull certifies the complete patch inside an original shared
+/// segment's tolerance tube, including its ends. This cannot delete an unrelated
+/// thin sheet: the caller must supply identical edges from every section.
+fn control_net_on_stationary_edge(
+    surface: &Surface,
+    stationary: &[(Point3, Point3)],
+    tolerance: f64,
+) -> Result<bool> {
+    if stationary.is_empty() {
+        return Ok(false);
+    }
+    let SurfaceKind::BSpline(net) = surface.kind() else {
+        return Ok(false);
+    };
+    let points = net.control_point_net()?;
+    if points.points.is_empty() || points.weights.iter().any(|w| !w.is_finite() || *w <= 0.0) {
+        return Ok(false);
+    }
+    Ok(stationary.iter().any(|(start, end)| {
+        let axis = *end - *start;
+        let square = axis.dot(axis);
+        square.is_finite()
+            && square > 0.0
+            && points.points.iter().all(|p| {
+                let t = ((*p - *start).dot(axis) / square).clamp(0.0, 1.0);
+                let distance = p.distance(*start + axis * t);
+                distance.is_finite() && distance <= tolerance
+            })
+    }))
 }
 
 /// Split collapsed interior knot iso curves after the ordinary continuity splits.
