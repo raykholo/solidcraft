@@ -7361,3 +7361,54 @@ fn a_bad_translate_is_named_as_a_move_not_a_point() {
         assert!(e.contains("`translate` must be a move [x, y]"), "{cmd}: {e}");
     }
 }
+
+#[test]
+fn extend_held_endpoint_reports_fixed_and_moves_coincident_partner() {
+    for fixed in [true, false] {
+        let mut s = new_sketch();
+        let short = ids(&run(&mut s, "sketch.line", json!({"points":[[0,0],[10,0]],"connect":false,"infer":false}))["curves"])[0].clone();
+        let end = format!("{short}.end");
+        run(&mut s, "sketch.line", json!({"points":[[20,-10],[20,10]],"connect":false,"infer":false}));
+        if fixed {
+            run(&mut s, "sketch.constraint.fix", json!({"entity":end}));
+            let before = s.doc.to_json();
+            let error = s.execute("sketch.extend", &json!({"curve":short,"at":[10,0]})).unwrap_err().to_string();
+            assert!(error.contains("fixed"), "{error}");
+            assert_eq!(s.doc.to_json(), before);
+        } else {
+            let partner = ids(&run(&mut s, "sketch.line", json!({"points":[[10,0],[10,10]],"connect":false,"infer":false}))["curves"])[0].clone();
+            let partner_start = format!("{partner}.start");
+            run(&mut s, "sketch.constraint.coincident", json!({"a":end,"b":partner_start}));
+            run(&mut s, "sketch.extend", json!({"curve":short,"at":[10,0]}));
+            let sk = sketch(&s);
+            for id in [end.as_str(), partner_start.as_str()] {
+                let p = sk.point(sk.resolve_point(id).unwrap()).unwrap();
+                assert!(p.dist(Vec2::new(20.0, 0.0)) < 1e-6, "{id}: {p:?}");
+            }
+            assert_eq!(sk.curves.len(), 3);
+            let start = sk.point(sk.resolve_point(&format!("{short}.start")).unwrap()).unwrap();
+            assert!(start.dist(Vec2::new(0.0, 0.0)) < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn extend_held_endpoint_names_blocking_coincidence() {
+    let mut s = new_sketch();
+    let short = ids(&run(&mut s, "sketch.line", json!({"points":[[0,0],[10,0]],"connect":false,"infer":false}))["curves"])[0].clone();
+    let partner = ids(&run(&mut s, "sketch.line", json!({"points":[[10,0],[10,10]],"connect":false,"infer":false}))["curves"])[0].clone();
+    run(&mut s, "sketch.line", json!({"points":[[20,-10],[20,10]],"connect":false,"infer":false}));
+    run(&mut s, "sketch.constraint.fix", json!({"entity":format!("{partner}.start")}));
+    run(&mut s, "sketch.constraint.coincident", json!({"a":format!("{short}.end"),"b":format!("{partner}.start")}));
+    let sk = sketch(&s);
+    let end = sk.resolve_point(&format!("{short}.end")).unwrap();
+    let coincidence = sk
+        .constraints
+        .iter()
+        .find(|c| matches!(c.kind, ConstraintKind::Coincident { p, q } if p == end || q == end))
+        .unwrap();
+    let before = s.doc.to_json();
+    let error = s.execute("sketch.extend", &json!({"curve":short,"at":[10,0]})).unwrap_err().to_string();
+    assert!(error.contains("Coincident") && error.contains(&coincidence.id), "{error}");
+    assert_eq!(s.doc.to_json(), before);
+}
