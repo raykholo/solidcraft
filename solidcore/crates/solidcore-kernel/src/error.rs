@@ -641,10 +641,26 @@ impl TargetVertex {
 /// overwrite one.
 /// Kernel site with guarded caller-body ids and the kernel point value.
 pub type Site = solidcore_failure::Site<TargetEdge, TargetFace, TargetVertex, Point3>;
-impl solidcore_failure::EntityIndex for TargetEdge { fn index(self) -> usize { self.id().index() } }
-impl solidcore_failure::EntityIndex for TargetFace { fn index(self) -> usize { self.id().index() } }
-impl solidcore_failure::EntityIndex for TargetVertex { fn index(self) -> usize { self.id().index() } }
-impl solidcore_failure::Coordinates for Point3 { fn coordinates(self) -> [f64; 3] { [self.x, self.y, self.z] } }
+impl solidcore_failure::EntityIndex for TargetEdge {
+    fn index(self) -> usize {
+        self.id().index()
+    }
+}
+impl solidcore_failure::EntityIndex for TargetFace {
+    fn index(self) -> usize {
+        self.id().index()
+    }
+}
+impl solidcore_failure::EntityIndex for TargetVertex {
+    fn index(self) -> usize {
+        self.id().index()
+    }
+}
+impl solidcore_failure::Coordinates for Point3 {
+    fn coordinates(self) -> [f64; 3] {
+        [self.x, self.y, self.z]
+    }
+}
 
 /// What a failure's [`Fit`] sizes.
 pub use solidcore_failure::FitMeasure;
@@ -794,11 +810,16 @@ impl Failure {
     pub fn remedy(&self) -> Option<solidcore_failure::Remedy<TargetEdge>> {
         if let Some(cause) = &self.cause {
             if let SolidError::Failed(failure) = cause {
-                if let Some(remedy) = failure.remedy() { return Some(remedy); }
+                if let Some(remedy) = failure.remedy() {
+                    return Some(remedy);
+                }
             }
         }
         let continuation = match &self.cause {
-            Some(SolidError::BlendRefused { refusal: blend::BlendRefusal::ContinuesInto { continues_into, .. }, .. }) => Some(TargetEdge::of_target(*continues_into)),
+            Some(SolidError::BlendRefused {
+                refusal: blend::BlendRefusal::ContinuesInto { continues_into, .. },
+                ..
+            }) => Some(TargetEdge::of_target(*continues_into)),
             _ => None,
         };
         self.kind().remedy(self.fit, continuation)
@@ -1207,7 +1228,7 @@ impl From<threads::ThreadFailure> for Reason {
 /// Each kind is also a class: [`ErrorKind::is_defect`] (the kernel's fault: report it),
 /// [`ErrorKind::is_refusal`] (a fact of the geometry: change the input) and
 /// [`ErrorKind::sized`] (a size that builds is the way out).
-pub use solidcore_failure::{ErrorKind, Response, Bound, InputChange};
+pub use solidcore_failure::{Bound, ErrorKind, InputChange, Response};
 
 /// What an error says about its way out, from [`SolidError::class`]: a refusal (change the
 /// input), a defect (the kernel's fault: report it), a port failure (a solidcore-side failure:
@@ -1729,7 +1750,7 @@ mod tests {
     /// helper, as a cancellation does.
     #[test]
     fn responses_and_remedies_keep_the_legacy_classes() {
-        use solidcore_failure::{REGISTRY, Remedy, Response};
+        use solidcore_failure::{Remedy, Response, REGISTRY};
         for &kind in ErrorKind::ALL {
             let code = kind.code();
             let defect = matches!(code, 90 | 115 | 125 | 126 | 127);
@@ -1742,20 +1763,29 @@ mod tests {
             assert_eq!(row.1, kind.name());
             let advice = kind.remedy::<usize>(None, Some(7));
             assert_eq!(advice.is_some(), defect || refusal || code == 95);
-            if kind.response() == Response::Defect { assert_eq!(advice, Some(Remedy::Report)); }
+            if kind.response() == Response::Defect {
+                assert_eq!(advice, Some(Remedy::Report));
+            }
         }
     }
 
     #[test]
     fn failure_fit_discards_zero_and_preserves_bound() {
         let failure = Failure::new("test", Reason::Failed("test"));
-        assert!(failure.clone().with_fit(Fit::new(0.0, FitMeasure::Radius, None)).fit.is_none());
+        assert!(failure
+            .clone()
+            .with_fit(Fit::new(0.0, FitMeasure::Radius, None))
+            .fit
+            .is_none());
         let mut fit = Fit::new(2.0, FitMeasure::Setback, None);
         fit.bound = Bound::AtLeast;
         fit.inclusive = false;
         assert_eq!(failure.with_fit(fit).fit, Some(fit));
         let plain: solidcore_failure::Site = Site::default().map(
-            |e| e.id().index(), |f| f.id().index(), |v| v.id().index(), |p| [p.x, p.y, p.z],
+            |e| e.id().index(),
+            |f| f.id().index(),
+            |v| v.id().index(),
+            |p| [p.x, p.y, p.z],
         );
         assert!(plain.is_empty());
     }
@@ -3320,7 +3350,13 @@ pub mod replaced_upstream_samples {
 }
 
 impl solidcore_failure::FailureSource for SolidError {
-    fn failure_kind(&self) -> u16 { self.kind().code() }
-    fn failure_operation(&self) -> &'static str { self.operation() }
-    fn failure_class(&self) -> ErrorClass { self.class() }
+    fn failure_kind(&self) -> u16 {
+        self.kind().code()
+    }
+    fn failure_operation(&self) -> &'static str {
+        self.operation()
+    }
+    fn failure_class(&self) -> ErrorClass {
+        self.class()
+    }
 }

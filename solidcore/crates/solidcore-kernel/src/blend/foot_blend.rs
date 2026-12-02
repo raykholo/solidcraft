@@ -1574,7 +1574,8 @@ impl FootBlend {
                 .min(self.sagitta_that_fits(k, legs, sagitta, within)?),
             _ => fit.size,
         };
-        failure.fit = (size.is_finite() && size > 0.0).then_some(Fit::new(size, fit.measure, fit.edge));
+        failure.fit =
+            (size.is_finite() && size > 0.0).then_some(Fit::new(size, fit.measure, fit.edge));
         Ok(SolidError::Failed(failure))
     }
 

@@ -1,10 +1,17 @@
 //! Plain failure data shared by kernels and applications. No geometry or ops dependencies.
 #![forbid(unsafe_code)]
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::todo,
+    clippy::unreachable
+)]
 /// How the caller reacts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-pub enum Response { 
+pub enum Response {
     /// Report the kernel defect.
     Defect,
     /// Change the input.
@@ -15,7 +22,7 @@ pub enum Response {
     Stopped,
     /// No classification yet.
     Unclassed,
- }
+}
 macro_rules! registry {
     ($($kind:ident = $code:literal, $name:literal, $response:ident, $allotter:literal, $release:literal, $retired:literal;)*) => {
         /// Stable kinds generated from the registry. Codes are never reused.
@@ -60,11 +67,17 @@ impl ErrorKind {
     }
 
     /// Whether to report a kernel defect.
-    pub const fn is_defect(self) -> bool { matches!(self.response(), Response::Defect) }
+    pub const fn is_defect(self) -> bool {
+        matches!(self.response(), Response::Defect)
+    }
     /// Whether changing input is the way out.
-    pub const fn is_refusal(self) -> bool { matches!(self.response(), Response::Refusal | Response::Sized) }
+    pub const fn is_refusal(self) -> bool {
+        matches!(self.response(), Response::Refusal | Response::Sized)
+    }
     /// Whether changing size is the way out.
-    pub const fn sized(self) -> bool { matches!(self.response(), Response::Sized) }
+    pub const fn sized(self) -> bool {
+        matches!(self.response(), Response::Sized)
+    }
     /// The kind of an error that carries only a C++ status (the legacy status,
     /// until it is retired): the status's kind where solidcore has one for it,
     /// `ErrorKind::Failed` otherwise.
@@ -291,21 +304,42 @@ impl<E, F, V, P> Site<E, F, V, P> {
 }
 
 impl<E, F, V, P> Default for Site<E, F, V, P> {
-    fn default() -> Self { Self { edge: None, face: None, vertex: None, at: None } }
+    fn default() -> Self {
+        Self {
+            edge: None,
+            face: None,
+            vertex: None,
+            at: None,
+        }
+    }
 }
 /// Display an entity index without depending on topology.
 pub trait EntityIndex {
     /// Index in the caller body.
     fn index(self) -> usize;
 }
-impl EntityIndex for usize { fn index(self) -> usize { self } }
+impl EntityIndex for usize {
+    fn index(self) -> usize {
+        self
+    }
+}
 /// A point's coordinates, without geometry operations.
 pub trait Coordinates {
     /// Point as three coordinates.
     fn coordinates(self) -> [f64; 3];
 }
-impl Coordinates for [f64; 3] { fn coordinates(self) -> [f64; 3] { self } }
-impl<E: EntityIndex + Copy, F: EntityIndex + Copy, V: EntityIndex + Copy, P: Coordinates + Copy> core::fmt::Display for Site<E, F, V, P> {
+impl Coordinates for [f64; 3] {
+    fn coordinates(self) -> [f64; 3] {
+        self
+    }
+}
+impl<
+        E: EntityIndex + Copy,
+        F: EntityIndex + Copy,
+        V: EntityIndex + Copy,
+        P: Coordinates + Copy,
+    > core::fmt::Display for Site<E, F, V, P>
+{
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let mut parts = Vec::new();
         if let Some(e) = self.edge {
@@ -330,8 +364,10 @@ impl<E: EntityIndex + Copy, F: EntityIndex + Copy, V: EntityIndex + Copy, P: Coo
 #[non_exhaustive]
 pub enum InputChange<E = usize> {
     /// Continue the blend onto this edge.
-    AlsoBlend { /// Edge in the caller body.
-        edge: E },
+    AlsoBlend {
+        /// Edge in the caller body.
+        edge: E,
+    },
     /// Use a planar end face.
     PlanarEndFace,
     /// Split at the crease.
@@ -357,8 +393,10 @@ pub enum Remedy<E = usize> {
         fit: Option<Fit<E>>,
     },
     /// Change the specified input.
-    ChangeInput { /// What to change.
-        what: InputChange<E> },
+    ChangeInput {
+        /// What to change.
+        what: InputChange<E>,
+    },
     /// The cause names an unsupported construction.
     Unsupported,
     /// Retry with more work budget.
@@ -401,10 +439,17 @@ impl FailureCode {
     pub const OPS: u16 = 0;
     /// Construct through the kernel boundary adapter.
     pub fn of_kernel(call: &'static str, e: &impl FailureSource) -> Self {
-        Self { call, kind: e.failure_kind(), operation: e.failure_operation(), class: e.failure_class() }
+        Self {
+            call,
+            kind: e.failure_kind(),
+            operation: e.failure_operation(),
+            class: e.failure_class(),
+        }
     }
     /// Construct through the ops boundary adapter.
-    pub fn of_ops(call: &'static str, e: &impl FailureSource) -> Self { Self::of_kernel(call, e) }
+    pub fn of_ops(call: &'static str, e: &impl FailureSource) -> Self {
+        Self::of_kernel(call, e)
+    }
 }
 impl core::fmt::Display for FailureCode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -413,7 +458,11 @@ impl core::fmt::Display for FailureCode {
 }
 impl ErrorKind {
     /// Advice from this kind, a computed bound and a mapped continuation edge.
-    pub fn remedy<E: Copy>(self, fit: Option<Fit<E>>, continuation: Option<E>) -> Option<Remedy<E>> {
+    pub fn remedy<E: Copy>(
+        self,
+        fit: Option<Fit<E>>,
+        continuation: Option<E>,
+    ) -> Option<Remedy<E>> {
         match self {
             Self::InvalidInput => None,
             Self::NotFound => None,
@@ -430,63 +479,197 @@ impl ErrorKind {
             Self::PreparationRequired => None,
             Self::FaceTrimsUnavailable => None,
             Self::OutOfFuel => Some(Remedy::MoreFuel),
-            Self::FilletTooLarge => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::BallDoesNotFit => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
+            Self::FilletTooLarge => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::BallDoesNotFit => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
             Self::RailLeavesFace => Some(Remedy::Unsupported),
-            Self::FaceConsumed => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::BandsOverlap => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::BallsFold => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::ChamferOffsetFolds => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::CutsThePart => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::BreaksThrough => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::BallOffsetCollapses => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::CornersTakeWholeEdge => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::RunsIntoMaterial => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::CliffOverflowRefused => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::CliffEndFaceNotPlanar => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::CliffOverflowShape => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
+            Self::FaceConsumed => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::BandsOverlap => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::BallsFold => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::ChamferOffsetFolds => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::CutsThePart => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::BreaksThrough => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::BallOffsetCollapses => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::CornersTakeWholeEdge => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::RunsIntoMaterial => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::CliffOverflowRefused => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::CliffEndFaceNotPlanar => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::CliffOverflowShape => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
             Self::CliffSubtractionLeavesNoSolid => Some(Remedy::Report),
-            Self::CreaseAcrossTangentEdge => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::RailBelowResolution => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::RailPastAxis => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::JoinOffsetsDiffer => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::StripBelowResolution => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::EndPastSideEdge => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::EndOverflowsSideEdge => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::EndRollsIntoSmoothEnd => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
-            Self::EndAtSeamVertex => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
+            Self::CreaseAcrossTangentEdge => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::RailBelowResolution => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::RailPastAxis => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::JoinOffsetsDiffer => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::StripBelowResolution => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::EndPastSideEdge => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::EndOverflowsSideEdge => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::EndRollsIntoSmoothEnd => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
+            Self::EndAtSeamVertex => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
             Self::StationDidNotConverge => Some(Remedy::Report),
             Self::TrimLeaks => Some(Remedy::Report),
             Self::StageFailed => Some(Remedy::Report),
-            Self::TangentContinuationEnd => Some(continuation.map_or(Remedy::Unsupported, |edge| Remedy::ChangeInput { what: InputChange::AlsoBlend { edge } })),
-            Self::OverflowKeepsNothing => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Radius, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
+            Self::TangentContinuationEnd => Some(continuation.map_or(
+                Remedy::Unsupported,
+                |edge| Remedy::ChangeInput {
+                    what: InputChange::AlsoBlend { edge },
+                },
+            )),
+            Self::OverflowKeepsNothing => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Radius, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
             Self::RemovalNotExact => Some(Remedy::Unsupported),
             Self::NotARemovableFillet => Some(Remedy::Unsupported),
-            Self::SideEdgeDegenerate => Some(Remedy::ChangeInput { what: InputChange::RegularSideEdge }),
-            Self::SplitEndNotPlanar => Some(Remedy::ChangeInput { what: InputChange::PlanarSplitEndSupport }),
-            Self::SetbackTooShort => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Setback, |f| f.measure), bound: fit.map_or(Bound::AtLeast, |f| f.bound), fit }),
+            Self::SideEdgeDegenerate => Some(Remedy::ChangeInput {
+                what: InputChange::RegularSideEdge,
+            }),
+            Self::SplitEndNotPlanar => Some(Remedy::ChangeInput {
+                what: InputChange::PlanarSplitEndSupport,
+            }),
+            Self::SetbackTooShort => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Setback, |f| f.measure),
+                bound: fit.map_or(Bound::AtLeast, |f| f.bound),
+                fit,
+            }),
             Self::JoinLeavesDefinition => None,
             Self::KeptBossLeans => None,
             Self::RailJumps => None,
             Self::FoldSearchNoAnswer => None,
-            Self::OffsetFolds => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Wall, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
+            Self::OffsetFolds => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Wall, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
             Self::OffsetWallsTouch => Some(Remedy::Unsupported),
             Self::OffsetLoopsCross => Some(Remedy::Unsupported),
             Self::OffsetEdgeVanishes => Some(Remedy::Unsupported),
-            Self::OffsetCollapses => Some(Remedy::Resize { measure: fit.map_or(FitMeasure::Wall, |f| f.measure), bound: fit.map_or(Bound::AtMost, |f| f.bound), fit }),
+            Self::OffsetCollapses => Some(Remedy::Resize {
+                measure: fit.map_or(FitMeasure::Wall, |f| f.measure),
+                bound: fit.map_or(Bound::AtMost, |f| f.bound),
+                fit,
+            }),
         }
     }
 }
 
 impl<E, F, V, P> Site<E, F, V, P> {
     /// Convert caller-body references at the kernel boundary without computing geometry.
-    pub fn map<E2, F2, V2, P2>(self, edge: impl FnOnce(E) -> E2, face: impl FnOnce(F) -> F2, vertex: impl FnOnce(V) -> V2, point: impl FnOnce(P) -> P2) -> Site<E2, F2, V2, P2> {
-        Site { edge: self.edge.map(edge), face: self.face.map(face), vertex: self.vertex.map(vertex), at: self.at.map(point) }
+    pub fn map<E2, F2, V2, P2>(
+        self,
+        edge: impl FnOnce(E) -> E2,
+        face: impl FnOnce(F) -> F2,
+        vertex: impl FnOnce(V) -> V2,
+        point: impl FnOnce(P) -> P2,
+    ) -> Site<E2, F2, V2, P2> {
+        Site {
+            edge: self.edge.map(edge),
+            face: self.face.map(face),
+            vertex: self.vertex.map(vertex),
+            at: self.at.map(point),
+        }
     }
 }
 impl<E> Fit<E> {
     /// Convert the caller-body edge reference at the kernel boundary.
     pub fn map<E2>(self, edge: impl FnOnce(E) -> E2) -> Fit<E2> {
-        Fit { size: self.size, measure: self.measure, bound: self.bound, inclusive: self.inclusive, edge: self.edge.map(edge) }
+        Fit {
+            size: self.size,
+            measure: self.measure,
+            bound: self.bound,
+            inclusive: self.inclusive,
+            edge: self.edge.map(edge),
+        }
     }
 }

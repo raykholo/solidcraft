@@ -522,9 +522,15 @@ pub enum Error {
 /// ([`crate::session::take_failure_code`], [`crate::session::Failure::code`]).
 pub use solidcore_failure::FailureCode;
 impl solidcore_failure::FailureSource for Error {
-    fn failure_kind(&self) -> u16 { FailureCode::OPS }
-    fn failure_operation(&self) -> &'static str { self.name() }
-    fn failure_class(&self) -> ErrorClass { ErrorClass::Unclassed }
+    fn failure_kind(&self) -> u16 {
+        FailureCode::OPS
+    }
+    fn failure_operation(&self) -> &'static str {
+        self.name()
+    }
+    fn failure_class(&self) -> ErrorClass {
+        ErrorClass::Unclassed
+    }
 }
 
 impl Error {
