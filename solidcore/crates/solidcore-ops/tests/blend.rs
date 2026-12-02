@@ -12015,3 +12015,58 @@ fn distance_angle_chamfer_on_rounded_pocket_in_cylinder_keeps_coherent_chain_sid
         );
     }
 }
+
+/// #25137: round only the lower edge of the notch's -X chamfer, not its mitres.
+/// The wedge turns through phi = atan(2), so a straight R2 round removes
+/// A = r^2 (tan(phi/2) - phi/2) per unit length. Both ends are cut back by
+/// the corner faces: the removed volume is strictly between zero and A * 2.4.
+/// This checks the change in volume against that independent section bound,
+/// rather than blessing a volume returned by the blend under test.
+#[test]
+fn a_shallow_notch_side_round_after_an_asymmetric_chamfer() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+
+    all_fixes();
+    let block = make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap();
+    let notch = make_box([-2.4, 17.6, 12.5], [4.8, 2.4, 12.5]).unwrap();
+    let body = boolean(block, notch, BooleanOp::Subtract).unwrap().unwrap();
+    let edges: Vec<_> = [
+        [0.0, -20.0, 25.0],
+        [30.0, 0.0, 25.0],
+        [-30.0, 0.0, 25.0],
+        [-16.2, 20.0, 25.0],
+        [16.2, 20.0, 25.0],
+        [0.0, 17.6, 25.0],
+        [-2.4, 18.8, 25.0],
+        [2.4, 18.8, 25.0],
+    ]
+    .into_iter()
+    .map(|point| edge_at(&body, point))
+    .collect();
+    chamfer_sides_facing(
+        &body,
+        &edges,
+        4.0,
+        ChamferSecond::Distance(2.0),
+        [0.0, 0.0, 1.0],
+    )
+    .unwrap();
+    let before = volume(&body);
+    let faces_before = body.counts().unwrap()[0];
+    let side = edge_at(&body, [-2.4, 18.8, 23.0]);
+    blend(&body, Blend::Round, &[side], &[2.0], &[], Corners::Filled).unwrap();
+    let report = body.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{}", report.text);
+    assert_eq!(body.solid_count().unwrap(), 1);
+    // The rail stays below the triangular chamfer's apex at R2 and d = 2.4:
+    // all support/end faces remain, and one cylindrical strip is added.
+    assert_eq!(body.counts().unwrap()[0], faces_before + 1);
+    let section = 4.0 * ((5.0_f64.sqrt() - 1.0) / 2.0 - 2.0_f64.atan() / 2.0);
+    let removed = before - volume(&body);
+    assert!(
+        removed > 0.0 && removed < section * 2.4,
+        "removed {removed}, full straight sweep {}",
+        section * 2.4
+    );
+}

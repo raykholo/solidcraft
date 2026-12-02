@@ -35,6 +35,9 @@
 //! smlib#113 e4083c8). A tangent side that is a tangent seam is the rail's tangent end (a rail/edge
 //! crossing, the end face across the seam; WR-600, the fork's
 //! tangency-labs/smlib@856b54e). There is no recursion.
+//! Not upstream (#25137): ordinary convex ends spanning several end faces use the
+//! global cut with rail/side-edge endpoints, including mixed-convexity vertices;
+//! extending one end face can otherwise reverse a short rail's endpoints.
 
 mod ball;
 pub mod closed_turn;
@@ -59,6 +62,7 @@ use crate::blend::fillet_geom::p1::{
     CornerLookup, FilletBrep, FilletCornerId, FilletEdgeType, FilletVertex, FilletVertexType,
 };
 use crate::blend::fillet_solver::p1::FilletSolver;
+use crate::blend::fillet_solver::p5::is_concave_edge;
 use crate::error::blend::{BlendFailure, CornerInput, CornerShape, FilletSetUp};
 use crate::error::{EntityRef, Failure, Result, SolidError, SM_ERR_NULL_POINTER};
 use crate::intersect::point_class::PointClassType;
@@ -824,6 +828,19 @@ impl FilletCorner {
             _ => false,
         };
         let mixed = (!same0 || !same1) && !closes_onto_vertex;
+        // A convex blend removes material. At an ordinary multi-face end its boundary
+        // is the cut against those faces, even when one side edge is concave. Extending
+        // one end face across the other instead can move a rail end past the opposite
+        // end of the blend (#25137). Keep both rail/side-edge crossings and let the
+        // existing global merge cut the end on all its faces. Tangent ends and rolled
+        // supports retain their seam/rollover constructions.
+        let filleted_edge = edge_of(target, filleted)?;
+        let end_on_faces = corner_total > 3
+            && (!mixed
+                || (!closed_side
+                    && !tangent_side.iter().any(|&tangent| tangent)
+                    && solver.rolled_faces.iter().all(Option::is_none)
+                    && !is_concave_edge(k, target, filleted_edge)?));
         let mut end_face = None;
         let mut extend_edge = None;
         let mut turned_back = [None, None];
@@ -863,7 +880,7 @@ impl FilletCorner {
             )?;
 
             let face = eu1::face(target, side)?;
-            if mixed && *need(same.get(rail), "convexity index")? {
+            if mixed && !end_on_faces && *need(same.get(rail), "convexity index")? {
                 // At a tangent side edge the rail's end is the tangent end, where the rail
                 // crosses the seam T: an event of the fillet's trace, found with the other
                 // rail ends by the solver's rail/edge crossing (`RailEdgeuseIntersect`,
@@ -904,7 +921,7 @@ impl FilletCorner {
                 // surface on the side edge's continuation past its far end, inside its own face
                 // (`nx1_end::rail_passes_side_edge_end`)
                 let turned = match solver.rolled_faces.get(solver_rail).copied().flatten() {
-                    Some(rolled) if mixed => nx1_end::rolled_rail_turns_back(
+                    Some(rolled) if mixed && !end_on_faces => nx1_end::rolled_rail_turns_back(
                         k,
                         target,
                         side,
@@ -914,7 +931,7 @@ impl FilletCorner {
                     )?,
                     // a failure in the decision finds nothing: the corner is main's (main
                     // never asks this decision's queries)
-                    None if mixed => match nx1_end::rail_passes_side_edge_end(
+                    None if mixed && !end_on_faces => match nx1_end::rail_passes_side_edge_end(
                         k,
                         target,
                         solver,
@@ -953,7 +970,7 @@ impl FilletCorner {
                 }
             }
         }
-        if !mixed && corner_total > 3 {
+        if end_on_faces {
             *do_global_merge = true;
             return Ok(None);
         }
