@@ -1,0 +1,12 @@
+[
+ {
+  "command": "timeline.roll_to",
+  "params": {
+   "feature": 7
+  }
+ },
+ {
+  "command": "document.inspect",
+  "params": {}
+ }
+]
