@@ -1,6 +1,6 @@
 //! Extend (Surface › Extend): boundary edges of a surface body pushed outward across their
-//! face, by a distance, up to a plane, a face or a whole body (natural or law), or (natural only)
-//! back to the surface's own bounds. Three ways to continue past an edge, each SMLib's extension of the surface
+//! face, by a distance, up to a plane, a face or a whole body (natural or law), or
+//! back to the surface's own bounds (natural or law). Three ways to continue past an edge, each SMLib's extension of the surface
 //! (`smlib_extend_sheet`, `SmBSplineSurface::CreateExtendedSurface`):
 //!
 //! - natural: the surface itself continued (a B-spline's end spans as their own polynomials,
@@ -34,8 +34,8 @@
 //! surface's box, so a trimmed edge extends too: a ruled strip leaving the edge at a constant
 //! angle to the surface (0: tangent), by a distance, up to a plane, a face or sketch curves (the
 //! strip alone cut there, the surface never) or up to a whole body (the strip stopped where it
-//! first runs into the body's faces), sewn to the surface along the edge. Not back to the
-//! surface's bounds: a strip that leaves the surface has no point of them to stop at. See [`ExtendMode::Law`] and the
+//! first runs into the body's faces), sewn to the surface along the edge. Back to the
+//! surface's bounds, the boundary is swept along the surface normals to stop the strip. See [`ExtendMode::Law`] and the
 //! notes at [`law_strip`].
 
 use solidcraft_geom::prelude::*;
@@ -93,7 +93,7 @@ pub enum ExtendLimit<'a> {
     /// To where it first runs into a whole body, any face of it as it is, never extended (natural
     /// or law). An extension part of which never meets the body is refused.
     UpToBody(&'a Body),
-    /// Back to the surface's own bounds (natural only), undoing a trim: a free-form surface's
+    /// Back to the surface's own bounds (natural or law), undoing a trim: a free-form surface's
     /// parameter box, an analytic surface's the box of the face's own span.
     Bounds,
 }
@@ -130,7 +130,7 @@ pub fn extend_surface(body: &Body, at: &[Vec3], opts: &ExtendOptions) -> Result<
         ExtendLimit::Distance(d) if !(d.is_finite() && d > 0.0 && d <= 1e6) => {
             return Err(KernelError::Invalid("the extension distance must be positive".into()));
         }
-        ExtendLimit::Bounds if opts.mode != ExtendMode::Natural => {
+        ExtendLimit::Bounds if !matches!(opts.mode, ExtendMode::Natural | ExtendMode::Law) => {
             return Err(KernelError::Invalid("only a natural extension goes back to the surface's bounds".into()));
         }
         ExtendLimit::UpToBody(_) if !matches!(opts.mode, ExtendMode::Natural | ExtendMode::Law) => {
@@ -150,8 +150,7 @@ pub fn extend_surface(body: &Body, at: &[Vec3], opts: &ExtendOptions) -> Result<
             ExtendLimit::Distance(d) => law(body, at, edges.len(), opts.angle, d),
             ExtendLimit::UpTo(tool) => law_up_to(body, at, &record, &edges, opts.angle, tool),
             ExtendLimit::UpToBody(target) => law_up_to_body(body, at, &edges, opts.angle, target),
-            // Refused above: a strip leaving the surface has no point of its bounds to stop at.
-            ExtendLimit::Bounds => Err(KernelError::Invalid("only a natural extension goes back to the surface's bounds".into())),
+            ExtendLimit::Bounds => law_to_bounds(body, at, &picked, &edges, opts.angle),
         };
     }
     // A plane's straight edges pushed out with their neighbours lengthened: the exact planar
@@ -600,6 +599,32 @@ fn law_up_to(body: &Body, at: &[Vec3], record: &brep::Brep, edges: &BTreeSet<usi
     sewn_to(body, &cut, edges.len())
 }
 
+/// The parameter box is a boundary on the source surface, rather than a surface the
+/// tilted strip can intersect. Sweep that boundary along the surface normals to make
+/// the stopping curtain. Only the strip is cut; the trimmed source remains intact.
+fn law_to_bounds(body: &Body, at: &[Vec3], picked: &[(usize, usize)], edges: &BTreeSet<usize>, angle: f64) -> Result<Body> {
+    use crate::surface_ruled::{Ruled, RuledCorners, RuledMode};
+    let faces: BTreeSet<usize> = picked.iter().map(|(_, f)| *f).collect();
+    let mut pieces = Vec::new();
+    for face in faces {
+        let bounds = crate::untrim(body, face, crate::UntrimHoles::All, true, false)?;
+        let record = crate::native::brep_record(&bounds)?;
+        let points = record.edges.iter().enumerate().map(|(e, _)| edge_middle(&record, e)).collect::<Result<Vec<_>>>()?;
+        let settings = Ruled {
+            distance: bounds.size().max(body.size()).max(1e-6) * REACH,
+            mode: RuledMode::Normal,
+            flip: angle < 0.0,
+            corners: RuledCorners::Mitre,
+            face: None,
+        };
+        let curtain = crate::surface_ruled::ruled_surface(&bounds, &points, &settings)?;
+        let provenance = (0..curtain.face_count()).map(|_| record::from_face(0, face, Change::Generated)).collect();
+        pieces.push((curtain.record().clone(), provenance));
+    }
+    let target = crate::surfaces::sheet_of(pieces, false, &[body])?;
+    law_up_to_body(body, at, edges, angle, &target)
+}
+
 /// The law extension of the picked `edges` (of `record`, picked by `at`) up to a whole body: the
 /// strip built long enough to pass the whole of `target` ([`reach_of`]) and sewn to the surface,
 /// then stopped where it first runs into the body's faces as they are, never extended
@@ -884,6 +909,23 @@ mod tests {
         let a = area(&back);
         assert!(rel(a, 150.0 * PI) < 1e-3, "{a} vs {}", 150.0 * PI); // (measured on meshes)
         assert!((measure(&back).unwrap().bbox.max.z - 15.0).abs() < 1e-6);
+    }
+
+    /// A planar B-spline patch trimmed at x = 5: a zero-angle strip restores
+    /// the 10 by 10 parameter box while keeping the trimmed face.
+    #[test]
+    fn a_law_extension_back_to_the_surfaces_bounds() {
+        let front = (Plane::XZ, vec![Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0) }]);
+        let back = (Plane { origin: Vec3::new(0.0, 10.0, 0.0), ..Plane::XZ }, vec![Seg2::Line { a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0) }]);
+        let saddle = crate::loft_sheet(&[front, back]).unwrap();
+        let cut = SplitTool::Plane(Plane::from_normal(Vec3::new(5.0, 0.0, 0.0), Vec3::X).unwrap());
+        let half = crate::trim(&saddle, &cut, Vec3::new(1.0, 5.0, 0.0)).unwrap();
+        let out = extend_surface(&half, &[Vec3::new(5.0, 5.0, 0.0)], &law(0.0, ExtendLimit::Bounds)).unwrap();
+        let bb = measure(&out).unwrap().bbox;
+        assert!((bb.max.x - 10.0).abs() < 1e-6 && bb.max.z.abs() < 1e-6, "{bb:?}");
+        assert_eq!(out.face_count(), 2);
+        let history = out.history().unwrap();
+        assert!(history.faces.iter().any(|f| f.change == Change::Kept && f.origins == [FaceOrigin::Face { operand: 0, face: 0 }]));
     }
 
     /// Three cubic spans of a spline meeting tangent, extruded 0…20 along Z: a sheet of three
@@ -1257,9 +1299,9 @@ mod tests {
         // The tangent and curvature modes still refuse a whole body.
         let tangent = with(ExtendMode::Tangent, ExtendLimit::UpToBody(&wall), true);
         assert!(extend_surface(&s, &at, &tangent).unwrap_err().to_string().contains("not supported yet"));
-        // Back to the bounds stays a natural extension's alone.
+        // A face already on its bounds has nowhere further to extend.
         let e = extend_surface(&s, &at, &law(0.0, ExtendLimit::Bounds)).unwrap_err();
-        assert!(e.to_string().contains("only a natural extension goes back to the surface's bounds"), "{e}");
+        assert!(e.to_string().contains("extension"), "{e}");
     }
 
     /// Up to a target the long strip would fold before or reach only far out: the cylinder strip's
@@ -1315,7 +1357,7 @@ mod tests {
 
     /// Refused: an angle at or past ±90° or not finite; a strip folding over itself (the cylinder
     /// strip's top arc leaning 60° in, 15 long: 13 mm in at a radius of 10); a target the strip
-    /// never reaches (behind the edge, or parallel to the strip); up to a whole body or back to the
+    /// never reaches (behind the edge, or parallel to the strip); already on the
     /// bounds; edges between two faces and hole edges, as the other modes.
     #[test]
     fn law_extensions_refused() {

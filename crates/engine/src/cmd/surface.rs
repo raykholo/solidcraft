@@ -1149,7 +1149,7 @@ fn extend(s: &mut Session, p: &Value) -> Result<Value> {
     if matches!(up_to, Some(ExtendTo::Body(_))) && !matches!(mode, ExtendMode::Natural | ExtendMode::Law) {
         return Err(bad(cmd, "only a natural or law extension goes up to a whole body (give a `point` on a face of it)"));
     }
-    if up_to == Some(ExtendTo::Bounds) && mode != ExtendMode::Natural {
+    if up_to == Some(ExtendTo::Bounds) && !matches!(mode, ExtendMode::Natural | ExtendMode::Law) {
         return Err(bad(cmd, "only a natural extension goes back to the surface's bounds"));
     }
     let distance = match (expr(p, "distance"), &up_to) {
