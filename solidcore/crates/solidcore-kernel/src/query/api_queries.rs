@@ -2407,8 +2407,9 @@ pub fn overhang_parameters(direction: Vec3, angle_deg: f64) -> Result<(Vec3, f64
             "overhang angle must be in 0..=90 degrees",
         ));
     }
-    let direction = line_unit_direction(direction)
-        .ok_or_else(|| SolidError::invalid_input(OP, "build direction must be finite and nonzero"))?;
+    let direction = line_unit_direction(direction).ok_or_else(|| {
+        SolidError::invalid_input(OP, "build direction must be finite and nonzero")
+    })?;
     Ok((
         direction,
         core::f64::consts::FRAC_PI_2 + angle_deg * core::f64::consts::PI / 180.0,

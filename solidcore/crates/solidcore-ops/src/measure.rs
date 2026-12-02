@@ -2334,7 +2334,8 @@ impl Body {
         plate_level: Option<f64>,
         tolerance: f64,
     ) -> Result<OverhangReport> {
-        if !tolerance.is_finite() || tolerance < 0.0 || plate_level.is_some_and(|p| !p.is_finite()) {
+        if !tolerance.is_finite() || tolerance < 0.0 || plate_level.is_some_and(|p| !p.is_finite())
+        {
             return Err(Error::Argument);
         }
         let (direction, threshold) =
@@ -2384,9 +2385,8 @@ impl Body {
             if matches!(state, OverhangState::Overhang | OverhangState::Unresolved) {
                 let area = self.face_area(order, face, 1e-8)?;
                 report.area_upper_mm2 += area;
-                report.lowest_height_mm = Some(
-                    report.lowest_height_mm.map_or(span[0], |h| h.min(span[0])),
-                );
+                report.lowest_height_mm =
+                    Some(report.lowest_height_mm.map_or(span[0], |h| h.min(span[0])));
                 if state == OverhangState::Overhang {
                     report.area_lower_mm2 += area;
                     report.affected_faces += 1;
@@ -3450,21 +3450,36 @@ pub(crate) mod tests {
         all_fixes();
         let b = make_box([0.0, 0.0, 0.0], [2.0, 3.0, 4.0]).unwrap();
         let order = kernel_order(&b);
-        let standing = b.overhang(&order, [0.0, 0.0, 2.0], 45.0, None, 1e-6).unwrap();
+        let standing = b
+            .overhang(&order, [0.0, 0.0, 2.0], 45.0, None, 1e-6)
+            .unwrap();
         assert_eq!(standing.direction, [0.0, 0.0, 1.0]);
         assert_eq!(standing.plate_level, 0.0);
         assert_eq!(standing.area_mm2, Some(0.0));
         assert_eq!(standing.affected_faces, 0);
-        assert_eq!(standing.faces.iter().filter(|f| f.state == OverhangState::Plate).count(), 1);
+        assert_eq!(
+            standing
+                .faces
+                .iter()
+                .filter(|f| f.state == OverhangState::Plate)
+                .count(),
+            1
+        );
         for plate in [-1.0, 5.0] {
-            let floating = b.overhang(&order, [0.0, 0.0, 1.0], 45.0, Some(plate), 1e-6).unwrap();
+            let floating = b
+                .overhang(&order, [0.0, 0.0, 1.0], 45.0, Some(plate), 1e-6)
+                .unwrap();
             assert!((floating.area_mm2.unwrap() - 6.0).abs() < 1e-8);
             assert_eq!(floating.affected_faces, 1);
             assert_eq!(floating.lowest_height_mm, Some(0.0));
         }
-        let right_angle = b.overhang(&order, [0.0, 0.0, 1.0], 90.0, Some(-1.0), 1e-6).unwrap();
+        let right_angle = b
+            .overhang(&order, [0.0, 0.0, 1.0], 90.0, Some(-1.0), 1e-6)
+            .unwrap();
         assert_eq!(right_angle.area_mm2, Some(0.0));
-        let inverted = b.overhang(&order, [0.0, 0.0, -1.0], 45.0, None, 1e-6).unwrap();
+        let inverted = b
+            .overhang(&order, [0.0, 0.0, -1.0], 45.0, None, 1e-6)
+            .unwrap();
         assert!((inverted.plate_level + 4.0).abs() < 1e-9);
         assert_eq!(inverted.area_mm2, Some(0.0));
         for (direction, angle, plate, tolerance) in [
@@ -3474,7 +3489,9 @@ pub(crate) mod tests {
             ([0.0, 0.0, 1.0], 45.0, Some(f64::NAN), 1e-6),
             ([0.0, 0.0, 1.0], 45.0, None, -1.0),
         ] {
-            assert!(b.overhang(&order, direction, angle, plate, tolerance).is_err());
+            assert!(b
+                .overhang(&order, direction, angle, plate, tolerance)
+                .is_err());
         }
     }
 
@@ -3485,11 +3502,15 @@ pub(crate) mod tests {
         all_fixes();
         let b = crate::make_sphere([0.0, 0.0, 0.0], 3.0).unwrap();
         let order = kernel_order(&b);
-        let report = b.overhang(&order, [0.0, 0.0, 1.0], 45.0, None, 1e-6).unwrap();
+        let report = b
+            .overhang(&order, [0.0, 0.0, 1.0], 45.0, None, 1e-6)
+            .unwrap();
         assert_eq!(report.area_mm2, None);
         assert!(!report.unresolved_faces.is_empty());
         // The underside cap above 45 degrees has area 2 pi r² (1 - sin 45°).
-        let cap = 18.0 * core::f64::consts::PI * (1.0 - solidcore::math::det::sin(core::f64::consts::FRAC_PI_4));
+        let cap = 18.0
+            * core::f64::consts::PI
+            * (1.0 - solidcore::math::det::sin(core::f64::consts::FRAC_PI_4));
         assert!(report.area_lower_mm2 < cap);
         assert!(report.area_upper_mm2 > cap);
     }
