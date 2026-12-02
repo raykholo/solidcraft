@@ -62,6 +62,13 @@ pub fn eroding_copies(regions: &[Region2], width: f64) -> Result<Vec<Vec<Region2
 /// A thin wall, as two faces that face each other bound it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Wall {
+    /// A shell between concentric analytic supports, outer first.
+    Analytic {
+        /// The enclosing support.
+        outer: crate::surface::face_pair_cylinder::OffsetFamily,
+        /// The enclosed support.
+        inner: crate::surface::face_pair_cylinder::OffsetFamily,
+    },
     /// A flat wall: the slab behind `face` (its outward normal points out of the wall),
     /// `thickness` deep.
     Flat {
@@ -130,6 +137,25 @@ pub fn wall_holds(wall: &Wall, points: &[Point3], slack: f64) -> Result<bool> {
         return Err(bad("every point must be finite"));
     }
     match *wall {
+        Wall::Analytic { outer, inner } => {
+            let kernel = crate::kernel::Kernel::new(&crate::kernel::KernelOptions::default());
+            if !super::face_pair_cylinder::offset_separation(&kernel, outer, inner)?
+                .is_some_and(|gap| gap > 0.0)
+            {
+                return Err(bad(
+                    "analytic wall supports must enclose a positive thickness",
+                ));
+            }
+            for p in points {
+                let p = [p.x, p.y, p.z];
+                if super::face_pair_cylinder::offset_distance(&kernel, outer, p)? > slack
+                    || super::face_pair_cylinder::offset_distance(&kernel, inner, p)? < -slack
+                {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
         Wall::Flat { face, thickness } => {
             if !(finite(face.point) && finite(face.outward) && thickness.is_finite()) {
                 return Err(bad("a flat wall's face and thickness must be finite"));

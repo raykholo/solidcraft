@@ -894,6 +894,121 @@ fn round_pair(
     }))
 }
 
+// Analytic offset families share the existing face-offset sheet construction. The
+// reciprocal normal projections check that the selected faces really face material.
+fn analytic_family(surface: FaceSurface) -> Option<solidcraft_kernel::services::face_pair::OffsetFamily> {
+    use solidcraft_kernel::services::face_pair::OffsetFamily as F;
+    Some(match surface {
+        FaceSurface::Sphere { center, radius } => F::Sphere(array(center), radius),
+        FaceSurface::Cone { apex, axis, half_angle } => F::Cone(array(apex), array(*axis), half_angle),
+        FaceSurface::Torus { center, axis, major, minor } => F::Torus(array(center), array(*axis), major, minor),
+        _ => return None,
+    })
+}
+
+fn analytic_probe(q: &Query, f: usize, tol: f64) -> Option<OutwardPlane> {
+    for e in face_edges(q, f) {
+        let [lo, hi] = q.edge_interval(e)?;
+        let (p, _) = q.edge_at(e, lo + (hi - lo) * 0.37)?;
+        if let Some(n) = q.face_uv(f, p, tol).and_then(|uv| q.face_normal(f, uv)) {
+            return Some(OutwardPlane { point: array(p), outward: array(n) });
+        }
+    }
+    None
+}
+
+fn analytic_pair(look: &Look, faces: [usize; 2]) -> Result<Option<Pair>> {
+    use solidcraft_kernel::services::face_pair::offset_separation;
+    let Look { body, q, opts, tol, .. } = *look;
+    let [f, g] = faces;
+    let (Some(a), Some(b)) = (face_surface(body, f).and_then(analytic_family), face_surface(body, g).and_then(analytic_family)) else {
+        return Ok(None);
+    };
+    let Some(gap) = offset_separation(a, b).map_err(ops_err("analytic supports"))? else { return Ok(None) };
+    let thickness = gap.abs();
+    if thickness <= tol || thickness < opts.min_thickness - tol || thickness > opts.max_thickness + tol {
+        return Ok(None);
+    }
+    let (Some(pa), Some(pb)) = (analytic_probe(q, f, tol), analytic_probe(q, g, tol)) else { return Ok(None) };
+    for (on, other) in [(pa, g), (pb, f)] {
+        let across = inset(&on, thickness).map_err(ops_err("analytic wall normal"))?;
+        if !q.face_contains(other, vec3(across.point), tol * 10.0) {
+            return Ok(None);
+        }
+        let mid = inset(&on, thickness * 0.5).map_err(ops_err("analytic wall midpoint"))?;
+        if air_at(body, mid.point) != Some(false) {
+            return Ok(None);
+        }
+    }
+    let (outer, inner, sheet_face) = if gap > 0.0 { (a, b, f) } else { (b, a, g) };
+    // Check every boundary against its partner along the exact surface normal.
+    // This also rejects disjoint patches of the same analytic support.
+    let mut whole = true;
+    for (face, other) in [(f, g), (g, f)] {
+        for e in face_edges(q, face) {
+            let Some([lo, hi]) = q.edge_interval(e) else {
+                whole = false;
+                continue;
+            };
+            for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let Some((p, _)) = q.edge_at(e, lo + (hi - lo) * fraction) else {
+                    whole = false;
+                    continue;
+                };
+                let Some(n) = q.face_uv(face, p, tol).and_then(|uv| q.face_normal(face, uv)) else { continue };
+                let across = inset(&OutwardPlane { point: array(p), outward: array(n) }, thickness).map_err(ops_err("analytic boundary"))?;
+                whole &= q.face_contains(other, vec3(across.point), tol * 10.0);
+            }
+        }
+    }
+    let sheet =
+        offset_surface(body, &[sheet_face], -thickness * 0.5, 1e-3).map_err(|e| DocError::Invalid(format!("midsurface: analytic sheet: {e}")))?;
+    let overlap_area = solidcraft_kernel::measure(&sheet).map_err(|e| DocError::Invalid(format!("midsurface: analytic area: {e}")))?.area;
+    let aspect = overlap_area.sqrt() / thickness;
+    let coverage = if whole { 1.0 } else { 0.0 };
+    let mut notes = Vec::new();
+    if !whole {
+        notes.push("partial: analytic faces have different boundaries; a partial sheet is not built yet".to_string());
+    }
+    if aspect < opts.min_aspect {
+        notes.push(format!("chunky: spans {aspect:.1} times its thickness"));
+    }
+    let confidence = if notes.is_empty() { Confidence::High } else { Confidence::Review };
+    let (pa, pb) = (pa.point, pb.point);
+    Ok(Some(Pair {
+        faces,
+        points: [pa, pb],
+        thickness,
+        thinnest: thickness,
+        thickest: thickness,
+        draft: 0.0,
+        thickness_origin: pa,
+        thickness_gradient: [0.0; 3],
+        overlap_area,
+        coverage,
+        aspect,
+        confidence,
+        notes,
+        filled_over: 0.0,
+        filled: Vec::new(),
+        marks: Vec::new(),
+        explained: Vec::new(),
+        bore_points: Vec::new(),
+        mid: OutwardPlane { point: pa, outward: [0.0, 0.0, 1.0] },
+        frame: Plane::XY,
+        out: Vec3::new(0.0, 0.0, 0.0),
+        shared: Vec::new(),
+        wall: Wall::Analytic { outer, inner },
+        round: Some(Round {
+            sheet_face,
+            whole,
+            full: false,
+            holes: body.record().faces.get(sheet_face).map_or(0, |f| f.loops.len().saturating_sub(1)),
+        }),
+        chords: false,
+    }))
+}
+
 /// The face's plane as the kernel's pairing takes it.
 fn outward(f: &Flat) -> OutwardPlane {
     OutwardPlane { point: array(f.plane.origin), outward: array(f.out) }
@@ -1050,6 +1165,14 @@ pub fn analyze(body: &Body, opts: &Options) -> Result<Analysis> {
             match round_pair(&look, &rounds, [f, g], a, b, facing.thickness, facing.mid_radius)? {
                 Some(p) => pairs.push(p),
                 None => missed(f, g, facing.thickness, None, true),
+            }
+        }
+    }
+    let analytic_faces: Vec<usize> = (0..n).filter(|f| face_surface(body, *f).and_then(analytic_family).is_some()).collect();
+    for (i, f) in analytic_faces.iter().copied().enumerate() {
+        for g in analytic_faces.iter().copied().skip(i + 1) {
+            if let Some(pair) = analytic_pair(&look, [f, g])? {
+                pairs.push(pair);
             }
         }
     }
@@ -5778,5 +5901,23 @@ mod tests {
         let bottom = face_at(&body, [10.0, 0.0, 20.0]).unwrap();
         let reason = a.leftovers.iter().find(|l| l.face == bottom).map(|l| l.reason.clone());
         assert!(matches!(reason, Some(Reason::Steep { draft, .. }) if (draft - 15.0).abs() < 1e-9), "{reason:?}");
+    }
+    #[test]
+    fn analytic_walls_build_sphere_and_torus_midsurfaces() {
+        let o = Vec3::new(0.0, 0.0, 0.0);
+        for (outer, inner, area) in [
+            (solidcraft_kernel::sphere(o, 20.0).unwrap(), solidcraft_kernel::sphere(o, 18.0).unwrap(), 4.0 * PI * 19.0 * 19.0),
+            (solidcraft_kernel::torus(o, 30.0, 8.0).unwrap(), solidcraft_kernel::torus(o, 30.0, 6.0).unwrap(), 4.0 * PI * PI * 30.0 * 7.0),
+        ] {
+            let body = cut(&outer, &inner);
+            let analysis = analyze(&body, &Options { max_thickness: 3.0, ..Options::default() }).unwrap();
+            assert!(!analysis.pairs.is_empty(), "{analysis:?}");
+            for p in &analysis.pairs {
+                assert!((p.thickness - 2.0).abs() < 1e-8);
+            }
+            let made = sheets(&body, &analysis.pairs).unwrap();
+            let measured: f64 = made.iter().map(|s| solidcraft_kernel::measure(s.body.as_ref().unwrap()).unwrap().area).sum();
+            assert!((measured - area).abs() < area * 1e-3, "{measured} vs {area}");
+        }
     }
 }

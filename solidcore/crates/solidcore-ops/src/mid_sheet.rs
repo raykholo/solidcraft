@@ -28,6 +28,13 @@ impl Answer for [f64; 2] {}
 /// A thin wall, as two faces that face each other bound it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Wall {
+    /// A shell between concentric analytic supports, outer first.
+    Analytic {
+        /// The enclosing support.
+        outer: crate::face_pair::OffsetFamily,
+        /// The enclosed support.
+        inner: crate::face_pair::OffsetFamily,
+    },
     /// The slab behind `face` (its outward normal points out of the wall), `thickness` deep.
     Flat {
         /// The wall's first face.
@@ -97,6 +104,7 @@ fn frame(f: &Frame) -> KernelFrame {
 /// normal or axis of zero length, or too many points.
 pub fn wall_holds(wall: &Wall, points: &[[f64; 3]], slack: f64) -> Result<bool> {
     let wall = match *wall {
+        Wall::Analytic { outer, inner } => KernelWall::Analytic { outer, inner },
         Wall::Flat { face, thickness } => KernelWall::Flat {
             face: plane(&face),
             thickness,

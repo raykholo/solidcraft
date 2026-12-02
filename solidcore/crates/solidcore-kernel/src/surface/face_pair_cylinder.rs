@@ -205,10 +205,166 @@ pub fn axial_range_in(a: &CylinderFace, b: &CylinderFace, range: [f64; 2]) -> Re
     Ok([ends[0].min(ends[1]), ends[0].max(ends[1])])
 }
 
+/// An analytic offset family: sphere, cone or ring torus. Coordinates are plain arrays
+/// so workflow callers can pass the definition without doing geometry themselves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum OffsetFamily {
+    /// Centre and radius.
+    Sphere([f64; 3], f64),
+    /// Apex, axis pointing into the cone, and half angle in radians.
+    Cone([f64; 3], [f64; 3], f64),
+    /// Centre, axis, major radius and minor radius.
+    Torus([f64; 3], [f64; 3], f64, f64),
+}
+
+/// Signed normal separation of two members of one analytic offset family.
+/// Positive means `a` encloses `b`; cones are separated along their normals,
+/// not along the axis. Different families or nonconcentric supports return None.
+///
+/// # Errors
+/// InvalidInput for nonfinite definitions or degenerate axes/radii/angles.
+pub fn offset_separation(kernel: &Kernel, a: OffsetFamily, b: OffsetFamily) -> Result<Option<f64>> {
+    let v = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
+    let bad = || SolidError::invalid_input(OP, "invalid analytic wall definition");
+    let check = |s: OffsetFamily| -> Result<()> {
+        let (p, axis, r, angle) = match s {
+            OffsetFamily::Sphere(p, r) => (p, [0.0, 0.0, 1.0], r, 0.5),
+            OffsetFamily::Cone(p, axis, angle) => (p, axis, 1.0, angle),
+            OffsetFamily::Torus(p, axis, major, minor) => {
+                if !major.is_finite() || major <= minor {
+                    return Err(bad());
+                }
+                (p, axis, minor, 0.5)
+            }
+        };
+        if !finite(v(p))
+            || !finite(v(axis))
+            || !r.is_finite()
+            || r <= 0.0
+            || !angle.is_finite()
+            || angle <= 0.0
+            || angle >= crate::math::PI * 0.5
+        {
+            return Err(bad());
+        }
+        v(axis).unitize()?;
+        Ok(())
+    };
+    check(a)?;
+    check(b)?;
+    let zone = kernel.tolerances.zone_tol_3d;
+    // These are constant-thickness families, so support alignment is checked at
+    // rounding scale rather than admitting a draft under the angular tolerance.
+    let parallel = |a: Vec3, b: Vec3| a.cross(b).length() <= 1e-12;
+    let gap = match (a, b) {
+        (OffsetFamily::Sphere(a, ra), OffsetFamily::Sphere(b, rb))
+            if (v(a) - v(b)).length() <= zone =>
+        {
+            ra - rb
+        }
+        (OffsetFamily::Torus(a, za, ma, ra), OffsetFamily::Torus(b, zb, mb, rb)) => {
+            if (v(a) - v(b)).length() > zone
+                || (ma - mb).abs() > zone
+                || !parallel(v(za).unitize()?, v(zb).unitize()?)
+            {
+                return Ok(None);
+            }
+            ra - rb
+        }
+        (OffsetFamily::Cone(a, za, aa), OffsetFamily::Cone(b, zb, ab)) => {
+            let (za, zb) = (v(za).unitize()?, v(zb).unitize()?);
+            let shift = v(b) - v(a);
+            if !parallel(za, zb)
+                || za.dot(zb) <= 0.0
+                || (aa - ab).abs() > 1e-12
+                || shift.cross(za).length() > zone
+            {
+                return Ok(None);
+            }
+            shift.dot(za) * det::sin(aa)
+        }
+        _ => return Ok(None),
+    };
+    if !gap.is_finite() {
+        return Err(bad());
+    }
+    Ok(Some(gap))
+}
+
+/// Signed distance to an analytic support, positive on its outside.
+///
+/// # Errors
+/// InvalidInput for an invalid definition or a nonfinite point.
+pub fn offset_distance(kernel: &Kernel, family: OffsetFamily, point: [f64; 3]) -> Result<f64> {
+    offset_separation(kernel, family, family)?;
+    let v = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
+    let p = v(point);
+    if !finite(p) {
+        return Err(SolidError::invalid_input(OP, "nonfinite point"));
+    }
+    let d = match family {
+        OffsetFamily::Sphere(c, r) => (p - v(c)).length() - r,
+        OffsetFamily::Cone(c, z, angle) => {
+            let z = v(z).unitize()?;
+            let p = p - v(c);
+            let h = p.dot(z);
+            (p - z * h).length() * det::cos(angle) - h * det::sin(angle)
+        }
+        OffsetFamily::Torus(c, z, major, minor) => {
+            let z = v(z).unitize()?;
+            let p = p - v(c);
+            let h = p.dot(z);
+            det::hypot((p - z * h).length() - major, h) - minor
+        }
+    };
+    if !d.is_finite() {
+        return Err(SolidError::invalid_input(OP, "distance overflow"));
+    }
+    Ok(d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::kernel::KernelOptions;
+
+    #[test]
+    fn analytic_wall_separations_are_normal_distances() {
+        let k = kernel();
+        let o = [0.0; 3];
+        let z = [0.0, 0.0, 1.0];
+        let cases = [
+            (OffsetFamily::Sphere(o, 20.0), OffsetFamily::Sphere(o, 18.0)),
+            (
+                OffsetFamily::Torus(o, z, 30.0, 8.0),
+                OffsetFamily::Torus(o, z, 30.0, 6.0),
+            ),
+            // sin(pi/6) = 1/2: an apex shift of 4 is a wall 2 thick.
+            (
+                OffsetFamily::Cone(o, z, crate::math::PI / 6.0),
+                OffsetFamily::Cone([0.0, 0.0, 4.0], z, crate::math::PI / 6.0),
+            ),
+        ];
+        for (a, b) in cases {
+            assert!((offset_separation(&k, a, b).unwrap().unwrap() - 2.0).abs() < 1e-12);
+            assert!((offset_separation(&k, b, a).unwrap().unwrap() + 2.0).abs() < 1e-12);
+        }
+        assert!(offset_separation(
+            &k,
+            OffsetFamily::Sphere(o, 20.0),
+            OffsetFamily::Sphere([1.0, 0.0, 0.0], 18.0)
+        )
+        .unwrap()
+        .is_none());
+        assert!(offset_separation(
+            &k,
+            OffsetFamily::Torus(o, z, 30.0, 8.0),
+            OffsetFamily::Torus(o, z, 31.0, 6.0)
+        )
+        .unwrap()
+        .is_none());
+        assert!(offset_separation(&k, OffsetFamily::Sphere(o, f64::NAN), cases[0].0).is_err());
+    }
 
     fn kernel() -> Kernel {
         Kernel::new(&KernelOptions::default())

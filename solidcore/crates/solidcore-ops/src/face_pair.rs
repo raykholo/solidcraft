@@ -431,3 +431,16 @@ mod tests {
         assert!(drafted_contact_offset(f64::NAN, 1.0).is_err());
     }
 }
+
+/// Plain analytic offset-family definitions for midsurface pairing.
+pub use solidcore::surface::face_pair_cylinder::OffsetFamily;
+
+/// Signed normal separation of concentric analytic supports; None for different families.
+///
+/// # Errors
+/// The kernel's refusal of an invalid analytic definition.
+pub fn offset_separation(a: OffsetFamily, b: OffsetFamily) -> Result<Option<f64>> {
+    run("face_pair::offset_separation", |k| {
+        solidcore::surface::face_pair_cylinder::offset_separation(k, a, b)
+    })
+}
