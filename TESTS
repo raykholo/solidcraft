@@ -1,0 +1,5 @@
+solidcraft-hole-process 
+solidcraft-engine cmd::intent_tests
+solidcraft-engine schemas_and_the_key_check_agree
+solidcraft-io manufacturing_intent_round_trips
+solidcraft-ui-egui view_home_tests
