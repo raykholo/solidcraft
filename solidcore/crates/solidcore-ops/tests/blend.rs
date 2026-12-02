@@ -12726,8 +12726,7 @@ fn a_chamfer_through_a_rounded_rim_measures_after_translation() {
     let c = make_cylinder([0.0; 3], 20.0, 60.0).unwrap();
     let rim = nearest_edge(&c, [0.0, -20.0, 60.0]);
     blend(&c, Blend::Round, &[rim], &[2.0], &[], Corners::Filled).unwrap();
-    let notch = make_cylinder([19.856170322823253, 2.394264001949907, 40.0], 2.4, 20.0)
-        .unwrap();
+    let notch = make_cylinder([19.856170322823253, 2.394264001949907, 40.0], 2.4, 20.0).unwrap();
     let b = boolean(c, notch, BooleanOp::Subtract).unwrap().unwrap();
     let top = nearest_edge(&b, [17.473429884084464, 2.1069523217159185, 60.0]);
     let chain = tangent_chain(&b, None, &[top], &[], PI / 90.0).unwrap();
@@ -12756,8 +12755,5 @@ fn a_chamfer_through_a_rounded_rim_measures_after_translation() {
         rel(after.volume, before.volume) < 1e-7,
         "{before:?} {after:?}"
     );
-    assert!(
-        rel(after.area, before.area) < 1e-7,
-        "{before:?} {after:?}"
-    );
+    assert!(rel(after.area, before.area) < 1e-7, "{before:?} {after:?}");
 }
