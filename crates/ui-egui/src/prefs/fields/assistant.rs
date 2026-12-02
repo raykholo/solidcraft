@@ -51,9 +51,9 @@ macro_rules! assistant_preferences {
             ai_permissions: crate::agent_chat::agents::Mode = crate::agent_chat::agents::Mode::Edits, PAGE_ASSISTANT;
             /// The Assistant button in the application bar (the shortcut and View menu entry stay).
             ai_toolbar_button: bool = true, PAGE_ASSISTANT;
-            /// Add SolidCraft's MCP server to the AI apps installed on this computer at start-up
-            /// ([`crate::ai_connect`]); off takes the entries out again.
-            connect_ai_apps: bool = true, PAGE_ASSISTANT;
+            /// Changing this during a session adds or removes SolidCraft's MCP server in installed
+            /// AI apps ([`crate::ai_connect`]). Loading a saved value never changes client files.
+            connect_ai_apps: bool = false, PAGE_ASSISTANT;
             /// Compact output for agents connected through the MCP server (`solidcraft-cli mcp`, docs/mcp.md):
             /// `inspect_design` summarises sketches and tool JSON is not pretty-printed. Off: as always.
             /// The server asks once per agent session (`mcp.options`), so a change applies to the next one.

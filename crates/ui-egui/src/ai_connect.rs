@@ -1,8 +1,6 @@
-//! Makes SolidCraft available to the AI apps on this computer without a step from the user: at
-//! start-up, off the window thread, the `solidcraft` entry is added to each installed client
-//! (`solidcraft_engine::agent_setup`), and a status message names the clients that got it for the
-//! first time. The preference "Make SolidCraft available to AI apps on this computer" turns it
-//! off, which takes the entries out again. Best effort: nothing here can fail the launch.
+//! Client configuration is changed only when the connection preference is changed during this
+//! session. Launching the app never registers or removes MCP servers, including when loading an
+//! older preference file in which connection was enabled by default.
 
 use crate::SolveApp;
 
@@ -17,9 +15,12 @@ pub struct State {
     job: Option<std::sync::mpsc::Receiver<Vec<&'static str>>>,
 }
 
-/// Start managing the client files for this run (the desktop app's normal launch).
+/// Observe the initial preference without acting on it (the desktop app's normal launch).
 pub fn begin(app: &mut SolveApp) {
     app.ai_connect.armed = !cfg!(target_arch = "wasm32");
+    // A saved `true` may come from the old default, rather than the user's consent.
+    // Neither adding nor removing entries is authorised merely by launching the app.
+    app.ai_connect.applied = Some(app.preferences.connect_ai_apps);
 }
 
 /// The clients already announced, so a client is named once however often its entry is made again.
@@ -147,10 +148,27 @@ mod tests {
     }
 
     #[test]
-    fn it_is_on_by_default_and_saved_off_stays_off() {
-        assert!(crate::prefs::Prefs::default().connect_ai_apps);
+    fn client_registration_is_off_by_default_and_saved_off_stays_off() {
+        assert!(!crate::prefs::Prefs::default().connect_ai_apps);
         let mut app = SolveApp::new(Default::default(), Default::default());
         app.load_prefs(&serde_json::json!({ "preferences": { "connect_ai_apps": false } }).to_string());
         assert!(!app.preferences.connect_ai_apps);
+    }
+
+    #[test]
+    fn startup_never_changes_client_configs_even_with_legacy_opt_in() {
+        for saved in [serde_json::json!({}), serde_json::json!({"connect_ai_apps": false}), serde_json::json!({"connect_ai_apps": true})] {
+            let mut app = SolveApp::new(Default::default(), Default::default());
+            app.load_prefs(&serde_json::json!({"preferences": saved}).to_string());
+            let want = app.preferences.connect_ai_apps;
+            begin(&mut app);
+            // Startup must acknowledge the loaded value without scheduling a config writer.
+            assert_eq!(app.ai_connect.applied, Some(want));
+            for _ in 0..3 {
+                tick(&mut app);
+                assert_eq!(app.ai_connect.applied, Some(want));
+                assert!(app.ai_connect.job.is_none());
+            }
+        }
     }
 }

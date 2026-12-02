@@ -42,7 +42,7 @@ One card per agent, with an "Add agent..." and a "Refresh" button at the end.
 
 | Label | Control | Edits | Default | Hover | Figure | Notes |
 |---|---|---|---|---|---|---|
-| Add SolidCraft to AI apps | Checkbox | `Prefs.connect_ai_apps` | `true` | "Off takes the entries out again." | none | |
+| Add SolidCraft to AI apps | Checkbox | `Prefs.connect_ai_apps` | `false` | "Changes client files only when toggled during a session." | none | |
 | Run slow commands in the background | Checkbox | `Prefs.agent_off_thread` | `true` | none | none | |
 | Connect the last agent at start | Checkbox | `Prefs.agent_connect_at_start` | `false` | none | none | |
 | Open the chat at start | Checkbox | `Prefs.agent_chat_open_at_start` | `false` | none | none | |
