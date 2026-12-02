@@ -2377,6 +2377,72 @@ fn validate_profiles(regions: &[Region2], tol: f64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Slanted spline walls need their continuations when the cap rails meet at
+    /// the M's sharp inner valley; a parallelogram exercises the same wrap without that valley.
+    #[test]
+    fn wrapped_slanted_emboss_top_edges_round() {
+        let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 40., 100.).unwrap();
+        let plane = Plane::new(Vec3::new(40., 0., 50.), Vec3::Y, Vec3::Z).unwrap();
+        let parallelogram =
+            Region2 { outer: Loop2::polygon(&[Vec2::new(-8., -12.), Vec2::new(8., -8.), Vec2::new(8., 12.), Vec2::new(-8., 8.)]), holes: vec![] };
+        // The bundled Liberation Sans M, in font units: cap height 1409, advance 1706.
+        let letter = || {
+            let p = |x: f64, y: f64| Vec2::new((x - 853.) * 24. / 1409., y * 24. / 1409. - 12.);
+            Region2 {
+                outer: Loop2 {
+                    segs: vec![
+                        Seg2::Line { a: p(1366., 0.), b: p(1366., 940.) },
+                        Seg2::Conic { a: p(1366., 940.), apex: p(1366., 1096.), b: p(1375., 1240.), w: 1.0 },
+                        Seg2::Conic { a: p(1375., 1240.), apex: p(1326., 1061.), b: p(1287., 960.), w: 1.0 },
+                        Seg2::Line { a: p(1287., 960.), b: p(923., 0.) },
+                        Seg2::Line { a: p(923., 0.), b: p(789., 0.) },
+                        Seg2::Line { a: p(789., 0.), b: p(420., 960.) },
+                        Seg2::Line { a: p(420., 960.), b: p(364., 1130.) },
+                        Seg2::Line { a: p(364., 1130.), b: p(331., 1240.) },
+                        Seg2::Line { a: p(331., 1240.), b: p(334., 1129.) },
+                        Seg2::Line { a: p(334., 1129.), b: p(338., 940.) },
+                        Seg2::Line { a: p(338., 940.), b: p(338., 0.) },
+                        Seg2::Line { a: p(338., 0.), b: p(168., 0.) },
+                        Seg2::Line { a: p(168., 0.), b: p(168., 1409.) },
+                        Seg2::Line { a: p(168., 1409.), b: p(419., 1409.) },
+                        Seg2::Line { a: p(419., 1409.), b: p(794., 432.) },
+                        Seg2::Conic { a: p(794., 432.), apex: p(814., 373.), b: p(832.5, 305.5), w: 1.0 },
+                        Seg2::Conic { a: p(832.5, 305.5), apex: p(851., 238.), b: p(857., 208.), w: 1.0 },
+                        Seg2::Conic { a: p(857., 208.), apex: p(865., 248.), b: p(890.5, 329.5), w: 1.0 },
+                        Seg2::Conic { a: p(890.5, 329.5), apex: p(916., 411.), b: p(925., 432.), w: 1.0 },
+                        Seg2::Line { a: p(925., 432.), b: p(1293., 1409.) },
+                        Seg2::Line { a: p(1293., 1409.), b: p(1538., 1409.) },
+                        Seg2::Line { a: p(1538., 1409.), b: p(1538., 0.) },
+                        Seg2::Line { a: p(1538., 0.), b: p(1366., 0.) },
+                    ],
+                },
+                holes: vec![],
+            }
+        };
+        for (name, region, count) in [("parallelogram", parallelogram, 4), ("M", letter(), 23)] {
+            let raised = emboss_cylinder(&body, &plane, &[region], 1.).unwrap();
+            assert!(raised.validity().is_empty(), "{name}");
+            let points: Vec<_> = raised
+                .record()
+                .edges
+                .iter()
+                .filter_map(|edge| {
+                    let curve = CurveEval::new(edge.parameters()).unwrap();
+                    let samples: Vec<_> = [0., 0.5, 1.]
+                        .into_iter()
+                        .map(|t| curve.point(edge.interval[0] + t * (edge.interval[1] - edge.interval[0])).unwrap())
+                        .collect();
+                    samples.iter().all(|p| (p.x.hypot(p.y) - 41.).abs() < 1e-5).then_some(samples[1])
+                })
+                .collect();
+            assert_eq!(points.len(), count, "{name}");
+            let rounded = solidcraft_kernel::fillet(&raised, &points, 0.3).unwrap();
+            assert!(rounded.validity().is_empty(), "{name}");
+            // A convex top-edge round removes material, without consuming the emboss.
+            assert!(volume(&rounded) < volume(&raised), "{name}");
+            assert!(volume(&rounded) > volume(&body), "{name}");
+        }
+    }
     fn profile() -> Region2 {
         Region2 { outer: Loop2::polygon(&[Vec2::new(-2., 5.), Vec2::new(2., 5.), Vec2::new(2., 10.), Vec2::new(-2., 10.)]), holes: vec![] }
     }

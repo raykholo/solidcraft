@@ -6055,16 +6055,18 @@ fn wrapped_text_emboss_top_edges_round() {
         let state = s.model.state();
         let body = &state.body("Cup").unwrap().body;
         assert!(body.validity().is_empty());
-        body.record().edges.iter().filter_map(|edge| {
-            let curve = solidcraft_geom::brep::eval::CurveEval::new(edge.parameters()).unwrap();
-            let samples: Vec<_> = [0., 0.5, 1.].into_iter().map(|t| {
-                curve.point(edge.interval[0] + t * (edge.interval[1] - edge.interval[0])).unwrap()
-            }).collect();
-            samples.iter().all(|p| (p.x.hypot(p.y) - 41.).abs() < 1e-5)
-                .then(|| vec![samples[1].x, samples[1].y, samples[1].z])
-        }).collect::<Vec<_>>()
+        body.record()
+            .edges
+            .iter()
+            .filter_map(|edge| {
+                let curve = solidcraft_geom::brep::eval::CurveEval::new(edge.parameters()).unwrap();
+                let samples: Vec<_> =
+                    [0., 0.5, 1.].into_iter().map(|t| curve.point(edge.interval[0] + t * (edge.interval[1] - edge.interval[0])).unwrap()).collect();
+                samples.iter().all(|p| (p.x.hypot(p.y) - 41.).abs() < 1e-5).then(|| vec![samples[1].x, samples[1].y, samples[1].z])
+            })
+            .collect::<Vec<_>>()
     };
-    assert!(!picks.is_empty());
+    assert_eq!(picks.len(), 23);
     run(&mut s, "solid.fillet", json!({"targets":["Cup"],"edges":picks,"radius":0.3}));
     let state = s.model.state();
     assert!(state.body("Cup").unwrap().body.validity().is_empty());

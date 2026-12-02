@@ -91,6 +91,10 @@
 //!   rail/rail system on their exact continuations. It is solved without patch-domain
 //!   bounds: a corner's rails can meet farther past a short edge than half its span.
 //!   The later rail classification and trimming still use the faces' boundaries.
+//! - **Polynomial rail supports.** Extensible polynomial B-spline supports likewise
+//!   continue past a patch's search window. Their nonperiodic, nonsingular parameters
+//!   are unbounded in the rail/rail solve; rational and closed supports retain their
+//!   domain restrictions. The offset evaluator constructs the continuation on demand.
 
 use crate::blend::fillet_custom_solver::OffsetSurface;
 pub use crate::blend::fillet_exact::rational::FilletGeomParts;
@@ -242,6 +246,56 @@ fn planar_constant_offsets(ops: &dyn FilletSolverOps) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+/// A polynomial support has no rational denominator restricting its continuation.
+/// The offset evaluator extends its end spans on demand; the patch's half-span
+/// extension is an initial search window, not a boundary of that support. Keep
+/// periodic and singular directions bounded, as well as nonconstant equations
+/// whose extra parameters may have their own domains.
+fn continue_polynomial_parameters(
+    ops: &dyn FilletSolverOps,
+    rail: usize,
+    start: usize,
+    intervals: &mut ExtentNd,
+    periodicities: &[bool],
+) -> Result<()> {
+    use crate::geom::extent2d::{SS_UMAX, SS_UMIN, SS_VMAX, SS_VMIN};
+    use crate::surface::surface::SurfaceKind;
+
+    if !ops.uses_constant_offset_equations() {
+        return Ok(());
+    }
+    let Some(slot) = ops.solver().surface(rail)? else {
+        return Ok(());
+    };
+    let offset = &slot.surface.surface;
+    if !offset.allow_extension()
+        || !matches!(offset.base_surface().kind(), SurfaceKind::BSpline(s) if !s.is_rational())
+    {
+        return Ok(());
+    }
+    for (direction, singularities) in [SS_UMIN | SS_UMAX, SS_VMIN | SS_VMAX]
+        .into_iter()
+        .enumerate()
+    {
+        let index = start
+            .checked_add(direction)
+            .ok_or_else(|| invalid("surface parameter index overflows"))?;
+        let periodic = periodicities
+            .get(index)
+            .ok_or_else(|| invalid("surface periodicity index out of range"))?;
+        if !*periodic
+            && offset.is_periodic().get(direction) == Some(&0)
+            && offset.singularities() & singularities == 0
+        {
+            intervals
+                .get_mut(index)
+                .ok_or_else(|| invalid("surface interval index out of range"))?
+                .set_unbounded();
+        }
+    }
+    Ok(())
 }
 
 /// The reference arguments of [`find_rollover_side_edge`] (`rlCurrIndx` and
@@ -2930,6 +2984,31 @@ impl FilletSolver {
             );
             put_surface(other.solver_mut(), other_rail_index, other_surface1)?;
             let other_loaded = other_loaded?;
+            let loaded =
+                loaded.ok_or_else(|| invalid("LoadInitialValues set no second surface index"))?;
+            let other_loaded = other_loaded
+                .ok_or_else(|| invalid("LoadInitialValues set no second surface index"))?;
+            continue_polynomial_parameters(
+                ops,
+                rail_index,
+                surf1_index,
+                &mut intervals,
+                &periodicities,
+            )?;
+            continue_polynomial_parameters(
+                ops,
+                loaded.surface2_rail,
+                loaded.surface2_index,
+                &mut intervals,
+                &periodicities,
+            )?;
+            continue_polynomial_parameters(
+                other,
+                other_loaded.surface2_rail,
+                other_loaded.surface2_index,
+                &mut intervals,
+                &periodicities,
+            )?;
 
             let tol = ops.solver().approx_tol_3d + other.solver().approx_tol_3d;
 
@@ -2954,12 +3033,8 @@ impl FilletSolver {
                 return Ok(false);
             }
 
-            let surf2_index = loaded
-                .ok_or_else(|| invalid("LoadInitialValues set no second surface index"))?
-                .surface2_index;
-            let other_surf2_index = other_loaded
-                .ok_or_else(|| invalid("LoadInitialValues set no second surface index"))?
-                .surface2_index;
+            let surf2_index = loaded.surface2_index;
+            let other_surf2_index = other_loaded.surface2_index;
             let x = &sol.x;
             let rail_srf = srf_of_rail(rail_index)?;
             let rail_other_srf = srf_of_rail(1 - rail_index)?;
@@ -4173,6 +4248,97 @@ mod tests {
         assert_eq!(result, Err(mock_err()));
         assert_eq!(ops.extension_calls.get(), 1);
         assert_eq!(ops.loaded_dimension.get(), Some(5));
+    }
+
+    /// The three unit offsets meet at (1,1,1): z=1, y=1 and x=1.
+    /// The two side supports are degree-elevated polynomial planes, not analytic
+    /// planes. On a short patch their contact parameters u=1/length lie beyond
+    /// [-0.5,1.5], although the supports and their offsets continue there exactly.
+    #[test]
+    fn rail_rail_polynomial_supports_continue_past_short_patches() {
+        use crate::blend::fillet_custom_solver::ConstantRadiusAssistedFs;
+        use crate::surface::plane::Plane;
+
+        let k = Kernel::default();
+        let common = Surface::from(Plane::new(
+            Point3::ZERO,
+            Vec3::X,
+            Vec3::Y,
+            Vec2::new(1.0, 1.0),
+            &Extent2d::from_bounds(-2.0, -2.0, 2.0, 2.0),
+        ));
+        for length in [0.1, 2.0] {
+            let side = |along: Vec3| {
+                let net = [0.0, 0.5, 1.0]
+                    .into_iter()
+                    .map(|u| {
+                        [0.0, 2.0]
+                            .into_iter()
+                            .map(|z| {
+                                let p = along * (length * u) + Vec3::Z * z;
+                                CPoint::new(p.x, p.y, p.z, NOW)
+                            })
+                            .collect()
+                    })
+                    .collect();
+                Surface::from(BSplineSurface::from_nurb(
+                    crate::nurbs::srf_basic::Surface::new(
+                        net,
+                        2,
+                        1,
+                        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                        vec![0.0, 0.0, 1.0, 1.0],
+                    )
+                    .unwrap(),
+                    false,
+                ))
+            };
+            let make = |along: Vec3, distance: f64, id: u32| {
+                let mut cap =
+                    OffsetSurface::new(&k, 1.0, common.clone(), SurfaceId::Free(0), 0).unwrap();
+                let mut wall =
+                    OffsetSurface::new(&k, distance, side(along), SurfaceId::Free(id), 0).unwrap();
+                cap.set_allow_extension(true);
+                wall.set_allow_extension(true);
+                ConstantRadiusAssistedFs::from_parts(
+                    1e-7,
+                    0.01,
+                    0.01,
+                    [1.0, distance],
+                    [Some(cap), Some(wall)],
+                    [1.0, 1.0],
+                    [None, None],
+                )
+            };
+            let mut first = make(Vec3::X, -1.0, 1);
+            let mut second = make(Vec3::Y, 1.0, 2);
+            let mut a = TsectPnt::default();
+            let mut b = TsectPnt::default();
+            assert!(
+                FilletSolver::rail_rail_intersect(
+                    &mut first,
+                    &mut second,
+                    &k,
+                    None,
+                    Point2::new(0.25, 0.25),
+                    0,
+                    0,
+                    &mut a,
+                    &mut b,
+                    true,
+                )
+                .unwrap(),
+                "length={length}"
+            );
+            for t in [&a, &b] {
+                assert!(t.uv_pos(SrfIndex::First).distance(Point2::new(1.0, 1.0)) < 1e-6);
+                let uv = t.uv_pos(SrfIndex::Second);
+                // Compare in length units: S(u,v) has scales length and 2.
+                assert!(
+                    Point2::new(length * uv.x, 2.0 * uv.y).distance(Point2::new(1.0, 1.0)) < 1e-6
+                );
+            }
+        }
     }
 
     #[test]
