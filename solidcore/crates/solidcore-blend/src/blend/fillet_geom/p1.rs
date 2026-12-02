@@ -2169,7 +2169,8 @@ impl FilletBrep {
     /// fillet B-rep edge. Without `find_multiple_edges`, the first edge whose midpoint
     /// is within the edge tolerance of the curve midpoint (exactly, else the closest
     /// such); with it, the first two edges whose midpoints lie on the curve within the
-    /// edge tolerance (exactly, else the two closest).
+    /// edge tolerance (exactly, else the two closest). Whole edges must also match
+    /// the rail's endpoints; split edges must have both endpoints on the rail.
     ///
     /// # Errors
     ///
@@ -2222,6 +2223,45 @@ impl FilletBrep {
 
             // let sEdgePnt = edge midPoint
             let edge_pnt = edge_curve.evaluate_point(k, edge.interval.evaluate(0.5))?;
+
+            // A midpoint is only a candidate: two different rails can cross there.
+            // For a whole edge its ends must match the rail's ends (in either order).
+            // For split edges both ends must lie on the bounded rail, including exact
+            // midpoint matches; the old slop-only check missed those candidates.
+            let candidate_ends = [
+                edge_curve.evaluate_point(k, edge.interval.min())?,
+                edge_curve.evaluate_point(k, edge.interval.max())?,
+            ];
+            if find_multiple_edges {
+                let mut on_curve = true;
+                for end in candidate_ends {
+                    let solutions = curve_3d.global_point_solve::<NoObject>(
+                        k,
+                        &ivl,
+                        SolverOperation::Intersect,
+                        end,
+                        edge.tolerance,
+                        SolutionRequested::Single,
+                        &GlobalPointSolveOptions::default(),
+                    )?;
+                    if solutions.is_empty() {
+                        on_curve = false;
+                        break;
+                    }
+                }
+                if !on_curve {
+                    continue;
+                }
+            } else {
+                let start = curve_3d.evaluate_point(k, ivl.min())?;
+                let end = curve_3d.evaluate_point(k, ivl.max())?;
+                let [a, b] = candidate_ends;
+                if !((a.distance(start) <= edge.tolerance && b.distance(end) <= edge.tolerance)
+                    || (a.distance(end) <= edge.tolerance && b.distance(start) <= edge.tolerance))
+                {
+                    continue;
+                }
+            }
 
             if find_multiple_edges {
                 // Drop the point onto p3DCurve
@@ -2278,46 +2318,14 @@ impl FilletBrep {
             }
         }
 
-        // WR-612 (fork ceb3272): looking for both
-        // edges of a fillet edge split in two, one half's midpoint can lie on the curve to
-        // scaled zero while the other's lies on it only to the edges' tolerance. The close
-        // one is the other half: kept as the second edge, not dropped, when its ends lie on
-        // the curve too (a different curve passing near the midpoint [B332] is not taken).
+        // Both exact and tolerance-slop candidates have passed the endpoint check.
+        // Keep the near half as well when the other half matched to scaled zero.
         if find_multiple_edges
             && record.fillet_brep_edge1.is_some()
             && record.fillet_brep_edge2.is_none()
         {
             if let Some(best) = best_edge1.filter(|&b| Some(b) != record.fillet_brep_edge1) {
-                let edge = fillet_brep.edge(best)?;
-                let edge_curve = edge
-                    .curve
-                    .as_ref()
-                    .ok_or_else(|| broken_link(OP_FIND_EDGE, BREP_EDGE_NO_CURVE))?;
-                let mut on_curve = true;
-                for end in 0..2 {
-                    if !on_curve {
-                        break;
-                    }
-                    let t = if end == 0 {
-                        edge.interval.min()
-                    } else {
-                        edge.interval.max()
-                    };
-                    let end_pnt = edge_curve.evaluate_point(k, t)?;
-                    let ends = curve_3d.global_point_solve::<NoObject>(
-                        k,
-                        &ivl,
-                        SolverOperation::Intersect,
-                        end_pnt,
-                        edge.tolerance,
-                        SolutionRequested::Single,
-                        &GlobalPointSolveOptions::default(),
-                    )?;
-                    on_curve = ends.get(0).is_some();
-                }
-                if on_curve {
-                    record.fillet_brep_edge2 = Some(best);
-                }
+                record.fillet_brep_edge2 = Some(best);
             }
         }
 
@@ -5528,4 +5536,43 @@ mod tests {
         let (edges, first, _) = found(crossing);
         assert_eq!(edges, vec![first], "a crossing curve is not taken");
     }
+
+    /// Crossing rails can have identical midpoints without representing the same edge.
+    #[test]
+    fn rail_mapping_rejects_a_crossing_with_the_same_midpoint() {
+        for multiple in [false, true] {
+            let k = Kernel::default();
+            let mut rails = FilletBrep::new();
+            let mut body = FilletBrep::new();
+            let add = |fb: &mut FilletBrep, a: Point3, b: Point3| {
+                let va = fb.brep_mut().add_vertex(a).unwrap();
+                let vb = fb.brep_mut().add_vertex(b).unwrap();
+                let e = fb.new_fillet_edge(va, vb, None).unwrap();
+                let record = fb.brep_mut().edge_mut(e).unwrap();
+                record.curve = Some(Curve::from(
+                    BSplineCurve::create_line_segment(3, a, b).unwrap(),
+                ));
+                record.interval = Extent1d::from_min_max(0.0, 1.0);
+                record.tolerance = 1e-5;
+                e
+            };
+            let a = Point3::new(-1.0, 0.0, 0.0);
+            let b = Point3::new(1.0, 0.0, 0.0);
+            let rail = add(&mut rails, a, b);
+            let crossing = add(
+                &mut body,
+                Point3::new(0.0, -1.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            );
+            let matching = add(&mut body, b, a);
+            rails
+                .find_fillet_brep_edge(&k, rail, body.brep(), &[crossing, matching], multiple)
+                .unwrap();
+            assert_eq!(
+                rails.fillet_edge(rail).unwrap().fillet_brep_edges(),
+                vec![matching]
+            );
+        }
+    }
+
 }

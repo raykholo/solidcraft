@@ -11523,6 +11523,39 @@ fn pocket_with_boss_rounded(
 /// splits the rail. Each body is checked at every level: the two vertices at the touch are one,
 /// and the lens leaves no face or edge coinciding with another (Face 32, 33, 34 run at level 2).
 #[test]
+fn boss_rail_contacts_use_the_stitch_tolerance() {
+    // (r, d, the side, the seam's turn off the touch)
+    type Case = (f64, f64, (f64, f64), Option<f64>);
+    all_fixes();
+    let sides = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
+    let mut cases: Vec<Case> = Vec::new();
+    // With r = 1 these gaps are past the solver's 4e-5 tolerance but
+    // within the stitch's sum of two vertex tolerances (8e-5).
+    for d in [5e-5, 7e-5] {
+        for side in sides {
+            cases.push((1.0, d, side, None));
+        }
+    }
+    for (r, d, (dx, dy), seam) in cases {
+        let a = r * r * (1.0 - PI / 4.0);
+        let expected = 90.0 * 90.0 * 8.0 - 40.0 * 40.0 * 5.0 + 125.0 * PI + 160.0 * a
+            - 4.0 * det::powi(r, 3) * (5.0 / 3.0 - PI / 2.0)
+            + 2.0 * PI * (5.0 * a + det::powi(r, 3) * (5.0 / 6.0 - PI / 4.0));
+        let case = format!("r {r}, gap 2 r + {d:e}, side ({dx}, {dy}), seam {seam:?}");
+        let body = pocket_with_boss_rounded(dx, dy, 2.0 * r + d, r, seam)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert_eq!(body.solid_count().unwrap(), 1, "{case}");
+        let report = body.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{case}: {report}");
+        let actual = volume(&body);
+        assert!(
+            rel(actual, expected) < 1e-9,
+            "{case}: {actual} != {expected}"
+        );
+    }
+}
+
+#[test]
 fn a_boss_round_touching_the_pocket_floor_round_builds_on_every_side() {
     // (r, d, the side, the seam's turn off the touch)
     type Case = (f64, f64, (f64, f64), Option<f64>);

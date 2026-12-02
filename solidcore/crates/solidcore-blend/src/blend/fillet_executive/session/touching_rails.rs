@@ -76,7 +76,7 @@ struct TouchRail {
 
 impl SessionObjects<'_> {
     /// Splits the rails of `solvers`' blends where the rails of two blends meet at a point on
-    /// a face they share (the points of `curve_contacts` within the solvers' tolerance: a
+    /// a face they share (the points of `curve_contacts` within the sum of vertex tolerances: a
     /// crossing, or a touch placed where the rails are nearest; never a stretch where they
     /// run together, which the stitch and the mapping split): each rail at the meetings
     /// inside it, also where the meeting is an end of the other rail (a circle's seam vertex
@@ -164,9 +164,11 @@ impl SessionObjects<'_> {
                 if a.geom == b.geom || a.face != b.face {
                     continue;
                 }
-                // curves whose hulls lie apart by more than the tolerance cannot meet
+                // Use the same sum of vertex tolerances as the stitch, including in
+                // the hull rejection: otherwise a contact accepted by insertion has no
+                // vertex on the fillet faces when it lies between tol and 2 * tol.
                 if let (Some(ha), Some(hb)) = (&a.hull, &b.hull) {
-                    if ha.are_disjoint(hb, tol) {
+                    if ha.are_disjoint(hb, one_point) {
                         continue;
                     }
                 }
@@ -179,7 +181,7 @@ impl SessionObjects<'_> {
                     &a.curve.natural_interval(),
                     &b.curve,
                     &b.curve.natural_interval(),
-                    tol,
+                    one_point,
                 )?;
                 for &(ta, tb) in &contacts.points {
                     let (pa, pb) = (
