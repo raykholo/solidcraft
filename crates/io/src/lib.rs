@@ -694,6 +694,25 @@ pub fn step_import_feature_selection(
     reader: StepReader,
     body_index: Option<usize>,
 ) -> Result<StepFeature> {
+    let mut feature = read_step_feature_selection(bytes, file, names, reader, body_index)?;
+    // Neither reader currently transfers physical properties into the document. Warn even
+    // when the source has no material records: the document's default is not source data.
+    if is_step_path(file) && !is_iges_path(file) && !is_native_cad_path(file) {
+        feature.warnings.push(
+            "STEP physical material and density are not imported. Assign a physical material with material.assign before using mass or inertia results."
+                .into(),
+        );
+    }
+    Ok(feature)
+}
+
+fn read_step_feature_selection(
+    bytes: &[u8],
+    file: &str,
+    names: StepNames,
+    reader: StepReader,
+    body_index: Option<usize>,
+) -> Result<StepFeature> {
     if body_index.is_some() && !reader.supports_body_selection(file) {
         return Err(IoError::Invalid("`body_index` requires a STEP file and the SolidCraft reader".into()));
     }

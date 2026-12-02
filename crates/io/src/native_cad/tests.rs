@@ -1600,3 +1600,38 @@ fn step_file_schema_normalization_leaves_valid_headers_and_data_untouched() {
         assert!(matches!(super::normalize_step_file_schema(hostile), std::borrow::Cow::Borrowed(_)));
     }
 }
+
+/// Physical properties are not transferred by either reader. A successful geometry import
+/// must say so for both application protocols, including explicit Steel at 7,850 kg/m³.
+#[test]
+fn step_physical_properties_are_explicitly_unavailable() {
+    let original = include_str!("../../../../tests/step-conformance/washer.step");
+    for schema in [
+        "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+        "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF",
+    ] {
+        let text = original.replace("AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }", schema);
+        // Explicit product material plus density in SI kg/m³, independent of the geometry's
+        // millimetre length unit. These properties must not silently imply recovery.
+        let properties = "#300=PROPERTY_DEFINITION('material','Steel',#12);\n\
+            #301=PROPERTY_DEFINITION('mass density','',#12);\n\
+            #302=PROPERTY_DEFINITION_REPRESENTATION(#301,#303);\n\
+            #303=REPRESENTATION('',(#304),#5);\n\
+            #304=MEASURE_REPRESENTATION_ITEM('density',MASS_DENSITY_MEASURE(7850.),#305);\n\
+            #305=DERIVED_UNIT((#306,#307));\n\
+            #306=DERIVED_UNIT_ELEMENT(#308,1.);\n\
+            #307=DERIVED_UNIT_ELEMENT(#309,-3.);\n\
+            #308=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.));\n\
+            #309=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.));\n";
+        let at = text.rfind("ENDSEC;").unwrap();
+        let text = format!("{}{properties}{}", &text[..at], &text[at..]);
+        for reader in READERS {
+            let feature = read(text.as_bytes(), "washer.step", reader);
+            assert!(!feature.import.bodies.is_empty(), "{schema}: {reader:?}");
+            let warnings: Vec<_> = feature.warnings.iter().filter(|w| w.contains("physical material and density")).collect();
+            assert_eq!(warnings.len(), 1, "{schema}: {reader:?}: {:?}", feature.warnings);
+            assert!(warnings[0].contains("material.assign"));
+            assert!(warnings[0].contains("mass or inertia"));
+        }
+    }
+}

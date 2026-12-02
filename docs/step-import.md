@@ -144,3 +144,10 @@ A STEP file can also be read by cadmpeg's STEP decoder instead of the reader abo
 ### OpenUSD's exact B-rep
 
 An OpenUSD file opened or inserted with `geometry: "exact"` (`doc.open`, `file.insert_mesh`; meshes are the default) goes through the same records: cadmpeg's `usd` codec decodes the stage, each `BrepArray` B-rep is read into B-rep records by `solidcore-cadir`, and a mesh with no B-rep becomes a mesh record, as a STEP file's tessellated part does. cadmpeg makes a `BrepArray`'s fallback meshes tessellations of the B-rep body they show, and a tessellation of a body that has faces is not imported again, unless its B-rep cannot be read: that body then comes in as its fallback mesh, with a warning. cadmpeg 0.6.12 gives a `NurbsPatch` face no boundary (its trim curves are not read), and `solidcore-cadir` refuses a face with no boundary, so patches are left out with a warning. It also writes a cylinder's side as a rational NURBS whose U runs a hair past a full turn, whose seam the records do not close yet, so SolidCraft's own exported cylinders come back as their fallback meshes. The stage's prims are the occurrences the assembly walk places; materials bound to a body or to its mesh give its colour, converted from USD's linear colour to sRGB. The stage's `upAxis` (Y when it says nothing) stands the import's component up, as on the mesh route, and `up` overrides it.
+
+Physical material and density are currently not imported by either the SolidCraft or cadmpeg
+STEP reader (AP214 and AP242). A successful import warns about this limitation. Imported
+geometry uses the document's physical material defaults until you assign a material; those
+defaults are not recovered source properties. Assign the correct physical material using
+`material.assign` before relying on mass or inertia. Automatic recovery of per-component
+material properties and material selection during import are not yet supported.
