@@ -1078,7 +1078,7 @@ impl Drawing {
     /// it (`SCALE 2:1`). None when it draws no label: it has none, doesn't need one, is hidden, or
     /// shows no part.
     pub fn label_text(&self, id: u64) -> Option<String> {
-        let view = self.view(id).filter(|view| view.needs_letter())?;
+        let view = self.view(id).filter(|view| view.needs_letter() || view.label.as_ref().is_some_and(|label| !label.name.is_empty()))?;
         let label = view.label.as_ref().filter(|label| label.shown)?;
         let after = |words: &str, what: String| if words.is_empty() { what } else { format!("{words} {what}") };
         let scale = self.resolve_view(id).ok().map(|resolved| resolved.scale.value).filter(|scale| self.sheet_scale(view.sheet) != Some(*scale));

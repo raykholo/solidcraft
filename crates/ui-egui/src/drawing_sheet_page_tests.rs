@@ -3117,3 +3117,14 @@ fn edit_view_lists_the_bodies_and_a_tick_chooses_what_it_draws() {
     assert_eq!(shows(&h), solidcraft_engine::doc::drawing_view::Shows::All);
     assert_eq!(hidden_bodies(&h, view), Some(Vec::new()), "and leaves nothing out");
 }
+
+#[test]
+fn renamed_drawing_view_uses_its_title_in_the_browser_and_sheet() {
+    let (mut h, front) = plate_sheet();
+    h.app.run("drawing.view.edit", json!({"view": front, "set": {"label": {"name": "Mounting Interface"}}})).unwrap();
+    let id = solidcraft_engine::doc::ids::decode(&front).unwrap();
+    assert_eq!(crate::drawing_workspace::browser::name_of(&h.app, id).as_deref(), Some("Mounting Interface"));
+    assert_eq!(h.app.session.drawing("test").unwrap().label_text(id).as_deref(), Some("Mounting Interface"));
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert_ne!(crate::drawing_workspace::browser::name_of(&h.app, id).as_deref(), Some("Mounting Interface"));
+}

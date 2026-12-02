@@ -684,7 +684,8 @@ pub struct LabelSet {
     #[serde(deserialize_with = "super::present")]
     #[schemars(with = "String")]
     pub scale_words: Option<String>,
-    /// A name under its letter's line; "" for none.
+    /// A custom view name under its letter's line; "" for none. Setting this also creates
+    /// a title label on ordinary base and aligned views, with the letter hidden.
     #[serde(deserialize_with = "super::present")]
     #[schemars(with = "String")]
     pub name: Option<String>,

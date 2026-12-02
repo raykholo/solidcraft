@@ -204,6 +204,7 @@ fn visual_style(ui: &mut egui::Ui, label: &str, style: VisualStyle) {
 
 pub(super) struct ViewEdit {
     view: u64,
+    name: String,
     scale: String,
     style: VisualStyle,
     /// The state of its assembly it sets itself; none: its parent's.
@@ -374,8 +375,17 @@ pub(super) fn view_editor(app: &mut SolveApp, ui: &mut egui::Ui, selected: Optio
     let Some((view, scale, style, from, inherited, flat, has_parent, exploded)) = resolved else {
         return ui_kit::button(ui, tr!("ui.cancel"), Button::Normal).clicked();
     };
+    let name = app
+        .session
+        .drawing("drawing.inspect")
+        .ok()
+        .and_then(|drawing| drawing.view(view))
+        .and_then(|view| view.label.as_ref())
+        .map(|label| label.name.clone())
+        .unwrap_or_default();
     let mut edit = app.drawing_workspace.view_edit.take().filter(|edit| edit.view == view).unwrap_or_else(|| ViewEdit {
         view,
+        name: name.clone(),
         scale: scale.to_string(),
         style,
         exploded,
@@ -403,6 +413,7 @@ pub(super) fn view_editor(app: &mut SolveApp, ui: &mut egui::Ui, selected: Optio
     ];
     let mut index = styles.iter().position(|candidate| *candidate == edit.style).unwrap_or_default();
     let (cancel, apply, ok) = super::inset(ui, |ui| {
+        ui_kit::text_row(ui, tr!("ui.drawing_panel.name"), &mut edit.name, "");
         ui_kit::section_heading(ui, tr!("ui.drawing_panel.display"));
         let row = ui_kit::choice_row(ui, tr!("ui.drawing_panel.visual_style"), "drawing:edit:style", &mut index, &labels);
         crate::scenario::publish_handle("drawing:edit:style", row.rect.right_center() - egui::vec2(12.0, 0.0));
@@ -460,6 +471,9 @@ pub(super) fn view_editor(app: &mut SolveApp, ui: &mut egui::Ui, selected: Optio
         return true;
     }
     let mut settings = serde_json::Map::new();
+    if edit.name != name {
+        settings.insert("label".into(), json!({"name": edit.name}));
+    }
     if let Ok(value) = edit.scale.trim().parse::<Scale>()
         && value != scale
     {

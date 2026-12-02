@@ -3779,7 +3779,6 @@ fn a_labels_parts_are_typed_over_hidden_and_moved() {
     let before = s.drawing("test").unwrap().clone();
     let held = edit_refused(&mut s, other, json!({"label": {"letter": "A"}}));
     assert!(held.contains(&format!("view {} has the letter A", ids::encode(top))), "{held}");
-    assert!(edit_refused(&mut s, front, json!({"label": {"name": "X"}})).contains("it has no label"));
     for (bad, why) in [
         (json!({"letter": "a"}), "its letter is one to three capital letters A to Z"),
         (json!({"letter": "ABCD"}), "its letter is one to three capital letters A to Z"),
@@ -6167,4 +6166,28 @@ fn a_view_of_a_linked_design_cant_follow_its_eyes() {
     s.doc_mut().put_drawing(Arc::new(d));
     let e = edit_refused(&mut s, view, json!({"shows": "design"}));
     assert!(e.contains("not supported yet: following the eyes of a linked design"), "{e}");
+}
+
+#[test]
+fn drawing_views_can_be_renamed_without_losing_their_letters() {
+    let (mut s, [front, right, _]) = three_views();
+    for view in [front, right] {
+        let before = saved(&s, view);
+        let steps = s.undo.len();
+        let edited = edit_view(&mut s, view, json!({"label": {"name": "Mounting Interface"}}));
+        assert_eq!(edited["changed"], json!(["label"]));
+        assert_eq!(s.undo.len(), steps + 1);
+        let label = inspect_view(&mut s, view)["label"].clone();
+        assert_eq!(label["name"], "Mounting Interface");
+        assert!(label["text"].as_str().unwrap().contains("Mounting Interface"));
+        if let Some(old) = before.label {
+            assert_eq!(label["letter"], old.letter);
+        } else {
+            assert_eq!(label["show_letter"], false);
+            assert_eq!(label["text"], "Mounting Interface");
+        }
+        edit_view(&mut s, view, json!({"label": {"shown": false}}));
+        assert_eq!(inspect_view(&mut s, view)["label"]["text"], Value::Null);
+        assert_eq!(saved(&s, view).label.unwrap().name, "Mounting Interface");
+    }
 }

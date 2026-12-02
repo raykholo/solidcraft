@@ -183,6 +183,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(CMD, "Drawing View Snap
         .params(concat!(
             "view: a saved view's id; ",
             "set: {scale?, visual_style?, reference_style?, reference_hides_model?, tangent_edges?, line_group?: an ISO 128 line group by its wide line (0.25, 0.35, 0.5, 0.7, 1, 1.4 or 2), source?: {occurrences: [[ids…]]}, hide?: [[ids…]], hide_bodies?: [{path, body}], shows?: all|design (design is refused on a view of a linked design or a flat pattern view) as drawing.view.snapshot's, exploded?, pose?, configuration?: as drawing.view.base's: each a value, or null to follow the parent (a base view keeps a scale; a base view's line group follows its sheet's, then its drawing's); reference_shown_percent?; view?: a base view's direction; place?: {at: [x, y]} or {aligned: n}; linked?: a projected view's display settings all following its parent (true) or all its own, as they are now (false); axonometry?: a pictorial view's, as drawing.view.projected takes it} → {view, changed: [fields], followers: [the views projected from it whose settings changed with it], outside?: [it and the views lined up with it, when it moved or changed size and their boundary leaves the sheet's drawing space or lies over its title block, none moved back in]}. One undo step; ",
+            "set.label?: {name?: custom view title (empty clears it), shown?: bool, letter?, words?, scale_words?, show_letter?, show_scale?, offset?}. A name creates a title on a view without a label; existing section and detail letters stay. ",
             "no model is evaluated, but to check a new source, hide or hide_bodies, a view of another configuration evaluates a copy of the design; ",
             "the design is unchanged.",
         )),
@@ -1022,6 +1023,19 @@ fn change(d: &mut Drawing, id: u64, set: &ViewSet, found: &Found) -> Result<Vec<
     // Placed apart, it needs a letter; then its label is typed over.
     d.give_letter(id).map_err(|e| bad(EDIT, e.to_string()))?;
     if let Some(parts) = &set.label {
+        // Ordinary and aligned views can carry a custom title without printing a letter.
+        if d.view(id).is_some_and(|view| view.label.is_none()) && parts.name.is_some() {
+            let mut given = d.view_letters;
+            let letter = given
+                .next(d.views.iter().filter_map(|view| view.label.as_ref()).map(|label| label.letter.as_str()))
+                .map_err(|e| bad(EDIT, e.to_string()))?;
+            if let Some(view) = d.views.get_mut(at).map(Arc::make_mut) {
+                let mut label = ViewLabel::new(letter);
+                label.show_letter = false;
+                view.label = Some(label);
+            }
+            d.view_letters = given;
+        }
         let label = d.views.get_mut(at).map(Arc::make_mut).and_then(|view| view.label.as_mut());
         type_over(label.ok_or_else(|| bad(EDIT, "it has no label: a view placed apart from its projection place has one"))?, parts);
     }
