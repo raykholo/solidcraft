@@ -850,7 +850,10 @@ mod tests {
                 .copied()
                 .min_by(|&a, &b| {
                     let distance = |e| {
-                        edge_closest_point(k, body, e, point).unwrap().closest.distance
+                        edge_closest_point(k, body, e, point)
+                            .unwrap()
+                            .closest
+                            .distance
                     };
                     distance(a).total_cmp(&distance(b))
                 })
@@ -858,7 +861,13 @@ mod tests {
         };
         let top = nearest(&k, &body, Point3::new(20.0, 0.0, 20.0));
         crate::blend::fillet_executive::api::fillet_edges(
-            &mut k, &mut body, &[top], 0.2, 1, 1, 1.0,
+            &mut k,
+            &mut body,
+            &[top],
+            0.2,
+            1,
+            1,
+            1.0,
         )
         .unwrap();
         let smooth = nearest(&k, &body, Point3::new(20.0, 0.2, 20.0));
