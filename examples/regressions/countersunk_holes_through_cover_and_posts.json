@@ -1,0 +1,568 @@
+{
+  "appearances": {
+    "bodies": {
+      "TPU bottom": {
+        "color": [
+          205,
+          63,
+          198
+        ],
+        "name": "Generic",
+        "opacity": 1.0
+      },
+      "TPU center": {
+        "color": [
+          205,
+          63,
+          198
+        ],
+        "name": "Generic",
+        "opacity": 1.0
+      },
+      "TPU cover": {
+        "color": [
+          205,
+          63,
+          198
+        ],
+        "name": "Generic",
+        "opacity": 1.0
+      },
+      "attachment": {
+        "color": [
+          160,
+          160,
+          160
+        ],
+        "name": "Generic",
+        "opacity": 1.0
+      },
+      "cover": {
+        "color": [
+          160,
+          160,
+          160
+        ],
+        "name": "Generic",
+        "opacity": 1.0
+      },
+      "insert": {
+        "color": [
+          160,
+          160,
+          160
+        ],
+        "name": "Generic",
+        "opacity": 1.0
+      }
+    }
+  },
+  "features": [
+    {
+      "id": 1,
+      "name": "Sketch 1",
+      "plane": {
+        "name": "XY",
+        "type": "origin"
+      },
+      "sketch": {
+        "constraints": [],
+        "curves": [
+          {
+            "a": 1,
+            "b": 2,
+            "c": 5,
+            "construction": false,
+            "id": "a1",
+            "type": "arc"
+          },
+          {
+            "a": 2,
+            "b": 3,
+            "construction": false,
+            "id": "l1",
+            "type": "line"
+          },
+          {
+            "a": 3,
+            "b": 4,
+            "construction": false,
+            "id": "l2",
+            "type": "line"
+          },
+          {
+            "a": 4,
+            "b": 1,
+            "construction": false,
+            "id": "l3",
+            "type": "line"
+          },
+          {
+            "a": 6,
+            "b": 7,
+            "c": 11,
+            "construction": false,
+            "id": "a2",
+            "type": "arc"
+          },
+          {
+            "a": 7,
+            "b": 8,
+            "construction": false,
+            "id": "l4",
+            "type": "line"
+          },
+          {
+            "a": 8,
+            "b": 9,
+            "construction": false,
+            "id": "l5",
+            "type": "line"
+          },
+          {
+            "a": 9,
+            "b": 10,
+            "c": 12,
+            "construction": false,
+            "id": "a3",
+            "type": "arc"
+          },
+          {
+            "a": 10,
+            "b": 6,
+            "construction": false,
+            "id": "l6",
+            "type": "line"
+          },
+          {
+            "a": 13,
+            "b": 14,
+            "c": 17,
+            "construction": false,
+            "id": "a4",
+            "type": "arc"
+          },
+          {
+            "a": 14,
+            "b": 15,
+            "construction": false,
+            "id": "l7",
+            "type": "line"
+          },
+          {
+            "a": 15,
+            "b": 16,
+            "construction": false,
+            "id": "l8",
+            "type": "line"
+          },
+          {
+            "a": 16,
+            "b": 13,
+            "construction": false,
+            "id": "l9",
+            "type": "line"
+          }
+        ],
+        "points": [
+          {
+            "fixed": true,
+            "id": "origin",
+            "pos": [
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p1",
+            "pos": [
+              -16.8,
+              17.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p2",
+            "pos": [
+              -6.8,
+              17.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p3",
+            "pos": [
+              -6.8,
+              22.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p4",
+            "pos": [
+              -16.8,
+              22.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p5",
+            "pos": [
+              -11.8,
+              17.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p6",
+            "pos": [
+              -39.04,
+              13.96
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p7",
+            "pos": [
+              -30.5,
+              17.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p8",
+            "pos": [
+              -30.5,
+              22.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p9",
+            "pos": [
+              -35.5,
+              22.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p10",
+            "pos": [
+              -45.32,
+              20.25
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p11",
+            "pos": [
+              -35.5,
+              17.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p12",
+            "pos": [
+              -35.5,
+              0.0
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p13",
+            "pos": [
+              -6.8,
+              -17.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p14",
+            "pos": [
+              -16.8,
+              -17.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p15",
+            "pos": [
+              -16.8,
+              -22.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p16",
+            "pos": [
+              -6.8,
+              -22.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p17",
+            "pos": [
+              -11.8,
+              -17.5
+            ]
+          }
+        ]
+      },
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "id": 2,
+      "name": "Extrude 1",
+      "operation": "join",
+      "extent": {
+        "direction": "positive",
+        "distance": "8 mm"
+      },
+      "profiles": {
+        "type": "curves",
+        "loops": [
+          [
+            "a1",
+            "l1",
+            "l2",
+            "l3"
+          ],
+          [
+            "a2",
+            "l4",
+            "l5",
+            "a3",
+            "l6"
+          ],
+          [
+            "a4",
+            "l7",
+            "l8",
+            "l9"
+          ]
+        ]
+      },
+      "sketch": 1,
+      "suppressed": false,
+      "type": "extrude"
+    },
+    {
+      "id": 4,
+      "name": "Sketch 2",
+      "plane": {
+        "plane": {
+          "origin": [
+            0.0,
+            0.0,
+            10.0
+          ],
+          "x_dir": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "y_dir": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        },
+        "type": "custom"
+      },
+      "sketch": {
+        "constraints": [],
+        "curves": [
+          {
+            "a": 2,
+            "b": 3,
+            "c": 1,
+            "construction": false,
+            "id": "a1",
+            "type": "arc"
+          },
+          {
+            "a": 3,
+            "b": 4,
+            "construction": false,
+            "id": "l1",
+            "type": "line"
+          },
+          {
+            "a": 4,
+            "b": 5,
+            "construction": false,
+            "id": "l2",
+            "type": "line"
+          },
+          {
+            "a": 5,
+            "b": 2,
+            "construction": false,
+            "id": "l3",
+            "type": "line"
+          }
+        ],
+        "points": [
+          {
+            "fixed": true,
+            "id": "origin",
+            "pos": [
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p1",
+            "pos": [
+              -35.5,
+              0
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p2",
+            "pos": [
+              -35.5,
+              22.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p3",
+            "pos": [
+              -35.5,
+              -22.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p4",
+            "pos": [
+              0,
+              -22.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p5",
+            "pos": [
+              0,
+              22.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p6",
+            "pos": [
+              -11.8,
+              17.5
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "p7",
+            "pos": [
+              -35.5,
+              17.5
+            ]
+          }
+        ]
+      },
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "id": 5,
+      "name": "Extrude 3",
+      "operation": "new_body",
+      "body_names": [
+        "cover"
+      ],
+      "extent": {
+        "direction": "positive",
+        "distance": "2 mm"
+      },
+      "profiles": {
+        "type": "curves",
+        "loops": [
+          [
+            "a1",
+            "l1",
+            "l2",
+            "l3"
+          ]
+        ]
+      },
+      "sketch": 4,
+      "suppressed": false,
+      "type": "extrude"
+    },
+    {
+      "id": 6,
+      "name": "Extrude 4",
+      "operation": "join",
+      "targets": [
+        "cover"
+      ],
+      "extent": {
+        "direction": "negative",
+        "distance": "9 mm"
+      },
+      "profiles": {
+        "type": "curves",
+        "loops": [
+          [
+            "a1",
+            "l1",
+            "l2",
+            "l3"
+          ]
+        ]
+      },
+      "sketch": 4,
+      "suppressed": false,
+      "type": "extrude"
+    },
+    {
+      "depth": "11 mm",
+      "diameter": "3.332 mm",
+      "direction": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "hole": {
+        "cs_angle": "90",
+        "cs_diameter": "8 mm",
+        "tip_angle": "118",
+        "type": "countersink"
+      },
+      "id": 7,
+      "name": "Hole 1",
+      "points": {
+        "ids": [
+          "p6",
+          "p7"
+        ],
+        "sketch": 4
+      },
+      "position": [
+        -11.8,
+        -17.5,
+        10.0
+      ],
+      "suppressed": false,
+      "type": "hole"
+    }
+  ],
+  "format": "solidcraft/23",
+  "name": "hole-smlib-not-closed",
+  "next_id": 8,
+  "params": [],
+  "units": "mm"
+}

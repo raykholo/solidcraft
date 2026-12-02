@@ -4369,3 +4369,50 @@ fn ribbed_tube_and_ring_volume(z: f64, tr: f64) -> f64 {
     let bore_overlap = 4.0 * lz * area(22.0, 19.5, 1.5);
     v_ann + v_tube_ribs + v_ring + v_rr - ring_in_ring - ring_in_wall - bore_overlap
 }
+
+/// #25293: exact synthetic design from the report, including the curved posts,
+/// separate overlapping cover. The supplied file selects p6 and p7; its separate
+/// position (the third centre in the report) is unused by a sketch-point Hole.
+#[test]
+fn countersunk_holes_through_cover_and_posts() {
+    use solidcraft_kernel::PointClass::{Inside, Outside};
+
+    let fixture = include_str!("../../../examples/regressions/countersunk_holes_through_cover_and_posts.json");
+    // The supplied control differs only in this diameter. Keep the reported value first.
+    for (diameter, third) in [("3.332 mm", false), ("3.3 mm", false), ("3.332 mm", true), ("3.3 mm", true)] {
+        let text = fixture.replace("3.332 mm", diameter);
+        let mut design: Value = serde_json::from_str(&text).unwrap();
+        if third {
+            // Also exercise the report's three-centre recipe, without changing the exact-file cases.
+            let features = design["features"].as_array_mut().unwrap();
+            let sketch = features.iter_mut().find(|f| f["id"] == 4).unwrap();
+            sketch["sketch"]["points"].as_array_mut().unwrap().push(json!({"id": "p8", "pos": [-11.8, -17.5], "fixed": false}));
+            let hole = features.iter_mut().find(|f| f["id"] == 7).unwrap();
+            hole["points"]["ids"].as_array_mut().unwrap().push(json!("p8"));
+        }
+        let doc = solidcraft_doc::Document::from_json(&design.to_string()).unwrap();
+        let s = Session::new(doc);
+        for result in &s.model.results {
+            assert!(result.error.is_none(), "{diameter}: {}: {:?}", result.name, result.error);
+        }
+        let state = s.model.state();
+        let bodies = &state.bodies;
+        assert!(!bodies.is_empty());
+        for b in bodies {
+            assert!(b.body.validity().is_empty(), "{diameter}: {}: {:?}", b.name, b.body.validity());
+            // Every selected axis must be empty in every overlapping body below the seat.
+            let mut centres = vec![(-11.8, 17.5), (-35.5, 17.5)];
+            if third {
+                centres.push((-11.8, -17.5));
+            }
+            for (x, y) in centres {
+                assert_eq!(b.body.classify_point(Vec3::new(x, y, 5.0)).unwrap(), Outside, "{diameter}, third={third}: {} at ({x}, {y})", b.name);
+            }
+        }
+        let cover = state.body("cover").unwrap();
+        // The holes move back to the cover's top face, z=12. At z=11.5 a 90 degree
+        // countersink has radius 4 - 0.5 = 3.5; at z=5 only the narrow bore remains.
+        assert_eq!(cover.body.classify_point(Vec3::new(-9.3, 17.5, 11.5)).unwrap(), Outside, "{diameter}: seat");
+        assert_eq!(cover.body.classify_point(Vec3::new(-9.3, 17.5, 5.0)).unwrap(), Inside, "{diameter}: bore wall");
+    }
+}
