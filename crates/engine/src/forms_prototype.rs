@@ -22,6 +22,10 @@ pub use objects::Part;
 pub use transform_job::{BrowserTransform, FormTargetSpace, FormTransformJob, FormTransformStamp, PreparedFormTransform};
 pub(crate) use transform_job::{derived_edit_tolerance, qualify_derived_edit};
 
+/// Fit tolerance for new Forms when no explicit or saved value is available.
+pub const DEFAULT_CAD_TOLERANCE: f64 = 0.05;
+pub(crate) const DEFAULT_CAD_TOLERANCE_TEXT: &str = "0.05 mm";
+
 type InsertRecord = ([usize; 2], f64);
 
 #[derive(Clone)]

@@ -94,7 +94,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("face: active logical ID; axis?: 0 (split U) or 1 (split V). Insert a local dyadic seam without changing the limit surface."),
     CommandSpec::new("form.prototype.insert_points", "Insert Form Points", crate::checked!("form.prototype.insert_points", insert_points)).icon("edit")
         .noundo().doc_only().contract(&INSERT_POINTS).output(output_schema_for::<params::Reply>)
-        .params("points: [{edge:[a,b],fraction:0..1}], ordered chain on opposite logical face sides. Fractions start at the lower vertex ID on exact fitted CAD source curves, not arc length. tolerance?: active/saved Finish tolerance (0.01 mm). One undoable topology edit."),
+        .params("points: [{edge:[a,b],fraction:0..1}], ordered chain on opposite logical face sides. Fractions start at the lower vertex ID on exact fitted CAD source curves, not arc length. tolerance?: active/saved Finish tolerance (0.05 mm). One undoable topology edit."),
     CommandSpec::new("form.prototype.extrude_drag", "Extrude Form by Dragging", crate::checked!("form.prototype.extrude_drag", extrude_drag)).icon("edit")
         .noundo().doc_only().contract(&EXTRUDE_DRAG).output(output_schema_for::<params::Reply>)
         .params("faces? or boundary edges?; displacement:[x,y,z] mm; checkpoint?:true; surface?:false. Surface mode targets the original evaluated cap points plus displacement; the default moves raw cap controls. Later gesture frames use false and displacement from the original source. One undo step."),
@@ -114,7 +114,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("tolerance?: mm; operation?: new|join|cut|intersect; targets?: body names; name?. Uses staged Finish options when omitted. Fit and sew CAD patches and save the editable Form feature."),
     CommandSpec::new("form.prototype.validate", "Check Form CAD", crate::checked!("form.prototype.validate", validate)).icon("inspect")
         .noundo().contract(&VALIDATE).output(output_schema_for::<params::ValidationReply>)
-        .params("tolerance?: active/saved Finish tolerance, 0.01 mm by default. Read-only checks of the active fitted Form before Finish booleans; staged Forms are counted but not checked. Reports sampled-fit metrics, conversion stage, shape kind, and separate record/SMLib passed, failed, not-supported or not-run coverage. Does not change Finish acceptance policy."),
+        .params("tolerance?: active/saved Finish tolerance, 0.05 mm by default. Read-only checks of the active fitted Form before Finish booleans; staged Forms are counted but not checked. Reports sampled-fit metrics, conversion stage, shape kind, and separate record/SMLib passed, failed, not-supported or not-run coverage. Does not change Finish acceptance policy."),
     CommandSpec::new("form.prototype.finish_options","Form Finish Options",crate::checked!("form.prototype.finish_options",finish_options)).icon("edit")
         .noundo().doc_only().contract(&FINISH_OPTIONS).output(output_schema_for::<params::FinishOptions>)
         .params("tolerance?: CAD fitting expression in mm; operation?: new|join|cut|intersect. Stages output settings in the active Form without committing it."),
@@ -448,7 +448,7 @@ fn matching_with_mode(s: &mut Session, p: &Value, retained: bool) -> Result<Valu
         tolerances.curvature_relative = v;
     }
     let request = crate::doc::forms::MatchRequest { adjacent_faces: args.adjacent_faces, source, edge: args.edge, order: args.order, tolerances };
-    let (definition, report) = crate::doc::forms::Matching::attach(&definition, &state, request, args.tolerance.unwrap_or(0.01))?;
+    let (definition, report) = crate::doc::forms::Matching::attach(&definition, &state, request, active_tolerance(s, args.tolerance)?)?;
     let form = raw_form(s)?;
     form.apply_matching(definition, report)?;
     Ok(form.inspect())
@@ -467,7 +467,7 @@ fn active_tolerance(s: &Session, requested: Option<f64>) -> Result<f64> {
                 .as_deref()
                 .or(saved_tolerance)
                 .map(|text| crate::forms_prototype::finish_tolerance(s, text))
-                .unwrap_or(Ok(0.01))
+                .unwrap_or(Ok(crate::forms_prototype::DEFAULT_CAD_TOLERANCE))
         },
         |value| {
             if value.is_finite() && (1e-6..=1.0).contains(&value) {
@@ -795,7 +795,7 @@ fn commit_in_author(s: &mut Session, p: &Value) -> Result<Value> {
         .tolerance
         .map(|v| format!("{v} mm").into())
         .or_else(|| form.finish_options.tolerance.as_ref().map(|text| text.clone().into()))
-        .unwrap_or_else(|| previous.as_ref().map_or_else(|| "0.01 mm".into(), |p| p.0.clone()));
+        .unwrap_or_else(|| previous.as_ref().map_or_else(|| crate::forms_prototype::DEFAULT_CAD_TOLERANCE_TEXT.into(), |p| p.0.clone()));
     let kind = crate::doc::FeatureKind::Form {
         definition: Box::new(definition),
         tolerance: fit_tolerance.clone(),
@@ -1219,7 +1219,7 @@ fn unweld(s: &mut Session, p: &Value) -> Result<Value> {
     if current.editing_feature.is_some_and(|id| refined_weld::attached(&s.doc, id)) {
         return Err(EngineError::Other("remove the refined Weld before splitting its source".into()));
     }
-    let tolerance = if current.hierarchy.is_some() { active_tolerance(s, None)? } else { 0.01 };
+    let tolerance = if current.hierarchy.is_some() { active_tolerance(s, None)? } else { crate::forms_prototype::DEFAULT_CAD_TOLERANCE };
     let f = form(s)?;
     f.unweld_parts(&args.edges, args.separate, args.name.as_deref().unwrap_or("Unwelded Form"), tolerance)?;
     Ok(f.inspect())
@@ -3028,6 +3028,28 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn form_finish_default_preserves_saved_tolerance() {
+        let mut session = Session::new(crate::doc::Document::new("Form tolerance"));
+        session.execute("form.prototype.create", &json!({"primitive":"sphere","dimensions":[50,50,50]})).unwrap();
+        assert_eq!(active_tolerance(&session, None).unwrap(), 0.05);
+        let input = crate::forms_prototype::validation::Input::capture(&session).unwrap();
+        assert_eq!(input.check(&params::Validate { tolerance: None }).unwrap().tolerance_mm, 0.05);
+        let id = session.execute("form.prototype.commit", &json!({})).unwrap()["feature"].as_u64().unwrap();
+        let crate::doc::FeatureKind::Form { tolerance, .. } = &session.doc.feature(id).unwrap().kind else { panic!("saved Form") };
+        assert_eq!(tolerance.as_str(), "0.05 mm");
+        session.execute("form.edit", &json!({"feature":id})).unwrap();
+        assert_eq!(active_tolerance(&session, None).unwrap(), 0.05);
+        // Older designs already store their chosen tolerance. Reopening must
+        // retain it even though the fallback for a new Form has changed.
+        let crate::doc::FeatureKind::Form { tolerance, .. } = &mut std::sync::Arc::make_mut(&mut session.doc).feature_mut(id).unwrap().kind else {
+            panic!("saved Form")
+        };
+        *tolerance = "0.01 mm".into();
+        assert_eq!(active_tolerance(&session, None).unwrap(), 0.01);
+        assert_eq!(active_tolerance(&session, Some(0.075)).unwrap(), 0.075);
+    }
+
     #[test]
     fn matched_form_reopen_and_finish_resolve_saved_and_staged_fit_tolerances() {
         let (mut session, _, _) = matched_extrusion_case(0, false);

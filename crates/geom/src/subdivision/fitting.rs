@@ -368,7 +368,12 @@ impl Cage {
             }
             last = worst;
         }
-        Err(bad(&format!("sampled CAD fit deviation {last:.6} mm exceeds {tolerance:.6} mm at the supported refinement budget")))
+        // Round upward so copying the displayed value never requests less
+        // than the measured deviation. This is a sampled fit, not a bound.
+        let retry = (last * 1_000_000.0).ceil() / 1_000_000.0;
+        Err(bad(&format!(
+            "sampled CAD fit deviation {last:.6} mm exceeds {tolerance:.6} mm at the supported refinement budget; raise the fit tolerance to at least {retry:.6} mm to pass this sampled fit check"
+        )))
     }
 }
 
@@ -605,6 +610,21 @@ mod tests {
         }
         assert!(cage.fit_root_patches_at(0.02, usize::MAX).is_err());
     }
+    #[test]
+    fn sampled_fit_refusal_suggests_rounded_retry_tolerance() {
+        let cage = super::super::primitive("box", 40.0, 2).unwrap();
+        // A rounded Catmull-Clark box is not reproduced exactly at this coarse
+        // grid. Fix the refinement level so this checks the refusal and rounding,
+        // independently of the production refinement budget.
+        let error = cage.fit_tiled_patches(0.000001, 2..=2).err().unwrap().to_string();
+        let suggested =
+            error.split("raise the fit tolerance to at least ").nth(1).unwrap().split_whitespace().next().unwrap().parse::<f64>().unwrap();
+        assert!(suggested > 0.000001);
+        let retry = cage.fit_tiled_patches(suggested, 2..=2).unwrap();
+        assert!(retry.sampled_deviation <= suggested);
+        assert!(suggested - retry.sampled_deviation < 0.000001);
+    }
+
     #[test]
     fn root_fits_keep_one_surface_per_face_and_validate_between_samples() {
         let c = super::super::primitive("box", 40.0, 2).unwrap();
