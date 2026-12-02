@@ -20,15 +20,15 @@ fn usage(app: &mut SolveApp, ui: &mut egui::Ui) {
 fn usage(app: &mut SolveApp, ui: &mut egui::Ui) {
     let now = ui.input(|i| i.time);
     let (mut on, saved) = crate::usage_stats::sc3000_switch(&mut app.usage, now);
-    let label = app.tr("prefs.privacy.share").to_string();
+    let label = solidcraft_ui_text::tr!(app, "prefs.privacy.share").to_string();
     let check = ui_kit::checkbox(ui, &label, &mut on);
     crate::scenario::publish_target("prefs:usage_statistics", check.rect);
     if check.changed() {
         crate::usage_stats::sc3000_switched(&mut app.usage, on, now);
     }
-    ui.horizontal_wrapped(|ui| ui_kit::settings_inline_note(ui, app.tr("sc3000.usage.help")));
+    ui.horizontal_wrapped(|ui| ui_kit::settings_inline_note(ui, solidcraft_ui_text::tr!(app, "sc3000.usage.help")));
     if saved {
-        ui.horizontal_wrapped(|ui| ui_kit::settings_inline_note(ui, app.tr("sc3000.usage.saved")));
+        ui.horizontal_wrapped(|ui| ui_kit::settings_inline_note(ui, solidcraft_ui_text::tr!(app, "sc3000.usage.saved")));
     }
     if app.usage.sc3000_off_at.is_some() || saved {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
