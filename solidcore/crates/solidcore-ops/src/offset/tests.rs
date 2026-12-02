@@ -7643,3 +7643,31 @@ fn a_pipe_with_a_chord_rounded_branch_shells_inward() {
         "volume {got:.4} outside [{lo:.4}, {hi:.4}] (sharp tee shelled {sharp:.4})"
     );
 }
+
+/// Issue #24642: both rounds on a stadium with a full-width tangent boss.
+#[test]
+fn tangent_boss_with_rim_and_foot_rounds_shells_open_at_bottom() {
+    all_fixes();
+    let mut b = make_box([-20.0, -12.0, 0.0], [40.0, 24.0, 8.0]).unwrap();
+    for base in [[-20.0, 0.0, 0.0], [20.0, 0.0, 0.0], [-20.0, 0.0, 8.0]] {
+        b = crate::boolean::boolean(
+            b,
+            make_cylinder(base, 12.0, 8.0).unwrap(),
+            crate::BooleanOp::Union,
+        )
+        .unwrap()
+        .unwrap();
+    }
+    let edges = [
+        edge_at(&b, [32.0, 0.0, 8.0]),
+        edge_at(&b, [-8.0, 0.0, 8.0]),
+    ];
+    blend(&b, Blend::Round, &edges, &[2.0], &[], Corners::Filled).unwrap();
+    let o = order(&b);
+    let bottom = face(&b, &o, |bx| {
+        bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9
+    });
+    shell(&b, &o, &[bottom], -1.5).unwrap();
+    let report = b.check(crate::CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{}", report.text);
+}
