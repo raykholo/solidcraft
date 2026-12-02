@@ -710,7 +710,7 @@ fn intent_section_caps_follow_visibility() {
         let again = crate::viewport::build_highlight(&h.app);
         assert!(!again.tris.is_empty(), "cached highlight retains cap geometry");
         let green = crate::viewport::c4(solidcraft_theme::Tokens::get().intent_floor);
-        for vertex in scene.tris.chunks_exact(crate::gpu::TRI_SIZE) {
+        for vertex in scene.tris.as_chunks::<{ crate::gpu::TRI_SIZE }>().0 {
             let index = u32::from_le_bytes(vertex[24..28].try_into().unwrap());
             assert_eq!(scene.palette.get(crate::gpu::PaletteIndex(index)), Some(green), "cap triangles use the intent token");
         }
