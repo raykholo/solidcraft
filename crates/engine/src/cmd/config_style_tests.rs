@@ -250,3 +250,29 @@ fn configuration_face_indices_verifies_exact_planar_faces() {
     let indices = s.doc.configuration_face_indices(mb, &target).unwrap();
     assert!(!indices.is_empty());
 }
+
+#[test]
+fn sphere_intersect_face_keeps_strong_name_after_radius_edit() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":330,"width":30,"height":280,"corner":[45,-30,120],"body_name":"Screen"}));
+    run(&mut s, "solid.sphere", json!({"radius":1428,"center":[210,1400,260],"operation":"intersect","targets":["Screen"]}));
+    let sphere = s.doc.features.last().unwrap();
+    let producer = sphere.id;
+    let radius = sphere.param_names[0].clone();
+    let body = s.model.state().body("Screen").unwrap();
+    let names = solidcraft_doc::naming::face_names(body);
+    let expected = format!("F{}:side", producer.0);
+    let index = names.iter().position(|name| name == &expected).expect("sphere surface has a semantic name");
+    let target = s.doc.strong_face_target(body, index, solidcore_record::Vec3::new(210., -28., 260.)).unwrap();
+    assert_eq!(target.name, expected);
+    let key = face_column(&mut s, "Screen", json!([210,-28,260]));
+    run(&mut s, "config.column", json!({"param":radius}));
+    run(&mut s, "config.row", json!({"name":"Edited","values":{key:"ABS - Red",radius:"1429 mm"}}));
+    run(&mut s, "config.activate", json!({"row":"Edited"}));
+    let body = s.model.state().body("Screen").unwrap();
+    let indices = s.doc.configuration_face_indices(body, &target).unwrap();
+    assert_eq!(indices.len(), 1);
+    assert_eq!(s.doc.face_colors(body)[0].0, indices[0]);
+    let reopened = solidcraft_doc::format::read(&s.doc.to_json()).unwrap();
+    reopened.certify_config_face(&target).unwrap();
+}

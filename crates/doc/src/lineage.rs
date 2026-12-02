@@ -615,6 +615,13 @@ pub(crate) fn box_tool(body: Body) -> Traced {
     Traced::made(body, roles)
 }
 
+/// Every face of a sphere primitive belongs to its single spherical surface.
+/// Record the role before boolean trimming so surviving pieces keep their producer.
+pub(crate) fn sphere_tool(body: Body) -> Traced {
+    let roles = vec![vec!["side".to_string()]; body.face_count()];
+    Traced::made(body, Some(roles))
+}
+
 /// A cylinder primitive: its wall `side`, its caps `bottom` (at the base) and `top`.
 pub(crate) fn cylinder_tool(body: Body) -> Traced {
     let roles = body.history().filter(|h| h.operands == 0).map(|h| {
