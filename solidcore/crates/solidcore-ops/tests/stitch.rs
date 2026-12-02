@@ -196,3 +196,56 @@ fn sheets_sewn_across_a_wide_gap_pass_the_check_on_their_edge_tolerances() {
         }
     }
 }
+
+/// Each rectangular wing has three free edges and shares its fourth (the z axis).
+/// Thus n wings have 3n + 1 edges, 2n + 2 vertices, and n uses of the single seam.
+#[test]
+fn sheet_junctions_sew_every_wing_to_one_non_manifold_edge() {
+    all_fixes();
+    let wings: Vec<Body> = [[-10., 0.], [10., 0.], [0., 10.], [0., -10.]]
+        .into_iter()
+        .map(|[x, y]| {
+            sheet(&[
+                [0., 0., 0.],
+                [x, y, 0.],
+                [x, y, 10.],
+                [0., 0., 10.],
+            ])
+        })
+        .collect();
+    // T and X junctions; vary which pair the manifold pass joins first.
+    for indices in [
+        vec![0, 1, 2],
+        vec![2, 0, 1],
+        vec![0, 1, 2, 3],
+        vec![3, 2, 1, 0],
+    ] {
+        let refs: Vec<&Body> = indices.iter().map(|&i| &wings[i]).collect();
+        let n = refs.len();
+        let sewn = sew(&refs, 1e-6).unwrap();
+        assert!(!sewn.closed);
+        assert_eq!(sewn.body.counts().unwrap(), [n, 3 * n + 1, 2 * n + 2]);
+        assert_eq!(sewn.open_edges.len(), 3 * n);
+        let (record, _) = sewn.body.to_record().unwrap();
+        let shared: Vec<_> = record
+            .edges
+            .iter()
+            .filter(|e| e.uses.len() > 1)
+            .collect();
+        assert_eq!(shared.len(), 1);
+        assert_eq!(shared[0].uses.len(), n);
+        for &v in &shared[0].vertices {
+            let point = record.vertices[v as usize].point;
+            assert_eq!([point[0], point[1]], [0., 0.]);
+            assert!(point[2] == 0. || point[2] == 10.);
+        }
+        // Sewing the already sewn network preserves its non-manifold topology.
+        let again = sew(&[&sewn.body], 1e-6).unwrap();
+        assert!(!again.closed);
+        assert_eq!(again.body.counts().unwrap(), [n, 3 * n + 1, 2 * n + 2]);
+        assert_eq!(again.open_edges.len(), 3 * n);
+    }
+    for wing in &wings {
+        assert_eq!(wing.counts().unwrap(), [1, 4, 4]);
+    }
+}

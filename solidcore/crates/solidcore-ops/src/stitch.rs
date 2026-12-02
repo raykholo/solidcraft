@@ -14,7 +14,8 @@
 //! (`bAllowSpineEdges`), on a copy ([`close_onto_shared_edges`]), and the faces that gluing put
 //! inside the material are removed. A face that was between two material regions before the
 //! gluing (a partition the body came with) stays, and so do the edges of more than two faces
-//! the body came with.
+//! the body came with. For sheet-only bodies that close no material region, the gluing is
+//! kept as a surface network, including edges shared by three or more faces.
 //!
 //! **Closing a space.** Any space the gluing closes off from the outside becomes material: a cap
 //! grows the solid, a lid fills a pocket. The kernel decides which closed spaces are material
@@ -70,7 +71,7 @@ type Out<T> = std::result::Result<T, Error>;
 /// # Errors
 /// [`Error::Argument`] for a tolerance that is not finite and positive; [`Error::Unsupported`]
 /// where gluing the lamina edges onto shared edges would open the solid or leave a new edge
-/// with more than two faces ([`close_onto_shared_edges`]); [`Error::UnsureRegion`] for a region
+/// with more than two faces while closing material ([`close_onto_shared_edges`]); [`Error::UnsureRegion`] for a region
 /// the kernel is unsure is material, where the second pass judges the gluing; the kernel's
 /// status.
 // The body is consumed: its B-rep is taken out under the kernel's lock.
@@ -348,6 +349,8 @@ fn remove_faces(k: &mut Kernel, b: &mut Brep, inside: Vec<FaceId>) -> Out<()> {
 /// - a side that was material is not after (the gluing opens a material region to the
 ///   outside: a sheet with no sector between the faces at its rim), whatever else it closed:
 ///   refused, [`Error::Unsupported`];
+/// - no material side before or after: keep the sewn surface network, including new
+///   edges of more than two faces; it is not a closed solid;
 /// - no side that was not material is after (the sheet bounds nothing with the solid's
 ///   faces): `b` as the manifold stitch left it, its sheet's edges lamina, so the stitch reports
 ///   it not closed. Gluing onto shared edges is for closing a space; this is the contract, not a
@@ -381,6 +384,12 @@ fn close_onto_shared_edges(
         )));
     }
     if !closed {
+        // With no material to protect, shared edges connect sheets rather than close
+        // a solid. Discarding this gluing leaves T and X junctions only pairwise sewn.
+        if sides.iter().all(|(_, material)| !material) {
+            *lamina = outcome.lamina_edges;
+            return Ok(Ok(c));
+        }
         return Ok(Ok(b));
     }
     let inside = faces_between_material(&c)?
