@@ -252,6 +252,47 @@ impl OffsetDefinition {
         self.bound
     }
 
+    /// Construct the normal halfway sheet between the base and this offset's definition.
+    /// The definition is `S + (d / 2) n`, with constant normal thickness `|d|`.
+    /// Its net is fitted and certified independently: halving the old net's control points
+    /// or its certificate would not certify an offset of half the distance.
+    ///
+    /// The result uses the base's parameters, rather than this offset net's parameter map.
+    /// This constructs the supporting surface only; callers must establish face overlap,
+    /// material occupancy and normal injectivity before treating it as a wall midsurface.
+    /// The returned surface's [`Surface::certified_bound`] reports the maximum certified
+    /// deviation of its net from the normal halfway definition, not a sampled estimate.
+    ///
+    /// # Errors
+    ///
+    /// Those of conversion to NURBS and the existing certified offset construction,
+    /// including a tolerance that cannot be certified or an offset that folds.
+    pub fn normal_halfway_sheet(&self, k: &Kernel, tolerance: f64) -> Result<Surface> {
+        if self.base.procedural_definition().is_some() {
+            return Err(SolidError::invalid_input(
+                OP,
+                "a normal halfway sheet needs the base definition, not a procedural net",
+            ));
+        }
+        let base = as_b_spline(k, &self.base)?
+            .ok_or_else(|| SolidError::invalid_input(OP, "an offset's base has a NURBS form"))?;
+        let nurb = base
+            .gw_nurb()
+            .ok_or_else(|| SolidError::invalid_input(OP, "an offset's base has a NURBS net"))?;
+        let distance = self.distance * 0.5;
+        let made =
+            crate::offset::construction::sheets::certified_offset(k, nurb, distance, tolerance)?;
+        let net = BSplineSurface::from_nurb(made.surface.clone(), false);
+        let bound = sheet_bound(k, &self.base, &net, distance)?;
+        if !bound.is_finite() || bound > tolerance {
+            return Err(SolidError::invalid_input(
+                OP,
+                "the normal halfway sheet certificate exceeds the requested tolerance",
+            ));
+        }
+        certified_sheet_surface(made.surface, self.base.clone(), distance, bound)
+    }
+
     /// The definition's point at the net's `uv`: `S + d n` at the base's parameters the map
     /// gives ([`OffsetDefinition::evaluate_definition_partials`]).
     ///
@@ -888,6 +929,41 @@ mod tests {
             .unwrap()[0][0];
         let q = def.evaluate_definition(&k, uv).unwrap();
         assert!(((q - p).length() - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_spline_offset_has_a_certified_normal_halfway_sheet() {
+        let k = Kernel::new(&KernelOptions::default());
+        // The bowed quadratic extruded 20 mm has an exact normal correspondence.
+        // An offset of either sign by 2 has its normal halfway sheet at +/-1.
+        for distance in [-2.0, 2.0] {
+            let base = Surface::from(BSplineSurface::from_nurb(parabola(), false));
+            let definition = OffsetDefinition::new(base, distance, 1.0).unwrap();
+            let mid = definition.normal_halfway_sheet(&k, 1e-6).unwrap();
+            let half = mid.offset_definition().unwrap();
+            assert_eq!(half.distance(), distance * 0.5);
+            assert!(mid.certified_bound() <= 1e-6);
+            assert!(worst(&k, &mid) <= mid.certified_bound());
+            for u in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let uv = Point2::new(u, 0.5);
+                let a = definition.base().evaluate_point(&k, uv).unwrap();
+                let b = definition.evaluate_definition(&k, uv).unwrap();
+                let m = half.evaluate_definition(&k, uv).unwrap();
+                assert!((m.distance(a) - 1.0).abs() < 1e-12);
+                assert!((m.distance(b) - 1.0).abs() < 1e-12);
+                assert!(m.distance((a + b) * 0.5) < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn a_normal_halfway_sheet_rejects_an_invalid_certificate_tolerance() {
+        let k = Kernel::new(&KernelOptions::default());
+        let (sheet, _) = sheet(&k);
+        let definition = sheet.offset_definition().unwrap();
+        for tolerance in [f64::NAN, f64::INFINITY, -1.0, 0.0] {
+            assert!(definition.normal_halfway_sheet(&k, tolerance).is_err());
+        }
     }
 
     #[test]
