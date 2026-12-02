@@ -758,8 +758,7 @@ pub fn ball_zone_state(
             // A toroidal round collapses onto its centre circle, not an axis.
             // Its intersection with the other offset is the fixed ball centre;
             // test that centre against the end section just as for a point offset.
-            fixed_centre(&axis, &other, v)
-                .is_some_and(|p| (p - v).dot(along).abs() <= approx)
+            fixed_centre(&axis, &other, v).is_some_and(|p| (p - v).dot(along).abs() <= approx)
         } else if axis.kind == QuadricKind::Point {
             (axis.point - v).dot(along).abs() <= approx
         } else {
