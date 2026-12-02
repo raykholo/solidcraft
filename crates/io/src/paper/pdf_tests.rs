@@ -1340,3 +1340,23 @@ fn a_font_that_may_not_be_embedded_keeps_outlines_and_hides_its_text() {
         assert!(!text(&bytes).contains(" 700 d1") && !text(&bytes).contains(" c\n"), "none of the face's outline is in a font");
     }
 }
+
+/// Fine drawing groups reach the PDF as physical millimetre widths, without a minimum clamp.
+#[test]
+fn fine_line_groups_keep_their_physical_widths_in_pdf() {
+    use solidcraft_geom::paper::{LineGroup, LineKind};
+
+    for (group, expected) in [(LineGroup::Mm0_13, [0.13, 0.065]), (LineGroup::Mm0_18, [0.18, 0.09])] {
+        let items = [LineKind::Visible, LineKind::Thin]
+            .into_iter()
+            .enumerate()
+            .map(|(i, kind)| {
+                stroke(vec![Seg2::Line { a: p(10.0, 10.0 + i as f64), b: p(60.0, 10.0 + i as f64) }], false, kind.width_mm(group), None)
+            })
+            .collect();
+        let sheet = scene(p(210.0, 297.0), items);
+        let operators = ops(&content(&pdf(&sheet, &NONE)));
+        let widths: Vec<f64> = operators.iter().filter(|(op, _)| op == "w").map(|(_, args)| args[0]).collect();
+        assert_eq!(widths, expected);
+    }
+}

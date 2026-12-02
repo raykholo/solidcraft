@@ -53,7 +53,7 @@ fn every_kind_is_a_stroke_the_scene_takes() {
 /// default is the 0.5 mm group.
 #[test]
 fn a_line_group_is_saved_by_its_wide_line() {
-    for (group, name) in GROUPS.into_iter().zip(LineGroup::NAMES) {
+    for (group, name) in GROUPS.into_iter().zip(LineGroup::NAMES.into_iter().skip(2)) {
         assert_eq!(serde_json::to_value(group).unwrap(), serde_json::json!(name));
         assert_eq!(serde_json::from_value::<LineGroup>(serde_json::json!(name)).unwrap(), group);
     }
@@ -61,4 +61,19 @@ fn a_line_group_is_saved_by_its_wide_line() {
         assert!(serde_json::from_value::<LineGroup>(bad.clone()).is_err(), "{bad}");
     }
     assert_eq!(LineGroup::default(), LineGroup::DEFAULT);
+}
+
+/// Fine groups extend the existing ISO groups with a 2:1 width ratio, without a zero-width
+/// device-dependent hairline. Both names must survive saving and reopening.
+#[test]
+fn fine_line_groups_have_half_width_narrow_lines() {
+    for (name, group, wide, narrow) in [("0.13", LineGroup::Mm0_13, 0.13, 0.065), ("0.18", LineGroup::Mm0_18, 0.18, 0.09)] {
+        assert_eq!(serde_json::to_value(group).unwrap(), serde_json::json!(name));
+        assert_eq!(serde_json::from_value::<LineGroup>(serde_json::json!(name)).unwrap(), group);
+        assert_eq!(LineKind::Visible.width_mm(group), wide);
+        for kind in [LineKind::Hidden, LineKind::Centre, LineKind::Thin] {
+            assert_eq!(kind.width_mm(group), narrow);
+        }
+        assert_eq!(LineKind::Hidden.dashes_mm(group), Some([12.0 * narrow, 3.0 * narrow]));
+    }
 }

@@ -8,9 +8,14 @@
 //!   leader, a reference part's edge, hatching) are narrow. A hidden line is dashed, 12 line widths
 //!   on and 3 off.
 
-/// A line group, named by its wide line's width, and saved by it as text: `"0.25"` to `"2"`.
+/// A line group, named by its wide line's width, and saved by it as text: `"0.13"` to `"2"`.
+/// The fine 0.13 and 0.18 mm groups use half-width narrow lines for dense printed sheets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum LineGroup {
+    #[serde(rename = "0.13")]
+    Mm0_13,
+    #[serde(rename = "0.18")]
+    Mm0_18,
     #[serde(rename = "0.25")]
     Mm0_25,
     #[serde(rename = "0.35")]
@@ -43,11 +48,13 @@ impl LineGroup {
     pub const DEFAULT: LineGroup = LineGroup::Mm0_5;
 
     /// The names a group is saved and asked for by, smallest first.
-    pub const NAMES: [&'static str; 7] = ["0.25", "0.35", "0.5", "0.7", "1", "1.4", "2"];
+    pub const NAMES: [&'static str; 9] = ["0.13", "0.18", "0.25", "0.35", "0.5", "0.7", "1", "1.4", "2"];
 
     /// Its wide and narrow lines' widths, in millimetres.
     const fn widths_mm(self) -> (f64, f64) {
         match self {
+            LineGroup::Mm0_13 => (0.13, 0.065),
+            LineGroup::Mm0_18 => (0.18, 0.09),
             LineGroup::Mm0_25 => (0.25, 0.13),
             LineGroup::Mm0_35 => (0.35, 0.18),
             LineGroup::Mm0_5 => (0.5, 0.25),

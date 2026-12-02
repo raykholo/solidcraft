@@ -709,7 +709,7 @@ fn a_drawings_line_group_is_set_as_one_undo_step_and_saved() {
     assert_eq!(run(&mut design(), "drawing.create", json!({"line_group": "1.4"}))["line_group"], "1.4");
 }
 
-const LINE_GROUP_REFUSED: &str = "`line_group` must be one of 0.25, 0.35, 0.5, 0.7, 1, 1.4 or 2";
+const LINE_GROUP_REFUSED: &str = "`line_group` must be one of 0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.4 or 2";
 
 /// A line group that isn't one of ISO 128's is refused in one wording, after its key, whether the
 /// parameters are checked or not: a drawing's, a sheet's or a view's.
@@ -5229,5 +5229,33 @@ fn sheet_circumscribed_polygon_keeps_a_parameter_named_size_as_a_sheet_expressio
             .find(|c| matches!(c.kind, ConstraintKind::Radius { c, .. } | ConstraintKind::Diameter { c, .. } if c == index))
             .expect("the support circle is dimensioned");
         assert_eq!(dim.param.as_deref(), Some(expr), "{key}: the authored expression stays on the dimension");
+    }
+}
+
+/// Fine line groups pass both schema modes at every override level and survive a design save.
+#[test]
+fn fine_line_groups_are_accepted_by_drawing_sheet_and_view_commands() {
+    for level in [crate::schema::ParamCheck::Off, crate::schema::ParamCheck::Strict] {
+        for name in ["0.13", "0.18"] {
+            let mut created = design();
+            created.param_check = level;
+            assert_eq!(run(&mut created, "drawing.create", json!({"line_group": name}))["line_group"], name);
+            let (mut s, [front, ..]) = crate::cmd::drawing_view::tests::three_views();
+            s.param_check = level;
+            assert_eq!(run(&mut s, "drawing.set", json!({"line_group": name}))["line_group"], name);
+            run(&mut s, "drawing.sheet.set", json!({"sheet": "Sheet 1", "line_group": name}));
+            run(&mut s, "drawing.sheet.add", json!({"name": "Fine", "line_group": name}));
+            run(&mut s, "drawing.view.edit", json!({"view": ids::encode(front), "set": {"line_group": name}}));
+            let group: LineGroup = serde_json::from_value(json!(name)).unwrap();
+            assert_eq!(open_one(&s).resolve_view(front).unwrap().line_group.value, group);
+            let folder = Folder::new("fine-line-groups");
+            run(&mut s, "file.save", json!({"path": folder.path("fine.solidcraft")}));
+            let mut opened = Session::default();
+            run(&mut opened, "doc.open", json!({"path": folder.path("fine.solidcraft")}));
+            let drawing = &opened.doc.drawings[0];
+            assert_eq!(drawing.line_group, group);
+            assert_eq!(drawing.sheets[0].line_group, Some(group));
+            assert_eq!(drawing.resolve_view(front).unwrap().line_group.value, group);
+        }
     }
 }
