@@ -6168,3 +6168,56 @@ fn a_view_of_a_linked_design_cant_follow_its_eyes() {
     let e = edit_refused(&mut s, view, json!({"shows": "design"}));
     assert!(e.contains("not supported yet: following the eyes of a linked design"), "{e}");
 }
+
+/// Exact 120 x 20 rectangle at 30 degrees: its long edge needs -30 degrees.
+#[test]
+fn flat_alignment_uses_exact_lines_and_the_nearest_half_turn() {
+    use solidcore_record::Seg2;
+    let s = sheet_plate();
+    let mut sheet = s.model.state().surface_sheets.last().unwrap().clone();
+    // The stored development is mirrored by shown().
+    let (sin, cos) = (-0.5, 3.0_f64.sqrt() / 2.0);
+    let turn = |x, y| Vec2::new(x * cos - y * sin, x * sin + y * cos);
+    let points = [turn(0.0, 0.0), turn(120.0, 0.0), turn(120.0, 20.0), turn(0.0, 20.0)];
+    sheet.regions.truncate(1);
+    sheet.regions[0].outer.segs = (0..4).map(|i| Seg2::Line { a: points[i], b: points[(i + 1) % 4] }).collect();
+    assert!((sheet.flat_alignment(None, None, false, 0.0).unwrap() - 330.0).abs() < 1e-9);
+    assert!((sheet.flat_alignment(None, Some(1), true, 0.0).unwrap() - 60.0).abs() < 1e-9);
+    assert!((sheet.flat_alignment(None, None, false, 170.0).unwrap() - 150.0).abs() < 1e-9);
+    assert!(sheet.flat_alignment(Some(0), None, false, 0.0).is_err());
+    assert!(sheet.flat_alignment(None, Some(0), false, 0.0).is_err());
+    // A bend at 14.63 degrees in a square blank, with no clipping at its ends.
+    let corners = [Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0), Vec2::new(100.0, -100.0), Vec2::new(0.0, -100.0)];
+    sheet.regions[0].outer.segs = (0..4).map(|i| Seg2::Line { a: corners[i], b: corners[(i + 1) % 4] }).collect();
+    let angle = 14.63_f64.to_radians();
+    sheet.bends = vec![solidcraft_doc::SurfaceBendLine {
+        zone: sheet.regions[0].clone(), start: Vec2::new(20.0, -20.0),
+        end: Vec2::new(20.0 + 40.0 * angle.cos(), -20.0 - 40.0 * angle.sin()),
+        angle: 1.0, radius: 1.0, up: true, allowance: 1.0, tabs: Vec::new(), joint: 0,
+    }];
+    assert!((sheet.flat_alignment(Some(1), None, false, 0.0).unwrap() - 345.37).abs() < 0.01);
+    sheet.regions[0].outer.segs = vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 10.0, start: 0.0, sweep: 1.0 }];
+    assert!(sheet.flat_alignment(None, Some(1), false, 0.0).unwrap_err().to_string().contains("not straight"));
+    assert!(sheet.flat_alignment(None, None, false, 0.0).is_err());
+}
+
+#[test]
+fn flat_alignment_commands_save_rotation_and_refuse_conflicts() {
+    let mut s = sheet_plate();
+    let (id, _) = flat_view(&mut s, json!({"sheet": "Sheet 1", "scale": "1:2", "align": "longest_edge"}));
+    let name = ids::encode(id);
+    run(&mut s, EDIT, json!({"view": name, "set": {"rotation": 170}}));
+    run(&mut s, EDIT, json!({"view": name, "set": {"align": "longest_edge"}}));
+    let rotation = saved(&s, id).rotation;
+    assert!((rotation - 170.0).abs() <= 90.0);
+    for params in [
+        json!({"sheet": "Sheet 1", "align": "longest_edge", "turn": 0}),
+        json!({"sheet": "Sheet 1", "align": "longest_edge", "rotation": 0}),
+        json!({"sheet": "Sheet 1", "align": {"bend": 0, "to": "horizontal"}}),
+        json!({"sheet": "Sheet 1", "align": {"edge": 1, "bend": 1, "to": "horizontal"}}),
+    ] {
+        assert!(s.execute(FLAT, &params).is_err());
+    }
+    assert!(s.execute(EDIT, &json!({"view": name, "set": {"align": "longest_edge", "rotation": 0}})).is_err());
+    assert_eq!(saved(&s, id).rotation, rotation);
+}

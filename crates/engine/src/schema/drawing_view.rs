@@ -599,6 +599,9 @@ pub struct EditParams {
 #[serde(default, deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub struct ViewSet {
+    /// Flat views only: resolve once to a saved rotation.
+    #[serde(deserialize_with = "super::present")]
+    pub align: Option<FlatAlign>,
     #[serde(deserialize_with = "super::present")]
     pub scale: Option<Option<ScaleParam>>,
     #[serde(deserialize_with = "super::present")]
@@ -1193,6 +1196,39 @@ pub struct FlatParams {
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "TurnParam")]
     pub turn: Option<TurnParam>,
+    /// Resolved once to a saved rotation; cannot be combined with turn or rotation.
+    pub align: Option<FlatAlign>,
+    pub rotation: Option<f64>,
+}
+
+/// Resolve a flat view's orientation once, saving the resulting rotation.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum FlatAlign {
+    Longest(LongestEdge),
+    Line(FlatAlignLine),
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LongestEdge {
+    LongestEdge,
+}
+
+/// One-based bend number, or outline segment index across the outer loops in order.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FlatAlignLine {
+    pub bend: Option<usize>,
+    pub edge: Option<usize>,
+    pub to: FlatAlignAxis,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FlatAlignAxis {
+    Horizontal,
+    Vertical,
 }
 
 /// How far a flat pattern view is turned on its sheet, counter-clockwise.

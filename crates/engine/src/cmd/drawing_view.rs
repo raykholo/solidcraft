@@ -182,7 +182,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(CMD, "Drawing View Snap
         .output(output_schema_for::<EditResult>)
         .params(concat!(
             "view: a saved view's id; ",
-            "set: {scale?, visual_style?, reference_style?, reference_hides_model?, tangent_edges?, line_group?: an ISO 128 line group by its wide line (0.25, 0.35, 0.5, 0.7, 1, 1.4 or 2), source?: {occurrences: [[ids…]]}, hide?: [[ids…]], hide_bodies?: [{path, body}], shows?: all|design (design is refused on a view of a linked design or a flat pattern view) as drawing.view.snapshot's, exploded?, pose?, configuration?: as drawing.view.base's: each a value, or null to follow the parent (a base view keeps a scale; a base view's line group follows its sheet's, then its drawing's); reference_shown_percent?; view?: a base view's direction; place?: {at: [x, y]} or {aligned: n}; linked?: a projected view's display settings all following its parent (true) or all its own, as they are now (false); axonometry?: a pictorial view's, as drawing.view.projected takes it} → {view, changed: [fields], followers: [the views projected from it whose settings changed with it], outside?: [it and the views lined up with it, when it moved or changed size and their boundary leaves the sheet's drawing space or lies over its title block, none moved back in]}. One undo step; ",
+            "set: {align?: flat views only, as drawing.view.flat (resolved once, not with rotation); rotation?: degrees counter-clockwise; scale?, visual_style?, reference_style?, reference_hides_model?, tangent_edges?, line_group?: an ISO 128 line group by its wide line (0.25, 0.35, 0.5, 0.7, 1, 1.4 or 2), source?: {occurrences: [[ids…]]}, hide?: [[ids…]], hide_bodies?: [{path, body}], shows?: all|design (design is refused on a view of a linked design or a flat pattern view) as drawing.view.snapshot's, exploded?, pose?, configuration?: as drawing.view.base's: each a value, or null to follow the parent (a base view keeps a scale; a base view's line group follows its sheet's, then its drawing's); reference_shown_percent?; view?: a base view's direction; place?: {at: [x, y]} or {aligned: n}; linked?: a projected view's display settings all following its parent (true) or all its own, as they are now (false); axonometry?: a pictorial view's, as drawing.view.projected takes it} → {view, changed: [fields], followers: [the views projected from it whose settings changed with it], outside?: [it and the views lined up with it, when it moved or changed size and their boundary leaves the sheet's drawing space or lies over its title block, none moved back in]}. One undo step; ",
             "no model is evaluated, but to check a new source, hide or hide_bodies, a view of another configuration evaluates a copy of the design; ",
             "the design is unchanged.",
         )),
@@ -293,7 +293,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(CMD, "Drawing View Snap
             "body?: a sheet-metal body's name (default the last one made); ",
             "scale?: \"paper:model\" (default: the largest ISO 5455 preset at which it lies inside the sheet's drawing space and off its title block; saved either way); ",
             "position_mm?: [x, y] for its centre (default the sheet's centre); ",
-            "turn?: 0 (default), 90, 180 or 270 degrees counter-clockwise → {view, sheet, scale: {text, factor, fitted}, boundary_mm, outside?}. The flat pattern as sheet.flat_pattern reports it: its outlines and cut-outs as visible lines, bends up as chain lines (long dash, dot) and bends down as double-chain lines (long dash, two dots), narrow. Refused as sheet.flat_pattern refuses the body. One undo step; ",
+            "align?: longest_edge or {bend: one-based bend number, to: horizontal|vertical} or {edge: one-based exact outline segment index across outer loops, to: horizontal|vertical}; resolved once to saved rotation, nearest current orientation; not with turn or rotation. rotation?: degrees counter-clockwise (not with turn); turn?: 0 (default), 90, 180 or 270 degrees counter-clockwise → {view, sheet, scale: {text, factor, fitted}, boundary_mm, outside?}. The flat pattern as sheet.flat_pattern reports it: its outlines and cut-outs as visible lines, bends up as chain lines (long dash, dot) and bends down as double-chain lines (long dash, two dots), narrow. Refused as sheet.flat_pattern refuses the body. One undo step; ",
             "no model is evaluated.",
         )),
     CommandSpec::new(DETAIL, "Detail View", crate::checked!("drawing.view.detail", detail))
@@ -825,7 +825,19 @@ fn inspect(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn edit(s: &mut Session, p: &Value) -> Result<Value> {
-    let request: EditParams = crate::schema::read(EDIT, p)?;
+    let mut request: EditParams = crate::schema::read(EDIT, p)?;
+    if let Some(align) = &request.set.align {
+        if request.set.rotation.is_some() {
+            return Err(bad(EDIT, "align cannot be combined with rotation"));
+        }
+        let view = find(s.drawing(EDIT)?, request.view.0, EDIT)?;
+        let ViewKind::Flat { body, turn, .. } = &view.kind else {
+            return Err(bad(EDIT, "align needs a flat pattern view"));
+        };
+        let quarter = f64::from(u16::from(*turn));
+        let rotation = super::sheet::flat_alignment(s, body, align, view.rotation + quarter, EDIT)?;
+        request.set.rotation = Some(kept_turn(rotation - quarter));
+    }
     let id = request.view.0;
     if let Some(Some(shows)) = request.set.shows
         && shows.0 == Shows::Design
@@ -2023,6 +2035,15 @@ impl Anchor {
 
 fn flat(s: &mut Session, p: &Value) -> Result<Value> {
     let request: FlatParams = crate::schema::read(FLAT, p)?;
+    if request.align.is_some() && (request.turn.is_some() || request.rotation.is_some()) {
+        return Err(bad(FLAT, "align cannot be combined with turn or rotation"));
+    }
+    if request.turn.is_some() && request.rotation.is_some() {
+        return Err(bad(FLAT, "turn cannot be combined with rotation"));
+    }
+    if request.rotation.is_some_and(|v| !v.is_finite()) {
+        return Err(bad(FLAT, "rotation must be finite"));
+    }
     let record = s.drawing(FLAT)?.clone();
     let (sheet, middle) = sheet_named(&record, &request.sheet, FLAT)?;
     let source = record.sources.first().map(|source| source.id).ok_or_else(|| bad(FLAT, "the drawing draws no design"))?;
@@ -2031,6 +2052,11 @@ fn flat(s: &mut Session, p: &Value) -> Result<Value> {
     let reply = crate::cmd::flat_reply(s, request.body.as_deref(), FLAT)?;
     let body = reply.get("body").and_then(Value::as_str).ok_or_else(|| bad(FLAT, "the flat pattern names no body"))?.to_string();
     let turn = request.turn.map(|turn| turn.0).unwrap_or_default();
+    let rotation = match &request.align {
+        Some(align) => super::sheet::flat_alignment(s, &body, align, 0.0, FLAT)?,
+        None => request.rotation.unwrap_or(0.0),
+    };
+    let rotation = kept_turn(rotation);
     let position = request.position_mm.map_or(middle, |p| p.0);
     let id = record.allocate_id(&mut s.ids).map_err(|e| bad(FLAT, e.to_string()))?;
     let kind = ViewKind::Flat { source, body, turn };
@@ -2045,7 +2071,7 @@ fn flat(s: &mut Session, p: &Value) -> Result<Value> {
         reference_shown_percent: 0.0,
         centre_marks: None,
         label: None,
-        rotation: 0.0,
+        rotation,
     };
     // The record's rules first, at 1:1 unless a scale is given; then the fitted scale, which is saved.
     let mut staged = Drawing::clone(&record);

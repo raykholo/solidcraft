@@ -4188,6 +4188,35 @@ pub(crate) fn free_form_contour(id: &str) -> DocError {
 }
 
 impl SurfaceSheet {
+    /// Align an exact flat outline edge or numbered bend to a paper axis, taking the
+    /// half turn nearest the current orientation. Edge indices are one-based across outer loops.
+    pub fn flat_alignment(&self, bend: Option<usize>, edge: Option<usize>, vertical: bool, current: f64) -> Result<f64> {
+        let shown = self.shown();
+        let lines = || shown.regions.iter().flat_map(|r| &r.outer.segs);
+        let (a, b) = if let Some(index) = bend {
+            let bends = shown.bend_infos();
+            let line = bends.iter().find(|b| b.index == index)
+                .ok_or_else(|| crate::DocError::Invalid("the flat pattern has no bend with that number".into()))?;
+            (line.start, line.end)
+        } else {
+            let seg = if let Some(index) = edge {
+                index.checked_sub(1).and_then(|i| lines().nth(i))
+            } else {
+                lines().filter(|s| matches!(s, Seg2::Line { .. })).max_by(|a, b| a.length().total_cmp(&b.length()))
+            }.ok_or_else(|| crate::DocError::Invalid("the flat pattern has no matching straight outline edge".into()))?;
+            let Seg2::Line { a, b } = seg else {
+                return Err(crate::DocError::Invalid("the selected outline edge is not straight".into()));
+            };
+            (*a, *b)
+        };
+        let d = b - a;
+        if !current.is_finite() || !d.x.is_finite() || !d.y.is_finite() || (d.x == 0.0 && d.y == 0.0) {
+            return Err(crate::DocError::Invalid("alignment needs a finite, nonzero straight line".into()));
+        }
+        let target = (if vertical { 90.0 } else { 0.0 }) - d.y.atan2(d.x).to_degrees();
+        Ok((current + (target - current + 90.0).rem_euclid(180.0) - 90.0).rem_euclid(360.0))
+    }
+
     /// Read only the sidecar captured with this exact current source region.
     pub(crate) fn panel_origins(&self, i: usize) -> RegionOrigins {
         let Some(panel) = self.sheet.panels.get(i) else { return RegionOrigins::default() };

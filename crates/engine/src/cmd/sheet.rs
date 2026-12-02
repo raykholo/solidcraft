@@ -1876,6 +1876,23 @@ pub(crate) fn flat_reply(s: &Session, body: Option<&str>, cmd: &str) -> Result<V
     surface_flat_json(&sk)
 }
 
+/// Resolve a drawing alignment from the exact developed geometry, never its display polyline.
+pub(crate) fn flat_alignment(s: &Session, body: &str, align: &crate::schema::drawing_view::FlatAlign, current: f64, cmd: &str) -> Result<f64> {
+    use crate::schema::drawing_view::{FlatAlign, FlatAlignAxis};
+    let (bend, edge, vertical) = match align {
+        FlatAlign::Longest(_) => (None, None, false),
+        FlatAlign::Line(line) => {
+            if line.bend.is_some() == line.edge.is_some() {
+                return Err(bad(cmd, "align needs exactly one of bend or edge"));
+            }
+            (line.bend, line.edge, matches!(line.to, FlatAlignAxis::Vertical))
+        }
+    };
+    let sheet = surfaces_named(s, Some(body), cmd)?;
+    sheet.flat_matches_body()?;
+    sheet.flat_alignment(bend, edge, vertical, current).map_err(|e| bad(cmd, e.to_string()))
+}
+
 /// How the flat DXF writes the curves that are neither lines nor circular arcs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DxfCurves {
