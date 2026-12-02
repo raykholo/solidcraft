@@ -9953,7 +9953,7 @@ fn a_round_at_a_tangent_side_builds_above_radius_twenty() {
         let b = solidcore_ops::boolean::boolean(cylinder, block, solidcore_ops::BooleanOp::Union)
             .unwrap()
             .unwrap();
-        let x = big / det::sqrt(2.0);
+        let x = big / std::f64::consts::SQRT_2;
         let edges = [
             nearest_edge(&b, [x, x, 25.0 * scale]),
             nearest_edge(&b, [x, -x, 25.0 * scale]),
