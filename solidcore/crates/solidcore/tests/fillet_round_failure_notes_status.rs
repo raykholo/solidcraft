@@ -309,6 +309,22 @@ fn every_failure_notes_its_status() {
     }
 }
 
+/// Exercise every sequential pair even when an earlier pair fails. In particular the
+/// reported pick (30, 0, 10) is BACK, not LONG; both must reach the session so its
+/// geometric refusal is visible rather than hidden behind the first failed pair.
+#[test]
+fn every_sequential_round_pair_builds() {
+    let mut failed = Vec::new();
+    for (first, then) in pairs() {
+        for (which, code, comment, err) in failures(first, then) {
+            failed.push(format!(
+                "{first:?} then {then:?}: {which}: status {code}: {comment} [{err}]"
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// With the three fixes the arc's round followed by the front edge's fails in the rollover and
 /// notes it: `SM_FILERR_EDGE_PROBLEM` with what failed, not code 0. Since
 /// tangency-labs/solidcraft#16686 the trace's flush that fails there fails the solver's
