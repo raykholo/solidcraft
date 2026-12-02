@@ -105,7 +105,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("settings")
         .doc_only()
         .contract(&SET_CONTRACT)
-        .params("name?, language?: a BCP 47 tag, units?: \"follow_model\" or one length unit such as \"mm\", projection?: first or third (angle), which every projected view follows, updates?: automatic, or deferred: its views follow a changed model only on drawing.update, font?: the font family its text is set in, by name, never a file (\"\": the built-in font). line_group?: the ISO 128 line group its lines are drawn in, by its wide line: 0.25, 0.35, 0.5, 0.7, 1, 1.4 or 2; a sheet or a view may choose another. revision_numbering?: {start: 0 or 1}, the number new revisions count from: rows already there stay as typed. view_letters_reuse?: whether a deleted view's letter is given again (true, the default) or never (false). One undo step."),
+        .params("name?, language?: a BCP 47 tag, units?: \"follow_model\" or one length unit such as \"mm\", projection?: first or third (angle), projection_views?: move (default, preserve sides shown) or keep (retain places); moved views outside drawing space are listed under outside, updates?: automatic, or deferred: its views follow a changed model only on drawing.update, font?: the font family its text is set in, by name, never a file (\"\": the built-in font). line_group?: the ISO 128 line group its lines are drawn in, by its wide line: 0.25, 0.35, 0.5, 0.7, 1, 1.4 or 2; a sheet or a view may choose another. revision_numbering?: {start: 0 or 1}, the number new revisions count from: rows already there stay as typed. view_letters_reuse?: whether a deleted view's letter is given again (true, the default) or never (false). One undo step."),
     CommandSpec::new("drawing.properties", "Drawing Properties", properties).in_drawing().icon("settings").noundo().doc_only().params(
         "→ metadata: the drawing's properties as saved (other tools' keys too); properties: project, part_number, revision, author, organization, description, material, finish and license, each its text or null. The design properties' rules (document.metadata).",
     ),
@@ -677,7 +677,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
             d.units = units;
         }
         if let Some(projection) = request.projection {
-            d.projection = projection;
+            d.set_projection(projection, matches!(request.projection_views, crate::schema::drawing::ProjectionViews::Move))?;
         }
         if let Some(updates) = request.updates {
             d.updates = updates;
@@ -696,7 +696,14 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Ok(())
     })?;
-    inspect(s, &Value::Null)
+    let mut reply = inspect(s, &Value::Null)?;
+    if request.projection.is_some() {
+        let d = s.drawing(cmd)?;
+        let views = d.views.iter().map(|v| v.id).collect::<Vec<_>>();
+        let outside = super::drawing_view::outside_results(crate::drawing_view::outside(s, d, &views, cmd)?);
+        reply["outside"] = json!(outside);
+    }
+    Ok(reply)
 }
 
 fn properties(s: &mut Session, _p: &Value) -> Result<Value> {

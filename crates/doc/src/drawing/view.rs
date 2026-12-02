@@ -999,6 +999,65 @@ impl Drawing {
         Ok(centre)
     }
 
+    /// Changes convention while preserving the sides shown, optionally retaining the old
+    /// placement-based interpretation instead. Annotations remain attached to their view.
+    pub fn set_projection(&mut self, projection: Projection, move_views: bool) -> Result<()> {
+        if projection == self.projection {
+            return Ok(());
+        }
+        if !move_views {
+            self.projection = projection;
+            return Ok(());
+        }
+        // Resolve before editing, including parents that occur later in storage order.
+        let mut order = self.views.iter().map(|v| {
+            Ok((self.chain_of(v.id)?.len(), v.id, self.view_centre(v.id)?))
+        }).collect::<Result<Vec<_>>>()?;
+        order.sort_by_key(|(depth, id, _)| (*depth, *id));
+        let mut centres = std::collections::BTreeMap::new();
+        let mut next = self.clone();
+        for (_, id, old) in order {
+            let view = self.view(id).ok_or_else(|| DocError::Invalid("missing projection view".into()))?;
+            let mut centre = old;
+            if let Some(parent) = view.kind.parent() {
+                let before = self.view_centre(parent)?;
+                let after = centres.get(&parent).copied().unwrap_or(before);
+                let folded = matches!(view.kind, ViewKind::Projected { .. } | ViewKind::Pictorial { .. } | ViewKind::Auxiliary { .. });
+                centre = if folded { after - (old - before) } else { after + (old - before) };
+            }
+            centres.insert(id, centre);
+            let index = next.view_index(id).ok_or_else(|| DocError::Invalid("missing projection view".into()))?;
+            let v = Arc::make_mut(&mut next.views[index]);
+            match &mut v.kind {
+                ViewKind::Projected { side, .. } => {
+                    *side = match *side {
+                        ProjectedSide::Above => ProjectedSide::Below,
+                        ProjectedSide::Below => ProjectedSide::Above,
+                        ProjectedSide::Right => ProjectedSide::Left,
+                        ProjectedSide::Left => ProjectedSide::Right,
+                    };
+                }
+                ViewKind::Pictorial { diagonal, .. } => {
+                    *diagonal = match *diagonal {
+                        Diagonal::AboveRight => Diagonal::BelowLeft,
+                        Diagonal::AboveLeft => Diagonal::BelowRight,
+                        Diagonal::BelowRight => Diagonal::AboveLeft,
+                        Diagonal::BelowLeft => Diagonal::AboveRight,
+                    };
+                }
+                ViewKind::Auxiliary { toward, .. } => *toward = toward.map(|x| -x),
+                _ => {}
+            }
+            v.place = match (v.place, &v.kind) {
+                (ViewPlace::Aligned(_), ViewKind::Projected { side, .. }) => ViewPlace::Aligned(side.along(centre)),
+                _ => ViewPlace::At([centre.x, centre.y]),
+            };
+        }
+        next.projection = projection;
+        *self = next;
+        Ok(())
+    }
+
     /// Moves view `id` across its sheet to `to`, one rule for a drag and its preview (which runs it on
     /// a copy of the drawing). A view lined up with its parent takes only its free axis, and with
     /// `break_alignment` is placed apart there, with its letter ([`Self::give_letter`]); a view placed

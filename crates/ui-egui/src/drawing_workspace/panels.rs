@@ -1075,6 +1075,16 @@ pub(super) fn sheet_settings(app: &mut SolveApp, ui: &mut egui::Ui) {
         ui_kit::settings_form(ui, t.form_label_width + t.space_24, |ui| {
             sheet_notice(app, ui, &drawing, sheet);
             sheet_fields(app, ui, sheet);
+            ui_kit::row(ui, tr!("ui.drawing_projection"), |ui| {
+                use solidcraft_geom::cell::Projection;
+                let mut projection = drawing.projection;
+                ui.selectable_value(&mut projection, Projection::First, "1");
+                ui.selectable_value(&mut projection, Projection::Third, "3");
+                if projection != drawing.projection {
+                    let mode = if app.preferences.drawing_projection_move_views { "move" } else { "keep" };
+                    let _ = app.run("drawing.set", serde_json::json!({"projection": projection, "projection_views": mode}));
+                }
+            });
 
             next_sheet_section(ui, "ui.drawing_panel.screen");
             ui_kit::row(ui, tr!("ui.sheet_page.colour"), |ui| crate::drawing_sheet_page::colour_choice(app, ui));

@@ -34,6 +34,8 @@ macro_rules! design_preferences {
             /// Scales true size on the drawing sheet so 100 % measures 1 mm as 1 mm on this screen, against
             /// a ruler held to the 100 mm bar in Preferences.
             drawing_calibration: f32 = 1.0, PAGE_DESIGN, accept(0.5..=2.0) => slider("ui.sheet_page.calibration", 0.5..=2.0, 0.005, |v| format!("{v:.3}×"), "prefs:drawing_calibration");
+            /// Preserve the side each view shows when changing a drawing's projection.
+            drawing_projection_move_views: bool = true, PAGE_DESIGN => check_tr("prefs.drawing_projection_move_views");
             /// The on-screen drawing canvas pattern: datum_cloud, grid or none (default none, a plain background).
             drawing_sheet_backdrop: String = "none".into(), PAGE_DESIGN;
             /// The drawing sheet's colour on screen: `auto` (follows the theme: White in a light theme, the

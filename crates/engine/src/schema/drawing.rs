@@ -85,6 +85,9 @@ pub struct DrawingSetParams {
     #[serde(default, deserialize_with = "projection", skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "projection_schema")]
     pub projection: Option<Projection>,
+    /// Move views to preserve their sides (default), or keep their places.
+    #[serde(default)]
+    pub projection_views: ProjectionViews,
     #[serde(default, deserialize_with = "updates", skip_serializing_if = "Option::is_none")]
     #[schemars(schema_with = "updates_schema")]
     pub updates: Option<Updates>,
@@ -255,3 +258,12 @@ pub struct TemplateListResult {
 #[cfg(test)]
 #[path = "drawing_tests.rs"]
 mod tests;
+
+/// How a convention change treats dependent views.
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectionViews {
+    #[default]
+    Move,
+    Keep,
+}

@@ -1663,3 +1663,26 @@ fn hidden_bodies_follow_their_chain_and_keep_their_limits() {
         assert!(got.contains(why), "{bodies}: {got}");
     }
 }
+
+/// Reversing the convention reverses each fold, including nested and detached views.
+#[test]
+fn projection_switch_preserves_views_and_round_trips() {
+    let (mut d, mut ids, [front, right, top]) = three();
+    for diagonal in Diagonal::ALL {
+        add(&mut d, &mut ids, ViewKind::Pictorial { parent: front, diagonal, axonometry: Axonometry::Isometric },
+            ViewPlace::At([220.0, 230.0]), ViewOverrides::default());
+    }
+    add(&mut d, &mut ids, ViewKind::Auxiliary { parent: right, toward: [1.0, 0.0] },
+        ViewPlace::At([360.0, 150.0]), ViewOverrides::default());
+    let before = serde_json::to_value(&d).unwrap();
+    let bases = d.views.iter().map(|v| (v.id, d.resolve_view(v.id).unwrap().basis)).collect::<Vec<_>>();
+    d.set_projection(Projection::First, true).unwrap();
+    for (id, basis) in bases {
+        assert_eq!(d.resolve_view(id).unwrap().basis, basis);
+    }
+    assert_eq!(d.view_centre(right).unwrap(), Vec2::new(-20.0, 150.0));
+    assert_eq!(d.view_centre(top).unwrap(), Vec2::new(-20.0, 50.0));
+    assert!(matches!(d.view(right).unwrap().kind, ViewKind::Projected { side: ProjectedSide::Left, .. }));
+    d.set_projection(Projection::Third, true).unwrap();
+    assert_eq!(serde_json::to_value(&d).unwrap(), before);
+}

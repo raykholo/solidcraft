@@ -5231,3 +5231,34 @@ fn sheet_circumscribed_polygon_keeps_a_parameter_named_size_as_a_sheet_expressio
         assert_eq!(dim.param.as_deref(), Some(expr), "{key}: the authored expression stays on the dimension");
     }
 }
+
+#[test]
+fn projection_switch_moves_or_keeps_views_in_one_step() {
+    let mut s = design();
+    run(&mut s, "drawing.create", json!({"standard_views": true}));
+    let right = s.drawing("test").unwrap().views.iter().find(|v| matches!(
+        v.kind, solidcraft_doc::drawing::view::ViewKind::Projected {
+            side: solidcraft_geom::drawing_view::ProjectedSide::Right, ..
+        }
+    )).unwrap().id;
+    let dimension = run(&mut s, "drawing.dimension.add", json!({
+        "view": solidcraft_doc::ids::encode(right),
+        "kind": {"length": {"edge": [40, 15, 10]}}
+    }))["dimension"].clone();
+    let measured = run(&mut s, "drawing.dimension.inspect", json!({"dimension": dimension}));
+    let before = s.drawing("test").unwrap().clone();
+    let bases = before.views.iter().map(|v| (v.id, before.resolve_view(v.id).unwrap().basis)).collect::<Vec<_>>();
+    let undo = s.undo.len();
+    run(&mut s, "drawing.set", json!({"projection": "first"}));
+    assert_eq!(s.undo.len(), undo + 1);
+    assert_eq!(run(&mut s, "drawing.dimension.inspect", json!({"dimension": dimension})), measured);
+
+    for (id, basis) in bases {
+        assert_eq!(s.drawing("test").unwrap().resolve_view(id).unwrap().basis, basis);
+    }
+    run(&mut s, "drawing.set", json!({"projection": "third"}));
+    assert_eq!(serde_json::to_value(s.drawing("test").unwrap()).unwrap(), serde_json::to_value(&before).unwrap());
+    run(&mut s, "drawing.set", json!({"projection": "first", "projection_views": "keep"}));
+    assert_eq!(s.drawing("test").unwrap().views, before.views);
+    assert!(s.execute("drawing.set", &json!({"projection_views": "invalid"})).is_err());
+}
