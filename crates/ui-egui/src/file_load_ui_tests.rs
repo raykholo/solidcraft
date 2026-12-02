@@ -1816,7 +1816,7 @@ fn queued_importer_refusals_each_wait_for_acknowledgement() {
 
 #[test]
 #[cfg(all(not(target_arch = "wasm32"), any(target_arch = "x86_64", target_arch = "aarch64")))]
-fn importer_traps_and_plain_failures_stay_in_the_status_line() {
+fn importer_traps_and_plain_failures_require_acknowledgement() {
     for (tag, input, message) in [("trap", b"T", "it stopped on an error inside the plugin"), ("plain", b"I", "the model has no solids")] {
         let (mut h, path) = importer_window(tag, input, "the model has no solids");
         h.app.open_path_async(&path);
@@ -1825,29 +1825,60 @@ fn importer_traps_and_plain_failures_stay_in_the_status_line() {
         assert!(status.0.contains("Sample Importer could not open refused.smp"), "{status:?}");
         assert!(status.0.contains(message), "{status:?}");
         assert!(status.2);
+        assert!(h.widget("Import failed").is_some());
+        assert!(h.widget("Sample Importer").is_some());
+        assert!(crate::scenario::handle_at("dialog:OK").is_some());
+        h.step(&json!({"click":{"handle":"dialog:OK"}})).unwrap();
+        h.frames(3);
         assert!(crate::scenario::handle_at("dialog:OK").is_none());
     }
 }
 
 #[test]
 #[cfg(all(not(target_arch = "wasm32"), any(target_arch = "x86_64", target_arch = "aarch64")))]
-fn importer_refusal_from_a_programmatic_open_never_opens_a_dialog() {
-    let (mut h, path) = importer_window("programmatic", b"U", "the model has no solids");
-    let reply = h.app.open_path_answered(&path);
+fn importer_missing_parts_error_stays_visible_until_acknowledged() {
+    let message = "none of the assembly's parts could be found or read; pick the folder that holds them";
+    let (mut h, path) = importer_window("missing-parts", b"I", message);
+    let before = h.app.session.doc.to_json();
+    h.step(&json!({"choose_file":path})).unwrap();
+    h.app.start("doc.open");
     finish_import(&mut h);
-    let reply = reply.try_recv().unwrap();
-    assert_eq!(reply["ok"], false);
-    assert!(reply["error"].as_str().unwrap().contains("the model has no solids"));
-    assert_eq!(reply["plugin_error"], json!({"kind":"unsupported","plugin":"Sample Importer","reason":"the model has no solids"}));
-    assert!(crate::scenario::handle_at("dialog:OK").is_none());
-    let (reply, _) = h.call_queued("engine.execute", json!({"command":"doc.open","params":{"path":path}}));
-    assert_eq!(reply["ok"], false);
-    assert!(reply["error"].as_str().unwrap().contains("the model has no solids"));
-    assert_eq!(reply["plugin_error"], json!({"kind":"unsupported","plugin":"Sample Importer","reason":"the model has no solids"}));
-    assert!(crate::scenario::handle_at("dialog:OK").is_none());
-    assert!(h.app.run("doc.open", json!({"path":path})).unwrap_err().contains("the model has no solids"));
+    assert_eq!(h.app.session.doc.to_json(), before);
+    assert!(h.widget("Import failed").is_some());
+    let explanation = format!("Sample Importer could not open refused.smp: {message}");
+    assert!(h.widget(&explanation).is_some(), "the full error and recovery advice are visible");
+    h.frames(10);
+    assert!(h.widget(&explanation).is_some(), "the explanation waits for acknowledgement");
+    h.step(&json!({"click":{"handle":"dialog:OK"}})).unwrap();
     h.frames(3);
-    assert!(crate::scenario::handle_at("dialog:OK").is_none());
+    assert!(h.widget(&explanation).is_none());
+}
+
+#[test]
+#[cfg(all(not(target_arch = "wasm32"), any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn importer_refusal_from_a_programmatic_open_never_opens_a_dialog() {
+    for input in [b"U", b"I"] {
+        let (mut h, path) = importer_window("programmatic", input, "the model has no solids");
+        let reply = h.app.open_path_answered(&path);
+        finish_import(&mut h);
+        let reply = reply.try_recv().unwrap();
+        assert_eq!(reply["ok"], false);
+        assert!(reply["error"].as_str().unwrap().contains("the model has no solids"));
+        if input == b"U" {
+            assert_eq!(reply["plugin_error"], json!({"kind":"unsupported","plugin":"Sample Importer","reason":"the model has no solids"}));
+        }
+        assert!(crate::scenario::handle_at("dialog:OK").is_none());
+        let (reply, _) = h.call_queued("engine.execute", json!({"command":"doc.open","params":{"path":path}}));
+        assert_eq!(reply["ok"], false);
+        assert!(reply["error"].as_str().unwrap().contains("the model has no solids"));
+        if input == b"U" {
+            assert_eq!(reply["plugin_error"], json!({"kind":"unsupported","plugin":"Sample Importer","reason":"the model has no solids"}));
+        }
+        assert!(crate::scenario::handle_at("dialog:OK").is_none());
+        assert!(h.app.run("doc.open", json!({"path":path})).unwrap_err().contains("the model has no solids"));
+        h.frames(3);
+        assert!(crate::scenario::handle_at("dialog:OK").is_none());
+    }
 }
 
 #[test]

@@ -264,8 +264,8 @@ struct Made {
     /// Draw its Home picture once it is open (off the UI thread: a large design takes a while).
     thumbnail: bool,
 }
-/// Keep a plugin's deliberate refusal alongside the worker's localised error text until it
-/// reaches the window. All other failures retain their existing status-line behaviour.
+/// Keep a plugin's failure alongside the worker's localised error text until it
+/// reaches the window, where interactive imports require acknowledgement.
 #[derive(Debug)]
 struct LoadFailure {
     text: String,
@@ -290,7 +290,7 @@ impl From<solidcraft_engine::EngineError> for LoadFailure {
         let text = error.to_string();
         let refusal = match error {
             solidcraft_engine::EngineError::PluginFailed(failure)
-                if matches!(failure.error, solidcraft_engine::plugin::HostError::Unsupported { .. }) =>
+                if !matches!(failure.error, solidcraft_engine::plugin::HostError::Cancelled) =>
             {
                 Some(failure)
             }
@@ -1836,15 +1836,19 @@ pub(crate) fn show_refusal(app: &mut SolveApp, ctx: &egui::Context) {
     show_import_question(app, ctx);
 
     let Some(refusal) = app.file_load.refusals.front().cloned() else { return };
-    let solidcraft_engine::plugin::HostError::Unsupported { reason } = &refusal.error else { return };
-    let (closed, action) =
-        crate::ui_kit::Confirm::new(egui::Id::unique("sc_import_refusal"), "status_warning", tr!(app, "plugin_import.refused_title"))
-            .tone(crate::ui_kit::Tone::Warning)
-            .actions(tr!(app, "ui.heading_ok"), "", None)
-            .show(ctx, true, |ui| {
-                crate::ui_kit::text(ui, &refusal.plugin, crate::ui_kit::Text::Report("plugin", false));
-                crate::ui_kit::text(ui, reason, crate::ui_kit::Text::Report("message", false));
-            });
+    let unsupported = matches!(refusal.error, solidcraft_engine::plugin::HostError::Unsupported { .. });
+    let title = if unsupported { tr!(app, "plugin_import.refused_title") } else { tr!(app, "plugin_import.failed_title") };
+    let reason = match &refusal.error {
+        solidcraft_engine::plugin::HostError::Unsupported { reason } => reason.clone(),
+        _ => refusal.text(),
+    };
+    let (closed, action) = crate::ui_kit::Confirm::new(egui::Id::unique("sc_import_refusal"), "status_warning", title)
+        .tone(crate::ui_kit::Tone::Warning)
+        .actions(tr!(app, "ui.heading_ok"), "", None)
+        .show(ctx, true, |ui| {
+            crate::ui_kit::text(ui, &refusal.plugin, crate::ui_kit::Text::Report("plugin", false));
+            crate::ui_kit::text(ui, &reason, crate::ui_kit::Text::Report("message", false));
+        });
     app.viewport.dialog_rect = crate::scenario::rect_of("dialog:window");
     if closed || action != crate::ui_kit::Action::None {
         app.file_load.refusals.pop_front();
@@ -2276,8 +2280,8 @@ fn land_now(app: &mut SolveApp, mut running: Running) {
                 if request.from_home && failure.refusal.is_some() {
                     app.home.open = true;
                 }
-                // Only an interactive Open asks for acknowledgement. Programs get the error;
-                // traps, invalid input and host failures keep the status-line path.
+                // Only an interactive Open asks for acknowledgement. Programs get the error
+                // in their reply; every plugin failure keeps its actionable reason on screen.
                 if request.kind == Kind::Open
                     && request.reply.is_none()
                     && let Some(refusal) = failure.refusal
