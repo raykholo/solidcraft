@@ -9969,6 +9969,9 @@ pub fn feature_operation(f: &Feature) -> Option<Operation> {
         | FeatureKind::BoundaryFill { operation, .. }
         | FeatureKind::Thicken { operation, .. }
         | FeatureKind::SurfaceNetwork { operation, .. } => *operation,
+        FeatureKind::Emboss { deboss, .. } => {
+            if *deboss { Operation::Cut } else { Operation::Join }
+        }
         _ => return None,
     })
 }
@@ -14982,6 +14985,28 @@ fn feature_tools_with_constructor(
     to_body.clear();
     let unnamed = |bodies: Vec<Body>| -> Vec<Traced> { bodies.into_iter().map(Traced::unnamed).collect() };
     match &f.kind {
+        FeatureKind::Emboss { sketch, profiles, depth, deboss, face, offset_x, offset_y, angle, .. } => {
+            if let Some(face) = face {
+                // Recover only the material changed by the selected-face construction, never
+                // the supporting body. Replay supplies the state before the source ran.
+                let before = st.body(&face.body).ok_or_else(|| DocError::Unknown(format!("emboss body `{}`", face.body)))?;
+                let mut after = st.clone();
+                more::eval(doc, vals, f, &mut after, warning)?;
+                let result = after.body(&face.body).ok_or_else(|| DocError::Unknown(format!("emboss body `{}`", face.body)))?;
+                let (a, b) = if *deboss { (&before.body, &result.body) } else { (&result.body, &before.body) };
+                return Ok(unnamed(kernel::boolean(a, b, BoolOp::Cut)?.into_iter().collect()));
+            }
+            let ss = st.sketch(sketch.0).ok_or_else(|| DocError::Unknown(format!("sketch {sketch}")))?;
+            let given = |e: &Option<crate::Expr>, kind: Kind| e.as_deref().map_or(Ok(0.0), |e| val(vals, e, kind));
+            let shift = Vec2::new(given(offset_x, Kind::Length)?, given(offset_y, Kind::Length)?);
+            let regions = emboss_placement(select_profiles(ss, profiles)?, shift, given(angle, Kind::Angle)?)?;
+            let d = val(vals, depth, Kind::Length)?;
+            if !(d > 0.0) {
+                return Err(DocError::Invalid("the emboss depth must be positive".into()));
+            }
+            let (a, b) = if *deboss { (-d, 0.0) } else { (0.0, d) };
+            Ok(unnamed(kernel::extrude(&ss.plane, &regions, a, b)?))
+        }
         FeatureKind::Form { .. } => Ok(vec![form_tool(doc, vals, f, st)?.tool]),
         FeatureKind::Extrude { sketch, profiles, extent, operation, targets, thin } => {
             let ss = constructor_profile_in_frame(
@@ -17317,6 +17342,7 @@ fn feature_op(f: &Feature) -> (Operation, Vec<String>) {
         | FeatureKind::Sphere { operation, .. }
         | FeatureKind::Torus { operation, .. }
         | FeatureKind::Cone { operation, .. } => (*operation, Vec::new()),
+        FeatureKind::Emboss { deboss, targets, .. } => (if *deboss { Operation::Cut } else { Operation::Join }, crate::plain(targets)),
         FeatureKind::Hole { .. } => (Operation::Cut, Vec::new()),
         FeatureKind::Pipe { operation, targets, .. } => (*operation, crate::plain(targets)),
         FeatureKind::Loft { operation, targets, .. } | FeatureKind::Sweep { operation, targets, .. } => (*operation, crate::plain(targets)),
@@ -20507,7 +20533,7 @@ fn replay_planned(
             // extrude's copies reach the face where it is now, not where it was picked. They follow
             // them to where the feature found them, before it ran: a cut up to a face it splits has
             // left no one face of that name to find (#15054).
-            let tools = if matches!(src.kind, FeatureKind::Form { .. } | FeatureKind::Combine { .. }) {
+            let tools = if matches!(src.kind, FeatureKind::Form { .. } | FeatureKind::Combine { .. } | FeatureKind::Emboss { face: Some(_), .. }) {
                 // The saved Form is its original tool, not the body after it was
                 // combined. A face used to cap/match it may already be consumed.
                 // A Combine that does not keep its tools has removed them.
@@ -25788,7 +25814,7 @@ fn drawn_tools_change_bodies(kind: &FeatureKind) -> bool {
 fn tools_component(doc: &Document, f: &Feature) -> Option<u64> {
     match &f.kind {
         FeatureKind::Hole { points: Some(sp), .. } => doc.feature(sp.sketch.0).map(|s| s.component),
-        FeatureKind::Rib { sketch, .. } => doc.feature(sketch.0).map(|s| s.component),
+        FeatureKind::Rib { sketch, .. } | FeatureKind::Emboss { sketch, face: None, .. } => doc.feature(sketch.0).map(|s| s.component),
         kind if drawn_tools_change_bodies(kind) => Some(f.component),
         _ => None,
     }

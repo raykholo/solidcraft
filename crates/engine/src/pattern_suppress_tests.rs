@@ -208,3 +208,38 @@ fn enclosure_arc_extinction_keeps_a_real_sharp_inner_lip_after_resize_and_reopen
     check(&reopened);
     assert_eq!(reopened.doc.to_json(), saved);
 }
+
+/// Replay copies the tool, not the plate supporting the mark. Exercise both signs,
+/// both transforms, and both the plain and explicitly selected planar face paths.
+#[test]
+fn emboss_tools_replay_in_patterns_and_mirrors() {
+    for deboss in [false, true] {
+        for picked in [false, true] {
+            for mirror in [false, true] {
+                let mut s = Session::default();
+                run(&mut s, "solid.box", json!({"corner": [-20,-20,0], "length":40, "width":40, "height":5, "body_name":"Plate"}));
+                run(&mut s, "sketch.create", json!({"name":"Badge", "plane":{"origin":[0,0,5], "normal":[0,0,1]}}));
+                run(&mut s, "sketch.circle.center", json!({"center":[10,0], "radius":1}));
+                run(&mut s, "sketch.finish", json!({}));
+                let mut mark = json!({"sketch":"Badge", "depth":1, "mode":if deboss {"deboss"} else {"emboss"}, "targets":["Plate"], "name":"Mark", "offset_x":1});
+                if picked {
+                    mark["face"] = json!([11,0,5]);
+                }
+                run(&mut s, "solid.emboss", mark);
+                if mirror {
+                    run(&mut s, "solid.mirror", json!({"features":["Mark"], "plane":"YZ"}));
+                } else {
+                    run(&mut s, "solid.pattern.circular", json!({"features":["Mark"], "axis":"Z", "count":4}));
+                }
+                assert!(s.model.results.iter().all(|r| r.error.is_none()));
+                assert_eq!(s.model.state().bodies.len(), 1, "the support must not be copied");
+                // Each disjoint circle contributes pi * 1² * 1, twice for the mirror
+                // and four times for the circular pattern, on the 40 * 40 * 5 plate.
+                let copies = if mirror {2.0} else {4.0};
+                let sign = if deboss {-1.0} else {1.0};
+                let expected = 8000.0 + sign * copies * std::f64::consts::PI;
+                assert!((volume(&s, "Plate") - expected).abs() < 1e-5, "deboss={deboss}, picked={picked}, mirror={mirror}");
+            }
+        }
+    }
+}
