@@ -408,6 +408,7 @@ impl Session {
             return false;
         }
         self.model = prepared.model;
+        self.sketch_evaluation_doc = Some(self.doc.clone());
         if let Ok(mut cache) = self.world_cache.lock() {
             *cache = prepared.world_cache;
         }

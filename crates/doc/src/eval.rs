@@ -7281,6 +7281,53 @@ impl Model {
         true
     }
 
+    /// Solve an isolated editor sketch while retaining the last evaluated solids.
+    /// Anything outside its payload must still match the complete evaluation.
+    pub fn show_edited_sketch(&mut self, doc: &Document, baseline: &Document, id: u64) -> bool {
+        if self.no_cache
+            || self.primed_count() != 0
+            || doc.has_capture_position_timeline()
+            || self.checking_features()
+            || self.has_pending_import_checks()
+        {
+            return false;
+        }
+        let (Some(feature), Ok(old_sketch)) = (doc.feature(id), baseline.sketch(id)) else { return false };
+        let FeatureKind::Sketch { plane, sketch } = &feature.kind else { return false };
+        let mut unchanged = doc.clone();
+        let Ok(stored) = unchanged.sketch_mut(id) else { return false };
+        *stored = old_sketch.clone();
+        if unchanged != *baseline {
+            return false;
+        }
+        let before = self.state_before(id);
+        // First-sketch commands retain their ordinary fully evaluated state.
+        if before.bodies.is_empty() {
+            return false;
+        }
+        let mut state = (*before).clone();
+        let mut warning = None;
+        let values = evaluation_values(doc).0;
+        let result = kernel::guard(&feature.name, || {
+            let _frames = ToolFrames::install(doc, feature, &state);
+            eval_sketch(doc, &values, feature, plane, sketch, &mut state, &mut warning, crate::project::LostNames::Mark)
+                .map_err(|e| kernel::KernelError::Failed(e.to_string()))
+        });
+        if result.is_err() {
+            return false;
+        }
+        let Some(solved) = state.sketch(id) else { return false };
+        if !self.show_live_sketch(id, solved.sketch.clone(), solved.report.clone()) {
+            return false;
+        }
+        if let Some(result) = self.results.iter_mut().find(|r| r.id == id) {
+            result.warning = warning;
+        }
+        self.last_recomputed = 1;
+        self.last_restored = 0;
+        true
+    }
+
     /// Some results are stale ([`Model::show_live_sketch`]): the model needs an `evaluate`.
     pub fn is_stale(&self) -> bool {
         self.results.iter().any(|r| r.stale)

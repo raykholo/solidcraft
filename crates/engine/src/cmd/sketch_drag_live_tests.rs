@@ -504,3 +504,57 @@ fn untouched_spline_handles_follow_a_dragged_fit_point() {
         assert!(sk.points[*h].pos.dist(*b) < 1e-6, "a turned spline keeps its handles");
     }
 }
+
+#[test]
+fn completed_sketch_edits_defer_solids_until_finish() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 5}));
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    let body = s.model.state().bodies[0].body.clone();
+    reset(&mut s);
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [20,20], "p1": [30,30]}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [40,40], "p1": [50,50]}));
+    run(&mut s, "sketch.drag_end", json!({}));
+    run(&mut s, "select.set", json!({"items":[{"type":"sketch_curve","id":"l1"}]}));
+    run(&mut s, "sketch.inspect", json!({}));
+    assert_eq!(s.evaluations, 0, "completed sketch commands must not evaluate solids");
+    assert!(s.model.is_stale());
+    let id = s.active_sketch.unwrap();
+    assert_eq!(s.model.state().sketch(id).unwrap().profiles.len(), 2);
+    assert!(s.model.state().bodies[0].body.same(&body));
+    run(&mut s, "sketch.finish", json!({}));
+    assert!(!s.model.is_stale());
+    assert_eq!(s.evaluations, 1, "finish evaluates the timeline once");
+}
+
+#[test]
+fn deferred_sketch_edit_does_not_hide_document_changes() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 5}));
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [20,20], "p1": [30,30]}));
+    reset(&mut s);
+    s.doc_mut().units = "in".into();
+    s.refresh();
+    assert!(s.evaluations > 0);
+    assert!(!s.model.is_stale());
+}
+
+#[test]
+fn deferred_sketch_delete_and_cancel_preserve_solids() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":10,"width":10,"height":5}));
+    run(&mut s, "sketch.create", json!({"plane":"XY"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[20,20],"p1":[30,30]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let before = s.doc.clone();
+    run(&mut s, "sketch.edit", json!({"sketch":"Sketch1"}));
+    reset(&mut s);
+    run(&mut s, "sketch.delete", json!({"entities":["l1","l2","l3","l4"]}));
+    assert_eq!(s.evaluations, 0);
+    assert!(s.model.state().sketch(s.active_sketch.unwrap()).unwrap().profiles.is_empty());
+    run(&mut s, "sketch.cancel", json!({}));
+    assert_eq!(*s.doc, *before);
+    assert!(!s.model.is_stale());
+    assert_eq!(s.model.state().bodies.len(), 1);
+}

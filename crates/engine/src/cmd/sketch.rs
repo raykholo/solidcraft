@@ -1733,7 +1733,12 @@ fn edit_sketch(s: &mut Session, p: &Value) -> Result<Value> {
             }
         };
         let worked = continuing.map_or_else(|| super::working_features(s), |entry| (*entry.working_features).clone());
-        s.sketch_entry = Some(SketchEntry { sketch: id, restore_marker, ..entry_point(s, worked) });
+        s.sketch_entry = Some(SketchEntry {
+            sketch: id,
+            restore_marker,
+            defer_solids: !matches!(requested, Some(crate::schema::sketch::EditMarker::InPlace)),
+            ..entry_point(s, worked)
+        });
         if restore_marker.is_some()
             && let Some(index) = s.doc.feature_index(id)
         {
@@ -1759,6 +1764,7 @@ fn entry_point(s: &Session, working_features: std::collections::BTreeSet<u64>) -
         undo_len: s.undo.len(),
         undo_top: s.undo.last().map(|snap| snap.doc.clone()),
         restore_marker: None,
+        defer_solids: true,
         pending_moves: s.pending_moves.clone(),
         pending_move_records: s.pending_move_records.clone(),
         pending_joint_bases: s.pending_joint_bases.clone(),
@@ -1871,6 +1877,9 @@ pub(crate) fn finish_model_edit(s: &mut Session, restore: bool, fold: bool) -> R
         && sketch_store::read(&s.doc, id).is_ok_and(crate::edit_start::empty_geometry)
     {
         s.doc_mut().delete_feature(id)?;
+    }
+    if restore && s.model.is_stale() {
+        s.refresh();
     }
     s.revision += 1;
     Ok(json!({"sketch": id, "profiles": profiles}))

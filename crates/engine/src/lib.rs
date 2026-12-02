@@ -662,6 +662,7 @@ pub(crate) struct SketchEntry {
     pub(crate) undo_top: Option<Arc<Document>>,
     /// A temporary editor rollback, restored by the engine even without a window.
     pub(crate) restore_marker: Option<Option<usize>>,
+    pub(crate) defer_solids: bool,
     pub(crate) pending_moves: std::collections::BTreeMap<u64, solidcraft_doc::Mat>,
     pub(crate) pending_move_records: Vec<PendingMoveRecord>,
     pub(crate) pending_joint_bases: std::collections::BTreeMap<u64, (Vec<f64>, Vec<Option<String>>)>,
@@ -961,6 +962,8 @@ pub struct Session {
     sketch_finish_events: std::collections::VecDeque<SketchFinishEvent>,
     sketch_finish_sequence: u64,
     sketch_finish_pending: bool,
+    /// Document inputs of the last complete evaluation.
+    sketch_evaluation_doc: Option<Arc<Document>>,
     /// The sketch a person entered from the UI (not a command): finishing it empty deletes it.
     sketch_by_person: Option<u64>,
     edit_source_sketch: Option<u64>,
@@ -1713,6 +1716,7 @@ impl Session {
             sketch_finish_events: Default::default(),
             sketch_finish_sequence: 0,
             sketch_finish_pending: false,
+            sketch_evaluation_doc: None,
             sketch_by_person: None,
             edit_source_sketch: None,
             prepared_edit_source: None,
@@ -1831,6 +1835,7 @@ impl Session {
             count_usage: false,
         };
         session.sync_capture_position_state();
+        session.sketch_evaluation_doc = Some(session.doc.clone());
         session.saved = session.doc.clone();
         session
     }
@@ -2696,6 +2701,30 @@ impl Session {
     }
 
     pub fn refresh(&mut self) {
+        if self.refresh_open_sketch() {
+            return;
+        }
+        self.refresh_full();
+    }
+
+    fn refresh_open_sketch(&mut self) -> bool {
+        let Some(id) = self.active_sketch else { return false };
+        if self.sheet_sketching()
+            || !self.sketch_entry.as_ref().is_some_and(|e| e.sketch == id && e.defer_solids)
+            || !self.pending_moves.is_empty()
+            || !self.pending_move_records.is_empty()
+        {
+            return false;
+        }
+        let Some(baseline) = &self.sketch_evaluation_doc else { return false };
+        if !self.model.show_edited_sketch(&self.doc, baseline, id) {
+            return false;
+        }
+        self.revision += 1;
+        true
+    }
+
+    fn refresh_full(&mut self) {
         self.sketch_finish_pending = false;
         let token_current = self.design_token_is_current();
         let _ = self.refresh_with_joint_report(false);
@@ -2956,6 +2985,7 @@ impl Session {
                 solidcraft_doc::kernel::heals_tolerance_defects(),
             )
         });
+        self.sketch_evaluation_doc = Some(self.doc.clone());
         solved
     }
 
@@ -3734,7 +3764,14 @@ impl Session {
             if reads_model && (self.model.is_stale() || self.sketch_finish_pending) {
                 // Evaluated for the command to read: its checks end before it reads.
                 let background = std::mem::replace(&mut self.background_checks, false);
-                self.refresh();
+                if spec.part == cmd::Part::Sketch
+                    || spec.id.starts_with("select.")
+                    || matches!(spec.id, "selection.delete" | "sketch.inspect")
+                {
+                    self.refresh();
+                } else {
+                    self.refresh_full();
+                }
                 self.background_checks = background;
             }
         }
@@ -4045,6 +4082,7 @@ impl Session {
                         && entry.sketch == original.sketch
                         && entry.undo_len == original.undo_len
                         && entry.restore_marker == original.restore_marker
+                        && entry.defer_solids == original.defer_solids
                         && entry.pending_moves == original.pending_moves
                         && entry.pending_move_records == original.pending_move_records
                         && entry.pending_joint_bases == original.pending_joint_bases
@@ -4351,6 +4389,7 @@ impl Session {
             sketch_finish_events: Default::default(),
             sketch_finish_sequence: self.sketch_finish_sequence,
             sketch_finish_pending: self.sketch_finish_pending,
+            sketch_evaluation_doc: self.sketch_evaluation_doc.clone(),
             sketch_by_person: self.sketch_by_person,
             edit_source_sketch: self.edit_source_sketch,
             prepared_edit_source: self.prepared_edit_source.clone(),
@@ -5126,6 +5165,7 @@ impl Session {
             }
         }
         self.sketch_finish_pending = computed.sketch_finish_pending;
+        self.sketch_evaluation_doc = computed.sketch_evaluation_doc;
         self.sketch_by_person = computed.sketch_by_person;
         self.prepared_edit_source = computed.prepared_edit_source;
         self.prepared_edit_intent = computed.prepared_edit_intent;
