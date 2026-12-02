@@ -601,7 +601,7 @@ fn every_string_is_in_english_and_german() {
     }
     assert!(named >= english.len(), "{named} names for {} messages", english.len());
     let _language = solidcraft_ui_text::scope("de");
-    assert_eq!(solidcraft_ui_text::tr!("sc3000.account.expired_title"), "Ihre Sitzung ist zu Ihrer Sicherheit abgelaufen");
+    assert_eq!(crate::tr!("sc3000.account.expired_title"), "Ihre Sitzung ist zu Ihrer Sicherheit abgelaufen");
 }
 
 #[test]
