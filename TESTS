@@ -1,0 +1,7 @@
+solidcraft-hole-fits 
+solidcraft-engine cmd::intent::tests
+solidcraft-engine schemas_and_the_key_check_agree
+solidcraft-doc hole_fit_setup_profile
+solidcraft-io manufacturing_intent_round_trips
+solidcraft-ui-egui manufacturing_settings::tests
+solidcraft-ui-egui an_intent_item_has_its_own_menu
