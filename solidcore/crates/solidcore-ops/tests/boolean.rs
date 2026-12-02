@@ -7226,3 +7226,88 @@ fn a_ball_ended_hole_cutting_a_hair_across_a_circular_edge_cuts_like_the_touch()
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// #23538 (CC0 construction): seven sealed tools form a screw-swept box tunnel.
+/// Keep each scale independent so CI reports every failed cut, including the 100x control.
+#[test]
+fn a_box_screwed_inside_a_rod_cuts_at_every_scale() {
+    use solidcore_ops::sweep::screw_sweep;
+    all_fixes();
+    let mut failures = Vec::new();
+    for s in [0.5, 1.0, 2.0, 5.0, 10.0, 100.0] {
+        let run = || -> Result<(), String> {
+            let mut rod = solidcore_ops::make_cylinder([0.0; 3], 5.0 * s, 20.0 * s)
+                .map_err(|e| format!("rod: {e:?}"))?;
+            for cut in 0..7 {
+                let tool = if cut < 2 {
+                    make_box(
+                        [2.5 * s, -0.5 * s, (2.0 + 8.0 * cut as f64) * s],
+                        [s, s, s],
+                    )
+                } else {
+                    let points = if cut < 4 {
+                        let z = (cut as f64) * s;
+                        [
+                            [2.5 * s, -0.5 * s, z],
+                            [3.5 * s, -0.5 * s, z],
+                            [3.5 * s, 0.5 * s, z],
+                            [2.5 * s, 0.5 * s, z],
+                        ]
+                    } else {
+                        // At the outer corner, r = sqrt(3.5^2 + 0.5^2).
+                        // Construct the rotated radial basis algebraically: no angle rounding.
+                        let y = match cut {
+                            5 => 0.5,
+                            6 => -0.5,
+                            _ => 0.0,
+                        };
+                        let inner_y = y * 2.5 / 3.5;
+                        [
+                            [2.5 * s, inner_y * s, 2.0 * s],
+                            [3.5 * s, y * s, 2.0 * s],
+                            [3.5 * s, y * s, 3.0 * s],
+                            [2.5 * s, inner_y * s, 3.0 * s],
+                        ]
+                    };
+                    let profile: Vec<Curve> = (0..4)
+                        .map(|i| Curve::Line {
+                            start: points[i],
+                            end: points[(i + 1) % 4],
+                        })
+                        .collect();
+                    screw_sweep(
+                        &profile,
+                        [0.0; 3],
+                        [0.0, 0.0, 1.0],
+                        4.0 * s,
+                        2.0,
+                        None,
+                        1e-6 * s,
+                    )
+                }
+                .map_err(|e| format!("tool {cut}: {e:?}"))?;
+                rod = boolean(rod, tool, BooleanOp::Subtract)
+                    .map_err(|e| format!("cut {cut}: {e:?}"))?
+                    .ok_or_else(|| format!("cut {cut}: unexpectedly empty"))?;
+                let report = rod
+                    .check(CheckLevel::All)
+                    .map_err(|e| format!("cut {cut}: {e:?}"))?;
+                if !report.is_valid()
+                    || !rod.is_manifold_solid().map_err(|e| format!("{e:?}"))?
+                {
+                    return Err(format!("cut {cut}: {}", report.text));
+                }
+                // All tools lie within radius sqrt(12.5) and z = 2..11.
+                // Thus the radius-5 rod keeps its ends and an outer annulus.
+                if rod.solid_count().map_err(|e| format!("{e:?}"))? != 1 {
+                    return Err(format!("cut {cut}: disconnected rod"));
+                }
+            }
+            Ok(())
+        };
+        if let Err(e) = run() {
+            failures.push(format!("scale {s}: {e}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
