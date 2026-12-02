@@ -1068,3 +1068,28 @@ fn a_hole_on_the_face_a_kept_tool_cut_leaves_finds_the_face_it_enters() {
         assert!((clip - clip_want).abs() < 0.5, "the clip: {clip} vs {clip_want}");
     }
 }
+
+/// The supplied Offset_test design: a 20 mm block with a modelled M16 internal
+/// thread. Its two final flanks move inward by 0.002 cm (0.02 mm).
+/// The implicit offset used to reach the volume gate without a certified NURBS
+/// form. Exercise the saved face names as well as the operation, and check the
+/// feature result so a retained preview cannot count as success.
+#[test]
+fn offset_face_on_saved_internal_thread_flanks() {
+    let saved = r#"{"features":[{"id":1,"name":"Sketch1","plane":{"name":"XY","type":"origin"},"sketch":{"constraints":[{"id":"k1","l":0,"type":"horizontal"},{"id":"k2","l":2,"type":"horizontal"},{"id":"k3","l":1,"type":"vertical"},{"id":"k4","l":3,"type":"vertical"},{"id":"k5","p":0,"q":1,"type":"coincident"},{"id":"k6","l":1,"param":"d1","type":"length","value":20.0},{"id":"k7","l":0,"param":"d2","type":"length","value":20.0}],"counters":{"k":7,"l":4,"p":4},"curves":[{"a":1,"b":2,"construction":false,"id":"l1","type":"line"},{"a":2,"b":3,"construction":false,"id":"l2","type":"line"},{"a":3,"b":4,"construction":false,"id":"l3","type":"line"},{"a":4,"b":1,"construction":false,"id":"l4","type":"line"}],"points":[{"fixed":true,"id":"origin","pos":[0.0,0.0]},{"fixed":false,"id":"p1","pos":[0.0,0.0]},{"fixed":false,"id":"p2","pos":[20.0,0.0]},{"fixed":false,"id":"p3","pos":[20.0,20.0]},{"fixed":false,"id":"p4","pos":[0.0,20.0]}]},"suppressed":false,"type":"sketch"},{"body_names":["Body1"],"extent":{"convention":"total_distance","direction":"positive","distance":"2 cm"},"id":2,"name":"Extrude1","operation":"new_body","param_names":["d3"],"profiles":{"loops":[["l1","l2","l3","l4"]],"sides":[[{"curve":"l1","side":"left"},{"curve":"l2","side":"left"},{"curve":"l3","side":"left"},{"curve":"l4","side":"left"}]],"type":"curves"},"sketch":1,"suppressed":false,"type":"extrude"},{"id":3,"name":"Sketch2","plane":{"anchor":{"author_path":[],"component":0,"coordinates":[0.0,0.0],"path":[],"target":{"body":"Body1","certificate":{"high":true,"holes":[],"kind":"extrude_cap","outer":["l1","l2","l3","l4"],"sketch":1},"name":"F2:cap:high:ed6121d9bed14d3fd103f347231990d103349f33b7874ad292d3c4d3539266c3","origin_feature":2,"point":[0.0,0.0,20.0]},"x_axis":[1.0,0.0]},"at":[9.01282929524919,9.187254920993666,20.0],"name":"F2:top","plane":{"origin":[0.0,0.0,20.0],"x_dir":[1.0,0.0,0.0],"y_dir":[0.0,1.0,0.0]},"type":"face"},"sketch":{"constraints":[{"id":"k1","l":4,"p":5,"type":"midpoint"},{"c":5,"id":"k2","param":"d4","type":"diameter","value":16.0}],"counters":{"c":1,"j":1,"k":2,"l":5,"p":5},"curves":[{"a":1,"b":2,"construction":false,"id":"l1","link":"j1","type":"line"},{"a":2,"b":3,"construction":false,"id":"l2","link":"j1","type":"line"},{"a":4,"b":1,"construction":false,"id":"l3","link":"j1","type":"line"},{"a":3,"b":4,"construction":false,"id":"l4","link":"j1","type":"line"},{"a":1,"b":3,"construction":true,"id":"l5","type":"line"},{"c":5,"construction":false,"id":"c1","r":8.0,"type":"circle"}],"links":[{"auto_face":true,"curve_edges":["F2:side:l4|F2:top","F2:side:l1|F2:top","F2:side:l3|F2:top","F2:side:l2|F2:top"],"face_name":"F2:cap:high:ed6121d9bed14d3fd103f347231990d103349f33b7874ad292d3c4d3539266c3","id":"j1","kind":"project","source":{"at":[6.666666666666667,6.666666666666667,20.0],"body":"Body1","type":"face"}}],"points":[{"fixed":true,"id":"origin","pos":[0.0,0.0]},{"fixed":true,"id":"p1","link":"j1","pos":[0.0,20.0]},{"fixed":true,"id":"p2","link":"j1","pos":[0.0,0.0]},{"fixed":true,"id":"p3","link":"j1","pos":[20.0,0.0]},{"fixed":true,"id":"p4","link":"j1","pos":[20.0,20.0]},{"fixed":false,"id":"p5","pos":[10.0,10.0]}]},"suppressed":false,"type":"sketch"},{"extent":{"convention":"total_distance","direction":"positive","distance":"10 cm","to":[17.562074443277567,14.1018651767276,0.0]},"face_names":["F2:start"],"id":4,"name":"Extrude2","operation":"cut","param_names":["d5"],"profiles":{"loops":[["c1"]],"sides":[[{"curve":"c1","side":"inside"}]],"type":"curves"},"sketch":3,"suppressed":false,"type":"extrude"},{"continuous_flanks":true,"face":[12.577420076184616,17.563249607269768,11.863603173961252],"face_names":["F4:side:c1"],"id":5,"modeled":true,"name":"Thread1","offset":"0 cm","param_names":["d6"],"single_face_selection":true,"suppressed":false,"target_bodies":["Body1"],"type":"thread"}],"format":"solidcraft/75","name":"Offset_test","next_component_color_index":0,"next_id":6,"params":[{"expr":"2 cm","model":true,"name":"d1","unit":"cm"},{"expr":"2 cm","model":true,"name":"d2","unit":"cm"},{"expr":"1.6 cm","model":true,"name":"d4","unit":"cm"}],"reserved_body_names":["Body1"],"units":"cm"}"#;
+    let doc = solidcraft_doc::Document::from_json(saved).unwrap();
+    let mut s = Session::opened_at(doc, None, None);
+    let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let before = volume(&mut s, "Body1");
+    run(&mut s, "solid.offset_face", json!({
+        "body": "Body1", "distance": "-.002 cm",
+        "faces": ["F5:face:20", "F5:face:19"]
+    }));
+    let id = s.doc.features.last().unwrap().id;
+    let result = s.model.result(id).unwrap();
+    assert!(!result.skipped && result.error.is_none(), "{:?}", result.error);
+    // Negative offset removes material from the bore's flanks, increasing clearance.
+    let after = volume(&mut s, "Body1");
+    assert!(after.is_finite() && after > 0.0 && after < before, "{before} -> {after}");
+}
