@@ -9039,29 +9039,42 @@ fn hidden_bodies_and_reads_of_one_body_are_not_checked() {
     assert!(!one.warnings.iter().any(|w| w.contains("the file states")), "{:?}", one.warnings);
 }
 
-/// Manual diagnosis of #25006 using the supplied attachment, kept outside the repository.
-/// Ordinary CI has no copy of the attachment and skips this probe. This is a diagnostic,
-/// not the public regression that a geometry fix must supply.
+/// #25006: a local gap on the bottom of a box must not restore a coarse tolerance on
+/// the 0.006 mm riser at its top. The bottom's 0.00225 mm gap needs a 0.00675 mm edge
+/// allowance (three times the gap), larger than the riser but far smaller than its own edges.
 #[test]
-fn diagnose_hub_import_25006() {
-    let path = "/var/home/ray/builds/repro/25006/x/Hub_202061201.step";
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("STEP diagnosis skipped: supply {path}");
-            return;
-        }
-        Err(error) => panic!("cannot read STEP diagnosis attachment: {error}"),
-    };
+fn a_step_import_keeps_short_edges_fine_beside_remote_edge_gaps() {
+    use solidcore_record::brep::Surface;
+
+    let mut record = hair_step_body(0.006, 0.01).record().clone();
+    let Surface::Plane { origin, .. } = &mut record.faces[0].surface else { panic!("planar bottom") };
+    origin[2] -= 0.00225;
+    let source = Body::from_record(record).unwrap();
+    let text = step_export(&[&source], "Local tolerances").unwrap();
+    let at = text.find("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(").unwrap();
+    let end = at + text[at..].find(')').unwrap();
+    let text = format!("{}UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.01{}", &text[..at], &text[end..]);
+
     let imported = step_import(&text).unwrap();
-    eprintln!("STEP diagnosis: {} bodies", imported.bodies.len());
-    for warning in &imported.warnings {
-        eprintln!("{warning}");
-    }
-    for body in &imported.bodies {
-        eprintln!("BODY {} item #{} closed {} faces {:?}", body.name, body.source_item, body.closed, body.face_origin);
-        let check = body.body.smlib().unwrap().try_clone().unwrap().check_owned(solidcraft_smlib::CheckLevel::All).unwrap();
-        eprintln!("{check:?}");
-    }
-    assert!(!imported.bodies.is_empty(), "the attachment must import bodies");
+    assert_eq!(imported.bodies.len(), 1, "{:?}", imported.warnings);
+    assert!(imported.bodies[0].closed, "{:?}", imported.warnings);
+    assert!(!imported.report.issues.iter().any(|i| i.kind == IssueKind::NeedsRepair), "{:?}", imported.warnings);
+    let body = &imported.bodies[0].body;
+    let record = body.record();
+    assert!((record.tolerance - 0.0015).abs() < 1e-12, "{}", record.tolerance);
+    assert!(record.edges.iter().any(|e| e.tolerance > 0.006), "the remote gap must exercise the old global rejection");
+    assert_eq!(record.faces.len(), 8, "the riser must survive import");
+    let short_edges: Vec<_> = record
+        .edges
+        .iter()
+        .filter(|e| {
+            let [a, b] = e.vertices;
+            let (p, q) = (record.vertices[a as usize].point, record.vertices[b as usize].point);
+            p[0] == q[0] && p[1] == q[1] && ((p[2] - q[2]).abs() - 0.006).abs() < 1e-12
+        })
+        .collect();
+    assert_eq!(short_edges.len(), 2, "both vertical riser edges must survive");
+    assert!(short_edges.iter().all(|e| e.tolerance < 0.006), "the short edges keep their finer allowance");
+    let report = body.smlib().unwrap().check(solidcraft_smlib::CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{report}");
 }

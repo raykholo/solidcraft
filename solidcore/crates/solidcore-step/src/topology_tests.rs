@@ -6334,20 +6334,27 @@ fn a_solid_is_read_finer_while_its_shortest_edge_is_under_twice_the_stated_toler
 }
 
 #[test]
-fn a_finer_read_holds_only_while_no_edge_gap_reaches_the_shortest_edge() {
-    // A cube 10 x 20 x 30: its shortest edge is 10 mm. Read finer, an edge that lies off its
-    // faces keeps its gap as its tolerance; once a gap is as long as the shortest edge, the finer
-    // read tells nothing apart that the stated one did not (issue #18848: an Inventor plate read at
-    // 1.6e-6 mm for an edge of 6.2e-6 mm kept gaps of 2.6e-4 mm, and the next boolean on its face
-    // failed SMLib's coincident-edge test).
+fn a_finer_read_holds_while_each_edge_gap_is_less_than_its_own_chord() {
     let mut brep = one_solid(&cube(BoxStyle::default())).brep;
-    let shortest = shortest_edge(&brep);
-    assert_eq!(shortest, 10.0);
-    assert!(fine_read_holds(&brep, shortest));
-    brep.edges[3].tolerance = 9.99;
-    assert!(fine_read_holds(&brep, shortest));
-    brep.edges[3].tolerance = 10.0;
-    assert!(!fine_read_holds(&brep, shortest));
+    assert_eq!(shortest_edge(&brep), 10.0);
+    assert!(fine_read_holds(&brep));
+    // Pick a y-directed edge of the 10 x 20 x 30 box: its chord is exactly 20 mm.
+    // A 10 mm allowance on it does not swallow it, although another edge is only 10 mm.
+    let i = brep
+        .edges
+        .iter()
+        .position(|edge| {
+            let [a, b] = edge.vertices;
+            let (p, q) = (brep.vertices[a as usize].point, brep.vertices[b as usize].point);
+            p[0] == q[0] && p[2] == q[2] && (p[1] - q[1]).abs() == 20.0
+        })
+        .unwrap();
+    brep.edges[i].tolerance = 10.0;
+    assert!(fine_read_holds(&brep));
+    brep.edges[i].tolerance = 19.99;
+    assert!(fine_read_holds(&brep));
+    brep.edges[i].tolerance = 20.0;
+    assert!(!fine_read_holds(&brep));
 }
 
 /// A 10 mm box whose top steps up by `step` along y = 5, as a file stating `uncertainty`, with

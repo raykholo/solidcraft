@@ -391,14 +391,20 @@ fn feature_tolerance(brep: &Brep, stated: f64) -> Option<f64> {
     (fine < stated).then_some(fine)
 }
 
-/// Whether a solid read at a finer tolerance than its file states still tells its shortest
-/// edge apart: no edge's own tolerance may reach that edge's length. An edge that lies off its
-/// faces' surfaces carries its gap as its tolerance, whatever the solid was read at; a gap as
-/// long as the shortest edge makes the finer read no finer where it matters, and its tolerances
-/// mixed four orders of magnitude apart (1.6e-6 mm beside 2.6e-4 mm on one face of an Inventor
-/// plate) leave the next boolean on that face with coincident edges (issue #18848).
-fn fine_read_holds(fine: &Brep, shortest: f64) -> bool {
-    fine.edges.iter().all(|e| e.tolerance < shortest)
+/// Whether a finer read resolves each edge at that edge's own tolerance. A gap on a long
+/// edge must not restore the file's coarse tolerance on a different, short edge (#25006).
+/// Compare each allowance with the endpoints it bounds, rather than unrelated endpoints
+/// elsewhere in the solid. Closed edges have no pair of distinct endpoints to resolve here; their geometry
+/// and local tolerances remain subject to the body's ordinary validity check.
+fn fine_read_holds(fine: &Brep) -> bool {
+    fine.edges.iter().all(|e| {
+        let [a, b] = e.vertices;
+        if a == b {
+            return true;
+        }
+        let (Some(p), Some(q)) = (fine.vertices.get(a as usize), fine.vertices.get(b as usize)) else { return false };
+        e.tolerance < v3(p.point).dist(v3(q.point))
+    })
 }
 
 /// The shortest distance between the two vertices of an edge, infinite when there is none.
@@ -437,13 +443,13 @@ fn read_with<'a>(
     *budget = before;
     let shortest = shortest_edge(&first.brep);
     match read_at(ex, reader, item, fine, stated, budget, trims, left_out, sheets) {
-        // Its edges' own gaps undo the finer read: as the file states it, with a note why.
-        Ok(solid) if !fine_read_holds(&solid.brep, shortest) => {
+        // An edge's own gap swallows that edge: keep the stated read and explain why.
+        Ok(solid) if !fine_read_holds(&solid.brep) => {
             *budget = after;
             let widest = solid.brep.edges.iter().map(|e| e.tolerance).fold(0.0, f64::max);
             let mut solid = first;
             solid.notes.push(format!(
-                "the file states a tolerance of {stated} mm, but the part has edges as short as {shortest:.3e} mm; read at {fine:.3e} mm, edges off their faces keep gaps up to {widest:.3e} mm, at least its shortest edge, so it is read as stated"
+                "the file states a tolerance of {stated} mm, but the part has edges as short as {shortest:.3e} mm; read at {fine:.3e} mm, edges off their faces keep gaps up to {widest:.3e} mm, at least one edge's own endpoint separation, so it is read as stated"
             ));
             Ok(solid)
         }
