@@ -12015,3 +12015,67 @@ fn distance_angle_chamfer_on_rounded_pocket_in_cylinder_keeps_coherent_chain_sid
         );
     }
 }
+
+/// #25319: the cut triangle has area d1*d2*sin(w)/2 and centroid radius
+/// 4 + d1*sin(w)/3. A negative auxiliary offset does not make this triangle fold.
+#[test]
+fn an_unequal_chamfer_of_a_sharp_lip_cuts_the_triangle_of_its_feet() {
+    use solidcore_ops::sweep::revolve;
+    all_fixes();
+    let w = 35_f64.to_radians();
+    let height = 8.0 * det::tan(w);
+    let profile = [[4.0, 0.0, 0.0], [4.0, 0.0, -8.0], [4.0 + height, 0.0, -8.0]];
+    let ring = || {
+        let lines: Vec<_> = profile
+            .iter()
+            .zip(profile.iter().cycle().skip(1))
+            .take(3)
+            .map(|(&start, &end)| Curve::Line { start, end })
+            .collect();
+        revolve(&lines, [0.0; 3], [0.0, 0.0, 1.0], 2.0 * PI, true).unwrap()
+    };
+    let original = 0.5 * 8.0 * height * 2.0 * PI * (4.0 + height / 3.0);
+    assert!((volume(&ring()) - original).abs() < 1e-9);
+    // At theta + wedge = pi the two feet have no finite second setback.
+    let degenerate = ring();
+    let e = edge_at(&degenerate, [4.0, 0.0, 0.0]);
+    let [(f0, z0), (f1, z1)] = edge_faces_along(&degenerate, e, [0.0, 0.0, 1.0]).unwrap();
+    let cone = if z0.abs() > z1.abs() { f0 } else { f1 };
+    assert!(chamfer_sides(
+        &degenerate,
+        &[e],
+        &[cone],
+        0.5,
+        ChamferSecond::Angle(PI - w)
+    )
+    .is_err());
+    for (d1, second) in [
+        (0.5, ChamferSecond::Distance(0.5)),
+        (0.5, ChamferSecond::Distance(0.2)),
+        (0.5, ChamferSecond::Distance(0.5 * det::cos(w))),
+        (0.2, ChamferSecond::Distance(0.5)),
+        (0.5, ChamferSecond::Angle(60_f64.to_radians())),
+        (0.5, ChamferSecond::Angle(45_f64.to_radians())),
+        (0.5, ChamferSecond::Angle(30_f64.to_radians())),
+        (0.5, ChamferSecond::Angle(15_f64.to_radians())),
+    ] {
+        let b = ring();
+        let e = edge_at(&b, [4.0, 0.0, 0.0]);
+        // The bore's normal is radial; the cone's has a nonzero axial component.
+        let [(f0, z0), (f1, z1)] = edge_faces_along(&b, e, [0.0, 0.0, 1.0]).unwrap();
+        let cone = if z0.abs() > z1.abs() { f0 } else { f1 };
+        let d2 = match second {
+            ChamferSecond::Distance(d) => d,
+            ChamferSecond::Angle(a) => d1 * det::sin(a) / det::sin(w + a),
+        };
+        chamfer_sides(&b, &[e], &[cone], d1, second).unwrap();
+        assert!(b.check(CheckLevel::All).unwrap().is_valid());
+        let removed = 0.5 * d1 * d2 * det::sin(w) * 2.0 * PI * (4.0 + d1 * det::sin(w) / 3.0);
+        assert!(
+            (volume(&b) - (original - removed)).abs() < 1e-9,
+            "{d1}/{d2}: {} against {}",
+            volume(&b),
+            original - removed
+        );
+    }
+}

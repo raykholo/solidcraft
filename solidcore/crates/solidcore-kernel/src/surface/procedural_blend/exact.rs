@@ -279,7 +279,7 @@ impl ExactRound {
         leader: Option<&BSplineCurve>,
         inputs: ClassInputs,
     ) -> Result<Self> {
-        if !chamfer.holds(inputs.offsets.map(f64::abs)) {
+        if !chamfer.holds_magnitudes(inputs.offsets) {
             return Err(SolidError::invalid_input(
                 "surface::procedural_blend::exact::ExactRound::chord",
                 "the chamfer's sizes do not give its offsets",
@@ -425,7 +425,7 @@ impl ExactRound {
             let planes = blend.faces.iter().all(|f| f.kind == QuadricKind::Plane);
             let sized = self
                 .chamfer
-                .is_some_and(|c| c.holds(self.inputs.offsets.map(f64::abs)));
+                .is_some_and(|c| c.holds_magnitudes(self.inputs.offsets));
             let chord = blend.spine == BlendSpine::Line && planes && sized;
             (
                 chord.then_some(ExactClass::Chord.name()),

@@ -68,7 +68,10 @@ or a law r(t).
   rolling ball fixes [6, 14].
 - **Cut.** Each face is trimmed on its rail. The pcurve is the spine's parameters on the offset.
 - **Chamfer.** The same construction with the contacts at the setback distances, joined by the chord. The
-  offsets are constant along an edge, converted from its sizes at one wedge; edges of one size on a
+  offsets are signed and constant along an edge, converted from its sizes at one wedge.
+  A negative auxiliary offset places the centre outside the wedge; two positive setbacks
+  still define an ordinary cut. The chord uses the signed offsets, independently of the
+  positive-radius condition for circular sections. Edges of one size on a
   tangent chain are one chamfer, so their rails meet: measured at the wedge of its edges between
   planes, where the sizes then hold all along, else at the narrowest wedge of their middles, moved
   up as far as unequal sizes need so that no station folds at the widest wedge, enclosed along

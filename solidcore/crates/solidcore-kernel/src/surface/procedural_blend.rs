@@ -731,7 +731,7 @@ impl ProceduralBlend {
         }
         if input.law.is_none() {
             for offset in input.offsets {
-                if !(offset.is_finite() && offset > 0.0) {
+                if !(offset.is_finite() && (order == 0 || offset > 0.0)) {
                     return Err(SolidError::invalid_input(
                         OP_CREATE,
                         "the ball's radius is finite and positive",
@@ -2518,6 +2518,15 @@ mod tests {
         let sc = scaled.chamfer().copied();
         assert_eq!(sc.map(|c| c.size), Some(ChamferSize::Distances([2.0, 4.0])));
         assert!(sc.is_some_and(|c| c.holds(scaled.def.offsets)));
+        // An acute cut can put the auxiliary centre outside the wedge or on a
+        // support. The chord definition keeps those signed offsets.
+        let wedge = 35_f64.to_radians();
+        for distances in [[0.5, 0.2], [0.2, 0.5], [0.5, 0.5 * det::cos(wedge)]] {
+            let c = ChamferDefinition::new(ChamferSize::Distances(distances), wedge).unwrap();
+            let offsets = c.offsets().unwrap();
+            let pb = chord(&k, 0, offsets, Some(c)).unwrap();
+            assert!(pb.chamfer().is_some_and(|c| c.holds(offsets)));
+        }
         // a chord without sizes, sizes off its offsets, a chamfer of another order
         assert!(chord(&k, 0, [2.0, 1.0], None).is_err());
         assert!(chord(&k, 0, [1.0, 2.0], c).is_err());

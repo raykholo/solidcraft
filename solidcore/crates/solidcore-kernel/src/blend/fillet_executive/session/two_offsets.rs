@@ -481,7 +481,7 @@ impl FilletSession<'_> {
     /// at the edge for faces that do not make a wedge there (tangent, or folded back other
     /// than a knife edge chamfered at equal distances, which is the chord between the contacts
     /// of the ball of radius the distance), sizes or setbacks that are not finite and
-    /// positive, or two distances that fold on it (one at most the other's `cos(wedge)`);
+    /// positive, or auxiliary offsets that are not finite;
     /// [`BlendRefusal::ChamferAngleTooLarge`] for an angle past the wedge's room;
     /// [`BlendFailure::SizeBelowResolution`](crate::error::blend::BlendFailure::SizeBelowResolution)
     /// at the edge for a setback (a distance, or one computed from an angle or a chord at

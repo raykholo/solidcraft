@@ -3626,8 +3626,8 @@ impl super::p1::LinearCrossSectionFsg {
                 _ => return Ok(None),
             }
         }
-        // the rails' start: the wedge between the faces there, from the centre's offsets
-        // to the feet (the faces' normals towards the centre)
+        // The rails' start: the wedge between the faces there. For a chamfer,
+        // orient the normals towards the other foot, independently of the centre.
         let ivl = rail1.natural_interval();
         for t in [ivl.min(), ivl.max()] {
             if rail1.evaluate_point(t)?.distance(rail2.evaluate_point(t)?) < approx_tol_3d {
@@ -3636,19 +3636,25 @@ impl super::p1::LinearCrossSectionFsg {
         }
         let s0 = center_line.natural_interval().min();
         let m = center_line.evaluate_point(s0)?;
-        // each face's unit normal at its foot, turned towards the centre
+        // Each face normal points into the cut wedge for a chamfer, which need
+        // not contain the auxiliary centre. Other sections use the centre's side.
         let mut inward = [Vec3::ZERO; 2];
-        for (((n, face), rail), w) in inward
+        for (((n, face), (rail, other)), w) in inward
             .iter_mut()
             .zip(bases)
-            .zip([&*rail1, &*rail2])
+            .zip([(&*rail1, &*rail2), (&*rail2, &*rail1)])
             .zip([&*uv[0], &*uv[1]])
         {
             let p = w.evaluate_point(s0)?;
             let normal = face
                 .evaluate_normal(k, Point2::new(p.x, p.y), Side::Left, Side::Left)?
                 .unitize()?;
-            let off = m - rail.evaluate_point(s0)?;
+            let foot = rail.evaluate_point(s0)?;
+            let off = if ball.chamfer.is_some() {
+                other.evaluate_point(s0)? - foot
+            } else {
+                m - foot
+            };
             *n = if off.dot(normal) >= 0.0 {
                 normal
             } else {
@@ -3659,7 +3665,7 @@ impl super::p1::LinearCrossSectionFsg {
         let wedge = PI - det::acos(n1.dot(n2).clamp(-1.0, 1.0));
         let (offsets, chamfer) = match (solver_type, ball.radii, ball.chord) {
             (FilletSolverType::ConstRadius, Some(r), _) => {
-                if !(r[0] > approx_tol_3d && r[1] > approx_tol_3d) {
+                if ball.chamfer.is_none() && !(r[0] > approx_tol_3d && r[1] > approx_tol_3d) {
                     return Ok(None);
                 }
                 let sizes = match ball.chamfer {
@@ -3855,7 +3861,7 @@ fn chord_between_planes(
         .zip(feet.iter().zip(offsets))
     {
         let normal = b.evaluate_normal(k, w, Side::Left, Side::Left)?.unitize()?;
-        *o = (l0 - f[0]).dot(normal).signum() * r;
+        *o = (l0 - f[0]).dot(normal).signum() * r.abs();
     }
     let inputs = ClassInputs {
         uv: feet_uv,

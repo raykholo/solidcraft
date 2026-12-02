@@ -1802,13 +1802,18 @@ impl GnSectionFsg {
                 // rails stand off
                 *rf = if law_round.is_some() {
                     law_r
-                } else if radius > 0.0 {
+                } else if chord || radius > 0.0 {
                     radius
                 } else {
                     off.length()
                 };
                 *sf = if off.dot(nrm) >= 0.0 { 1.0 } else { -1.0 };
-                let has_radius = *rf > tol;
+                // r * side is the offset along the support's own normal. A chord's
+                // auxiliary r may be negative; its side still points into the wedge.
+                if chord && radius < 0.0 {
+                    *sf = -*sf;
+                }
+                let has_radius = chord || *rf > tol;
                 if !has_radius {
                     // "the ball has no radius at the rails' start"
                     return Err(SolidError::blend(

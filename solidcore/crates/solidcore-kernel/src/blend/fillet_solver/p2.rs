@@ -1247,7 +1247,7 @@ impl FilletSolver {
         let wedge = PI - det::acos(n0.dot(n1).clamp(-1.0, 1.0));
         let offsets = signed.map(f64::abs);
         let chamfer = match ops.solver().chamfer {
-            Some(c) if c.holds(offsets) => c,
+            Some(c) if c.holds_magnitudes(signed) => c,
             _ => ChamferDefinition::of_offsets(offsets, wedge)?,
         };
         let mut leader = BSplineCurve::create_line_segment(3, c0, c1)?;
@@ -1803,7 +1803,7 @@ impl FilletSolver {
         // get cross-section radius size at begin and end fillet points
         let radius = offset_radius(ops, t_first)?;
         let radius1 = offset_radius(ops, t_last)?;
-        if radius < EFF_ZERO {
+        if !linear_section && radius < EFF_ZERO {
             return Err(fail(SolverFailure::RadiusVanishes { radius }));
         }
         if (radius1 - radius).abs() > EFF_ZERO {

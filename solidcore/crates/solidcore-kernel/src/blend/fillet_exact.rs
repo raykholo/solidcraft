@@ -1996,8 +1996,8 @@ pub fn chord_implicit(blend: &ExactBlend) -> Option<crate::surface::implicit::Im
 /// positive sagitta and towards it for a negative one: radius `R = (c^2 / 4 + h^2) / (2 |h|)`.
 /// The chord's plane for a sagitta of 0. `None` where [`chord_implicit`] has none or the
 /// offsets' line lies on the chord. The offsets' line lies on the edge's side of the chord
-/// only where both offsets are positive (no obtuse toe: `ChamferDefinition::offsets`), which
-/// every exact chord's definition requires (`ExactRound::chord`).
+/// only where both offsets are positive (no obtuse toe). Flat chords also permit signed
+/// auxiliary offsets; their plane does not depend on which side holds the centre.
 #[must_use]
 pub fn arc_section_implicit(
     blend: &ExactBlend,

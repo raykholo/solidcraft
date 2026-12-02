@@ -11,8 +11,9 @@
 //! `d_1 = (r_2 + r_1 cos alpha) / sin alpha`, `d_2 = (r_1 + r_2 cos alpha) / sin alpha`
 //!
 //! from the edge, along supports 1 and 2, so `r_1 = (d_2 - d_1 cos alpha) / sin alpha` and
-//! `r_2 = (d_1 - d_2 cos alpha) / sin alpha`. An offset that is not positive is a chamfer
-//! whose distances fold: the chord would leave the wedge. A distance `d` along support 1 and
+//! `r_2 = (d_1 - d_2 cos alpha) / sin alpha`. Offsets may be negative or zero: the auxiliary
+//! point can lie outside the wedge even though the chord between two positive setbacks cuts
+//! an ordinary triangle. A distance `d` along support 1 and
 //! the chamfer's angle `theta` to it set `d_2 = d sin theta / sin(alpha + theta)` (the
 //! triangle of the edge and the two feet), `alpha + theta < pi`; a chord `c` has equal
 //! setbacks `d = c / (2 sin(alpha / 2))`.
@@ -221,16 +222,17 @@ impl ChamferDefinition {
     ///
     /// # Errors
     ///
-    /// `InvalidInput` where an offset is not positive: the distances fold (the chord
-    /// would leave the wedge; a second distance at most the first's `cos(wedge)`).
+    /// `InvalidInput` for an invalid definition, non-positive or non-finite setbacks,
+    /// or offsets that overflow. An auxiliary offset may be negative or zero.
     pub fn offsets(&self) -> Result<[f64; 2]> {
+        self.validate()?;
         let [d1, d2] = self.setbacks();
         let (s, c) = det::sin_cos(self.wedge);
         let r = [(d2 - d1 * c) / s, (d1 - d2 * c) / s];
-        if !(positive(r[0]) && positive(r[1])) {
+        if !(positive(d1) && positive(d2) && r.iter().all(|x| x.is_finite())) {
             return Err(SolidError::invalid_input(
                 OP,
-                "the chamfer's distances fold: each must be more than the other's cosine of the wedge",
+                "the chamfer needs finite positive setbacks and finite auxiliary offsets",
             ));
         }
         Ok(r)
@@ -246,6 +248,19 @@ impl ChamferDefinition {
         // the conversion's rounding: a few operations on the setbacks, over sin(wedge)
         let room = 64.0 * f64::EPSILON * (d1.abs() + d2.abs()) / det::sin(self.wedge);
         r.iter().zip(offsets).all(|(&a, b)| (a - b).abs() <= room)
+    }
+
+    /// Compare offsets along support normals whose orientations are independent of
+    /// the wedge. Geometry retains their signs; only this size check uses magnitudes.
+    pub(crate) fn holds_magnitudes(&self, offsets: [f64; 2]) -> bool {
+        let Ok(r) = self.offsets() else {
+            return false;
+        };
+        let [d1, d2] = self.setbacks();
+        let room = 64.0 * f64::EPSILON * (d1.abs() + d2.abs()) / det::sin(self.wedge);
+        r.iter()
+            .zip(offsets)
+            .all(|(&a, b)| (a.abs() - b.abs()).abs() <= room)
     }
 
     /// The chamfer scaled by `factor` (a uniform scale): its lengths scale, its angles
@@ -324,12 +339,34 @@ mod tests {
     }
 
     #[test]
+    fn unequal_setbacks_can_have_negative_or_zero_auxiliary_offsets() {
+        let w = 35_f64.to_radians();
+        for d in [[0.5, 0.2], [0.2, 0.5], [0.5, 0.5 * det::cos(w)]] {
+            let c = ChamferDefinition::new(ChamferSize::Distances(d), w).unwrap();
+            let r = c.offsets().unwrap();
+            assert!(r.iter().any(|&x| x <= 0.0));
+            assert!(c.holds(r));
+            assert!(c.holds_magnitudes(r.map(f64::abs)));
+            let back = ChamferDefinition::of_offsets(r, w).unwrap().setbacks();
+            assert!(close(back[0], d[0]) && close(back[1], d[1]));
+        }
+    }
+
+    #[test]
     fn distances_that_fold_are_refused() {
-        // a 60 degree wedge: the second distance must exceed half the first
-        let c = ChamferDefinition::new(ChamferSize::Distances([2.0, 0.9]), PI / 3.0).unwrap();
-        assert!(c.offsets().is_err());
-        let c = ChamferDefinition::new(ChamferSize::Distances([2.0, 1.1]), PI / 3.0).unwrap();
-        assert!(c.offsets().is_ok());
+        let w = 35_f64.to_radians();
+        // Both feet behind the edge do not cut the wedge. At angle + w = pi,
+        // the triangle has no finite second foot.
+        assert!(ChamferDefinition::of_offsets([-1.0, -1.0], w).is_err());
+        assert!(ChamferDefinition::new(
+            ChamferSize::DistanceAngle {
+                distance: 0.5,
+                angle: PI - w
+            },
+            w
+        )
+        .is_err());
+        assert!(ChamferDefinition::new(ChamferSize::Distances([0.5, 0.0]), w).is_err());
     }
 
     #[test]
