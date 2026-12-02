@@ -13,9 +13,9 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 300
     steps:
-    - uses: actions/checkout@8182d882012eaaed57f4dbf2f39d94f168d651fa
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
-        ref: 8182d8820e3f14591a817e01d9c23f56c136c454
+        ref: 8182d882012eaaed57f4dbf2f39d94f168d651fa
         persist-credentials: false
     - name: Install packaging tools
       run: 'sudo apt-get update
