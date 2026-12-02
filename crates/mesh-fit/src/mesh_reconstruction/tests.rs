@@ -1303,3 +1303,45 @@ fn a_web_across_a_bore_between_two_others_keeps_its_facets() {
     let source = welded.volume();
     assert_volume(&mut k, &mut { result.body }, source, source * 1e-8);
 }
+
+/// Box with a shallow notch: each cap has area 100 - 5e-7 mm².
+/// The cap triangulation folds back through the notch with a reversed sliver.
+#[test]
+fn near_collinear_fold_and_duplicate_vertex_convert() {
+    for duplicate in [false, true] {
+        let mut positions = Vec::new();
+        for z in [0., 10.] {
+            for (x, y) in [(0., 0.), (5., 1e-7), (10., 0.), (10., 10.), (0., 10.)] {
+                positions.push(Vec3::new(x, y, z));
+            }
+        }
+        let mut triangles = vec![[0, 2, 1], [0, 3, 2], [0, 4, 3], [5, 6, 7], [5, 7, 8], [5, 8, 9]];
+        for i in 0..5 {
+            let j = (i + 1) % 5;
+            triangles.extend([[i, j, j + 5], [i, j + 5, i + 5]]);
+        }
+        if duplicate {
+            positions.push(Vec3::new(5. + 1e-9, 1e-7, 10.));
+            triangles[3][1] = 10;
+        }
+        let mesh = weld(&positions, &triangles, 0.001).unwrap();
+        let mut k = Kernel::default();
+        let mut body = faceted::build(&mut k, &mesh).unwrap();
+        assert_volume(&mut k, &mut body, (100. - 5e-7) * 10., 1e-6);
+    }
+}
+
+#[test]
+fn faceted_validity_refusal_names_the_failed_check_and_face() {
+    let mesh = prism(&[&rectangle(0., 0., 10., 10.)], 10.);
+    let mut k = Kernel::default();
+    let mut body = convert(&mut k, &mesh, 0.05).unwrap();
+    let face = body.face_list()[0];
+    body.face_mut(face).unwrap().surface = None;
+    let check =
+        solidcore::topology::brep::validation::check_brep(&mut k, &mut body, solidcore::topology::brep::validation::CheckLevel::Level0).unwrap();
+    let error = faceted::validity_error(&check);
+    let report = check.failures().next().unwrap();
+    assert!(error.to_string().contains(report.name), "{error}");
+    assert_eq!(error.entity(), Some(solidcore::error::EntityRef::Face(face)));
+}

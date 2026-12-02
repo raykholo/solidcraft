@@ -207,10 +207,12 @@ fn weld(source_positions: &[Vec3], source_triangles: &[[u32; 3]], tolerance: f64
         };
         remap.push(i);
     }
-    // Preserve a closed collinear sliver's T-junction by splitting the sole triangle on
-    // its long edge. Other zero-area triangles add no surface and are discarded.
+    // Preserve a closed sliver's T-junction by splitting the sole triangle on
+    // its long edge. The altitude bound is the welding resolution, at most 1%
+    // of the conversion tolerance. Unrepairable nonzero facets remain intact.
     let mut kept = Vec::new();
     let mut slivers = Vec::new();
+    let mut thin = Vec::new();
     for &[a, b, c] in source_triangles {
         let (Some(&a), Some(&b), Some(&c)) = (remap.get(a as usize), remap.get(b as usize), remap.get(c as usize)) else {
             return Err(invalid("missing triangle vertex"));
@@ -218,9 +220,16 @@ fn weld(source_positions: &[Vec3], source_triangles: &[[u32; 3]], tolerance: f64
         let (Some(&pa), Some(&pb), Some(&pc)) = (positions.get(a as usize), positions.get(b as usize), positions.get(c as usize)) else {
             return Err(invalid("missing triangle vertex"));
         };
-        if normalize((pb - pa).cross(pc - pa)).is_some() {
+        // A sliver is geometrically indistinguishable from its longest edge at
+        // the welding resolution. Retriangulating its long-edge neighbour keeps
+        // the middle vertex and all short boundary edges; no vertex is moved.
+        let longest = pa.distance(pb).max(pb.distance(pc)).max(pc.distance(pa));
+        if (pb - pa).cross(pc - pa).length() > epsilon * longest {
             kept.push([a, b, c]);
         } else if a != b && b != c && c != a {
+            if normalize((pb - pa).cross(pc - pa)).is_some() {
+                thin.push([a, b, c]);
+            }
             slivers.extend(
                 [(pa.distance(pb), c, a, b), (pb.distance(pc), a, b, c), (pc.distance(pa), b, c, a)]
                     .into_iter()
@@ -229,7 +238,14 @@ fn weld(source_positions: &[Vec3], source_triangles: &[[u32; 3]], tolerance: f64
             );
         }
     }
-    resolve_slivers(&mut kept, &slivers)?;
+    let repaired = resolve_slivers(&mut kept, &slivers)?;
+    for t in thin {
+        let mut key = t;
+        key.sort();
+        if !repaired.contains(&key) {
+            kept.push(t);
+        }
+    }
     let mut used: Vec<Option<u32>> = vec![None; positions.len()];
     let mut kept_positions = Vec::new();
     let mut triangles = Vec::new();
@@ -256,8 +272,8 @@ fn weld(source_positions: &[Vec3], source_triangles: &[[u32; 3]], tolerance: f64
     Ok(mesh)
 }
 
-/// Resolve the source's collinear slivers without inventing surface or losing edge subdivisions.
-fn resolve_slivers(kept: &mut Vec<[u32; 3]>, slivers: &[(u32, u32, u32)]) -> Result<()> {
+/// Retriangulate slivers at welding resolution while retaining every short boundary edge.
+fn resolve_slivers(kept: &mut Vec<[u32; 3]>, slivers: &[(u32, u32, u32)]) -> Result<std::collections::BTreeSet<[u32; 3]>> {
     let edge = |a: u32, b: u32| (a.min(b), a.max(b));
     let sides = |[a, b, c]: [u32; 3]| [(a, b, c), (b, c, a), (c, a, b)];
     let mut users = BTreeMap::<(u32, u32), Vec<usize>>::new();
@@ -266,6 +282,7 @@ fn resolve_slivers(kept: &mut Vec<[u32; 3]>, slivers: &[(u32, u32, u32)]) -> Res
             users.entry(edge(a, b)).or_default().push(i);
         }
     }
+    let mut repaired = std::collections::BTreeSet::new();
     for &(u, v, middle) in slivers {
         let Some(&[i]) = users.get(&edge(u, v)).map(Vec::as_slice) else {
             continue;
@@ -284,13 +301,16 @@ fn resolve_slivers(kept: &mut Vec<[u32; 3]>, slivers: &[(u32, u32, u32)]) -> Res
         let right = [middle, y, z];
         *kept.get_mut(i).ok_or_else(|| invalid("missing sliver neighbour"))? = left;
         kept.push(right);
+        let mut key = [u, v, middle];
+        key.sort();
+        repaired.insert(key);
         for (index, tri) in [(i, left), (j, right)] {
             for (a, b, _) in sides(tri) {
                 users.entry(edge(a, b)).or_default().push(index);
             }
         }
     }
-    Ok(())
+    Ok(repaired)
 }
 
 /// What a mesh may hold between the two caps of a [`prism`].
