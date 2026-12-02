@@ -15,7 +15,10 @@
 use serde_json::{Value, json};
 use solidcraft_engine::sketch::{LinearAxis, in_sector, linear_axis};
 use solidcraft_engine::{
-    doc::{drawing::dimension::EdgePick, ids},
+    doc::{
+        drawing::dimension::{CornerPick, EdgePick},
+        ids,
+    },
     drawing_scene,
     geom::{Seg2Geom, Vec2Geom},
 };
@@ -242,11 +245,16 @@ impl Picked {
         self.body == other.body && self.of == other.of && self.path == other.path && (!self.is_outline() || self.stroke == other.stroke)
     }
 
-    /// One end of a straight edge as a corner: named by the edges of this body that meet there
-    /// so a corner shared with another touching body is unambiguous (#25108), falling back to the
-    /// start point if no unique edge set names an end.
+    /// A circular rim's centre, or one end of a straight edge as a corner: named by the
+    /// edges of this body that meet there so a corner shared with another touching body is
+    /// unambiguous (#25108), falling back to the start point if no unique edge set names an end.
     fn end(&self, app: &SolveApp) -> Option<Value> {
         let pick = EdgePick::Index { body: self.body.clone(), index: self.index() };
+        // A circular rim seen edge-on is straight on paper, but has no linear model
+        // endpoint. Keep its circle centre as the associative reference.
+        if app.session.doc.corner_reference(&app.session.model, &CornerPick::Centre(pick.clone()), &self.path).is_ok() {
+            return Some(self.centre());
+        }
         if let Ok(edges) = app.session.doc.edge_corner_edges(&app.session.model, &pick, &self.path) {
             let edges: Vec<Value> = edges.into_iter().map(|index| json!({"body": self.body, "index": index})).collect();
             return Some(json!({"edges": edges, "path": self.path}));

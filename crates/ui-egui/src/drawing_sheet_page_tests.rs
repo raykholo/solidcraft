@@ -1128,16 +1128,20 @@ fn dimension_tool_refuses_a_curve_it_cannot_dimension_with_a_reason() {
 /// its two outline lines (silhouettes, not edges) run from x = 115 to 165 at y = 177 and 183, and its
 /// ends, circles seen edge on, are the edges x = 115 and x = 165. The Dimension tool is on.
 fn rod_dimensioning() -> Harness {
+    rod_dimensioning_size(6.0, 100.0)
+}
+
+fn rod_dimensioning_size(radius: f64, height: f64) -> Harness {
     let mut h = Harness::new();
     h.app.home.open = false;
     h.call("ui.resize", json!({"width": 1400, "height": 900}));
-    h.app.run("solid.cylinder", json!({"radius": 6, "height": 100, "base": [0, 0, 0], "axis": "X", "body_name": "Rod"})).unwrap();
+    h.app.run("solid.cylinder", json!({"radius": radius, "height": height, "base": [0, 0, 0], "axis": "X", "body_name": "Rod"})).unwrap();
     h.app.run("drawing.create", json!({})).unwrap();
     h.app.run("drawing.view.base", json!({"sheet": "Sheet 1", "scale": "1:2", "position_mm": [140, 180]})).unwrap();
     crate::drawing_workspace::enter(&mut h.app, true).unwrap();
     settle(&mut h);
     let sheet = solidcraft_engine::doc::ids::encode(h.app.session.drawing("drawing.inspect").unwrap().sheets[0].id);
-    for y in [177.0, 183.0] {
+    for y in [180.0 - radius / 2.0, 180.0 + radius / 2.0] {
         let line = h.app.run("drawing.scene.line", json!({"sheet": sheet, "point_mm": [140.0, y], "band_mm": 0.5})).unwrap();
         assert_eq!(line["line"]["source"]["kind"], "silhouette", "an outline line at y = {y}: {line}");
     }
@@ -3116,4 +3120,25 @@ fn edit_view_lists_the_bodies_and_a_tick_chooses_what_it_draws() {
     apply(&mut h);
     assert_eq!(shows(&h), solidcraft_engine::doc::drawing_view::Shows::All);
     assert_eq!(hidden_bodies(&h, view), Some(Vec::new()), "and leaves nothing out");
+}
+
+/// Circular end rims seen edge-on retain their centres as length references.
+#[test]
+fn dimension_tool_dimensions_a_cylinders_length_between_end_rims() {
+    let mut h = rod_dimensioning_size(10.0, 50.0);
+    let before: Vec<u64> = h.app.session.drawing("drawing.inspect").unwrap().dimensions.iter().map(|d| d.id).collect();
+    click_paper(&mut h, 127.5, 180.0);
+    click_paper(&mut h, 152.5, 180.0);
+    click_paper(&mut h, 140.0, 195.0);
+    let read = added_dimension(&mut h, &before);
+    assert!(read["record"]["kind"]["linear"].is_object(), "{read}");
+    assert_eq!(read["text"], "50.00", "{read}");
+
+    let before: Vec<u64> = h.app.session.drawing("drawing.inspect").unwrap().dimensions.iter().map(|d| d.id).collect();
+    click_paper(&mut h, 140.0, 175.0);
+    click_paper(&mut h, 140.0, 185.0);
+    click_paper(&mut h, 120.0, 180.0);
+    let read = added_dimension(&mut h, &before);
+    assert!(read["record"]["kind"]["cylinder"].is_object(), "{read}");
+    assert_eq!(read["text"], "Ø20.00", "{read}");
 }
