@@ -1076,7 +1076,7 @@ pub(super) fn sheet_settings(app: &mut SolveApp, ui: &mut egui::Ui) {
             sheet_notice(app, ui, &drawing, sheet);
             sheet_fields(app, ui, sheet);
             ui_kit::row(ui, tr!("ui.drawing_projection"), |ui| {
-                use solidcraft_geom::cell::Projection;
+                use solidcraft_engine::geom::cell::Projection;
                 let mut projection = drawing.projection;
                 ui.selectable_value(&mut projection, Projection::First, "1");
                 ui.selectable_value(&mut projection, Projection::Third, "3");
