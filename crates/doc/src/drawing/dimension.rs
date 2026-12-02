@@ -1262,8 +1262,8 @@ impl<'a> Lookup<'a> {
                 Ok(Found::new(measured, vec![a, b], found.exact))
             }
             DimensionKind::Angle { a, b, reading, other_side } => {
-                let (a, exact_a) = self.line(a)?;
-                let (b, exact_b) = self.line(b)?;
+                let (a, exact_a) = self.line(a, basis)?;
+                let (b, exact_b) = self.line(b, basis)?;
                 let between = measure::angle(basis, (a[0], a[1]), AngleFrom::Edge(b[0], b[1]), *reading).map_err(unmeasurable)?;
                 let value = between_lines(between.value, *other_side);
                 let points = vec![a[0], a[1], b[0], b[1]];
@@ -1440,9 +1440,13 @@ impl<'a> Lookup<'a> {
     }
 
     /// The straight line `edge` names, from end to end, in the design's frame. The pieces of a
-    /// split edge that lie on one line are still that line.
-    fn line(&mut self, edge: &ModelEdge) -> std::result::Result<([Vec3; 2], bool), Status> {
+    /// split edge that lie on one line are still that line. A whole circle or arc seen edge-on
+    /// uses the same exact projected span as a length dimension.
+    fn line(&mut self, edge: &ModelEdge, basis: &Plane) -> std::result::Result<([Vec3; 2], bool), Status> {
         let found = self.edges(edge)?;
+        if found.whole && let Some(ends) = self.edge_on(&found, basis) {
+            return Ok((ends, found.exact));
+        }
         let not_straight = || Status::Unmeasurable(format!("edge `{}` isn't straight", edge.name));
         let (_, along) = found.pieces.first().and_then(|(_, line)| as_line(line)).ok_or_else(not_straight)?;
         let mut points: Vec<Vec3> = found.pieces.iter().flat_map(|(_, line)| line.iter().copied()).collect();

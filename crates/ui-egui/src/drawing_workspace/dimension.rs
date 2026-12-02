@@ -244,14 +244,19 @@ impl Picked {
 
     /// One end of a straight edge as a corner: named by the edges of this body that meet there
     /// so a corner shared with another touching body is unambiguous (#25108), falling back to the
-    /// start point if no unique edge set names an end.
+    /// start point if no unique edge set names an end, or the centre for a round edge whose
+    /// projection is straight.
     fn end(&self, app: &SolveApp) -> Option<Value> {
         let pick = EdgePick::Index { body: self.body.clone(), index: self.index() };
         if let Ok(edges) = app.session.doc.edge_corner_edges(&app.session.model, &pick, &self.path) {
             let edges: Vec<Value> = edges.into_iter().map(|index| json!({"body": self.body, "index": index})).collect();
             return Some(json!({"edges": edges, "path": self.path}));
         }
-        let [start, _]: [Vec3; 2] = app.session.doc.edge_line(&app.session.model, &pick, &self.path).ok()?;
+        let Ok([start, _]) = app.session.doc.edge_line(&app.session.model, &pick, &self.path) else {
+            // A circle seen edge-on lies on the projected line through its centre. Naming that
+            // centre keeps the perpendicular distance attached to the edge as the model changes.
+            return Some(self.centre());
+        };
         Some(json!({"point": [start.x, start.y, start.z], "path": self.path}))
     }
 }
@@ -620,6 +625,34 @@ mod tests {
         for picks in [[pick(bottom, line(0.0)), pick(top, line(10.0))], [pick(rim, Shape::Round(Vec2::new(10.0, 10.0))), pick(bottom, line(0.0))]] {
             let kind = kind_for(&app, &picks, Vec2::new(30.0, 5.0)).unwrap();
             add(&mut app, &view, kind.clone()).unwrap_or_else(|e| panic!("{kind}: {e}"));
+        }
+    }
+
+    /// The boss rim projects horizontally at z=18: 18 above the plate bottom and 90 degrees
+    /// from a vertical plate edge.
+    #[test]
+    fn an_edge_on_boss_rim_supports_two_pick_dimensions() {
+        let mut s = solidcraft_engine::Session::default();
+        s.execute("solid.box", &json!({"length": 80, "width": 50, "height": 6, "body_name": "Block"})).unwrap();
+        s.execute("solid.cylinder", &json!({"radius": 12, "height": 12, "base": [40, 25, 6], "operation": "join"})).unwrap();
+        s.execute("drawing.create", &json!({})).unwrap();
+        let view = s.execute("drawing.view.base", &json!({"sheet": "Sheet 1", "view": "front", "scale": "1:1", "position_mm": [200, 150]})).unwrap()
+            ["view"]
+            .clone();
+        let mut app = SolveApp::new(s, crate::Services::default());
+        let bottom = edge_of(&app, |p| p.y.abs() < 1e-9 && p.z.abs() < 1e-9);
+        let vertical = edge_of(&app, |p| p.x.abs() < 1e-9 && p.y.abs() < 1e-9);
+        let rim = edge_of(&app, |p| (p.z - 18.0).abs() < 1e-9);
+        let pick = |index, a, b| Picked { body: "Block".into(), of: Of::Edge(index), path: Vec::new(), shape: Shape::Straight([a, b]), stroke: Vec::new() };
+        let rim = pick(rim, Vec2::new(28.0, 18.0), Vec2::new(52.0, 18.0));
+        let bottom = pick(bottom, Vec2::ZERO, Vec2::new(80.0, 0.0));
+        let vertical = pick(vertical, Vec2::ZERO, Vec2::new(0.0, 6.0));
+        for (other, expected) in [(bottom, 18.0), (vertical, 90.0)] {
+            for picks in [[other.clone(), rim.clone()], [rim.clone(), other.clone()]] {
+                let kind = kind_for(&app, &picks, Vec2::new(90.0, 20.0)).unwrap();
+                let added = add(&mut app, &view, kind).unwrap();
+                assert!((added["value"].as_f64().unwrap() - expected).abs() < 1e-6, "{added}");
+            }
         }
     }
 
