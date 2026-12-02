@@ -267,7 +267,7 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
                     _ => None,
                 })
                 .unwrap_or_default();
-            let key = egui::Id::new(("hole_fit_draft", &pick.body, &pick.face, &saved));
+            let key = egui::Id::unique(("hole_fit_draft", &pick.body, &pick.face, &saved));
             let mut fit = ui.ctx().data_mut(|d| d.get_temp::<String>(key)).unwrap_or(saved);
             let (enter, _) = ui_kit::text_row(ui, tr!(app, "ui.intent.hole_fit"), &mut fit, "");
             ui.ctx().data_mut(|d| d.insert_temp(key, fit.clone()));
