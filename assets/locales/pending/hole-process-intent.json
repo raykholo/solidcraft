@@ -1,0 +1,90 @@
+{
+  "ar": {
+    "cmd.intent.presets": "سرد الإعدادات المسبقة لنية التصنيع",
+    "ui.intent.bore_depth": "عمق التجويف (مم)",
+    "ui.intent.bore_diameter": "قطر التجويف (مم)",
+    "ui.intent.chamfer": "شطفة المدخل (مم)",
+    "ui.intent.insert_preset": "إعداد الحشوة",
+    "ui.intent.item_kind": "نوع نية التصنيع",
+    "ui.intent.kind_hole_process": "عملية الثقب (سنّ أو حشوة)",
+    "ui.intent.thread": "تسمية السنّ",
+    "ui.intent.thread_depth": "عمق السنّ (مم)"
+  },
+  "de": {
+    "cmd.intent.presets": "Voreinstellungen der Fertigungsabsicht auflisten",
+    "ui.intent.bore_depth": "Bohrungstiefe (mm)",
+    "ui.intent.bore_diameter": "Bohrungsdurchmesser (mm)",
+    "ui.intent.chamfer": "Einführfase (mm)",
+    "ui.intent.insert_preset": "Einsatzvoreinstellung",
+    "ui.intent.item_kind": "Absichtsart",
+    "ui.intent.kind_hole_process": "Lochprozess (Gewinde oder Einsatz)",
+    "ui.intent.thread": "Gewindebezeichnung",
+    "ui.intent.thread_depth": "Gewindetiefe (mm)"
+  },
+  "en": {
+    "cmd.intent.presets": "List Manufacturing Intent Presets",
+    "ui.intent.bore_depth": "Bore depth (mm)",
+    "ui.intent.bore_diameter": "Bore diameter (mm)",
+    "ui.intent.chamfer": "Lead-in chamfer (mm)",
+    "ui.intent.insert_preset": "Insert preset",
+    "ui.intent.item_kind": "Intent kind",
+    "ui.intent.kind_hole_process": "Hole process (thread or insert)",
+    "ui.intent.thread": "Thread designation",
+    "ui.intent.thread_depth": "Thread depth (mm)"
+  },
+  "he": {
+    "cmd.intent.presets": "רשימת הגדרות מוכנות של כוונת ייצור",
+    "ui.intent.bore_depth": "עומק הקדח (מ״מ)",
+    "ui.intent.bore_diameter": "קוטר הקדח (מ״מ)",
+    "ui.intent.chamfer": "פאזה בכניסה (מ״מ)",
+    "ui.intent.insert_preset": "הגדרה מוכנה לתותב",
+    "ui.intent.item_kind": "סוג כוונת הייצור",
+    "ui.intent.kind_hole_process": "תהליך חור (הברגה או תותב)",
+    "ui.intent.thread": "סימון ההברגה",
+    "ui.intent.thread_depth": "עומק ההברגה (מ״מ)"
+  },
+  "ja": {
+    "cmd.intent.presets": "製造意図のプリセットを一覧表示",
+    "ui.intent.bore_depth": "下穴深さ (mm)",
+    "ui.intent.bore_diameter": "下穴径 (mm)",
+    "ui.intent.chamfer": "入口の面取り (mm)",
+    "ui.intent.insert_preset": "インサートのプリセット",
+    "ui.intent.item_kind": "製造意図の種類",
+    "ui.intent.kind_hole_process": "穴の加工方法（ねじまたはインサート）",
+    "ui.intent.thread": "ねじの呼び",
+    "ui.intent.thread_depth": "ねじ深さ (mm)"
+  },
+  "ko": {
+    "cmd.intent.presets": "제조 의도 프리셋 목록",
+    "ui.intent.bore_depth": "구멍 깊이 (mm)",
+    "ui.intent.bore_diameter": "구멍 지름 (mm)",
+    "ui.intent.chamfer": "입구 모따기 (mm)",
+    "ui.intent.insert_preset": "인서트 프리셋",
+    "ui.intent.item_kind": "제조 의도 종류",
+    "ui.intent.kind_hole_process": "구멍 공정(나사 또는 인서트)",
+    "ui.intent.thread": "나사 호칭",
+    "ui.intent.thread_depth": "나사 깊이 (mm)"
+  },
+  "vi": {
+    "cmd.intent.presets": "Liệt kê các cài đặt sẵn về ý định chế tạo",
+    "ui.intent.bore_depth": "Chiều sâu lỗ (mm)",
+    "ui.intent.bore_diameter": "Đường kính lỗ (mm)",
+    "ui.intent.chamfer": "Vát mép dẫn vào (mm)",
+    "ui.intent.insert_preset": "Cài đặt ống lót",
+    "ui.intent.item_kind": "Loại ý định chế tạo",
+    "ui.intent.kind_hole_process": "Quy trình lỗ (ren hoặc ống lót)",
+    "ui.intent.thread": "Ký hiệu ren",
+    "ui.intent.thread_depth": "Chiều sâu ren (mm)"
+  },
+  "zh": {
+    "cmd.intent.presets": "列出制造意图预设",
+    "ui.intent.bore_depth": "底孔深度 (mm)",
+    "ui.intent.bore_diameter": "底孔直径 (mm)",
+    "ui.intent.chamfer": "入口倒角 (mm)",
+    "ui.intent.insert_preset": "嵌件预设",
+    "ui.intent.item_kind": "制造意图类型",
+    "ui.intent.kind_hole_process": "孔的工艺（螺纹或嵌件）",
+    "ui.intent.thread": "螺纹规格",
+    "ui.intent.thread_depth": "螺纹深度 (mm)"
+  }
+}

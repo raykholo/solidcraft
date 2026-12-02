@@ -6358,6 +6358,7 @@ dependencies = [
  "solidcraft-doc",
  "solidcraft-dynamics",
  "solidcraft-geom",
+ "solidcraft-hole-process",
  "solidcraft-icon-svg",
  "solidcraft-io",
  "solidcraft-kernel",
@@ -6447,6 +6448,15 @@ name = "solidcraft-icon-svg"
 version = "0.54.0"
 dependencies = [
  "tiny-skia",
+]
+
+[[package]]
+name = "solidcraft-hole-process"
+version = "0.54.0"
+dependencies = [
+ "solidcraft-doc",
+ "solidcraft-geom",
+ "solidcraft-kernel",
 ]
 
 [[package]]

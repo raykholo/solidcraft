@@ -21,7 +21,8 @@ use super::CommandSpec;
 use crate::intent::{self, Entry};
 use crate::params::{bad, string_list};
 use crate::schema::intent::{
-    IntentResult, ItemOut, LeftOut, MoveFromHoleResult, SetResult, SetupExportResult, SetupOut, SetupResult, SetupsParams, ShowParams, ShowResult,
+    IntentResult, ItemOut, LeftOut, MoveFromHoleResult, PresetOut, PresetsResult, SetResult, SetupExportResult, SetupOut, SetupResult, SetupsParams,
+    ShowParams, ShowResult,
 };
 use crate::{EngineError, Result, Session};
 
@@ -51,32 +52,39 @@ pub static COMMANDS: &[CommandSpec] = &[
         .noundo()
         .contract(&SETUP_EXPORT_CONTRACT)
         .output(crate::schema::output_schema_for::<SetupExportResult>)
-        .params("setup?: id or name (default the active one); path; format?: stl | stla | 3mf | step (default from the extension: .stl, .3mf, .step, .stp); bodies?: [names] (default the bodies the setup covers); export_anyway?: bool → {path, bytes, setup, applied, skipped: [{kind, body, target, reason}], lost: [...], warnings}: the nominal bodies with the setup's intent applied on the file's own copy, in any of these formats, STEP included (FDM: print bridges). The design and model never change. Items the kernel would not keep valid are left out alone (skipped, with the reason) and the rest applies; the profile's minimum wall is not checked yet because the kernel has no thickness check, and bridges only add material. A lost item (status lost: its face is gone) stops the export with an error naming each, unless export_anyway: true, which leaves them out and lists them in `lost`. An item whose status is no_longer_fits (a bridge whose layer does not fit its hole, a wall too thin) is skipped alone and listed in `skipped` with its reason. file.export, file.save_mesh and file.send_to_slicer apply the active setup's intent the same way (one code path) when asked with manufacturing_intent: true, and write the plain design otherwise"),
+        .params("setup?: id or name (default the active one); path; format?: stl | stla | 3mf | step (default from the extension: .stl, .3mf, .step, .stp); bodies?: [names] (default the bodies the setup covers); export_anyway?: bool → {path, bytes, setup, applied, skipped: [{kind, body, target, reason}], lost: [...], warnings}: the nominal bodies with the setup's intent applied on the file's own copy, in any of these formats, STEP included (FDM: print bridges). The design and model never change. Items the kernel would not keep valid are left out alone (skipped, with the reason) and the rest applies; the profile's minimum wall is not checked yet because the kernel has no thickness check, and bridges only add material. Hole processes sample exact point classifications round the insert bore to check the minimum wall. A lost item (status lost: its face is gone) stops the export with an error naming each, unless export_anyway: true, which leaves them out and lists them in `lost`. An item whose status is no_longer_fits (a bridge whose layer does not fit its hole, a wall too thin) is skipped alone and listed in `skipped` with its reason. file.export, file.save_mesh and file.send_to_slicer apply the active setup's intent the same way (one code path) when asked with manufacturing_intent: true, and write the plain design otherwise"),
     CommandSpec::new("intent.list", "List Manufacturing Intent", crate::checked!("intent.list", list))
         .icon("print_face")
         .noundo()
         .read_only()
         .contract(&LIST_CONTRACT)
         .output(crate::schema::output_schema_for::<IntentResult>)
-        .params("kind?: print_bridge; setup?: id or name (read the intent as this setup; default the active one) → {setup?, process, setups, items: [{kind, body, variant?, target, state: auto|on|off, visible, detected, active, status, reason?, fits_mm?, at?, radius_mm?}], active}: everything the kinds find in the mode, with the user's choice for each (state), and the saved items whose thing is no longer found. status is one vocabulary for every item, computed from the final model and never saved: ok; lost (a named pick no longer resolves: the face is gone, reason says why; re-pick to fix); no_longer_fits (it applies but its result would be invalid or too thin, reason says why, fits_mm the size in mm that does fit when known, such as a bridge's layer room). Read-only"),
+        .params("kind?: print_bridge | hole_process; setup?: id or name (read the intent as this setup; default the active one) → {setup?, process, setups, items: [{kind, body, variant?, target, state: auto|on|off, visible, detected, active, status, reason?, fits_mm?, at?, radius_mm?}], active}: everything the kinds find in the mode, with the user's choice for each (state), and the saved items whose thing is no longer found. status is one vocabulary for every item, computed from the final model and never saved: ok; lost (a named pick no longer resolves: the face is gone, reason says why; re-pick to fix); no_longer_fits (it applies but its result would be invalid or too thin, reason says why, fits_mm the size in mm that does fit when known, such as a bridge's layer room). Read-only"),
     CommandSpec::new("intent.detect", "Find Manufacturing Intent", crate::checked!("intent.detect", detect))
         .icon("print_face")
         .noundo()
         .read_only()
         .contract(&DETECT_CONTRACT)
         .output(crate::schema::output_schema_for::<IntentResult>)
-        .params("bodies?: name | [names] (default every solid body); kind?: print_bridge; setup?: id or name (default the active one) → as intent.list, only what the rules find now, on the exact geometry. Print bridge: a planar step facing down with a smaller hole continuing upward from it (a counterbore printed upside down, a hole opening onto a ledge above), and the round roof of a horizontal hole, along the print direction; each held by the persistent name of its hole wall (the first of target). Read-only"),
+        .params("bodies?: name | [names] (default every solid body); kind?: print_bridge | hole_process; setup?: id or name (default the active one) → as intent.list, only what the rules find now, on the exact geometry. Print bridge: a planar step facing down with a smaller hole continuing upward from it (a counterbore printed upside down, a hole opening onto a ledge above), and the round roof of a horizontal hole, along the print direction; each held by the persistent name of its hole wall (the first of target). Read-only"),
     CommandSpec::new("intent.move_from_hole", "Move to Manufacturing Intent", crate::checked!("intent.move_from_hole", move_from_hole))
         .icon("print_face")
         .contract(&MOVE_FROM_HOLE_CONTRACT)
         .output(crate::schema::output_schema_for::<MoveFromHoleResult>)
         .params("feature: id or name of a counterbore hole that has a printing bridge (only an older design's hole does; a new hole cannot set one) → {feature, layer_mm, setup, items, shows_intent}: clears the hole's bridge flag, which stops cutting its two criss-cross layers into the model (the model's volume grows by them), and turns on a print bridge, in the criss_cross style, for each hole of the feature, in an FDM setup: the active one when it is FDM, else the first FDM setup, else a new one named Print with the flag's layer height. That setup becomes the active one, and the window's view turns Show manufacturing intent on (as intent.show with visible: true; `shows_intent` says so) so the moved layers are drawn. An export from the setup adds the layers back on its own copy. One undo step; opens no dialog"),
+    CommandSpec::new("intent.presets", "List Manufacturing Intent Presets", crate::checked!("intent.presets", presets))
+        .icon("print_face")
+        .noundo()
+        .read_only()
+        .contract(&PRESETS_CONTRACT)
+        .output(crate::schema::output_schema_for::<PresetsResult>)
+        .params("kind?: print_bridge | hole_process (default every kind that has presets); mode?: none | fdm | cnc (only the presets for that process) → {presets: [{kind, id, mode, label, values: {field: mm}, source}]}: the named value sets a kind offers, such as the heat-set insert presets of the hole process kind (id m2, m2_5, m3, m4, m5: bore_diameter, bore_depth, chamfer in mm), which `intent.set` takes as `value: {mode: fdm, fields: {preset: \"m3\"}}` with any of the numbers given beside it to override. Read-only"),
     CommandSpec::new("intent.set", "Manufacturing Intent", crate::checked!("intent.set", set))
         .icon("print_face")
         .at("MODEL", "MANUFACTURING")
         .contract(&SET_CONTRACT)
         .output(crate::schema::output_schema_for::<SetResult>)
-        .params("body; kind?: print_bridge (default the first kind that finds something there); face?: the item's first face by persistent name | point?: [x, y, z] on one of its faces or the edge between them, in mm; state?: auto | on | off | toggle (default toggle: auto, off, on, auto); visible?: bool (the item's eye in the view, apart from state); value?: {mode, number? | text? | flag?} (for kinds that take one; none of the three forgets it); setup?: read the intent as this setup (id or name; default the active one, required: an item is read in a process) → {item} (print bridges carry `style`: floor | criss_cross): auto follows the search, on applies wherever the search finds the thing, off never applies. On where no rule finds anything is allowed at a picked circular edge (point on it): the floor uses that circle, with a warning in param_warnings (the item is then `detected: false`, variant `picked`); anywhere else it is refused, nothing is guessed. A print bridge's value, in the fdm mode, is its style as text: `floor` (one whole layer across the hole, drilled out) or `criss_cross` (no drilling: two layers in the counterbore under the step, the first its outline less a slot as wide as the hole, the second the outline less a square the hole's diameter across); the default is criss_cross for a hole at least two 0.45 mm line widths across, else floor. A floor fills whole layers: it starts at the step plane and its top snaps up to the next multiple of the layer height from the body's lowest point along the print direction. Saved in the design as manufacturing intent, held by the exact face name so it follows edits that keep the face. The body's shape never changes. Undoable"),
+        .params("body; kind?: print_bridge | hole_process (default the first kind that finds something there); face?: the item's first face by persistent name | point?: [x, y, z] on one of its faces or the edge between them, in mm; state?: auto | on | off | toggle (default toggle: auto, off, on, auto); visible?: bool (the item's eye in the view, apart from state); value?: {mode, number? | text? | flag? | fields?} (hole_process: cnc fields {thread?, depth?}; fdm fields {preset?, bore_diameter?, bore_depth?, chamfer?} for inserts, or {thread, depth?} for a tap-drill pilot; see intent.presets; omit all value forms to forget it); setup?: read the intent as this setup (id or name; default the active one, required: an item is read in a process) → {item} (print bridges carry `style`: floor | criss_cross): auto follows the search, on applies wherever the search finds the thing, off never applies. On where no rule finds anything is allowed at a picked circular edge (point on it): the floor uses that circle, with a warning in param_warnings (the item is then `detected: false`, variant `picked`); anywhere else it is refused, nothing is guessed. A print bridge's value, in the fdm mode, is its style as text: `floor` (one whole layer across the hole, drilled out) or `criss_cross` (no drilling: two layers in the counterbore under the step, the first its outline less a slot as wide as the hole, the second the outline less a square the hole's diameter across); the default is criss_cross for a hole at least two 0.45 mm line widths across, else floor. A floor fills whole layers: it starts at the step plane and its top snaps up to the next multiple of the layer height from the body's lowest point along the print direction. Saved in the design as manufacturing intent, held by the exact face name so it follows edits that keep the face. The body's shape never changes. Undoable"),
     CommandSpec::new("intent.show", "Show Manufacturing Intent", crate::checked!("intent.show", show))
         .icon("select")
         .at("MODEL", "MANUFACTURING")
@@ -105,6 +113,7 @@ const SETUP_EXPORT_CONTRACT: crate::schema::TypedContract<crate::schema::intent:
 const LIST_CONTRACT: crate::schema::TypedContract<crate::schema::intent::ListParams> = crate::schema::TypedContract::new();
 const DETECT_CONTRACT: crate::schema::TypedContract<crate::schema::intent::DetectParams> = crate::schema::TypedContract::new();
 const MOVE_FROM_HOLE_CONTRACT: crate::schema::TypedContract<crate::schema::intent::MoveFromHoleParams> = crate::schema::TypedContract::new();
+const PRESETS_CONTRACT: crate::schema::TypedContract<crate::schema::intent::PresetsParams> = crate::schema::TypedContract::new();
 const SET_CONTRACT: crate::schema::TypedContract<crate::schema::intent::SetParams> = crate::schema::TypedContract::new();
 
 fn reply<T: serde::Serialize>(r: T) -> Result<Value> {
@@ -566,28 +575,66 @@ fn value_change(cmd: &str, p: &Value, kind: &str) -> Result<ValueChange> {
     let number = v.get("number").filter(|x| !x.is_null());
     let text = v.get("text").filter(|x| !x.is_null());
     let flag = v.get("flag").filter(|x| !x.is_null());
-    match (number, text, flag) {
-        (None, None, None) => Ok(ValueChange::Clear(mode)),
-        (Some(n), None, None) => {
+    let fields = v.get("fields").filter(|x| !x.is_null());
+    let given = [number, text, flag, fields].iter().filter(|x| x.is_some()).count();
+    let value = match (number, text, flag, fields) {
+        _ if given == 0 => return Ok(ValueChange::Clear(mode)),
+        (Some(n), None, None, None) => {
             let n = n.as_f64().and_then(crate::params::finite).ok_or_else(|| bad(cmd, "`value.number` must be a finite number"))?;
-            let v = IntentValue::Number { value: n };
-            k.check_value(mode, &v).map_err(|e| bad(cmd, e))?;
-            Ok(ValueChange::Set(mode, v))
+            IntentValue::Number { value: n }
         }
-        (None, Some(t), None) => {
+        (None, Some(t), None, None) => {
             let t = t.as_str().ok_or_else(|| bad(cmd, "`value.text` must be text"))?;
-            let v = IntentValue::Text { value: t.to_string() };
-            k.check_value(mode, &v).map_err(|e| bad(cmd, e))?;
-            Ok(ValueChange::Set(mode, v))
+            IntentValue::Text { value: t.to_string() }
         }
-        (None, None, Some(f)) => {
+        (None, None, Some(f), None) => {
             let f = f.as_bool().ok_or_else(|| bad(cmd, "`value.flag` must be true or false"))?;
-            let v = IntentValue::Flag { value: f };
-            k.check_value(mode, &v).map_err(|e| bad(cmd, e))?;
-            Ok(ValueChange::Set(mode, v))
+            IntentValue::Flag { value: f }
         }
-        _ => Err(bad(cmd, "give one of `value.number`, `value.text` and `value.flag`")),
+        (None, None, None, Some(f)) => {
+            let map = f.as_object().ok_or_else(|| bad(cmd, "`value.fields` must be an object of numbers, text and flags"))?;
+            let mut out = std::collections::BTreeMap::new();
+            for (name, x) in map {
+                let one = match x {
+                    Value::Number(n) => IntentValue::Number {
+                        value: n
+                            .as_f64()
+                            .and_then(crate::params::finite)
+                            .ok_or_else(|| bad(cmd, format!("`value.fields.{name}` must be a finite number")))?,
+                    },
+                    Value::String(t) => IntentValue::Text { value: t.clone() },
+                    Value::Bool(b) => IntentValue::Flag { value: *b },
+                    _ => return Err(bad(cmd, format!("`value.fields.{name}` must be a number, text or true/false"))),
+                };
+                out.insert(name.clone(), one);
+            }
+            IntentValue::Fields { fields: out }
+        }
+        _ => return Err(bad(cmd, "give one of `value.number`, `value.text`, `value.flag` and `value.fields`")),
+    };
+    k.check_value(mode, &value).map_err(|e| bad(cmd, e))?;
+    value.check().map_err(|e| bad(cmd, e.to_string()))?;
+    Ok(ValueChange::Set(mode, value))
+}
+
+fn presets(_s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "intent.presets";
+    let mode = mode_arg(cmd, p, "mode")?;
+    let kind = kind_arg(cmd, p)?;
+    let mut out = Vec::new();
+    for k in intent::kinds().into_iter().filter(|k| kind.as_deref().is_none_or(|id| id == k.id())) {
+        for x in k.presets().into_iter().filter(|x| mode.is_none_or(|m| m == x.mode)) {
+            out.push(PresetOut {
+                kind: k.id().to_string(),
+                id: x.id,
+                mode: x.mode.name().to_string(),
+                label: x.label,
+                values: x.values.into_iter().collect(),
+                source: x.source,
+            });
+        }
     }
+    reply(PresetsResult { presets: out, param_warnings: Vec::new() })
 }
 
 fn set(s: &mut Session, p: &Value) -> Result<Value> {
@@ -657,7 +704,7 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let next = match crate::params::str_(p, "state").unwrap_or("toggle") {
         "toggle" if p.get("state").is_none_or(Value::is_null) && (p.get("visible").is_some() || p.get("value").is_some()) => current,
-        "toggle" => current.next(),
+        "toggle" => intent::toggled(&kind_id, current),
         other => IntentState::parse(other).ok_or_else(|| bad(cmd, "`state` must be auto, on, off or toggle"))?,
     };
     // A saved choice for a thing the search no longer finds can be turned on only where the kind

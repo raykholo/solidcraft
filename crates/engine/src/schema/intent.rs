@@ -12,7 +12,7 @@ use super::types::{Point3, StringList, present};
 pub enum ModeParam {
     /// No process chosen: no intent applies.
     None,
-    /// Fused deposition printing: print bridges.
+    /// Fused deposition printing: print bridges and insert bores.
     Fdm,
     /// Machining.
     Cnc,
@@ -182,7 +182,7 @@ pub struct SetupExportParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ListParams {
-    /// Only this kind of item (`print_bridge`). Default: every kind.
+    /// Only this kind of item (`print_bridge` or `hole_process`). Default: every kind.
     #[serde(default)]
     pub kind: Option<String>,
     /// Read the intent as this setup (id or name). Default: the active one.
@@ -198,7 +198,7 @@ pub struct DetectParams {
     /// The bodies to search: a name or a list of names. Default: every solid body.
     #[serde(default)]
     pub bodies: Option<StringList>,
-    /// Only this kind of item (`print_bridge`). Default: every kind.
+    /// Only this kind of item (`print_bridge` or `hole_process`). Default: every kind.
     #[serde(default)]
     pub kind: Option<String>,
     /// Read the intent as this setup (id or name). Default: the active one.
@@ -221,6 +221,104 @@ pub struct ValueParam {
     /// A yes or no.
     #[serde(default)]
     pub flag: Option<bool>,
+    /// Several named values at once, each a number, text or true/false. The hole process kind
+    /// reads `cnc`: `{thread?: "M3x0.5", depth?: mm}` and `fdm`: `{preset?: "m3",
+    /// bore_diameter?, bore_depth?, chamfer?}` (see [`HoleProcessCnc`], [`HoleProcessFdm`]).
+    #[serde(default)]
+    pub fields: Option<std::collections::BTreeMap<String, FieldValue>>,
+}
+
+/// One field of a value: a number, text or a yes or no.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum FieldValue {
+    /// A number (mm for a length).
+    Number(f64),
+    /// Text (a thread designation, a preset id).
+    Text(String),
+    /// A yes or no.
+    Flag(bool),
+}
+
+/// The fields of a hole's value in the CNC mode (hole process kind): a tapped thread. Give none
+/// to take the thread whose tap drill matches the hole (or the one that matches the FDM insert).
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub struct HoleProcessCnc {
+    /// The thread, such as `M3x0.5` or `M4` (the designations the Hole tool's tapped threads take).
+    #[serde(default)]
+    pub thread: Option<String>,
+    /// How deep the thread runs from the hole's entry, in mm. Default the hole's whole length.
+    #[serde(default)]
+    pub depth: Option<f64>,
+}
+
+/// The fields of a hole's value in the FDM mode (hole process kind): a heat-set insert. A
+/// preset (`intent.presets`) sets the three numbers; any of them given beside it overrides it.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub struct HoleProcessFdm {
+    /// A tapped/printed pilot instead of an insert: use this thread's tap drill.
+    #[serde(default)]
+    pub thread: Option<String>,
+    /// Pilot depth in mm; default the hole's length.
+    #[serde(default)]
+    pub depth: Option<f64>,
+    /// The insert preset: `m2`, `m2_5`, `m3`, `m4` or `m5`. Default the one that matches the CNC
+    /// thread, else the hole's diameter.
+    #[serde(default)]
+    pub preset: Option<String>,
+    /// The bore's diameter in mm, from 0.5 to 100.
+    #[serde(default)]
+    pub bore_diameter: Option<f64>,
+    /// The bore's depth from the hole's entry, in mm, up to 1000.
+    #[serde(default)]
+    pub bore_depth: Option<f64>,
+    /// A lead-in chamfer at the entry, in mm, from 0 to 10.
+    #[serde(default)]
+    pub chamfer: Option<f64>,
+}
+
+/// List the presets the kinds offer (the heat-set insert sizes of the hole process kind).
+/// Read-only.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PresetsParams {
+    /// Only this kind of item. Default: every kind that has presets.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Only the presets for this mode.
+    #[serde(default)]
+    pub mode: Option<ModeParam>,
+}
+
+/// One preset.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PresetOut {
+    /// The kind it belongs to.
+    pub kind: String,
+    /// What a value names it by.
+    pub id: String,
+    /// The mode it is for.
+    pub mode: String,
+    /// Its label.
+    pub label: String,
+    /// The numbers it sets, by field name (mm).
+    pub values: std::collections::BTreeMap<String, f64>,
+    /// Where the numbers come from.
+    pub source: String,
+}
+
+/// What `intent.presets` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PresetsResult {
+    /// The presets.
+    pub presets: Vec<PresetOut>,
+    /// In the warn parameter-check mode: what the call's parameters got wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
 }
 
 /// Switch one item: name the thing by its body and first face, or by a point on one of its
@@ -280,7 +378,7 @@ pub struct SetupOut {
 /// One item.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ItemOut {
-    /// The kind (`print_bridge`).
+    /// The kind (`print_bridge` or `hole_process`).
     pub kind: String,
     /// The body as the model shows it.
     pub body: String,
@@ -368,7 +466,7 @@ pub struct SetupResult {
 /// An item an export from a setup left out.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct LeftOut {
-    /// The kind (`print_bridge`).
+    /// The kind (`print_bridge` or `hole_process`).
     pub kind: String,
     /// The body as the model shows it.
     pub body: String,
@@ -402,7 +500,10 @@ pub struct SetupExportResult {
 
 #[cfg(test)]
 mod tests {
-    use super::{DetectParams, ListParams, SetParams, SetupActivateParams, SetupAddParams, SetupExportParams, SetupRemoveParams, SetupSetParams};
+    use super::{
+        DetectParams, HoleProcessCnc, HoleProcessFdm, ListParams, PresetsParams, SetParams, SetupActivateParams, SetupAddParams, SetupExportParams,
+        SetupRemoveParams, SetupSetParams,
+    };
     use crate::schema::input_schema_for;
     use crate::schema::tests::assert_keys;
 
@@ -420,6 +521,9 @@ mod tests {
         assert_keys(input_schema_for::<SetupRemoveParams>(), &["setup"]);
         assert_keys(input_schema_for::<SetupActivateParams>(), &["setup"]);
         assert_keys(input_schema_for::<SetupExportParams>(), &["bodies", "export_anyway", "format", "path", "setup"]);
+        assert_keys(input_schema_for::<PresetsParams>(), &["kind", "mode"]);
+        assert_keys(input_schema_for::<HoleProcessCnc>(), &["depth", "thread"]);
+        assert_keys(input_schema_for::<HoleProcessFdm>(), &["bore_depth", "bore_diameter", "chamfer", "depth", "preset", "thread"]);
         assert_keys(input_schema_for::<ListParams>(), &["kind", "setup"]);
         assert_keys(input_schema_for::<DetectParams>(), &["bodies", "kind", "setup"]);
         assert_keys(input_schema_for::<SetParams>(), &["body", "face", "kind", "point", "setup", "state", "value", "visible"]);

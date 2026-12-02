@@ -16,7 +16,8 @@
 //! id ([`kind`]); its per-item values are typed, serializable data ([`IntentValue`]) that the
 //! design keeps and the kind reads; nothing in the core matches on a closed set of kinds. That
 //! is the shape a plugin could register kinds into later; there is no plugin API now. The commands (`intent.*`), the overlay, the export hook and the saved format
-//! are all generic and need no change for a new kind. [`print_bridge`] is the first.
+//! are all generic and need no change for a new kind. [`print_bridge`] is the first, [`hole_process`] a second
+//! that applies only what the user switches on ([`IntentKind::auto_applies`]).
 //!
 //! # Items and states
 //!
@@ -36,6 +37,7 @@ use std::sync::Arc;
 use solidcraft_doc::{Document, FabricationMode, FdmSettings, IntentSetup, IntentState, IntentValue, ModelBody, ModelState, SetupTarget};
 use solidcraft_io::Format;
 
+pub mod hole_process;
 pub mod print_bridge;
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -284,6 +286,22 @@ impl ExportCopy<'_> {
     }
 }
 
+/// A named set of values a kind offers for a process (an insert's bore, say), listed by
+/// `intent.presets`.
+#[derive(Clone, Debug)]
+pub struct Preset {
+    /// What a value names it by (`m3`).
+    pub id: String,
+    /// The process it is for.
+    pub mode: FabricationMode,
+    /// What the user sees (`M3`).
+    pub label: String,
+    /// The values it sets, by field name, in mm.
+    pub values: Vec<(String, f64)>,
+    /// Where the numbers come from.
+    pub source: String,
+}
+
 /// One kind of manufacturing intent.
 pub trait IntentKind: Sync {
     /// The kind's name in the design file and the commands (`print_bridge`).
@@ -297,6 +315,18 @@ pub trait IntentKind: Sync {
     /// `value`). Default none.
     fn value_modes(&self) -> &'static [FabricationMode] {
         &[]
+    }
+
+    /// Whether an item still in `auto` applies (default yes: the kind's rules decide). A kind
+    /// whose search only lists candidates (every hole, not the ones that are inserts) says no:
+    /// its items apply only once the user switches them `on`, and a pick turns one on.
+    fn auto_applies(&self) -> bool {
+        true
+    }
+
+    /// The presets this kind offers, for `intent.presets`. Default none.
+    fn presets(&self) -> Vec<Preset> {
+        Vec::new()
     }
 
     /// Check a value an item is about to keep for `mode` (`intent.set`'s `value`), in the kind's
@@ -347,7 +377,7 @@ pub trait IntentKind: Sync {
 }
 
 /// Every kind there is. Adding a kind: one module and one line here.
-pub static REGISTRY: &[&dyn IntentKind] = &[&print_bridge::PrintBridge];
+pub static REGISTRY: &[&dyn IntentKind] = &[&print_bridge::PrintBridge, &hole_process::HoleProcess];
 
 #[cfg(test)]
 thread_local! {
@@ -372,6 +402,28 @@ pub fn kinds() -> Vec<&'static dyn IntentKind> {
 /// The kind with this id.
 pub fn kind(id: &str) -> Option<&'static dyn IntentKind> {
     kinds().into_iter().find(|k| k.id() == id)
+}
+
+/// The state a pick on an item of kind `id` in state `state` turns it to. A kind whose items
+/// apply by themselves (`auto`) cycles auto, off, on, auto; a kind that applies only what is
+/// switched on cycles off or auto, on, off.
+pub fn toggled(id: &str, state: IntentState) -> IntentState {
+    if kind(id).is_some_and(|k| !k.auto_applies()) {
+        match state {
+            IntentState::On => IntentState::Off,
+            IntentState::Auto | IntentState::Off => IntentState::On,
+        }
+    } else {
+        state.next()
+    }
+}
+
+/// Whether `entry` is only a candidate: its kind lists what it could apply to without applying
+/// any of it ([`IntentKind::auto_applies`]), and the user has not switched it on or off. A
+/// candidate is reported by `intent.detect` and `intent.list` but neither drawn nor listed in
+/// the Browser.
+pub fn is_candidate(entry: &Entry) -> bool {
+    entry.state == IntentState::Auto && kind(&entry.kind).is_some_and(|k| !k.auto_applies())
 }
 
 /// Every thing the kinds find in `setup`'s process on the bodies it covers, with the user's
@@ -418,7 +470,7 @@ pub fn report(doc: &Document, state: &ModelState, setup: &IntentSetup, only: Opt
                 state: choice,
                 visible,
                 detected: true,
-                active: choice != IntentState::Off,
+                active: choice == IntentState::On || (choice == IntentState::Auto && k.auto_applies()),
                 suggestion: Some(s),
                 status: Status::Ok,
                 style: None,
@@ -485,7 +537,7 @@ pub fn overlays(doc: &Document, state: &ModelState) -> Result<Overlays, String> 
 pub fn overlays_of(doc: &Document, state: &ModelState, setup: &IntentSetup, entries: &[Entry]) -> Overlays {
     let cx = Ctx::of(doc, state, setup);
     let mut out = Overlays::default();
-    for e in entries.iter().filter(|e| e.suggestion.is_some()) {
+    for e in entries.iter().filter(|e| e.suggestion.is_some() && !is_candidate(e)) {
         if e.detected {
             out.found += 1;
         }

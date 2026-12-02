@@ -611,7 +611,7 @@ fn an_intent_item_has_its_own_menu_style_and_pick() {
     let listed = h.app.run("intent.list", json!({})).unwrap();
     assert_eq!((listed["items"][0]["state"].as_str(), listed["items"][0]["style"].as_str()), (Some("auto"), Some("criss_cross")), "{listed}");
     // The Print bridges tool takes a style for each pick: Keep sends none, the others send theirs.
-    let value = |style| crate::dialogs_intent::style_value(&h.app, &crate::dialogs_intent::Intent { state: 0, style });
+    let value = |style| crate::dialogs_intent::style_value(&h.app, &crate::dialogs_intent::Intent { kind: 0, state: 0, style });
     assert_eq!(
         (value(0), value(1), value(2)),
         (None, Some(json!({"mode": "fdm", "text": "criss_cross"})), Some(json!({"mode": "fdm", "text": "floor"})))
@@ -1116,4 +1116,21 @@ fn orbit_up_to_the_top_view_and_around_keeps_one_pivot() {
         }
         assert!(std::f64::consts::FRAC_PI_2 - h.app.cam.pitch < 1e-3, "{case}: the drag reached the top view");
     }
+}
+
+#[test]
+fn hole_process_item_panel_draws_the_recipe_for_the_active_setup() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"length":30,"width":30,"height":10,"corner":[0,0,0],"body_name":"Plate"})).unwrap();
+    h.app.run("solid.hole", json!({"position":[15,15,10],"diameter":2.5})).unwrap();
+    h.app.run("intent.setup.add", json!({"name":"Print","process":"fdm"})).unwrap();
+    h.app.run("intent.set", json!({"kind":"hole_process","body":"Plate","point":[16.25,15,5],"state":"on"})).unwrap();
+    h.app.intent_shown.set(true);
+    let e = crate::dialogs_intent::computed(&h.app).entries.iter().find(|e| e.kind == "hole_process").unwrap().clone();
+    h.app.tree.picked_intent = Some(crate::browser::IntentPick::of(&e));
+    h.frames(3);
+    assert!(h.app.tree.picked_intent.is_some());
+    assert!(crate::dialogs_intent::computed(&h.app).overlays.items.iter().any(|i| i.kind == "hole_process" && i.active));
+    let value = crate::dialogs_intent::style_value(&h.app, &crate::dialogs_intent::Intent { kind: 1, state: 0, style: 1 });
+    assert_eq!(value, None, "a hole recipe must not receive a print bridge style");
 }

@@ -50,7 +50,7 @@ fn floor_style(s: &mut Session, point: [f64; 3]) {
 }
 
 fn detect(s: &mut Session) -> Vec<Value> {
-    run(s, "intent.detect", json!({}))["items"].as_array().cloned().unwrap_or_default()
+    run(s, "intent.detect", json!({"kind": "print_bridge"}))["items"].as_array().cloned().unwrap_or_default()
 }
 
 fn near(a: f64, b: f64) -> bool {
@@ -120,7 +120,7 @@ fn an_auto_hole_stops_being_found_after_an_edit_and_a_saved_choice_says_so() {
     // above it is now a blind hole from the top with a floor that faces up.
     run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 4, "corner": [10, 10, 0], "operation": "join"}));
     assert!(detect(&mut s).is_empty(), "{:?}", detect(&mut s));
-    let listed = run(&mut s, "intent.list", json!({}));
+    let listed = run(&mut s, "intent.list", json!({"kind": "print_bridge"}));
     let all = listed["items"].as_array().cloned().unwrap_or_default();
     assert_eq!(all.len(), 1, "{listed}");
     assert!(all[0]["detected"] == false && all[0]["active"] == false && all[0]["state"] == "off", "{listed}");
@@ -1040,4 +1040,405 @@ fn mesh_notes_about_added_bridges_are_put_in_plain_words() {
     assert_eq!(out.len(), 2, "{out:?}");
     assert!(out[0].starts_with("`Print bridge 1`: its mesh is a little coarser") && !out[0].contains("Points"), "{out:?}");
     assert!(out[1].starts_with("Plate: face 3"), "other bodies' notes pass unchanged: {out:?}");
+}
+
+// ---- The hole process kind: a thread for CNC, a heat-set insert for FDM, on the same hole. ----
+
+/// A 30 x 30 x 10 plate with a 2.5 mm hole through it at (15, 15): the tap drill of an M3x0.5
+/// thread, and a hole a 4 mm M3 insert bore would enlarge. It has an FDM setup (active) and a CNC
+/// setup, so the same part is made two ways.
+fn tapped_plate() -> Session {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 30, "width": 30, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    run(&mut s, "solid.hole", json!({"position": [15, 15, 10], "diameter": 2.5}));
+    run(&mut s, "intent.setup.add", json!({"name": "Print", "process": "fdm"}));
+    run(&mut s, "intent.setup.add", json!({"name": "Mill", "process": "cnc"}));
+    s
+}
+
+/// Make the setup `name` the active one.
+fn activate(s: &mut Session, name: &str) {
+    run(s, "intent.setup.activate", json!({"setup": name}));
+}
+
+/// A point on the hole's wall (radius 1.25, mid-height).
+const WALL: [f64; 3] = [16.25, 15.0, 5.0];
+
+fn volume(body: &solidcraft_doc::ModelBody) -> f64 {
+    solidcraft_kernel::measure_mass(&body.body).expect("a measurable body").volume
+}
+
+/// The design's body volumes as the model has them.
+fn model_volumes(s: &mut Session) -> Vec<f64> {
+    s.world_state().expect("state").bodies.iter().map(volume).collect()
+}
+
+/// What an export from the active setup would write: the design's own copy with its intent applied.
+fn copy_for(s: &mut Session, format: solidcraft_io::Format) -> (solidcraft_doc::ModelState, crate::intent::Added) {
+    let setup = s.doc.active_setup().cloned().expect("an active setup");
+    let world = s.world_state().expect("state");
+    let mut copy = s.doc.painted(&world);
+    let added = crate::intent::apply_on_copy(&s.doc, &mut copy, &[], format, &setup).expect("a copy to apply to");
+    (copy, added)
+}
+
+/// The holes the kind finds in the active setup.
+fn candidates(s: &mut Session) -> Vec<Value> {
+    run(s, "intent.detect", json!({"kind": "hole_process"}))["items"].as_array().cloned().unwrap_or_default()
+}
+
+/// The first face of the one hole the kind finds.
+fn found_wall(s: &mut Session) -> String {
+    candidates(s)[0]["target"][0].as_str().unwrap_or_default().to_string()
+}
+
+fn facets(p: &std::path::Path) -> usize {
+    std::fs::read_to_string(p).unwrap_or_default().matches("facet normal").count()
+}
+
+#[test]
+fn a_hole_is_a_candidate_and_applies_only_when_switched_on() {
+    let mut s = tapped_plate();
+    let found = candidates(&mut s);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0]["state"] == "auto" && found[0]["active"] == false && found[0]["detected"] == true, "{}", found[0]);
+    assert_eq!(found[0]["variant"], "M3 insert", "the size follows the diameter: {}", found[0]);
+    assert!(near(found[0]["radius_mm"].as_f64().unwrap_or(0.), 1.25), "{}", found[0]);
+    activate(&mut s, "Mill");
+    assert_eq!(candidates(&mut s)[0]["variant"], "M3x0.5");
+    activate(&mut s, "Print");
+    // Nothing applies, draws or is listed until the user picks it: the first pick turns it on.
+    let world = s.world_state().expect("state");
+    let drawn = crate::intent::overlays(&s.doc, &world).expect("overlays");
+    assert_eq!((drawn.found, drawn.active, drawn.items.len()), (0, 0, 0));
+    let pick = json!({"body": "Plate", "point": WALL, "kind": "hole_process"});
+    let first = run(&mut s, "intent.set", pick.clone());
+    assert!(first["item"]["state"] == "on" && first["item"]["active"] == true, "{first}");
+    assert_eq!(run(&mut s, "intent.set", pick.clone())["item"]["state"], "off");
+    assert_eq!(run(&mut s, "intent.set", pick)["item"]["state"], "on");
+    // The kind lists its presets, read-only; print bridges have none.
+    let all = run(&mut s, "intent.presets", json!({}));
+    let ids: Vec<&str> = all["presets"].as_array().map(|p| p.iter().filter_map(|x| x["id"].as_str()).collect()).unwrap_or_default();
+    assert_eq!(ids, ["m2", "m2_5", "m3", "m4", "m5"], "{all}");
+    let m3 = all["presets"].as_array().and_then(|p| p.iter().find(|x| x["id"] == "m3")).cloned().unwrap_or_default();
+    assert!(near(m3["values"]["bore_diameter"].as_f64().unwrap_or(0.), 4.0) && m3["source"].as_str().is_some_and(|x| x.contains("generic")), "{m3}");
+    assert!(run(&mut s, "intent.presets", json!({"kind": "print_bridge"}))["presets"].as_array().is_some_and(Vec::is_empty));
+    assert!(run(&mut s, "intent.presets", json!({"mode": "cnc"}))["presets"].as_array().is_some_and(Vec::is_empty));
+}
+
+#[test]
+fn an_fdm_export_enlarges_the_hole_on_its_copy_only() {
+    let mut s = tapped_plate();
+    // The insert's own numbers, without the lead-in chamfer: the bore is a plain 4 mm cylinder
+    // 5.7 mm deep from the entry (the top face), in the hole of radius 1.25.
+    run(
+        &mut s,
+        "intent.set",
+        json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on", "value": {"mode": "fdm", "fields": {"preset": "m3", "chamfer": 0}}}),
+    );
+    let model = model_volumes(&mut s);
+    let faces = s.world_state().expect("state").bodies.iter().map(|b| b.body.face_count()).collect::<Vec<_>>();
+    let (copy, added) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert!(added.warnings.is_empty() && added.names.is_empty() && added.skipped.is_empty(), "{:?}", added.warnings);
+    let bored = copy.bodies.iter().map(volume).collect::<Vec<_>>();
+    let delta = std::f64::consts::PI * (2.0_f64.powi(2) - 1.25_f64.powi(2)) * 5.7;
+    assert!((model[0] - bored[0] - delta).abs() < 1e-4 * delta, "removed {} not {delta}", model[0] - bored[0]);
+    // The model is as it was: same volumes, same faces, nothing in the timeline, nothing generated in the design.
+    assert_eq!(model_volumes(&mut s), model);
+    assert_eq!(s.world_state().expect("state").bodies.iter().map(|b| b.body.face_count()).collect::<Vec<_>>(), faces);
+    assert!(!serde_json::to_string(&*s.doc).unwrap_or_default().contains("bore_diameter"), "only the choice is saved");
+    // Through the files: a setup export and a File > Export that asks for the intent carry the
+    // bore (more facets), a plain File > Export does not.
+    let dir = tempfile::tempdir().expect("a temp folder");
+    let (with, via_setup, without) = (dir.path().join("with.stl"), dir.path().join("setup.stl"), dir.path().join("without.stl"));
+    run(&mut s, "file.export", json!({"path": with.to_string_lossy(), "format": "stla", "manufacturing_intent": true}));
+    run(&mut s, "intent.setup.export", json!({"path": via_setup.to_string_lossy(), "format": "stla"}));
+    run(&mut s, "file.export", json!({"path": without.to_string_lossy(), "format": "stla"}));
+    assert!(facets(&with) > facets(&without), "{} {}", facets(&with), facets(&without));
+    assert_eq!(facets(&with), facets(&via_setup));
+    let (step, step_plain) = (dir.path().join("a.step"), dir.path().join("b.step"));
+    run(&mut s, "file.export", json!({"path": step.to_string_lossy(), "manufacturing_intent": true}));
+    run(&mut s, "file.export", json!({"path": step_plain.to_string_lossy()}));
+    let cylinders = |p: &std::path::Path| std::fs::read_to_string(p).unwrap_or_default().matches("CYLINDRICAL_SURFACE").count();
+    assert!(cylinders(&step) > cylinders(&step_plain), "the prepared STEP holds the bore too");
+    // A hole already wider than the bore is left as it is, with a warning.
+    let wall = found_wall(&mut s);
+    run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "value": {"mode": "fdm", "fields": {"preset": "m3", "bore_diameter": 1.0}}}));
+    let (narrow, said) = copy_for(&mut s, solidcraft_io::Format::StlBinary);
+    assert_eq!(narrow.bodies.iter().map(volume).collect::<Vec<_>>(), model);
+    assert!(said.warnings.iter().any(|w| w.contains("already")), "{:?}", said.warnings);
+}
+
+#[test]
+fn a_bore_that_would_thin_a_wall_below_the_profiles_minimum_is_refused_for_that_hole_alone() {
+    let mut s = tapped_plate();
+    run(
+        &mut s,
+        "intent.set",
+        json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on", "value": {"mode": "fdm", "fields": {"preset": "m3"}}}),
+    );
+    let model = model_volumes(&mut s);
+    // 13 mm of plate stand round the hole: a 14 mm minimum wall cannot be kept, 12 mm can.
+    run(&mut s, "intent.setup.set", json!({"min_wall": 14}));
+    let (copy, said) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert_eq!(copy.bodies.iter().map(volume).collect::<Vec<_>>(), model, "the plate is as it was");
+    assert_eq!(said.skipped.len(), 1, "{:?}", said.warnings);
+    assert!(said.skipped[0].kind == "hole_process" && said.skipped[0].reason.contains("wall"), "{:?}", said.skipped);
+    run(&mut s, "intent.setup.set", json!({"min_wall": 12}));
+    let (bored, said) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert!(said.skipped.is_empty() && volume(&bored.bodies[0]) < model[0] - 1.0, "{:?}", said.warnings);
+}
+
+#[test]
+fn a_cnc_export_carries_a_cosmetic_thread_and_the_same_geometry() {
+    let mut s = tapped_plate();
+    activate(&mut s, "Mill");
+    run(
+        &mut s,
+        "intent.set",
+        json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on", "value": {"mode": "cnc", "fields": {"thread": "M3x0.5", "depth": 6}}}),
+    );
+    let model = model_volumes(&mut s);
+    let (copy, added) = copy_for(&mut s, solidcraft_io::Format::Step);
+    assert!(added.warnings.is_empty() && added.skipped.is_empty(), "{:?}", added.warnings);
+    assert_eq!(copy.bodies.iter().map(volume).collect::<Vec<_>>(), model, "a thread never changes a shape");
+    assert_eq!(copy.threads.len(), 1, "{:?}", copy.threads);
+    let t = &copy.threads[0];
+    assert!(t.designation.starts_with("M3") && t.internal && t.body == "Plate", "{t:?}");
+    assert!(near(t.pitch, 0.5) && near(t.major_diameter, 3.0) && near(t.radius, 1.25), "{t:?}");
+    // From the entry (the top face, z = 10) down 6 mm along the hole's axis.
+    assert!(near(t.start, 0.) && near(t.end, 6.), "{t:?}");
+    assert!(near(t.axis_point.z, 10.) && near(t.axis.z, -1.) && near(t.axis_point.x, 15.), "{t:?}");
+    // The model holds no thread for it, and the files are written.
+    assert!(s.world_state().expect("state").threads.is_empty());
+    let dir = tempfile::tempdir().expect("a temp folder");
+    run(&mut s, "intent.setup.export", json!({"path": dir.path().join("a.step").to_string_lossy()}));
+    run(&mut s, "file.export", json!({"path": dir.path().join("b.step").to_string_lossy(), "manufacturing_intent": true}));
+    // An item with no value takes the thread its diameter says, to the hole's whole length.
+    let wall = found_wall(&mut s);
+    run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "value": {"mode": "cnc"}}));
+    let (plain, _) = copy_for(&mut s, solidcraft_io::Format::Step);
+    assert!(plain.threads.first().is_some_and(|t| t.designation.starts_with("M3") && near(t.end, 10.)), "{:?}", plain.threads);
+}
+
+#[test]
+fn the_active_setup_switches_what_applies_and_no_setup_or_no_intent_is_plain() {
+    let mut s = tapped_plate();
+    run(&mut s, "intent.set", json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on"}));
+    let model = model_volumes(&mut s);
+    // Both values live on the one item: the same part, two ways.
+    let wall = found_wall(&mut s);
+    run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "value": {"mode": "cnc", "fields": {"thread": "M3x0.5"}}}));
+    run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "value": {"mode": "fdm", "fields": {"preset": "m3"}}}));
+    assert_eq!(s.doc.manufacturing_intent.items.len(), 1);
+    assert_eq!(s.doc.manufacturing_intent.items[0].values.len(), 2);
+    // The print setup: the copy is bored and has no thread.
+    let (print, _) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert!(print.threads.is_empty() && volume(&print.bodies[0]) < model[0] - 1.0);
+    // The mill setup: the other way round, with the same choices.
+    activate(&mut s, "Mill");
+    let (mill, _) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert_eq!(mill.threads.len(), 1);
+    assert_eq!(volume(&mill.bodies[0]), model[0]);
+    // A setup with no process applies nothing in any format.
+    run(&mut s, "intent.setup.set", json!({"process": "none"}));
+    for format in [solidcraft_io::Format::ThreeMf, solidcraft_io::Format::StlBinary, solidcraft_io::Format::Step] {
+        let (copy, added) = copy_for(&mut s, format);
+        assert!(added.names.is_empty() && added.warnings.is_empty() && copy.threads.is_empty());
+        assert_eq!(volume(&copy.bodies[0]), model[0], "{format:?}");
+    }
+    run(&mut s, "intent.setup.set", json!({"process": "cnc"}));
+    // The files: no active setup, or the option left off (the intent not shown), write the plain design.
+    let dir = tempfile::tempdir().expect("a temp folder");
+    activate(&mut s, "Print");
+    let (shown, hidden, plain) = (dir.path().join("shown.stl"), dir.path().join("hidden.stl"), dir.path().join("none.stl"));
+    run(&mut s, "file.export", json!({"path": shown.to_string_lossy(), "format": "stla", "manufacturing_intent": true}));
+    run(&mut s, "file.export", json!({"path": hidden.to_string_lossy(), "format": "stla", "manufacturing_intent": false}));
+    run(&mut s, "intent.setup.activate", json!({}));
+    run(&mut s, "file.export", json!({"path": plain.to_string_lossy(), "format": "stla", "manufacturing_intent": true}));
+    assert!(facets(&shown) > facets(&hidden));
+    assert_eq!(facets(&hidden), facets(&plain));
+    assert_eq!(model_volumes(&mut s), model);
+    // The off state leaves the bore out.
+    activate(&mut s, "Print");
+    run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "state": "off"}));
+    assert_eq!(copy_for(&mut s, solidcraft_io::Format::ThreeMf).0.bodies.iter().map(volume).collect::<Vec<_>>(), model);
+}
+
+#[test]
+fn hostile_hole_values_are_refused_and_nothing_is_saved() {
+    let mut s = tapped_plate();
+    let pick = |value: Value| json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on", "value": value});
+    let bad = [
+        json!({"mode": "cnc", "fields": {"thread": "M99x9"}}),
+        json!({"mode": "cnc", "fields": {"thread": ""}}),
+        json!({"mode": "cnc", "fields": {"thread": 3}}),
+        json!({"mode": "cnc", "fields": {"depth": -1}}),
+        json!({"mode": "cnc", "fields": {"depth": 0}}),
+        json!({"mode": "cnc", "fields": {"depth": 1e12}}),
+        json!({"mode": "cnc", "fields": {"nonsense": 1}}),
+        json!({"mode": "cnc", "number": 3}),
+        json!({"mode": "cnc", "text": "M3"}),
+        json!({"mode": "fdm", "fields": {"preset": "m9"}}),
+        json!({"mode": "fdm", "fields": {"bore_diameter": 0.1}}),
+        json!({"mode": "fdm", "fields": {"bore_diameter": -4}}),
+        json!({"mode": "fdm", "fields": {"bore_depth": 1e9}}),
+        json!({"mode": "fdm", "fields": {"chamfer": 11}}),
+        json!({"mode": "fdm", "fields": {"chamfer": "big"}}),
+        json!({"mode": "fdm", "fields": {"preset": {"deep": 1}}}),
+        json!({"mode": "fdm", "fields": [1, 2]}),
+        json!({"mode": "fdm", "fields": {"preset": "m3"}, "number": 1}),
+        json!({"mode": "none", "fields": {"preset": "m3"}}),
+    ];
+    for value in bad {
+        assert!(s.execute("intent.set", &pick(value.clone())).is_err(), "{value} was taken");
+        assert!(s.doc.manufacturing_intent.items.is_empty(), "{value} left something saved");
+    }
+    // A value a hand-edited design holds anyway is left out of the export with a warning, never a panic.
+    let wall = found_wall(&mut s);
+    let mut fields = std::collections::BTreeMap::new();
+    fields.insert("preset".to_string(), solidcraft_doc::IntentValue::Text { value: "m9".to_string() });
+    fields.insert("depth".to_string(), solidcraft_doc::IntentValue::Number { value: f64::NAN });
+    let mut values = std::collections::BTreeMap::new();
+    values.insert(FabricationMode::Fdm, solidcraft_doc::IntentValue::Fields { fields });
+    s.doc_mut().manufacturing_intent.items.push(solidcraft_doc::IntentItem {
+        id: "hole_process:Plate:hand".to_string(),
+        kind: "hole_process".to_string(),
+        target: solidcraft_doc::IntentTarget { body: "Plate".to_string(), faces: vec![wall] },
+        state: solidcraft_doc::IntentState::On,
+        values,
+        visible: true,
+    });
+    let model = model_volumes(&mut s);
+    let (copy, said) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert_eq!(copy.bodies.iter().map(volume).collect::<Vec<_>>(), model);
+    assert!(said.warnings.iter().any(|w| w.contains("no insert preset")), "{:?}", said.warnings);
+    assert_eq!(said.skipped.len(), 1, "{:?}", said.skipped);
+    // The design itself refuses a value that is not finite.
+    let mut nan = std::collections::BTreeMap::new();
+    nan.insert("depth".to_string(), solidcraft_doc::IntentValue::Number { value: f64::NAN });
+    let refused = s.doc_mut().set_intent_item(
+        "hole_process",
+        "Plate",
+        &["x".to_string()],
+        solidcraft_doc::IntentState::On,
+        solidcraft_doc::ValueChange::Set(FabricationMode::Cnc, solidcraft_doc::IntentValue::Fields { fields: nan }),
+        None,
+    );
+    assert!(refused.is_err());
+}
+
+#[test]
+fn what_the_view_draws_for_a_hole_follows_the_active_setup() {
+    let mut s = tapped_plate();
+    run(&mut s, "intent.set", json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on"}));
+    let drawn = |s: &mut Session| {
+        let world = s.world_state().expect("state");
+        crate::intent::overlays(&s.doc, &world).expect("overlays")
+    };
+    use crate::intent::OverlayShape;
+    // FDM: the bore as an exact solid the view tessellates, labelled with the insert.
+    let fdm = drawn(&mut s);
+    assert_eq!((fdm.found, fdm.active, fdm.items.len()), (1, 1, 1));
+    let shapes = &fdm.items[0].shapes;
+    assert!(shapes.iter().any(|x| matches!(x, OverlayShape::Solid(solids) if !solids.0.is_empty())), "{shapes:?}");
+    assert!(shapes.iter().any(|x| matches!(x, OverlayShape::Label { text, .. } if text == "M3 insert")), "{shapes:?}");
+    // CNC: dashed rings (open polylines) and the thread's name.
+    activate(&mut s, "Mill");
+    let cnc = drawn(&mut s);
+    let shapes = &cnc.items[0].shapes;
+    assert!(shapes.iter().any(|x| matches!(x, OverlayShape::Polyline { closed: false, .. })));
+    assert!(shapes.iter().any(|x| matches!(x, OverlayShape::Label { text, .. } if text.starts_with("M3"))), "{shapes:?}");
+    // Nothing of it is geometry: the model has the one body and no thread.
+    assert_eq!(s.world_state().expect("state").bodies.len(), 1);
+    assert!(s.world_state().expect("state").threads.is_empty());
+}
+
+#[test]
+fn a_hole_with_nothing_that_matches_it_says_so_and_is_left_alone() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 30, "width": 30, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    // 7.7 mm is no tap drill and no insert bore of the presets.
+    run(&mut s, "solid.hole", json!({"position": [15, 15, 10], "diameter": 7.7}));
+    fdm(&mut s);
+    run(&mut s, "intent.set", json!({"body": "Plate", "point": [18.85, 15.0, 5.0], "kind": "hole_process", "state": "on"}));
+    assert_eq!(candidates(&mut s)[0]["variant"], "hole");
+    let model = model_volumes(&mut s);
+    let (copy, said) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert_eq!(copy.bodies.iter().map(volume).collect::<Vec<_>>(), model);
+    assert!(said.warnings.iter().any(|w| w.contains("no insert preset matches")), "{:?}", said.warnings);
+    // Naming the numbers is enough, for a hole no preset matches.
+    let wall = found_wall(&mut s);
+    run(
+        &mut s,
+        "intent.set",
+        json!({"body": "Plate", "face": wall, "value": {"mode": "fdm", "fields": {"bore_diameter": 9, "bore_depth": 4, "chamfer": 0}}}),
+    );
+    let (wide, said) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    assert!(said.warnings.is_empty(), "{:?}", said.warnings);
+    let delta = std::f64::consts::PI * (4.5_f64.powi(2) - 3.85_f64.powi(2)) * 4.0;
+    assert!((model[0] - volume(&wide.bodies[0]) - delta).abs() < 1e-4 * delta);
+}
+
+#[test]
+fn a_hole_choice_survives_save_and_load() {
+    let mut s = tapped_plate();
+    run(
+        &mut s,
+        "intent.set",
+        json!({"body": "Plate", "point": WALL, "kind": "hole_process", "state": "on", "value": {"mode": "fdm", "fields": {"preset": "m4", "chamfer": 0.25}}}),
+    );
+    let wall = found_wall(&mut s);
+    run(&mut s, "intent.set", json!({"body": "Plate", "face": wall, "value": {"mode": "cnc", "fields": {"thread": "M4", "depth": 5}}}));
+    let saved = s.doc.to_json();
+    let doc = solidcraft_doc::Document::from_json(&saved).expect("the design opens again");
+    assert_eq!(doc.manufacturing_intent, s.doc.manufacturing_intent);
+    let mut back = Session::new(doc);
+    let item = &back.doc.manufacturing_intent.items[0];
+    assert_eq!((item.kind.as_str(), item.state, item.values.len()), ("hole_process", solidcraft_doc::IntentState::On, 2));
+    assert_eq!(item.values[&FabricationMode::Fdm].field_text("preset"), Some("m4"));
+    assert_eq!(item.values[&FabricationMode::Cnc].field_number("depth"), Some(5.0));
+    // It applies the same way: the same bore, the same thread.
+    let (was, _) = copy_for(&mut s, solidcraft_io::Format::ThreeMf);
+    let (now, _) = copy_for(&mut back, solidcraft_io::Format::ThreeMf);
+    assert!(near(volume(&was.bodies[0]), volume(&now.bodies[0])));
+    activate(&mut back, "Mill");
+    let (mill, _) = copy_for(&mut back, solidcraft_io::Format::Step);
+    assert!(mill.threads.first().is_some_and(|t| t.designation.starts_with("M4") && near(t.end, 5.)), "{:?}", mill.threads);
+}
+
+#[test]
+fn hole_process_reports_ok_lost_and_no_longer_fits() {
+    let mut s = tapped_plate();
+    run(&mut s, "intent.set", json!({"body":"Plate", "kind":"hole_process", "point":WALL, "state":"on"}));
+    assert_eq!(candidates(&mut s)[0]["status"], "ok");
+    run(&mut s, "intent.setup.set", json!({"min_wall":14}));
+    assert_eq!(candidates(&mut s)[0]["status"], "no_longer_fits");
+    run(&mut s, "intent.setup.set", json!({"min_wall":0}));
+    let feature = hole_id(&s);
+    run(&mut s, "timeline.suppress", json!({"feature":feature, "suppressed":true}));
+    let listed = run(&mut s, "intent.list", json!({"kind":"hole_process"}));
+    assert_eq!(listed["items"][0]["status"], "lost", "{listed}");
+}
+
+#[test]
+fn fdm_tapped_pilot_uses_the_thread_drill_on_the_export_copy() {
+    let mut s = tapped_plate();
+    let nominal = s.doc.to_json();
+    run(
+        &mut s,
+        "intent.set",
+        json!({"body":"Plate", "point":WALL, "kind":"hole_process", "state":"on",
+        "value":{"mode":"fdm", "fields":{"thread":"M4x0.7", "depth":6}}}),
+    );
+    let model = model_volumes(&mut s);
+    let features = s.doc.features.len();
+    let (copy, added) = copy_for(&mut s, solidcraft_io::Format::Step);
+    assert!(added.skipped.is_empty(), "{added:?}");
+    let expected_removed = std::f64::consts::PI * (1.65_f64.powi(2) - 1.25_f64.powi(2)) * 6.0;
+    assert!((model[0] - volume(&copy.bodies[0]) - expected_removed).abs() < 1e-5);
+    assert_eq!(model_volumes(&mut s), model);
+    assert_eq!(s.doc.features.len(), features);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.to_json(), nominal);
 }

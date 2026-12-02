@@ -37,6 +37,8 @@ const COMMAND: &str = "intent.set";
 
 #[derive(Clone, Debug)]
 pub struct Intent {
+    /// Kind to author: print bridge or hole process.
+    pub kind: usize,
     /// What a pick does: 0 the next of off, on, auto; 1 auto; 2 on; 3 off.
     pub state: usize,
     /// The style a pick gives a print bridge: 0 leaves it as it is, 1 criss-cross, 2 floor.
@@ -47,7 +49,7 @@ pub fn start(_app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     if id != COMMAND {
         return None;
     }
-    Some((Kind::Intent(Intent { state: 0, style: 0 }), vec![SelInput::new("ui.intent.items", EDGES | FACES, true)]))
+    Some((Kind::Intent(Intent { kind: 0, state: 0, style: 0 }), vec![SelInput::new("ui.intent.items", EDGES | FACES, true)]))
 }
 
 pub fn title() -> &'static str {
@@ -57,6 +59,13 @@ pub fn title() -> &'static str {
 pub fn rows(app: &SolveApp, ui: &mut egui::Ui, c: &mut Intent) -> bool {
     choice_row(
         ui,
+        tr!(app, "ui.intent.item_kind"),
+        "intent_kind",
+        &mut c.kind,
+        &[tr!(app, "ui.intent.kind_print_bridge"), tr!(app, "ui.intent.kind_hole_process")],
+    );
+    choice_row(
+        ui,
         tr!(app, "ui.intent.pick_sets"),
         "intent_state",
         &mut c.state,
@@ -64,7 +73,7 @@ pub fn rows(app: &SolveApp, ui: &mut egui::Ui, c: &mut Intent) -> bool {
     );
     let mode = app.session.doc.fabrication_mode();
     // A print bridge's style is a value of the FDM process.
-    if mode == solidcraft_engine::doc::FabricationMode::Fdm {
+    if c.kind == 0 && mode == solidcraft_engine::doc::FabricationMode::Fdm {
         choice_row(
             ui,
             tr!(app, "ui.intent.item_style"),
@@ -93,6 +102,7 @@ pub fn commands(app: &SolveApp, c: &Intent, inputs: &[SelInput]) -> Result<Vec<(
     for pick in crate::selection::items(inputs, 0) {
         let (Sel::Face { body, point, .. } | Sel::Edge { body, point, .. }) = pick else { continue };
         let mut p = json!({"body": body, "point": [point.x, point.y, point.z], "state": state});
+        p["kind"] = json!(if c.kind == 1 { "hole_process" } else { "print_bridge" });
         if let Some(value) = style_value(app, c) {
             p["value"] = value;
         }
@@ -103,6 +113,9 @@ pub fn commands(app: &SolveApp, c: &Intent, inputs: &[SelInput]) -> Result<Vec<(
 
 /// The `value` a pick gives a print bridge, for the style the tool is set to; none for Keep.
 pub(crate) fn style_value(app: &SolveApp, c: &Intent) -> Option<Value> {
+    if c.kind != 0 {
+        return None;
+    }
     let style = c.style.checked_sub(1).and_then(|i| ["criss_cross", "floor"].get(i))?;
     Some(json!({"mode": app.session.doc.fabrication_mode().name(), "text": style}))
 }
@@ -186,6 +199,11 @@ pub(crate) fn scene(app: &SolveApp, sc: &mut crate::gpu::GpuScene) {
     let edge = sc.color(crate::viewport::c4(t.intent_floor_edge));
     let picked = sc.color(crate::viewport::c4(t.accent));
     for item in computed(app).overlays.items.iter().filter(|i| i.active) {
+        let (fill, edge) = if item.kind == "hole_process" {
+            (sc.color(crate::viewport::c4(t.intent_insert.gamma_multiply(0.45))), sc.color(crate::viewport::c4(t.intent_insert)))
+        } else {
+            (fill, edge)
+        };
         // The item picked in the Browser: its rims in the accent colour, heavier.
         let (edge, width) = if is_picked(app, item) { (picked, 3.0) } else { (edge, 1.5) };
         for shape in &item.shapes {
@@ -249,7 +267,8 @@ pub(crate) fn overlay(app: &SolveApp, painter: &Painter, proj: &Proj) {
                 }
                 OverlayShape::Label { at: p, text } => {
                     if let Some(pos) = at(*p) {
-                        let colour = if item.active { t.intent_floor_edge } else { t.warning };
+                        let accent = if item.kind == "hole_process" { t.intent_insert } else { t.intent_floor_edge };
+                        let colour = if item.active { accent } else { t.warning };
                         painter.text(pos, egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.0), colour);
                     }
                 }

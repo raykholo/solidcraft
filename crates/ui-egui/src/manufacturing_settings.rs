@@ -458,6 +458,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 expr_row(ui, t("ui.intent.line_width"), &mut d.line_width);
                 expr_row(ui, t("ui.intent.min_wall"), &mut d.min_wall);
             }
+            if action_row(ui, "intent_hole_process", t("ui.intent.kind_hole_process")) {
+                app.start("intent.set");
+            }
             if action_row(ui, "intent_export_setup", t("ui.intent.export_setup")) {
                 d.act = Some(Act::Export);
             }

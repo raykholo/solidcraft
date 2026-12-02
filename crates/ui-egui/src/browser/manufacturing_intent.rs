@@ -43,6 +43,7 @@ const STATES: &[&str] = &["auto", "on", "off"];
 fn kind_label(app: &SolveApp, kind: &str) -> String {
     match kind {
         "print_bridge" => tr!(app, "ui.intent.kind_print_bridge").to_string(),
+        "hole_process" => tr!(app, "ui.intent.kind_hole_process").to_string(),
         other => other.replace('_', " "),
     }
 }
@@ -68,7 +69,9 @@ pub(super) fn rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, _acts:
     if mode.is_none() {
         return;
     }
-    let entries = crate::dialogs_intent::computed(app).entries.clone();
+    let mut entries = crate::dialogs_intent::computed(app).entries.clone();
+    // A kind that only lists candidates (every hole) shows the ones the user chose.
+    entries.retain(|e| !solidcraft_engine::intent::is_candidate(e));
     if entries.is_empty() {
         return;
     }
@@ -263,6 +266,9 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
                 changes.push(set(&pick, json!({"value": style_value(app, style)})));
             }
         }
+        if let Some(change) = hole_recipe(app, ui, &e) {
+            changes.push(change);
+        }
         let label = tr!(app, "ui.intent.item_visible").to_string();
         if ui_kit::checkbox_row(ui, "intent_item_visible", &label, e.visible) {
             changes.push(set(&pick, json!({"visible": !e.visible})));
@@ -276,4 +282,74 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
     if closed {
         app.tree.picked_intent = None;
     }
+}
+
+/// Shared recipe editor in the item panel and Manufacturing settings.
+pub(crate) fn hole_recipe(app: &SolveApp, ui: &mut egui::Ui, e: &Entry) -> Option<Value> {
+    if e.kind != "hole_process" {
+        return None;
+    }
+    let mode = app.session.doc.fabrication_mode();
+    let first = e.target.first()?;
+    let saved = app.session.doc.manufacturing_intent.item(&e.kind, &e.body, first).and_then(|i| i.values.get(&mode));
+    let pick = Pick::of(e);
+    let mut change = None;
+    let tapped = saved.and_then(|v| v.field_text("thread")).is_some();
+    if mode == solidcraft_engine::doc::FabricationMode::Fdm {
+        let mut recipe = usize::from(tapped);
+        ui_kit::choice_row(
+            ui,
+            tr!(app, "ui.intent.item_kind"),
+            "hole_recipe",
+            &mut recipe,
+            &[tr!(app, "ui.intent.insert_preset"), tr!(app, "ui.intent.thread")],
+        );
+        if recipe != usize::from(tapped) {
+            let fields = if recipe == 1 { json!({"thread":"M3x0.5"}) } else { json!({"preset":"m3"}) };
+            return Some(set(&pick, json!({"value":{"mode":mode.name(),"fields":fields}})));
+        }
+    }
+    let fields: &[(&str, &str, &str)] = if mode == solidcraft_engine::doc::FabricationMode::Fdm && !tapped {
+        &[
+            ("preset", "ui.intent.insert_preset", "m3"),
+            ("bore_diameter", "ui.intent.bore_diameter", "4"),
+            ("bore_depth", "ui.intent.bore_depth", "5.7"),
+            ("chamfer", "ui.intent.chamfer", "0.4"),
+        ]
+    } else {
+        &[("thread", "ui.intent.thread", "M3x0.5"), ("depth", "ui.intent.thread_depth", "6")]
+    };
+    for &(key, label, default) in fields {
+        let id = ui.make_persistent_id((&e.body, first, mode.name(), key));
+        let initial = saved
+            .and_then(|v| v.field_text(key).map(str::to_string).or_else(|| v.field_number(key).map(|n| n.to_string())))
+            .unwrap_or_else(|| default.into());
+        let mut text = ui.ctx().data_mut(|d| d.get_temp::<String>(id)).unwrap_or(initial);
+        let (committed, _) = ui_kit::text_row(ui, app.tr_by_id(label), &mut text, default);
+        ui.ctx().data_mut(|d| d.insert_temp(id, text.clone()));
+        if committed {
+            let mut values = serde_json::Map::new();
+            if let Some(solidcraft_engine::doc::IntentValue::Fields { fields }) = saved {
+                for (k, v) in fields {
+                    let v = match v {
+                        solidcraft_engine::doc::IntentValue::Text { value } => json!(value),
+                        solidcraft_engine::doc::IntentValue::Number { value } => json!(value),
+                        solidcraft_engine::doc::IntentValue::Flag { value } => json!(value),
+                        _ => continue,
+                    };
+                    values.insert(k.clone(), v);
+                }
+            }
+            let value = if key == "preset" || key == "thread" {
+                json!(text)
+            } else if let Ok(n) = text.parse::<f64>() {
+                json!(n)
+            } else {
+                continue;
+            };
+            values.insert(key.into(), value);
+            change = Some(set(&pick, json!({"value": {"mode": mode.name(), "fields": values}})));
+        }
+    }
+    change
 }

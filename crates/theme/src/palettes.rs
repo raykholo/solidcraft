@@ -208,6 +208,7 @@ impl Tokens {
             preview_new: Color32::from_rgb(240, 225, 105),
             preview_sketch: Color32::from_rgb(32, 190, 96),
             preview_cut: Color32::from_rgba_unmultiplied_const(232, 84, 44, 110),
+            intent_insert: Color32::from_rgb(150, 60, 170),
             navigator_face: Color32::from_rgb(236, 239, 244),
             navigator_border: Color32::from_rgb(85, 94, 110),
             navigator_text: Color32::from_rgb(38, 42, 50),
@@ -468,6 +469,7 @@ impl Tokens {
         t.joint_axis = Color32::from_rgb(110, 240, 250);
         t.intent_floor = Color32::from_rgba_unmultiplied_const(86, 214, 120, 110);
         t.intent_floor_edge = Color32::from_rgb(34, 140, 66);
+        t.intent_insert = Color32::from_rgb(208, 140, 236);
         t.viewport_top = Color32::from_rgb(46, 52, 64);
         t.viewport_bottom = Color32::from_rgb(46, 52, 64);
         t.grid = Color32::from_rgb(59, 65, 76);

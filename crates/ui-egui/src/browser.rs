@@ -23,7 +23,7 @@ mod occurrence_gizmo_tests;
 mod model;
 
 mod features;
-mod manufacturing_intent;
+pub(crate) mod manufacturing_intent;
 pub(crate) use manufacturing_intent::{Pick as IntentPick, item_items as intent_item_items};
 mod point_clouds;
 pub use point_clouds::CloudPanel;
