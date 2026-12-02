@@ -951,6 +951,34 @@ fn the_chat_may_read_the_design_revision_without_a_notice_or_change() {
 }
 
 #[test]
+fn repeated_revision_polls_run_after_the_turn_change_limit() {
+    // The MCP backend polls before tool calls, even after the agent has used its edits.
+    // These reads must neither ask permission nor turn into repeated refusal notices.
+    for mode in agents::Mode::ALL {
+        let (mut app, tx) = app_in_a_turn();
+        app.preferences.ai_permissions = mode;
+        app.preferences.agent_chat_turn_limit = 1;
+        app.agent_chat.turn.as_mut().unwrap().changes = 1;
+        let expected = app.session.execute("document.revision", &json!({})).unwrap();
+        let items_before = app.agent_chat.items.len();
+        let undo_before = app.session.undo.len();
+        for _ in 0..12 {
+            let reply = ask(&tx, "document.revision", json!({}));
+            frame(&mut app);
+            let response = reply.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+            assert_eq!(response["ok"], true, "{mode:?}: {response}");
+            assert_eq!(response["result"], expected, "{mode:?}: {response}");
+            assert!(app.agent_chat.held.is_empty(), "revision reads must not ask permission");
+            assert_eq!(app.session.undo.len(), undo_before);
+            assert_eq!(app.agent_chat.items.len(), items_before, "revision polls must not add notices");
+            let turn = app.agent_chat.turn.as_ref().unwrap();
+            assert_eq!(turn.changes, 1);
+            assert!(!turn.limit_told, "revision polls must not trigger the change limit");
+        }
+    }
+}
+
+#[test]
 fn identical_gate_refusals_fold_within_one_turn() {
     let (mut app, tx) = app_in_a_turn();
     for _ in 0..8 {
