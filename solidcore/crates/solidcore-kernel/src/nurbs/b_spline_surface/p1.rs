@@ -1887,11 +1887,16 @@ impl BSplineSurface {
         })
         .map_err(SolidError::nurbs_routine(OP_CANON))?;
 
-        // build NMTlib SmBSpline from Nlib Nurb
-        let mut srf = Self::from_gw_nurb(&sur);
-        srf.form = data.form;
-        srf.knot_type = data.knot_type;
-        Ok(srf)
+        // Canonical knots and control points define one basis together. The legacy
+        // from_gw_nurb fixup moves close knots without transforming that net; for
+        // refined Hermite spans it can even merge two triple knots into six.
+        // Keep the supplied basis exactly, including short but nonzero spans.
+        Ok(Self {
+            nurb: Some(sur).into(),
+            form: data.form,
+            knot_type: data.knot_type,
+            ..Self::new()
+        })
     }
 
     /// `sm_CreateConePatch`: the cone (or cylinder) patch of [`create_cone_patch`]
@@ -2717,6 +2722,54 @@ mod tests {
         ));
         assert!(s.copy().gw_nurb().is_none());
         assert!(s.approx_eq(&BSplineSurface::new()));
+    }
+
+    /// Two distinct cubic breakpoints must not be snapped into a sixfold knot.
+    /// Greville control coordinates reproduce the plane (u, v, 0) exactly by
+    /// linear precision, regardless of the widths of its parameter spans.
+    #[test]
+    fn canonical_preserves_refined_chamfer_knots() {
+        let knots = [
+            0.0,
+            0.9999999674885643,
+            0.9999999751022175,
+            0.9999999812582779,
+            0.9999999874143383,
+            0.9999999995343383,
+        ];
+        let mult = [4, 3, 3, 3, 3, 4];
+        let full: Vec<f64> = knots
+            .iter()
+            .zip(mult)
+            .flat_map(|(&u, m)| std::iter::repeat_n(u, m))
+            .collect();
+        let mut points = Vec::new();
+        for i in 0..full.len() - 4 {
+            let u = (full[i + 1] + full[i + 2] + full[i + 3]) / 3.0;
+            points.push(Point3::new(u, 0.0, 0.0));
+            points.push(Point3::new(u, 1.0, 0.0));
+        }
+        let surface = BSplineSurface::create_canonical(&CanonicalSurfaceData {
+            u_degree: 3,
+            v_degree: 1,
+            control_points: &points,
+            form: BSplineSurfaceForm::Unspecified,
+            u_multiplicities: &mult,
+            v_multiplicities: &[2, 2],
+            u_knots: &knots,
+            v_knots: &[0.0, 1.0],
+            knot_type: KnotType::PiecewiseBezierKnots,
+            weights: None,
+            uv_domain: None,
+        })
+        .unwrap();
+        let net = surface.gw_nurb().unwrap();
+        assert_eq!(net.u_knots(), full.as_slice());
+        let pieces = crate::nurbs::srf_tool::p1::decompose_to_bez(net).unwrap();
+        assert!(!pieces.is_empty());
+        let canonical = surface.canonical().unwrap();
+        assert_eq!(canonical.u_multiplicities, mult.to_vec());
+        assert_eq!(canonical.control_points, points);
     }
 
     #[test]
