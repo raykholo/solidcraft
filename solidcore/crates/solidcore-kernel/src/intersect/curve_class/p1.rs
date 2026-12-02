@@ -3364,16 +3364,14 @@ mod tests {
             .unwrap(),
         );
         let size = Vec2::new(2.0, 3.0);
-        assert!(surface_global_point_solve(
-            &k, &surface, size, Point3::new(1.0, 1.0, 2.0),
-        )
-        .unwrap()
-        .is_none());
-        let (gap, _) = surface_global_point_solve(
-            &k, &surface, size, Point3::new(1.0, 1.0, 0.5),
-        )
-        .unwrap()
-        .unwrap();
+        assert!(
+            surface_global_point_solve(&k, &surface, size, Point3::new(1.0, 1.0, 2.0),)
+                .unwrap()
+                .is_none()
+        );
+        let (gap, _) = surface_global_point_solve(&k, &surface, size, Point3::new(1.0, 1.0, 0.5))
+            .unwrap()
+            .unwrap();
         assert!((gap - 0.5).abs() < 1e-6);
     }
 

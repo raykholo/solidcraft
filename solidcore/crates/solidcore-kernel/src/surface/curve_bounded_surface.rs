@@ -176,7 +176,11 @@ impl Surface {
         // its requested value, and equality does not certify a strict exclusion.
         let want = target.next_up();
         let bound = crate::query::distance_bound::surface_distance_lower_bound(
-            k, self, Some(domain), point, want,
+            k,
+            self,
+            Some(domain),
+            point,
+            want,
         );
         match bound {
             Ok(lo) if lo > target => {
