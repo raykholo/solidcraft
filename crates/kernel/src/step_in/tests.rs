@@ -9058,5 +9058,10 @@ fn diagnose_hub_import_25006() {
     for warning in &imported.warnings {
         eprintln!("{warning}");
     }
+    for body in &imported.bodies {
+        eprintln!("BODY {} item #{} closed {} faces {:?}", body.name, body.source_item, body.closed, body.face_origin);
+        let check = body.body.smlib().unwrap().try_clone().unwrap().check_owned(solidcraft_smlib::CheckLevel::All).unwrap();
+        eprintln!("{check:?}");
+    }
     assert!(!imported.bodies.is_empty(), "the attachment must import bodies");
 }
