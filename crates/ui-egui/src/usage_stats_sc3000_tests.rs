@@ -33,14 +33,14 @@ fn make_box(app: &mut SolveApp) {
 #[test]
 fn the_toast_text_is_the_parody_and_not_the_original() {
     let (app, _) = app();
-    let text = solidcraft_ui_text::tr!(app, "sc3000.usage.notice");
+    let text = crate::tr!(app, "sc3000.usage.notice");
     assert!(text.starts_with("SolidCraft 3000 shares usage statistics"), "{text}");
     assert!(text.contains("Enterprise Plus"));
-    assert_ne!(text, solidcraft_ui_text::tr!(app, "usage.notice"));
+    assert_ne!(text, crate::tr!(app, "usage.notice"));
     assert_ne!(text, "sc3000.usage.notice", "the string is in the catalog");
-    assert_eq!(solidcraft_ui_text::tr!(app, "sc3000.usage.accept"), "Accept");
-    assert_eq!(solidcraft_ui_text::tr!(app, "sc3000.usage.accept_all"), "Accept All");
-    assert_eq!(solidcraft_ui_text::tr!(app, "sc3000.usage.remind"), "Remind me in 5 minutes");
+    assert_eq!(crate::tr!(app, "sc3000.usage.accept"), "Accept");
+    assert_eq!(crate::tr!(app, "sc3000.usage.accept_all"), "Accept All");
+    assert_eq!(crate::tr!(app, "sc3000.usage.remind"), "Remind me in 5 minutes");
     assert!(notice_pending(&app));
 }
 
@@ -116,6 +116,6 @@ fn the_switch_goes_back_on_by_itself_with_a_saved_message() {
     assert_eq!(sc3000_switch(&mut app.usage, 10.0 + SC3000_FLIP_BACK_SECONDS), (true, true), "back on, with the message");
     assert_eq!(sc3000_switch(&mut app.usage, 10.0 + SC3000_FLIP_BACK_SECONDS + SC3000_SAVED_SECONDS), (true, false));
     assert_eq!(app.preferences.usage_statistics, preference, "the real setting is never written");
-    assert_eq!(solidcraft_ui_text::tr!(app, "sc3000.usage.saved"), "Your preference has been saved.");
+    assert_eq!(crate::tr!(app, "sc3000.usage.saved"), "Your preference has been saved.");
     assert!(!active(&app));
 }

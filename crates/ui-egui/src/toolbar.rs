@@ -311,7 +311,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 items: Some(&preview_layout),
                 quick_ids: &quick_ids,
                 mark: &|painter, at| solidcraft_look::glyphs::brand_mark(painter, at),
-                name: if cfg!(feature = "sc3000") { solidcraft_ui_text::tr!(app, "sc3000.title") } else { "SolidCraft" },
+                name: if cfg!(feature = "sc3000") { crate::tr!(app, "sc3000.title") } else { "SolidCraft" },
                 leading: crate::parts_library::available(app).then_some(vec2(app_bar::ITEM_HEIGHT, app_bar::ITEM_HEIGHT)),
                 home: app_bar::BarButton { id: "home", icon: "home", tip: tr!(app, "ui.start_page"), enabled: idle, narrow: false, wide_only: false },
                 file: tr!(app, "ui.file"),
@@ -486,7 +486,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 // Clear of the window's edge, so the account link is never cut off.
                 ui.add_space(t.space_8);
                 crate::sc3000_account::strip(app, ui);
-                ui.label(egui::RichText::new(solidcraft_ui_text::tr!(app, "sc3000.maintenance")).size(t.font_small).color(t.text_dim));
+                ui.label(egui::RichText::new(crate::tr!(app, "sc3000.maintenance")).size(t.font_small).color(t.text_dim));
                 let (rect, _) = ui.allocate_exact_size(vec2(t.space_16, t.space_16), egui::Sense::hover());
                 let angle = ui.input(|i| i.time) as f32 * 0.5;
                 let centre = rect.center() + vec2(angle.cos(), angle.sin()) * t.space_4;

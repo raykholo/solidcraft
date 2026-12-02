@@ -806,7 +806,7 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
                 .collect();
             // The parody's extra unit: it changes nothing in the design.
             #[cfg(feature = "sc3000")]
-            v.push(act("sc3000.parsecs", &solidcraft_ui_text::tr!("sc3000.parsecs"), ""));
+            v.push(act("sc3000.parsecs", &crate::tr!("sc3000.parsecs"), ""));
             v
         }
         Target::Navigation => crate::prefs::NAV_PRESETS
