@@ -1338,10 +1338,9 @@ fn faceted_validity_refusal_names_the_failed_check_and_face() {
     let mut body = convert(&mut k, &mesh, 0.05).unwrap();
     let face = body.face_list()[0];
     body.face_mut(face).unwrap().surface = None;
-    let check =
-        solidcore::topology::brep::validation::check_brep(&mut k, &mut body, solidcore::topology::brep::validation::CheckLevel::Level0).unwrap();
-    let error = faceted::validity_error(&check);
+    let check = solidcore_ops::faceted::check_validity(&mut k, &mut body).unwrap();
+    let error = solidcore_ops::faceted::validity_error(&check);
     let report = check.failures().next().unwrap();
     assert!(error.to_string().contains(report.name), "{error}");
-    assert_eq!(error.entity(), Some(solidcore::error::EntityRef::Face(face)));
+    assert_eq!(format!("{:?}", error.entity()), format!("Some(Face({face:?}))"));
 }

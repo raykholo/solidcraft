@@ -154,7 +154,7 @@ pub(super) fn build(k: &mut Kernel, mesh: &TriMesh) -> Result<Brep> {
         || !matches!(check.pointers, solidcore::topology::brep::validation::PointerCheck::Passed)
         || check.assert_valid != Some(true)
     {
-        return Err(validity_error(&check));
+        return Err(solidcore_ops::faceted::validity_error(&check));
     }
     no_unsure_region(&body)?;
     let original = mesh.volume();
@@ -306,40 +306,4 @@ fn face_loops(mesh: &TriMesh, sides: &[(u32, u32)], owner: &Owners, normal: Vec3
         std::mem::swap(first, outer_loop);
     }
     Ok(loops)
-}
-
-/// Preserve the failed invariant and arena location rather than a generic refusal.
-pub(super) fn validity_error(check: &solidcore::topology::brep::validation::BrepCheck) -> solidcore::SolidError {
-    if let Some(report) = check.failures().next() {
-        use solidcore::error::{EntityRef, Failure, topology::TopologyFailure};
-        use solidcore::topology::{EdgeId, EdgeuseId, FaceId, FaceuseId, LoopId, LoopuseId, RegionId, ShellId, VertexId, VertexuseId};
-        let mut failure = Failure::new("mesh conversion: faceted validity", TopologyFailure::Failed(report.name));
-        if let Some(owner) = report.owner {
-            let index = owner.0 as u32;
-            let entity = match report.owner_type {
-                16002 => Some(EntityRef::Face(FaceId::from_index(index))),
-                16003 => Some(EntityRef::Loop(LoopId::from_index(index))),
-                16004 => Some(EntityRef::Loopuse(LoopuseId::from_index(index))),
-                16005 => Some(EntityRef::Edgeuse(EdgeuseId::from_index(index))),
-                16012 => Some(EntityRef::Region(RegionId::from_index(index))),
-                16013 => Some(EntityRef::Shell(ShellId::from_index(index))),
-                16022 => Some(EntityRef::Faceuse(FaceuseId::from_index(index))),
-                16006 => Some(EntityRef::Vertexuse(VertexuseId::from_index(index))),
-                16016 => Some(EntityRef::Edge(EdgeId::from_index(index))),
-                16021 => Some(EntityRef::Vertex(VertexId::from_index(index))),
-                _ => None,
-            };
-            if let Some(entity) = entity {
-                failure = failure.at(entity);
-            }
-        }
-        return failure.into_error();
-    }
-    if !matches!(check.pointers, solidcore::topology::brep::validation::PointerCheck::Passed) {
-        return invalid("faceted ValidatePointers failed without an entity report");
-    }
-    if check.assert_valid != Some(true) {
-        return invalid("faceted AssertValid failed without an entity report");
-    }
-    invalid("faceted manifold-solid check failed (shell topology)")
 }
