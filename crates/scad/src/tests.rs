@@ -222,3 +222,20 @@ fn builtin_and_parenthesized_provenance() {
     let Node::Primitive3 { shape: Primitive3::Cube { size, .. }, .. } = d.tree[0] else { panic!("cube") };
     assert_eq!(size[2], 10.);
 }
+
+#[test]
+fn version_and_echo_compatibility() {
+    let d = run(r#"
+        v = version();
+        assert(v == [2021, 1, 0]);
+        assert(version_num() == v[0]*10000 + v[1]*100 + v[2]);
+        echo();
+        echo(version=version(), number=version_num(), "hello", true, undef, [1, [2]]);
+        echo("child") cube(2);
+        cube(3);
+    "#);
+    assert_eq!(d.tree.len(), 2);
+    assert_eq!(d.diagnostics.iter().filter(|d| d.kind == "echo").count(), 3);
+    let empty = run("echo(version=version());");
+    assert!(empty.tree.is_empty());
+}

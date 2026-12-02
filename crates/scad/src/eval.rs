@@ -578,6 +578,9 @@ impl Engine<'_> {
         let x = num(a);
         let y = num(b);
         let v = match name {
+            // Advertise the language compatibility baseline, not the host package version.
+            "version" => Value::List(vec![number(2021.), number(1.), number(0.)]),
+            "version_num" => number(20210100.),
             "abs" => number(x.abs()),
             "sign" => number(if x == 0. { 0. } else { x.signum() }),
             "sin" => number(x.to_radians().sin()),
