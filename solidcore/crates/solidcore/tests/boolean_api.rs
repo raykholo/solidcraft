@@ -3363,3 +3363,40 @@ fn solids_touching_along_a_line_boolean_exactly_with_or_without_a_naming_scheme(
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+/// Off-axis sphere/cylinder sections are quartics even inside the pair tolerance.
+#[test]
+fn sphere_bore_axis_within_pair_tolerance() {
+    let ball_volume = 4.0 * PI * 2.5_f64.powi(3) / 3.0;
+    for cy in [0.0_f64, 1.2e-5, 1.9e-5, 2e-5, 3e-5] {
+        for (base_z, height, fraction) in [(-3.0, 6.0, 1.0), (0.0, 3.0, 0.5)] {
+            let mut k = Kernel::default();
+            let ball = api::create_sphere(&mut k, Point3::new(0.0, 0.0, 0.0), 2.5).unwrap();
+            let tool_origin = Point3::new(0.0, cy, base_z);
+            let tool = api::create_cylinder(&mut k, tool_origin, 0.4, height).unwrap();
+            let mut result = boolean_difference(&mut k, ball, tool).unwrap();
+            let report = check_brep(&mut k, &mut result, CheckLevel::Level2).unwrap();
+            assert!(
+                report.failures().next().is_none(),
+                "cy={cy}, base_z={base_z}: {:?}",
+                report.lines()
+            );
+            assert!(solidcore::topology::brep::p2::is_manifold_solid(&result).unwrap());
+
+            // The offset disk contains the concentric disk r-d and lies inside
+            // r+d. A concentric through bore leaves 4*pi/3*(R²-r²)^(3/2).
+            // The blind cut removes half of the through bore, by z symmetry.
+            let remaining = |radius: f64| {
+                let napkin_ring = 4.0 * PI / 3.0 * (2.5_f64.powi(2) - radius.powi(2)).powf(1.5);
+                ball_volume - fraction * (ball_volume - napkin_ring)
+            };
+            let volume = volume_of(&k, &mut result);
+            let error = VOLUME_REL_TOL * ball_volume;
+            assert!(
+                volume >= remaining(0.4 + cy.abs()) - error
+                    && volume <= remaining(0.4 - cy.abs()) + error,
+                "cy={cy}, base_z={base_z}: volume {volume}"
+            );
+        }
+    }
+}

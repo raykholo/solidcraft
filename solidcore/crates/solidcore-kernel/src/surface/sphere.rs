@@ -1966,9 +1966,12 @@ impl Sphere {
             return Ok(false);
         }
 
-        // If the sphere center is not on the axis of the cone then just use the
-        // traditional intersector.
-        if dist > tol {
+        // Circles are the exact intersection only when the centre is on the axis.
+        // The pair tolerance bounds intersection error; it does not make offset
+        // axes coaxial. An offset circle can miss the sphere's seam even within
+        // that tolerance. Keep only coordinate-rounding noise on the analytic path.
+        let axis_rounding = EFF_ZERO * (1.0 + cone_orig.max_dimension() + sph_cent.max_dimension());
+        if dist > tol.min(axis_rounding) {
             return Ok(true);
         }
 
