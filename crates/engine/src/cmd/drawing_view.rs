@@ -293,7 +293,7 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(CMD, "Drawing View Snap
             "body?: a sheet-metal body's name (default the last one made); ",
             "scale?: \"paper:model\" (default: the largest ISO 5455 preset at which it lies inside the sheet's drawing space and off its title block; saved either way); ",
             "position_mm?: [x, y] for its centre (default the sheet's centre); ",
-            "turn?: 0 (default), 90, 180 or 270 degrees counter-clockwise → {view, sheet, scale: {text, factor, fitted}, boundary_mm, outside?}. The flat pattern as sheet.flat_pattern reports it: its outlines and cut-outs as visible lines, bends up as chain lines (long dash, dot) and bends down as double-chain lines (long dash, two dots), narrow. Refused as sheet.flat_pattern refuses the body. One undo step; ",
+            "bend_notes?: {template: string (fields {direction}, {angle}, {radius}, angle in degrees, radius in mm), up_mm: number, down_mm: number, other_mm: number (paper text heights 0.5 to 100; other selects non-90° bends)}; turn?: 0 (default), 90, 180 or 270 degrees counter-clockwise → {view, sheet, scale: {text, factor, fitted}, boundary_mm, outside?}. The flat pattern as sheet.flat_pattern reports it: its outlines and cut-outs as visible lines, bends up as chain lines (long dash, dot) and bends down as double-chain lines (long dash, two dots), narrow. Refused as sheet.flat_pattern refuses the body. One undo step; ",
             "no model is evaluated.",
         )),
     CommandSpec::new(DETAIL, "Detail View", crate::checked!("drawing.view.detail", detail))
@@ -2033,7 +2033,13 @@ fn flat(s: &mut Session, p: &Value) -> Result<Value> {
     let turn = request.turn.map(|turn| turn.0).unwrap_or_default();
     let position = request.position_mm.map_or(middle, |p| p.0);
     let id = record.allocate_id(&mut s.ids).map_err(|e| bad(FLAT, e.to_string()))?;
-    let kind = ViewKind::Flat { source, body, turn };
+    let bend_notes = request.bend_notes.map(|n| solidcraft_doc::drawing::view::BendNotes {
+        template: n.template,
+        up_mm: n.up_mm,
+        down_mm: n.down_mm,
+        other_mm: n.other_mm,
+    });
+    let kind = ViewKind::Flat { source, body, turn, bend_notes };
     let one = Scale::new(1.0, 1.0).map_err(|e| bad(FLAT, e.to_string()))?;
     let settings = ViewOverrides { scale: Some(request.scale.map_or(one, |scale| scale.0)), ..ViewOverrides::default() };
     let mut view = View {

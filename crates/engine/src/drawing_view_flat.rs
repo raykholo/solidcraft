@@ -27,6 +27,7 @@ pub struct Flat {
     bends: Vec<(Vec2, Vec2, bool)>,
     /// The box round its outlines.
     pub model: Aabb2,
+    notes: Vec<(Vec2, bool, f64, f64)>,
 }
 
 /// The flat of `of`'s body in `s`'s design, turned as `of` is, then by its view's `rotation`; refused
@@ -49,7 +50,23 @@ pub fn flat_from(reply: &Value, turn: QuarterTurn, rotation: f64, cmd: &str) -> 
     let cut_outs = cut_outs.iter().map(|shape| shape_segs(shape, &turn)).collect::<Option<Vec<_>>>().ok_or_else(|| unread("cutout_shapes"))?;
     let bend = |b: &Value| Some((point(b.get("start")?, &turn)?, point(b.get("end")?, &turn)?, b.get("direction")? == "up"));
     let bends = list(reply, "bends").ok_or_else(|| unread("bends"))?.iter().map(bend).collect::<Option<Vec<_>>>().ok_or_else(|| unread("bends"))?;
-    Ok(Flat { loops: outlines.into_iter().chain(cut_outs).collect(), bends, model })
+    // Cut-outs can split one bend line into several rows. Label the first surviving
+    // stretch once; its midpoint is still on that bend's own line.
+    let mut seen = std::collections::BTreeSet::new();
+    let notes = list(reply, "bends")
+        .into_iter()
+        .flatten()
+        .filter_map(|b| {
+            let index = b.get("bend")?.as_u64()?;
+            if !seen.insert(index) {
+                return None;
+            }
+            let a = point(b.get("start")?, &turn)?;
+            let z = point(b.get("end")?, &turn)?;
+            Some(((a + z) * 0.5, b.get("direction")? == "up", b.get("angle_deg")?.as_f64()?, b.get("radius")?.as_f64()?))
+        })
+        .collect();
+    Ok(Flat { loops: outlines.into_iter().chain(cut_outs).collect(), bends, model, notes })
 }
 
 /// A [`QuarterTurn`] on the flat's own plane, then its view's turn: each point through the turn's
@@ -158,4 +175,28 @@ pub fn bend_dashes_mm(up: bool, group: LineGroup) -> Vec<f64> {
 /// A bend line's dots: one bent up, two bent down.
 fn bend_dots(up: bool) -> usize {
     if up { 1 } else { 2 }
+}
+
+/// Labels anchored to exact bend-line midpoints, in the same frame as the flat strokes.
+impl Flat {
+    pub fn bend_labels(&self, frame: &ViewFrame, options: &solidcraft_doc::drawing::view::BendNotes) -> Vec<(Vec2, String, f64)> {
+        self.notes
+            .iter()
+            .map(|&(at, up, angle, radius)| {
+                let text = options
+                    .template
+                    .replace("{direction}", if up { "UP" } else { "DOWN" })
+                    .replace("{angle}", &angle.to_string())
+                    .replace("{radius}", &radius.to_string());
+                let height = if (angle.abs() - 90.0).abs() > 1e-9 {
+                    options.other_mm
+                } else if up {
+                    options.up_mm
+                } else {
+                    options.down_mm
+                };
+                (frame.paper_map().apply(at), text, height)
+            })
+            .collect()
+    }
 }

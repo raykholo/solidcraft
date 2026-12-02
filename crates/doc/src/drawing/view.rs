@@ -271,6 +271,8 @@ pub enum ViewKind {
         source: u64,
         body: String,
         turn: QuarterTurn,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bend_notes: Option<BendNotes>,
     },
 }
 
@@ -407,6 +409,30 @@ pub const MAX_BODY_BYTES: usize = 255;
 pub struct FlatOf {
     pub body: String,
     pub turn: QuarterTurn,
+    pub bend_notes: Option<BendNotes>,
+}
+
+/// Model-linked bend labels; heights are paper millimetres, selected by bend kind.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BendNotes {
+    pub template: String,
+    pub up_mm: f64,
+    pub down_mm: f64,
+    pub other_mm: f64,
+}
+
+impl BendNotes {
+    pub fn validate(&self) -> Result<()> {
+        require(self.template.len() <= 1024 && !self.template.chars().any(char::is_control), || {
+            "a bend note template is at most 1024 bytes without control characters".into()
+        })?;
+        let rest = self.template.replace("{direction}", "").replace("{angle}", "").replace("{radius}", "");
+        require(!rest.contains(['{', '}']), || "bend note fields are direction, angle and radius".into())?;
+        require([self.up_mm, self.down_mm, self.other_mm].iter().all(|h| h.is_finite() && super::note::CAP_MM.contains(h)), || {
+            "bend note heights are 0.5 to 100 paper mm".into()
+        })
+    }
 }
 
 /// How far a flat pattern view turns its flat on paper, anticlockwise: a quarter turn at a time, so
@@ -814,7 +840,10 @@ impl Drawing {
                 self.check_unparented(view, *source)?;
                 direction.basis().map(|_| ()).map_err(|e| DocError::Invalid(e.to_string()))
             }
-            ViewKind::Flat { source, body, .. } => {
+            ViewKind::Flat { source, body, bend_notes, .. } => {
+                if let Some(notes) = bend_notes {
+                    notes.validate()?;
+                }
                 self.check_unparented(view, *source)?;
                 check_flat_body(body)
             }
@@ -917,7 +946,9 @@ impl Drawing {
         let (source, mut basis, flat) = match chain.last().map(|end| &end.kind) {
             Some(ViewKind::Base { source, view: direction }) => (*source, direction.basis().map_err(|e| DocError::Invalid(e.to_string()))?, None),
             // A flat lies on its own plane, so the turn alone says which way it looks.
-            Some(ViewKind::Flat { source, body, turn }) => (*source, turn.basis(), Some(FlatOf { body: body.clone(), turn: *turn })),
+            Some(ViewKind::Flat { source, body, turn, bend_notes }) => {
+                (*source, turn.basis(), Some(FlatOf { body: body.clone(), turn: *turn, bend_notes: bend_notes.clone() }))
+            }
             _ => return Err(DocError::Invalid(format!("view {} has no base view", ids::encode(id)))),
         };
         let mut cut = None;

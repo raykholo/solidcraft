@@ -1193,6 +1193,18 @@ pub struct FlatParams {
     #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "TurnParam")]
     pub turn: Option<TurnParam>,
+    /// Opt-in bend labels with leaders to their own flat bend lines.
+    pub bend_notes: Option<BendNotesParam>,
+}
+
+/// Bend note template and paper text heights for up, down and non-right-angle bends.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BendNotesParam {
+    pub template: String,
+    pub up_mm: f64,
+    pub down_mm: f64,
+    pub other_mm: f64,
 }
 
 /// How far a flat pattern view is turned on its sheet, counter-clockwise.

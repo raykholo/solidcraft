@@ -6168,3 +6168,92 @@ fn a_view_of_a_linked_design_cant_follow_its_eyes() {
     let e = edit_refused(&mut s, view, json!({"shows": "design"}));
     assert!(e.contains("not supported yet: following the eyes of a linked design"), "{e}");
 }
+
+#[test]
+fn flat_bend_notes_follow_the_bend_table_and_save_their_style() {
+    let mut s = sheet_plate();
+    let table = flat_pattern(&mut s);
+    let (id, _) = flat_view(
+        &mut s,
+        json!({
+            "sheet": "Sheet 1", "body": "Plate", "scale": "1:2", "turn": 90,
+            "bend_notes": {"template": "{direction} {angle}° R{radius}", "up_mm": 3, "down_mm": 4, "other_mm": 5}
+        }),
+    );
+    let d = s.drawing("test").unwrap();
+    let saved = d.to_json().unwrap();
+    assert_eq!(solidcraft_doc::drawing::Drawing::from_json(&saved).unwrap(), *d);
+    let view = d.resolve_view(id).unwrap();
+    let flat = crate::drawing_view::flat(&s, view.flat.as_ref().unwrap(), view.rotation, "test").unwrap();
+    let built = crate::drawing_scene::build(&s, d, d.view(id).unwrap().sheet).unwrap();
+    let group = built.scene.groups.iter().find(|g| g.object == id).unwrap();
+    let texts: Vec<_> = group
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            solidcraft_geom::paper::Item::Text(run) => Some(run.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let bends = table["bends"].as_array().unwrap();
+    assert!(!bends.is_empty());
+    for bend in bends {
+        let direction = if bend["direction"] == "up" { "UP" } else { "DOWN" };
+        let expected = format!("{} {}° R{}", direction, bend["angle_deg"].as_f64().unwrap(), bend["radius"].as_f64().unwrap());
+        assert!(texts.contains(&expected.as_str()), "{texts:?}");
+    }
+    let frame = crate::drawing_view::frame(view.drawn(), view.scale.value, &flat.model, Vec2::ZERO, "test").unwrap();
+    let labels = flat.bend_labels(&frame, view.flat.as_ref().unwrap().bend_notes.as_ref().unwrap());
+    assert_eq!(labels.len(), bends.len());
+    for ((tip, _, height), bend) in labels.iter().zip(bends) {
+        let mid = (point(&bend["start"]) + point(&bend["end"])) * 0.5;
+        // A quarter turn is (-y, x), followed by centring and the 1:2 scale.
+        let expected = (Vec2::new(-mid.y, mid.x) - flat.model.center()) * 0.5;
+        assert!(tip.dist(expected) < 1e-8);
+        let angle = bend["angle_deg"].as_f64().unwrap();
+        let expected_height = if (angle.abs() - 90.0).abs() > 1e-9 {
+            5.0
+        } else if bend["direction"] == "up" {
+            3.0
+        } else {
+            4.0
+        };
+        assert_eq!(*height, expected_height);
+    }
+    // Filled arrow triangles include the exact, transformed bend midpoint as their tip.
+    let centre = d.view_centre(id).unwrap();
+    for (tip, _, _) in labels {
+        assert!(group.items.iter().any(|item| match item {
+            solidcraft_geom::paper::Item::Fill { region } => region.outer.segs.iter().any(|seg| match seg {
+                solidcore_record::Seg2::Line { a, b } => a.dist(tip + centre) < 1e-8 || b.dist(tip + centre) < 1e-8,
+                _ => false,
+            }),
+            _ => false,
+        }));
+    }
+}
+
+#[test]
+fn flat_bend_labels_style_each_kind_and_label_split_bends_once() {
+    use solidcraft_doc::drawing::view::{BendNotes, QuarterTurn};
+    let reply = json!({
+        "outline": [[[0,0],[40,0],[40,40],[0,40]]], "cutout_shapes": [],
+        "bends": [
+            {"bend":1,"start":[0,10],"end":[40,10],"direction":"up","angle_deg":90,"radius":1},
+            {"bend":2,"start":[0,20],"end":[40,20],"direction":"down","angle_deg":90,"radius":2},
+            {"bend":3,"start":[0,30],"end":[10,30],"direction":"down","angle_deg":45,"radius":3},
+            {"bend":3,"start":[20,30],"end":[40,30],"direction":"down","angle_deg":45,"radius":3}
+        ]
+    });
+    let flat = crate::drawing_view::flat_from(&reply, QuarterTurn::None, 0.0, "test").unwrap();
+    let frame = crate::drawing_view::frame(QuarterTurn::None.basis(), "1:1".parse().unwrap(), &flat.model, Vec2::ZERO, "test").unwrap();
+    let style = BendNotes { template: "{direction} {angle}° R{radius}".into(), up_mm: 3.0, down_mm: 4.0, other_mm: 5.0 };
+    assert_eq!(
+        flat.bend_labels(&frame, &style),
+        vec![
+            (Vec2::new(0.0, -10.0), "UP 90° R1".into(), 3.0),
+            (Vec2::ZERO, "DOWN 90° R2".into(), 4.0),
+            (Vec2::new(-15.0, 10.0), "DOWN 45° R3".into(), 5.0),
+        ]
+    );
+}

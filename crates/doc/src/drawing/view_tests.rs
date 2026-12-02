@@ -1397,7 +1397,7 @@ fn an_auxiliary_views_rules_are_kept() {
 fn flat(turn: QuarterTurn) -> (Drawing, IdSource, u64) {
     let (mut d, mut id_source, _) = front();
     let source = d.sources[0].id;
-    let kind = ViewKind::Flat { source, body: "Plate".into(), turn };
+    let kind = ViewKind::Flat { source, body: "Plate".into(), turn, bend_notes: None };
     let id = add(&mut d, &mut id_source, kind, ViewPlace::At([300.0, 150.0]), scaled("1:1"));
     d.validate().unwrap();
     (d, id_source, id)
@@ -1416,7 +1416,7 @@ fn a_flat_view_saves_its_body_and_turn_and_resolves_to_its_basis() {
     assert_eq!(Drawing::from_json(&d.to_json().unwrap()).unwrap(), d);
     let resolved = d.resolve_view(id).unwrap();
     assert_eq!(resolved.basis, QuarterTurn::Quarter.basis());
-    assert_eq!(resolved.flat, Some(FlatOf { body: "Plate".into(), turn: QuarterTurn::Quarter }));
+    assert_eq!(resolved.flat, Some(FlatOf { body: "Plate".into(), turn: QuarterTurn::Quarter, bend_notes: None }));
     let base = d.views.iter().find(|v| matches!(v.kind, ViewKind::Base { .. })).unwrap().id;
     assert_eq!(d.resolve_view(base).unwrap().flat, None);
     assert_eq!(d.view_centre(id).unwrap(), Vec2::new(300.0, 150.0));
@@ -1662,4 +1662,16 @@ fn hidden_bodies_follow_their_chain_and_keep_their_limits() {
         let got = with(bodies.clone());
         assert!(got.contains(why), "{bodies}: {got}");
     }
+}
+
+#[test]
+fn flat_bend_note_styles_validate_templates_and_heights() {
+    use super::BendNotes;
+    let good = BendNotes { template: "{direction} {angle}° R{radius}".into(), up_mm: 3.0, down_mm: 4.0, other_mm: 5.0 };
+    good.validate().unwrap();
+    for height in [f64::NAN, f64::INFINITY, 0.0, 101.0] {
+        assert!(BendNotes { up_mm: height, ..good.clone() }.validate().is_err());
+    }
+    assert!(BendNotes { template: "{bend_angle}".into(), ..good.clone() }.validate().is_err());
+    assert!(BendNotes { template: "x".repeat(1025), ..good }.validate().is_err());
 }

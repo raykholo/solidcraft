@@ -644,9 +644,9 @@ fn built_sheet(s: &Session, drawing: &Drawing, sheet: u64) -> Result<BuiltSheet>
         let (lines, shows) = match sessions.drawing(&choice) {
             Ok((from, failing)) => {
                 let shown = shown.entry(choice.clone()).or_insert_with(|| crate::drawing_view::shown(from));
-                (draw(from, failing, shown, prepared.entry(choice.clone()).or_default(), *id, view), SourceKey::of(shown))
+                (draw(from, drawing, failing, shown, prepared.entry(choice.clone()).or_default(), *id, view), SourceKey::of(shown))
             }
-            Err(why) => (draw(s, &[], &Err(why), &mut PreparedBodies::default(), *id, view), None),
+            Err(why) => (draw(s, drawing, &[], &Err(why), &mut PreparedBodies::default(), *id, view), None),
         };
         owners.extend(lines.owners.clone().map(|of| (*id, choice, of)));
         drawn.push((*id, *centre, lines, shows));
@@ -919,6 +919,7 @@ fn draw_fill(drawing: &Drawing, record: &SketchFill, regions: Option<&FillRegion
 /// A view's lines for a sheet scene, centred on the view, or why it has none.
 #[derive(Clone, Debug)]
 struct Drawn {
+    fonts: Vec<Font>,
     group: Option<Arc<Group>>,
     status: Status,
     stats: Option<Stats>,
@@ -1042,6 +1043,7 @@ impl Lettering {
 /// The bodies its exact lines need come from `prepared`, as the sheet's other views left them.
 fn draw(
     s: &Session,
+    drawing: &Drawing,
     failing: &[String],
     shown: &std::result::Result<ShownSet, Unmeasured>,
     prepared: &mut PreparedBodies,
@@ -1049,7 +1051,7 @@ fn draw(
     view: &DrawnView,
 ) -> Drawn {
     if let Some(of) = &view.flat {
-        return draw_flat(s, id, view, of);
+        return draw_flat(s, drawing, id, view, of);
     }
     // What the view chooses to show ([`crate::drawing_view::measured`]), and its reference parts' reach.
     let measured = crate::drawing_view::measured(shown, view).map(|(set, extents)| {
@@ -1069,7 +1071,17 @@ fn draw(
         (Some(state), Some(uncut)) => Some(format!("{state}; {uncut}")),
         (state, uncut) => state.or(uncut),
     };
-    let none = |status| Drawn { group: None, status, stats: None, boundary, frame: None, owners: None, why: why.clone(), hatches: Vec::new() };
+    let none = |status| Drawn {
+        fonts: Vec::new(),
+        group: None,
+        status,
+        stats: None,
+        boundary,
+        frame: None,
+        owners: None,
+        why: why.clone(),
+        hatches: Vec::new(),
+    };
     let styles = Styles::from(&view.view);
     let not_drawable = crate::drawing_view::not_cut_yet(view).or_else(|| crate::drawing_view::not_detailed_yet(view));
     if let Some(why) = not_drawable.or_else(|| crate::drawing_view::not_drawable_apart(view)) {
@@ -1158,6 +1170,7 @@ fn draw(
             }
             let owners = Some(Arc::new(Owners { bodies: set.into_owned().bodies, items }));
             Drawn {
+                fonts: Vec::new(),
                 group: Some(Arc::new(group)),
                 status: Status::Drawn,
                 stats: Some(lines.stats),
@@ -1266,11 +1279,12 @@ fn hatch_items(hatched: &[crate::drawing_view::BodyHatch], group: LineGroup) -> 
 
 /// Flat pattern view `id`, drawing as `view` does, of its body's flat `of` ([`crate::drawing_view::flat`]):
 /// centred on the view as [`draw`]'s lines are. Its lines name no body, so nothing is picked on them.
-fn draw_flat(s: &Session, id: u64, view: &ResolvedView, of: &FlatOf) -> Drawn {
+fn draw_flat(s: &Session, d: &Drawing, id: u64, view: &ResolvedView, of: &FlatOf) -> Drawn {
     let flat = crate::drawing_view::flat(s, of, view.rotation, CMD);
     let placing = crate::drawing_view::flat_measured(&flat);
     let boundary = crate::drawing_view::placed(view, placing, Vec2::ZERO, CMD).ok().map(|placed| placed.boundary);
-    let none = |status| Drawn { group: None, status, stats: None, boundary, frame: None, owners: None, why: None, hatches: Vec::new() };
+    let none =
+        |status| Drawn { fonts: Vec::new(), group: None, status, stats: None, boundary, frame: None, owners: None, why: None, hatches: Vec::new() };
     if let Some(why) = crate::drawing_view::not_drawable_flat(view) {
         return none(Status::Failed(why.into()));
     }
@@ -1282,18 +1296,39 @@ fn draw_flat(s: &Session, id: u64, view: &ResolvedView, of: &FlatOf) -> Drawn {
         Ok(frame) => frame,
         Err(e) => return none(Status::Failed(reason(e))),
     };
-    let group = crate::drawing_view::flat_group(&flat, &frame, id, view.line_group.value);
+    let mut group = crate::drawing_view::flat_group(&flat, &frame, id, view.line_group.value);
+    let mut fonts = Vec::new();
+    let mut why = None;
+    if let Some(options) = &of.bend_notes {
+        let lettering = PaperFonts::new(&d.font, &d.language, true);
+        for (tip, text, height) in flat.bend_labels(&frame, options) {
+            let note = Note {
+                id,
+                anchor: Anchor::View(id),
+                at: [tip.x + 12.0, tip.y + 8.0],
+                content: Default::default(),
+                cap_mm: Some(height),
+                align: Some(solidcraft_geom::cell::HAlign::Left),
+                branches: Vec::new(),
+            };
+            let paper = crate::drawing_note_paper::note_group(&note, &text, &[tip], LineKind::Thin.width_mm(view.line_group.value), &lettering);
+            group.items.extend(paper.group.items);
+            fonts.extend(paper.fonts);
+            why = why.or(paper.why);
+        }
+    }
     if group.records() > MAX_RECORDS {
         return none(Status::Failed(format!("its lines are more than a paper scene's {MAX_RECORDS} records: choose a smaller scale")));
     }
     Drawn {
+        fonts,
         group: Some(Arc::new(group)),
         status: Status::Drawn,
         stats: None,
         boundary,
         frame: Some(frame),
         owners: None,
-        why: None,
+        why,
         hatches: Vec::new(),
     }
 }
@@ -2133,7 +2168,7 @@ fn assemble<D: Borrow<Drawn>>(
         let mut status = drawn.status.clone();
         let mut lines = None;
         if let Some(group) = &drawn.group {
-            match assembly.add(group, &[], centre, DrawnFor::View) {
+            match assembly.add(group, &drawn.fonts, centre, DrawnFor::View) {
                 Ok(bounds) => {
                     lines = Some(bounds);
                     if let Some(frame) = drawn.frame {
@@ -3485,7 +3520,7 @@ impl ViewJob {
             _ => crate::drawing_view::shown(&copy),
         };
         // One view a job, so nothing it prepares is lent to another.
-        let mut drawn = draw(&copy, &failing, &shown, &mut PreparedBodies::default(), ticket.view, &ticket.resolved);
+        let mut drawn = draw(&copy, &drawing, &failing, &shown, &mut PreparedBodies::default(), ticket.view, &ticket.resolved);
         if panicked {
             drawn.status = Status::Failed(COPY_PANICKED.into());
         }
