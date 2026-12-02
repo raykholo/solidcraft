@@ -44,7 +44,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&LIP_CONTRACT)
         .output(output_schema_for::<FeatureResult>)
         .params(
-            "face: [x,y,z] on the rim face of a shelled body; width, height; type?: lip|groove; gap? (groove clearance); side?: inside|outside (which rim edge); body?",
+            "face: [x,y,z] on a planar face; width, height; type?: lip|groove; gap? (groove clearance); side?: inside|outside (outside follows the outer boundary, ignoring holes); body?",
         ),
     CommandSpec::new("plastic.snap_fit", "Snap Fit", crate::checked!("plastic.snap_fit", snap_fit)).begins_edit()
         .at("PLASTIC", "CREATE")
@@ -549,6 +549,21 @@ mod tests {
         assert!(s.model.state().body("Body1").is_some_and(|b| b.body.validity().is_empty()));
         let after = volume(&mut s);
         assert!(rel(after, before + 200.0) < 1e-6, "{after} vs {}", before + 200.0);
+    }
+
+    #[test]
+    fn outside_lip_and_groove_work_on_solid_faces() {
+        for kind in ["lip", "groove"] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10}));
+            run(
+                &mut s,
+                "plastic.lip",
+                json!({"face": [20, 1, 10], "width": 1, "height": 2, "side": "outside", "type": kind, "gap": 0}),
+            );
+            let want = 12000.0 + if kind == "lip" { 272.0 } else { -272.0 };
+            assert!(rel(volume(&mut s), want) < 1e-6);
+        }
     }
 
     #[test]

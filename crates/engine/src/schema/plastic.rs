@@ -344,7 +344,7 @@ plastic_vector!(
     RimFace,
     direction: false,
     "`face` must be a point [x, y, z] on the rim face",
-    "A point in mm on the planar rim face of a shelled body, round its opening: [x, y, z] or {\"x\", \"y\", \"z\"}."
+    "A point in mm on a planar face (a shell rim for inside, any outer boundary for outside): [x, y, z] or {\"x\", \"y\", \"z\"}."
 );
 plastic_vector!(
     /// Snap Fit's `hook`.
@@ -409,7 +409,7 @@ pub struct BossParams {
     pub common: FeatureCommon,
 }
 
-/// Add a lip or a groove: a band along one edge of a shelled body's rim face, raised for a lip
+/// Add a lip or a groove: a band along a planar face's boundary, raised for a lip
 /// and cut for a groove, so two halves of a case fit together. A lip joins the body and a groove
 /// cuts it. One undo step.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -427,11 +427,12 @@ pub struct LipParams {
     #[serde(default)]
     pub gap: Option<LengthExpr>,
     #[serde(default)]
+    /// Outside follows the face's outer boundary, including on solid bodies and faces with holes.
     pub side: Option<LipSideParam>,
     /// True: the band runs along the outside edge, as `side: outside` does. Default: false.
     #[serde(default)]
     pub outside: Option<bool>,
-    /// The shelled body, by name. Default: the body at `face`.
+    /// The body, by name. Default: the body at `face`.
     #[serde(default)]
     pub body: Option<String>,
     /// What a lip's join makes of pieces that share no face. Default: separate.

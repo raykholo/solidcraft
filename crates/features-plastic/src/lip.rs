@@ -173,6 +173,28 @@ fn rim_loops(asm: &Assembly, fi: usize, n: Vec3) -> Result<(Vec<AUse>, Vec<AUse>
     Ok(if ta >= tb { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) })
 }
 
+/// Select the requested boundary and keep every other loop on the remaining face.
+/// Outside is meaningful even when the face has no cavity, or has several holes.
+fn band_loops(asm: &Assembly, fi: usize, n: Vec3, outside: bool) -> Result<(Vec<AUse>, Vec<Vec<AUse>>)> {
+    if !outside {
+        let (outer, inner) = rim_loops(asm, fi, n)?;
+        return Ok((inner, vec![outer]));
+    }
+    let f = asm.faces.get(fi).and_then(Option::as_ref).ok_or_else(|| fail("face"))?;
+    let plane = Plane::from_normal(Vec3::ZERO, n).ok_or_else(|| fail("rim plane"))?;
+    let mut outer = None;
+    for (i, lp) in f.loops.iter().enumerate() {
+        let area = profile(&pieces(asm, lp, n)?, &plane)?.signed_area();
+        if outer.is_none_or(|(_, best)| area > best) {
+            outer = Some((i, area));
+        }
+    }
+    let (index, _) = outer.ok_or_else(|| fail("face has no boundary"))?;
+    let along = f.loops.get(index).ok_or_else(|| fail("boundary"))?.clone();
+    let others = f.loops.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, lp)| lp.clone()).collect();
+    Ok((along, others))
+}
+
 fn profile(pieces: &[Piece], plane: &Plane) -> Result<Loop2> {
     let mut pieces = pieces.to_vec();
     // A source edge's vertex may be within its own tolerance of the circle rather than on it.
@@ -223,8 +245,7 @@ pub fn rim_band(body: &Body, at: Vec3, width: f64, free: f64, outside: bool) -> 
     let (fi, n) = face_at(body, &rec, at)?;
     guard("rim band", || {
         let asm = Assembly::from_record(&rec)?;
-        let (outer, inner) = rim_loops(&asm, fi, n)?;
-        let along = if outside { outer } else { inner };
+        let (along, _) = band_loops(&asm, fi, n, outside)?;
         let p = pieces(&asm, &along, n)?;
         let tol = (body.size() * 1e-5).max(1e-7);
         let plane = Plane::from_normal(at, n).ok_or_else(|| fail("rim plane"))?;
@@ -349,29 +370,35 @@ pub fn raise_band(body: &Body, at: Vec3, width: f64, height: f64, outside: bool)
     let (fi, n) = face_at(body, &rec, at)?;
     guard("lip", || {
         let mut asm = Assembly::from_record(&rec)?;
-        let (outer, inner) = rim_loops(&asm, fi, n)?;
-        let (along, other) = if outside { (outer, inner) } else { (inner, outer) };
+        let (along, others) = band_loops(&asm, fi, n, outside)?;
         let face = asm.faces.get_mut(fi).and_then(Option::take).ok_or_else(|| fail("face"))?;
         let below = pieces(&asm, &along, n)?;
         let moved = offset_loop(&below, n, width, tol)?;
         // Where the band's far edge lies against the face's other loop, decided by the kernel from
         // the two loops' exact lines and arcs, loops within `tol` (from the body's size) meeting.
         let plane = Plane::from_normal(at, n).ok_or_else(|| fail("rim plane"))?;
-        let (far, other_loop) = (profile(&moved, &plane)?, profile(&pieces(&asm, &other, n)?, &plane)?);
+        let far = profile(&moved, &plane)?;
         // The kernel's offset meets only neighbouring pieces: moved past a neck narrower than
         // twice the band, the far edge crosses itself, and bounds no face.
         if loop_crosses_itself(&far, tol).ok_or_else(|| fail("whether the band's far edge crosses itself"))? {
             return Err(LipRefusal::BandCrossesItself.into());
         }
-        let placed = loop_placement(&far, &other_loop, tol).ok_or_else(|| fail("where the band's far edge lies"))?;
-        // The band's edge follows the outer loop (the other is the hole) or the hole (the other is
-        // the outer loop): it clears the other loop on the face's side, or reaches past it.
-        let past = match placed {
-            LoopPlacement::Coincident => return Err(LipRefusal::BandFillsRim.into()),
-            LoopPlacement::Crossing => return Err(LipRefusal::BandCrossesRim.into()),
-            LoopPlacement::Inside => outside,
-            LoopPlacement::Outside => !outside,
-        };
+        let mut past = false;
+        for other in &others {
+            let other_loop = profile(&pieces(&asm, other, n)?, &plane)?;
+            let placed = loop_placement(&far, &other_loop, tol).ok_or_else(|| fail("where the band's far edge lies"))?;
+            // The band's edge follows the outer loop (the other is the hole) or the hole (the other is
+            // the outer loop): it clears the other loop on the face's side, or reaches past it.
+            past = match placed {
+                LoopPlacement::Coincident => return Err(LipRefusal::BandFillsRim.into()),
+                LoopPlacement::Crossing => return Err(LipRefusal::BandCrossesRim.into()),
+                LoopPlacement::Inside => outside,
+                LoopPlacement::Outside => !outside,
+            };
+            if past && others.len() > 1 {
+                return Err(LipRefusal::BandCrossesRim.into());
+            }
+        }
         let k = moved.len();
         let up = n * height;
         // The band's other edge, on the face, and the band's top edges above both.
@@ -411,7 +438,11 @@ pub fn raise_band(body: &Body, at: Vec3, width: f64, height: f64, outside: bool)
         // (The band's edge runs the face's way round: a hole when the band follows the inner
         // loop, the outer loop when it follows the outer.) A band that reaches past the other
         // loop leaves the underside of its overhang: facing the other way, the other loop outside.
-        let rest_loops = if outside != past { vec![cedges.clone(), other] } else { vec![other, cedges.clone()] };
+        let rest_loops = if outside != past {
+            std::iter::once(cedges.clone()).chain(others).collect()
+        } else {
+            others.into_iter().chain(std::iter::once(cedges.clone())).collect()
+        };
         let rest = AFace {
             surface: face.surface.clone(),
             nurbs: face.nurbs.clone(),

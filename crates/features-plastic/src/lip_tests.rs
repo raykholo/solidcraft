@@ -266,3 +266,23 @@ fn raise_band_refuses_a_band_whose_far_edge_crosses_itself_at_a_neck() {
     let text = raise_band(&plate, at, 3.0, 2.0, true).unwrap_err().to_string();
     assert!(text.contains("crosses itself"), "{text}");
 }
+
+/// The 40 by 30 outside boundary leaves a 38 by 28 inset, irrespective of
+/// holes away from that band. The raised volume is (1200 - 1064) * 2.
+#[test]
+fn outside_band_on_solid_faces_preserves_inner_holes() {
+    for holes in [vec![], vec![Loop2::circle(Vec2::new(10.0, 15.0), 2.0), Loop2::circle(Vec2::new(30.0, 15.0), 2.0)]] {
+        let region = Region2 {
+            outer: Loop2::polygon(&[Vec2::ZERO, Vec2::new(40.0, 0.0), Vec2::new(40.0, 30.0), Vec2::new(0.0, 30.0)]),
+            holes,
+        };
+        let b = extrude(&Plane::XY, &[region], 0.0, 10.0).unwrap().pop().unwrap();
+        let at = Vec3::new(20.0, 1.0, 10.0);
+        let raised = raise_band(&b, at, 1.0, 2.0, true).unwrap();
+        assert!(raised.validity().is_empty(), "{:?}", raised.validity());
+        let before = measure(&b).unwrap().volume;
+        assert!((measure(&raised).unwrap().volume - before - 272.0).abs() < 1e-5);
+        let (_, band) = rim_band(&b, at, 1.0, 0.0, true).unwrap();
+        assert!((band.outer.signed_area() + band.holes.iter().map(Loop2::signed_area).sum::<f64>() - 136.0).abs() < 1e-7);
+    }
+}

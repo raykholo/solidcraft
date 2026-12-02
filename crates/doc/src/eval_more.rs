@@ -3324,45 +3324,47 @@ pub(super) fn plastic_eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &F
             if !(g >= 0.0) {
                 return Err(DocError::Invalid("the groove's gap must not be negative".into()));
             }
-            let plane = Plane::from_normal(face.0, n).ok_or_else(|| DocError::Invalid("rim plane".into()))?;
-            let tol = (mb.body.size() * 1e-3).max(1e-3);
-            let mesh = mb.body.mesh(&solidcraft_kernel::MeshTolerance::chord(tol))?;
-            let slice = FaceSlice { mesh: &mesh, plane, at: face.0, n, tol };
-            let mut loops = slice.loops(0.0);
-            loops.sort_by(|a, b| b.signed_area().abs().total_cmp(&a.signed_area().abs()));
-            let ccw = |l: &Ring<Vec2>| if l.signed_area() < 0.0 { l.iter().rev().copied().collect::<Ring<_>>() } else { l.clone() };
-            // The inner edge is an opening (the cavity under a rim): not the foot of a boss or a
-            // wall standing on the face, whose side the band would run against.
-            let opening = |l: &Ring<Vec2>| {
-                let eps = (tol * 4.0).max(1e-3);
-                l.edges().filter_map(|(a, b)| Some(((*a + *b) * 0.5, (*b - *a).normalized()?))).take(3).any(|(m, t)| {
-                    // Just over the face, inside the loop (to the left of a ccw loop's edges).
-                    let q = plane.to_world(m + Vec2::new(-t.y, t.x) * eps) + n * eps;
-                    !mesh.contains(q)
-                })
-            };
-            let outer = loops.first().map(ccw);
-            let openings: Vec<Ring<Vec2>> = loops.iter().skip(1).map(ccw).filter(|l| opening(l)).collect();
-            // A rim runs round one opening, the cavity; smaller ones (a screw hole) may sit in it.
-            // Openings alike in size (a plate's holes) leave no edge that is the rim's.
-            let alike = match openings.as_slice() {
-                [a, b, ..] => b.signed_area().abs() > 0.5 * a.signed_area().abs(),
-                _ => false,
-            };
-            let (Some(_), Some(_), false) = (outer, openings.first(), alike) else {
-                // A solid box top has no opening: Shell that face first, then pick the rim
-                // around the cavity (#10437).
-                let what = match (loops.len(), openings.len()) {
-                    (0 | 1, _) => "Lip needs the rim of a shelled body: Shell a face open first, then pick the rim around that opening (a face with an outer edge and an inner hole)"
-                        .to_string(),
-                    (_, 0) => "Lip needs a rim around an opening: this face's inner edges are where other features stand on it, not a shell cavity. Shell a face open, then pick that rim"
-                        .to_string(),
-                    (_, k) => format!(
-                        "Lip needs one clear opening as the rim: this face has {k} openings alike in size (for example a plate of holes). Shell one cavity, or pick a rim that rings a single opening"
-                    ),
+            if !*outside {
+                let plane = Plane::from_normal(face.0, n).ok_or_else(|| DocError::Invalid("rim plane".into()))?;
+                let tol = (mb.body.size() * 1e-3).max(1e-3);
+                let mesh = mb.body.mesh(&solidcraft_kernel::MeshTolerance::chord(tol))?;
+                let slice = FaceSlice { mesh: &mesh, plane, at: face.0, n, tol };
+                let mut loops = slice.loops(0.0);
+                loops.sort_by(|a, b| b.signed_area().abs().total_cmp(&a.signed_area().abs()));
+                let ccw = |l: &Ring<Vec2>| if l.signed_area() < 0.0 { l.iter().rev().copied().collect::<Ring<_>>() } else { l.clone() };
+                // The inner edge is an opening (the cavity under a rim): not the foot of a boss or a
+                // wall standing on the face, whose side the band would run against.
+                let opening = |l: &Ring<Vec2>| {
+                    let eps = (tol * 4.0).max(1e-3);
+                    l.edges().filter_map(|(a, b)| Some(((*a + *b) * 0.5, (*b - *a).normalized()?))).take(3).any(|(m, t)| {
+                        // Just over the face, inside the loop (to the left of a ccw loop's edges).
+                        let q = plane.to_world(m + Vec2::new(-t.y, t.x) * eps) + n * eps;
+                        !mesh.contains(q)
+                    })
                 };
-                return Err(DocError::Invalid(what));
-            };
+                let outer = loops.first().map(ccw);
+                let openings: Vec<Ring<Vec2>> = loops.iter().skip(1).map(ccw).filter(|l| opening(l)).collect();
+                // A rim runs round one opening, the cavity; smaller ones (a screw hole) may sit in it.
+                // Openings alike in size (a plate's holes) leave no edge that is the rim's.
+                let alike = match openings.as_slice() {
+                    [a, b, ..] => b.signed_area().abs() > 0.5 * a.signed_area().abs(),
+                    _ => false,
+                };
+                let (Some(_), Some(_), false) = (outer, openings.first(), alike) else {
+                    // A solid box top has no opening: Shell that face first, then pick the rim
+                    // around the cavity (#10437).
+                    let what = match (loops.len(), openings.len()) {
+                        (0 | 1, _) => "Lip needs the rim of a shelled body: Shell a face open first, then pick the rim around that opening (a face with an outer edge and an inner hole)"
+                            .to_string(),
+                        (_, 0) => "Lip needs a rim around an opening: this face's inner edges are where other features stand on it, not a shell cavity. Shell a face open, then pick that rim"
+                            .to_string(),
+                        (_, k) => format!(
+                            "Lip needs one clear opening as the rim: this face has {k} openings alike in size (for example a plate of holes). Shell one cavity, or pick a rim that rings a single opening"
+                        ),
+                    };
+                    return Err(DocError::Invalid(what));
+                };
+            }
             // A lip: the band raised from the rim's own faces, its walls continuing the walls below.
             if !*groove {
                 let b = solidcraft_features_plastic::lip::raise_band(&mb.body, face.0, w, h, *outside)?;
