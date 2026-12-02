@@ -1472,7 +1472,6 @@ fn an_importer_claims_extensions_needs_formats_and_never_mixes_with_commands() {
     refused(&|v| v["runtime"]["entries"][0]["extensions"] = json!(["xb_"]), "extensions");
     refused(&|v| v["runtime"]["entries"][0]["extensions"] = json!(["_"]), "extensions");
     refused(&|v| v["runtime"]["entries"][0]["extensions"] = json!(["X_B"]), "extensions");
-    refused(&|v| v["runtime"]["entries"][0]["extensions"] = json!(["x-b"]), "extensions");
     let mut underscored = importer();
     underscored["runtime"]["entries"][0]["extensions"] = json!(["x_b", "x_t", "xmt_txt"]);
     let u_runtime = parse(&underscored).unwrap().runtime.unwrap();
@@ -1515,6 +1514,38 @@ fn exporter() -> Value {
                     "input_schema":{"type":"object","properties":{"units":{"type":"string","enum":["mm","in"]}}}}],
         "limits":{"fuel":1000,"memory_mib":512,"deadline_ms":300000}
     }})
+}
+
+#[test]
+fn format_slots_accept_hyphenated_extensions_and_match_whole_suffixes() {
+    for mut value in [importer(), exporter()] {
+        value["runtime"]["entries"][0]["extensions"] = json!(["onshape-bundle", "x-b"]);
+        let runtime = parse(&value).unwrap().runtime.unwrap();
+        let slot = &runtime.entries[0];
+        for path in ["x.onshape-bundle", "/x/Part.ONSHAPE-BUNDLE", "part.x-b"] {
+            if slot.kind == EntryKind::Importer {
+                assert_eq!(runtime.importer_for(Path::new(path)).map(|e| e.name.as_str()), Some("convert"));
+            } else {
+                assert!(slot.writes(Path::new(path)), "{path}");
+            }
+        }
+        for path in ["x.bundle", "x.onshapebundle", "x.onshape-bundle.zip"] {
+            assert!(!slot.claims(Path::new(path)) && !slot.writes(Path::new(path)), "{path}");
+        }
+        for extensions in [
+            json!(["-xb"]),
+            json!(["xb-"]),
+            json!(["-"]),
+            json!(["Onshape-bundle"]),
+            json!(["onshape.bundle"]),
+            json!(["onshape/bundle"]),
+            json!(["onshape-bundle", "onshape-bundle"]),
+            json!(["abcdefghijklmnopq"]),
+        ] {
+            value["runtime"]["entries"][0]["extensions"] = extensions;
+            assert!(matches!(parse(&value), Err(HostError::InvalidManifest { field, .. }) if field.ends_with(".extensions")));
+        }
+    }
 }
 
 #[test]
