@@ -99,7 +99,7 @@ fn top_up_has_nothing_to_buy_and_ok_closes_the_note() {
     h.frames(3);
     click(&mut h, "sc3000_credits:note:top_up");
     assert!(h.app.help.sc3000_credits.top_up && h.app.help.sc3000_credits.note.is_none());
-    assert!(h.widget(solidcraft_ui_text::tr!("sc3000.credits.top_up_body")).is_some());
+    assert!(h.widget(crate::tr!("sc3000.credits.top_up_body")).is_some());
     assert!(rect_of("sc3000_credits:top_up:parody").is_some(), "the parody line is on the page");
     click(&mut h, "sc3000_credits:top_up:close");
     assert!(!h.app.help.sc3000_credits.top_up);
