@@ -1577,6 +1577,8 @@ pub struct GpuImage {
     pub rgba: Arc<Vec<u8>>,
     /// Bottom-left, bottom-right, top-right, top-left of the image.
     pub corners: [[f32; 3]; 4],
+    /// Supporting face triangles in image UVs; None draws the whole reference rectangle.
+    pub triangles: Option<Arc<Vec<[[f32; 2]; 3]>>>,
     pub opacity: f32,
 }
 
@@ -5269,6 +5271,10 @@ pub fn frame_key(cb: &Frame) -> u64 {
         img.size.hash(&mut h);
         img.corners.iter().flatten().for_each(|v| v.to_bits().hash(&mut h));
         img.opacity.to_bits().hash(&mut h);
+        img.triangles.is_some().hash(&mut h);
+        if let Some(triangles) = &img.triangles {
+            triangles.iter().flatten().flatten().for_each(|v| v.to_bits().hash(&mut h));
+        }
     }
     clouds::hash_clouds(&cb.clouds, &mut h);
     match &cb.access {
@@ -5590,10 +5596,22 @@ impl Renderer {
             }
             let c = img.corners;
             let uv = [[0.0_f32, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-            let mut bytes = Vec::with_capacity(6 * IMG_SIZE);
-            for k in [0, 1, 2, 0, 2, 3] {
-                for v in c[k].iter().chain(&uv[k]).chain(std::iter::once(&img.opacity)) {
+            let mut bytes = Vec::new();
+            let mut vertex = |p: [f32; 3], tex: [f32; 2]| {
+                for v in p.iter().chain(&tex).chain(std::iter::once(&img.opacity)) {
                     bytes.extend_from_slice(&v.to_le_bytes());
+                }
+            };
+            if let Some(triangles) = &img.triangles {
+                for tex in triangles.iter().flatten() {
+                    let p = std::array::from_fn(|axis| {
+                        c[0][axis] + tex[0] * (c[1][axis] - c[0][axis]) + (1.0 - tex[1]) * (c[3][axis] - c[0][axis])
+                    });
+                    vertex(p, *tex);
+                }
+            } else {
+                for k in [0, 1, 2, 0, 2, 3] {
+                    vertex(c[k], uv[k]);
                 }
             }
             if let Some(b) = upload(device, "sc_image_quad", &bytes, IMG_SIZE) {
@@ -7604,7 +7622,7 @@ mod tests {
     }
 
     fn image(version: u64) -> super::GpuImage {
-        super::GpuImage { id: 1, version, size: [2, 2], rgba: std::sync::Arc::new(vec![0; 16]), corners: [[0.0; 3]; 4], opacity: 1.0 }
+        super::GpuImage { id: 1, version, size: [2, 2], rgba: std::sync::Arc::new(vec![0; 16]), corners: [[0.0; 3]; 4], triangles: None, opacity: 1.0 }
     }
 
     fn access(version: u64) -> super::AccessMap {
@@ -7662,6 +7680,13 @@ mod tests {
         ] {
             assert_ne!(base, changed, "{what} must draw again");
         }
+        let whole_image = key(|f| f.images.push(image(1)));
+        let clipped_image = key(|f| {
+            let mut img = image(1);
+            img.triangles = Some(std::sync::Arc::new(vec![[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]]));
+            f.images.push(img);
+        });
+        assert_ne!(whole_image, clipped_image, "face coverage changes must redraw even when image pixels are unchanged");
         // The comparison a frame makes: only a frame drawn into a texture has a picture to blit,
         // and only the picture with the same content is shown again.
         assert!(super::can_reuse(true, Some(base), base));

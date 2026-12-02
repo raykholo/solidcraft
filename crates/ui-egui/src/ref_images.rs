@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use egui::{Color32, Mesh, Shape, TextureHandle, TextureId, pos2};
 use solidcraft_engine::doc::{blob::Blob, canvas::Canvas};
+use solidcraft_engine::geom::prelude::*;
 
 use crate::SolveApp;
 use crate::gpu::GpuImage;
@@ -64,8 +65,100 @@ fn pixels(c: &Canvas) -> Option<Decoded> {
     })
 }
 
+// UV triangles are display data only: exact anchors choose the supporting face.
+type ImageTriangles = Arc<Vec<[[f32; 2]; 3]>>;
+
+struct Clipped {
+    state: Arc<solidcraft_engine::doc::ModelState>,
+    corners: solidcraft_engine::doc::canvas::CanvasCorners,
+    plane: solidcraft_engine::doc::PlaneRef,
+    triangles: ImageTriangles,
+}
+
+thread_local! {
+    static CLIPPED: RefCell<HashMap<u64, Clipped>> = RefCell::new(HashMap::new());
+}
+
+fn face_triangles(app: &SolveApp, c: &Canvas) -> Option<ImageTriangles> {
+    use solidcraft_engine::doc::{PlaneRef, face_anchor::plane_face_anchor};
+    let mut plane = &c.plane;
+    while let PlaneRef::Offset { base, .. } | PlaneRef::Flipped { base, .. }
+        | PlaneRef::AtAngle { base, .. } | PlaneRef::ThroughPoint { base, .. } = plane
+    {
+        plane = base;
+    }
+    // An unnamed legacy face reference also serves as a saved fixed plane. Without
+    // attachment identity, preserve that reference rather than making its image vanish.
+    if !matches!(plane, PlaneRef::Face { name: Some(_), .. } | PlaneRef::Face { anchor: Some(_), .. }) {
+        return None;
+    }
+    let empty = || Some(Arc::new(Vec::new()));
+    let state = app.session.model.state();
+    let doc = &app.session.doc;
+    let Ok((_, corners)) = doc.canvas_local_corners(&doc.param_values().0, c, &state) else { return empty() };
+    CLIPPED.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(m) = cache.get(&c.id)
+            && Arc::ptr_eq(&m.state, &state) && m.corners == corners && m.plane == c.plane
+        {
+            return Some(m.triangles.clone());
+        }
+        let attachment = || {
+            if let Some(anchor) = plane_face_anchor(&c.plane) {
+                let body = doc.anchored_body(&state, &anchor.target)?;
+                let (faces, _) = doc.anchored_face_indices(&state, body, &anchor.target).ok()?;
+                Some((body, faces, anchor.source_to_author(doc, c.component, body).ok()?))
+            } else if let PlaneRef::Face { at, name: Some(name), .. } = plane {
+                let hit = solidcraft_engine::doc::naming::locate_face(&state, name, *at)?;
+                let body = state.bodies.get(hit.body)?;
+                Some((body, vec![hit.face], doc.model_body_offset(body).copied().unwrap_or(solidcraft_engine::doc::IDENTITY)))
+            } else {
+                None
+            }
+        };
+        let Some((body, faces, transform)) = attachment() else { return empty() };
+        let mesh = body.mesh();
+        let [bl, br, _, tl] = corners;
+        let (u, v) = (br - bl, tl - bl);
+        let (uu, uv, vv) = (u.dot(u), u.dot(v), v.dot(v));
+        let det = uu * vv - uv * uv;
+        if !det.is_finite() || det <= 0.0 {
+            return empty();
+        }
+        let mut triangles = Vec::new();
+        for (t, face) in mesh.triangles.iter().zip(&mesh.tri_face) {
+            if !faces.contains(&(*face as usize)) {
+                continue;
+            }
+            let Some(tri) = mesh.tri(t) else { continue };
+            let xy = tri.map(|p| {
+                let d = solidcraft_engine::doc::apply_point(&transform, p) - bl;
+                let (du, dv) = (d.dot(u), d.dot(v));
+                [((du * vv - dv * uv) / det) as f32, (1.0 - (dv * uu - du * uv) / det) as f32]
+            });
+            if xy.iter().flatten().all(|x| x.is_finite()) {
+                let polygon = clip_image_triangle(xy);
+                if let Some(first) = polygon.first().copied() {
+                    for pair in polygon.get(1..).unwrap_or_default().windows(2) {
+                        if let Some(&[b, c]) = pair.first_chunk::<2>() {
+                            triangles.push([first, b, c]);
+                        }
+                    }
+                }
+            }
+        }
+        let triangles = Arc::new(triangles);
+        cache.insert(c.id, Clipped { state: state.clone(), corners, plane: c.plane.clone(), triangles: triangles.clone() });
+        Some(triangles)
+    })
+}
+
 fn forget_removed(app: &SolveApp) {
     let doc = &app.session.doc;
+    let state = app.session.model.state();
+    CLIPPED.with(|m| {
+        m.borrow_mut().retain(|id, cached| Arc::ptr_eq(&cached.state, &state) && doc.canvases.iter().any(|c| c.id == *id));
+    });
     PIXELS.with(|m| m.borrow_mut().retain(|id, _| doc.canvases.iter().any(|c| c.id == *id)));
     TEX.with(|t| t.borrow_mut().retain(|id, _| doc.canvases.iter().any(|c| c.id == *id)));
 }
@@ -124,9 +217,10 @@ fn placed_canvases(app: &SolveApp) -> Vec<(&Canvas, solidcraft_engine::doc::canv
     let state = app.session.model.state();
     let placed = app.session.placed_document();
     let placements = placed.placements();
+    let world_names = WorldNames::new(&placed, &state);
     let isolated = app.session.visibility.before_isolate.is_some() && app.preferences.isolate_others == IsolateShow::Hidden;
     let isolate_ctx = isolated.then(|| {
-        let names = WorldNames::new(&placed, &state);
+        let names = &world_names;
         let owned: Vec<(u64, String)> = placed.model_body_components(&state).into_iter().zip(state.bodies.iter().map(|b| b.name.clone())).collect();
         (names, owned)
     });
@@ -139,7 +233,10 @@ fn placed_canvases(app: &SolveApp) -> Vec<(&Canvas, solidcraft_engine::doc::canv
         // An anchored canvas follows its sketch's points in the sketch's component frame.
         let Ok((owner, local)) = doc.canvas_local_corners(&vals, c, &state) else { continue };
         let edited = app.tree.canvas_panel.as_ref().is_some_and(|p| p.canvas == c.id);
-        let face_own = isolated.then(|| face_body(app, c)).flatten();
+        let face_own = face_body(app, c);
+        if face_own.is_some() && app.ui.visual_style == 2 {
+            continue;
+        }
 
         for (comp, path, m) in &placements {
             if *comp != owner {
@@ -147,6 +244,12 @@ fn placed_canvases(app: &SolveApp) -> Vec<(&Canvas, solidcraft_engine::doc::canv
             }
             if !path.is_empty() && !app.session.occurrence_visible(path) {
                 continue;
+            }
+            if let Some(body) = &face_own {
+                let names = &world_names;
+                if !app.session.body_visible(&names.name(body, owner, path)) {
+                    continue;
+                }
             }
             if let Some((names, owned)) = &isolate_ctx
                 && !edited
@@ -183,7 +286,7 @@ pub fn gpu_images(app: &SolveApp) -> Vec<GpuImage> {
         .filter_map(|(c, corners)| {
             let (version, size, rgba) = pixels(c)?;
             let corners = corners.map(|p| [p.x as f32, p.y as f32, p.z as f32]);
-            Some(GpuImage { id: c.id, version, size, rgba, corners, opacity: c.opacity.clamp(0.0, 1.0) as f32 })
+            Some(GpuImage { id: c.id, version, size, rgba, corners, triangles: face_triangles(app, c), opacity: c.opacity.clamp(0.0, 1.0) as f32 })
         })
         .collect()
 }
@@ -205,6 +308,28 @@ fn texture(ctx: &egui::Context, c: &Canvas) -> Option<TextureId> {
     })
 }
 
+/// Clip a display triangle to the picture rectangle, shared by both viewport paths.
+fn clip_image_triangle(tri: [[f32; 2]; 3]) -> Vec<[f32; 2]> {
+    let mut polygon = tri.to_vec();
+    for (axis, edge, greater) in [(0, 0.0, true), (0, 1.0, false), (1, 0.0, true), (1, 1.0, false)] {
+        let mut clipped = Vec::new();
+        let Some(mut prev) = polygon.last().copied() else { break };
+        let inside = |p: [f32; 2]| if greater { p[axis] >= edge } else { p[axis] <= edge };
+        for point in polygon {
+            if inside(point) != inside(prev) {
+                let t = (edge - prev[axis]) / (point[axis] - prev[axis]);
+                clipped.push([prev[0] + t * (point[0] - prev[0]), prev[1] + t * (point[1] - prev[1])]);
+            }
+            if inside(point) {
+                clipped.push(point);
+            }
+            prev = point;
+        }
+        polygon = clipped;
+    }
+    polygon
+}
+
 /// CPU viewport only: the images over the rendered model.
 pub fn show(app: &SolveApp, ui: &egui::Ui, painter: &egui::Painter, proj: &Proj) {
     if app.viewport.gpu.is_some() {
@@ -217,6 +342,52 @@ pub fn show(app: &SolveApp, ui: &egui::Ui, painter: &egui::Painter, proj: &Proj)
         let (corner, u, v) = (arr(bl), arr(br - bl), arr(tl - bl));
         let tint = Color32::from_white_alpha((c.opacity.clamp(0.0, 1.0) * 255.0) as u8);
         let mut mesh = Mesh::with_texture(tex);
+        if let Some(triangles) = face_triangles(app, c) {
+            for &[first, b, c] in triangles.iter() {
+                // egui interpolates UVs in screen space. Keep the same small cells
+                // as the reference-rectangle path so oblique pictures remain faithful.
+                let tri = [first, b, c];
+                let extent = (0..2)
+                    .map(|axis| {
+                        let lo = tri.iter().map(|p| p[axis]).fold(f32::INFINITY, f32::min);
+                        let hi = tri.iter().map(|p| p[axis]).fold(f32::NEG_INFINITY, f32::max);
+                        hi - lo
+                    })
+                    .fold(0.0_f32, f32::max);
+                let steps = (extent * CELLS as f32).ceil().clamp(1.0, CELLS as f32) as usize;
+                let uv = |i: usize, j: usize| {
+                    let (s, t) = (i as f32 / steps as f32, j as f32 / steps as f32);
+                    [
+                        first[0] + s * (b[0] - first[0]) + t * (c[0] - first[0]),
+                        first[1] + s * (b[1] - first[1]) + t * (c[1] - first[1]),
+                    ]
+                };
+                let mut emit = |tri: [[f32; 2]; 3]| {
+                    let vertices: Option<Vec<_>> = tri
+                        .into_iter()
+                        .map(|uv| {
+                            let p = bl + (br - bl) * f64::from(uv[0]) + (tl - bl) * f64::from(1.0 - uv[1]);
+                            Some(egui::epaint::Vertex { pos: proj.to_screen(p)?, uv: pos2(uv[0], uv[1]), color: tint })
+                        })
+                        .collect();
+                    if let Some(vertices) = vertices {
+                        let base = mesh.vertices.len() as u32;
+                        mesh.vertices.extend(vertices);
+                        mesh.add_triangle(base, base + 1, base + 2);
+                    }
+                };
+                for i in 0..steps {
+                    for j in 0..steps - i {
+                        emit([uv(i, j), uv(i + 1, j), uv(i, j + 1)]);
+                        if i + j + 1 < steps {
+                            emit([uv(i + 1, j), uv(i + 1, j + 1), uv(i, j + 1)]);
+                        }
+                    }
+                }
+            }
+            painter.add(Shape::mesh(mesh));
+            continue;
+        }
         let mut ok = true;
         for j in 0..=CELLS {
             for i in 0..=CELLS {
@@ -384,6 +555,41 @@ mod codec_tests {
 
         h.app.run("browser.unisolate", json!({})).unwrap();
         assert_eq!(super::gpu_images(&h.app).len(), 1, "Unisolate brings the image back");
+    }
+
+    #[test]
+    fn decal_coverage_follows_holes_body_visibility_and_wireframe() {
+        use serde_json::json;
+        let mut h = crate::scenario::Harness::new();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(400, 200, image::Rgba([255_u8; 4])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let data = scratch.join(format!("decal-coverage-{}.png", std::process::id())).to_string_lossy().into_owned();
+        std::fs::write(&data, png.get_ref()).unwrap();
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 10})).unwrap();
+        h.app.run("canvas.decal", json!({"path": data, "face": [20, 15, 10], "width": 20})).unwrap();
+        let covers = |img: &crate::gpu::GpuImage, p: [f32; 2]| {
+            img.triangles.as_ref().unwrap().iter().any(|t| {
+                let cross = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+                let e = [cross(t[0], t[1]), cross(t[1], t[2]), cross(t[2], t[0])];
+                e.iter().all(|e| *e >= 0.0) || e.iter().all(|e| *e <= 0.0)
+            })
+        };
+        let before = super::gpu_images(&h.app).remove(0);
+        assert!(covers(&before, [0.5, 0.5]));
+        h.app.run("solid.hole", json!({"position": [20, 15, 10], "diameter": 6, "body": "Body1"})).unwrap();
+        let after = super::gpu_images(&h.app).remove(0);
+        assert!(!covers(&after, [0.5, 0.5]), "hole centre has no image triangles");
+        assert!(covers(&after, [0.05, 0.5]), "face outside the hole retains the picture");
+        h.app.run("browser.visibility", json!({"visible": false, "items": ["Body1"]})).unwrap();
+        assert!(super::gpu_images(&h.app).is_empty());
+        h.app.run("browser.visibility", json!({"visible": true, "items": ["Body1"]})).unwrap();
+        h.app.ui.visual_style = 2;
+        assert!(super::gpu_images(&h.app).is_empty());
+        h.app.run("canvas.insert", json!({"path": data, "plane": "XY", "width": 20})).unwrap();
+        assert_eq!(super::gpu_images(&h.app).len(), 1, "tracing canvases remain in wireframe");
+        std::fs::remove_file(data).unwrap();
     }
 
     /// A decal on a face of an isolated body stays; one on a body the Isolate hid goes (#24879).
