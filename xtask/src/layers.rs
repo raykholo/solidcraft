@@ -63,6 +63,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("develop", Class::Layer(1)),
     // print bridges: the one-layer floors a hole needs, found on a record through the kernel interface
     ("print-bridges", Class::Layer(1)),
+    ("hole-fits", Class::Layer(1)),
     // the B-rep kernel, solidcore (the Rust port of NVIDIA's SMLib, ADR 0002); only the kernel uses it
     ("smlib", Class::Layer(1)),
     // STEP (ISO 10303) exchange structure and geometry, no modelling backend
@@ -150,6 +151,7 @@ pub const INTRA_LAYER_ORDER: &[&[&str]] = &[
     &["kernel", "sketch"],
     &["kernel", "develop"],
     &["kernel", "print-bridges"],
+    &["kernel", "hole-fits"],
     &["io", "exchange"],
     &["cadmpeg", "io"],
 ];

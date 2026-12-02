@@ -36,6 +36,7 @@ use std::sync::Arc;
 use solidcraft_doc::{Document, FabricationMode, FdmSettings, IntentSetup, IntentState, IntentValue, ModelBody, ModelState, SetupTarget};
 use solidcraft_io::Format;
 
+pub mod hole_fit;
 pub mod print_bridge;
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -219,6 +220,8 @@ pub struct Skipped {
 /// What an export added to its own copy of the model, and what it left out.
 #[derive(Debug, Default)]
 pub struct Added {
+    /// Fit callouts for formats that carry manufacturing annotations.
+    pub notes: Vec<String>,
     /// The bodies the copy now also holds.
     pub names: Vec<String>,
     /// Each added body with the body it belongs to, so a later step that moves bodies (laying
@@ -305,6 +308,11 @@ pub trait IntentKind: Sync {
         Ok(())
     }
 
+    /// Name a new item on exact picked faces, before it has a saved value.
+    fn pick(&self, _cx: &Ctx, _instance: &str, _faces: &[usize]) -> Result<Option<Suggestion>, String> {
+        Ok(None)
+    }
+
     /// The face names that hold a thing at a picked point where no rule found one (for print
     /// bridges, the two faces of a picked circular edge), when the kind lets a person say `on`
     /// there. Default none: the kind takes only what its search finds.
@@ -347,7 +355,7 @@ pub trait IntentKind: Sync {
 }
 
 /// Every kind there is. Adding a kind: one module and one line here.
-pub static REGISTRY: &[&dyn IntentKind] = &[&print_bridge::PrintBridge];
+pub static REGISTRY: &[&dyn IntentKind] = &[&print_bridge::PrintBridge, &hole_fit::HoleFit];
 
 #[cfg(test)]
 thread_local! {

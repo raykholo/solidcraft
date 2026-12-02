@@ -611,7 +611,7 @@ fn an_intent_item_has_its_own_menu_style_and_pick() {
     let listed = h.app.run("intent.list", json!({})).unwrap();
     assert_eq!((listed["items"][0]["state"].as_str(), listed["items"][0]["style"].as_str()), (Some("auto"), Some("criss_cross")), "{listed}");
     // The Print bridges tool takes a style for each pick: Keep sends none, the others send theirs.
-    let value = |style| crate::dialogs_intent::style_value(&h.app, &crate::dialogs_intent::Intent { state: 0, style });
+    let value = |style| crate::dialogs_intent::style_value(&h.app, &crate::dialogs_intent::Intent { state: 0, style, fit: String::new() });
     assert_eq!(
         (value(0), value(1), value(2)),
         (None, Some(json!({"mode": "fdm", "text": "criss_cross"})), Some(json!({"mode": "fdm", "text": "floor"})))

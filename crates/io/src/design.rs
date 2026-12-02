@@ -5941,7 +5941,7 @@ mod tests {
         use solidcraft_doc::{FabricationMode, FdmSettings, IntentState, IntentValue, SetupTarget, ValueChange};
         let mut doc = Document::new("Intent");
         assert!(!String::from_utf8_lossy(&crate::write_design(&doc).unwrap()).contains("manufacturing_intent"), "none set, nothing written");
-        let profile = FdmSettings { direction: [0.0, 1.0, 0.0], layer_height: 0.3, line_width: 0.6, min_wall: 1.2 };
+        let profile = FdmSettings { direction: [0.0, 1.0, 0.0], layer_height: 0.3, line_width: 0.6, min_wall: 1.2, hole_fit_offset: 0.25 };
         let print = doc.add_setup("Prusa PLA", FabricationMode::Fdm, SetupTarget::Design, profile.clone()).unwrap();
         let mill = doc.add_setup("Mill", FabricationMode::Cnc, SetupTarget::Body { body: "Body1".into() }, FdmSettings::default()).unwrap();
         assert_eq!((print.as_str(), mill.as_str()), ("setup-1", "setup-2"));

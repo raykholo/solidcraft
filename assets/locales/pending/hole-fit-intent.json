@@ -1,0 +1,34 @@
+{
+  "ar": {
+    "ui.intent.hole_fit": "ملاءمة الثقب",
+    "ui.intent.hole_fit_offset": "تعويض قطر الثقب"
+  },
+  "de": {
+    "ui.intent.hole_fit": "Bohrungspassung",
+    "ui.intent.hole_fit_offset": "Bohrungsdurchmesserausgleich"
+  },
+  "en": {
+    "ui.intent.hole_fit": "Hole fit",
+    "ui.intent.hole_fit_offset": "Hole diameter compensation"
+  },
+  "he": {
+    "ui.intent.hole_fit": "התאמת חור",
+    "ui.intent.hole_fit_offset": "פיצוי קוטר חור"
+  },
+  "ja": {
+    "ui.intent.hole_fit": "穴のはめあい",
+    "ui.intent.hole_fit_offset": "穴径補正"
+  },
+  "ko": {
+    "ui.intent.hole_fit": "구멍 끼워맞춤",
+    "ui.intent.hole_fit_offset": "구멍 지름 보정"
+  },
+  "vi": {
+    "ui.intent.hole_fit": "Kiểu lắp lỗ",
+    "ui.intent.hole_fit_offset": "Bù đường kính lỗ"
+  },
+  "zh": {
+    "ui.intent.hole_fit": "孔配合",
+    "ui.intent.hole_fit_offset": "孔径补偿"
+  }
+}

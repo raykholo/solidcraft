@@ -1041,3 +1041,55 @@ fn mesh_notes_about_added_bridges_are_put_in_plain_words() {
     assert!(out[0].starts_with("`Print bridge 1`: its mesh is a little coarser") && !out[0].contains("Points"), "{out:?}");
     assert!(out[1].starts_with("Plate: face 3"), "other bodies' notes pass unchanged: {out:?}");
 }
+
+#[test]
+fn hole_fit_offsets_only_the_fdm_export_copy() {
+    let mut s = plate(false);
+    let timeline: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    run(
+        &mut s,
+        "intent.set",
+        json!({"kind":"hole_fit", "body":"Plate", "point":[18,15,2], "state":"on", "value":{"mode":"none", "text":"iso H7 6"}}),
+    );
+    let world = s.world_state().unwrap();
+    let nominal = world.body("Plate").unwrap().body.volume_at(1e-6).unwrap();
+    let setup = s.doc.active_setup().unwrap().clone();
+    let mut copy = (*world).clone();
+    let added = crate::intent::apply_on_copy(&s.doc, &mut copy, &[], solidcraft_io::Format::Step, &setup).unwrap();
+    assert!(added.skipped.is_empty(), "{:?}", added.skipped);
+    assert!(copy.body("Plate").unwrap().body.volume_at(1e-6).unwrap() < nominal);
+    assert_eq!(s.world_state().unwrap().body("Plate").unwrap().body.volume_at(1e-6).unwrap(), nominal);
+    let mut cnc = setup.clone();
+    cnc.process = FabricationMode::Cnc;
+    let mut copy = (*world).clone();
+    let added = crate::intent::apply_on_copy(&s.doc, &mut copy, &[], solidcraft_io::Format::Step, &cnc).unwrap();
+    assert!(added.notes.iter().any(|n| n.contains("H7") && n.contains("+0.012/0")));
+    assert_eq!(copy.body("Plate").unwrap().body.volume_at(1e-6).unwrap(), nominal);
+    assert_eq!(timeline["features"], serde_json::from_str::<Value>(&s.doc.to_json()).unwrap()["features"]);
+}
+
+#[test]
+fn hole_fit_states_profiles_and_lost_targets() {
+    let mut s = plate(false);
+    let set = json!({"kind":"hole_fit", "body":"Plate", "point":[18,15,2], "state":"auto", "value":{"mode":"none", "text":"press"}});
+    run(&mut s, "intent.set", set.clone());
+    let report = run(&mut s, "intent.list", json!({"kind":"hole_fit"}));
+    assert_eq!(report["items"][0]["status"], "ok");
+    assert_eq!(report["items"][0]["state"], "auto");
+    let face = report["items"][0]["target"][0].clone();
+    run(&mut s, "intent.set", json!({"kind":"hole_fit", "body":"Plate", "face":face, "state":"off"}));
+    let report = run(&mut s, "intent.list", json!({"kind":"hole_fit"}));
+    assert_eq!(report["items"][0]["active"], false);
+    run(&mut s, "intent.setup.set", json!({"hole_fit_offset": 0.3}));
+    assert_eq!(s.doc.active_setup().unwrap().profile.hole_fit_offset, 0.3);
+    for value in [json!(-1), json!(11), json!("invalid")] {
+        assert!(s.execute("intent.setup.set", &json!({"hole_fit_offset":value})).is_err());
+    }
+    run(&mut s, "intent.set", json!({"kind":"hole_fit", "body":"Plate", "face":face, "state":"on"}));
+    run(&mut s, "intent.setup.set", json!({"min_wall": 20}));
+    let report = run(&mut s, "intent.list", json!({"kind":"hole_fit"}));
+    assert_eq!(report["items"][0]["status"], "no_longer_fits");
+    s.doc_mut().manufacturing_intent.items.iter_mut().find(|i| i.kind == "hole_fit").unwrap().target.faces = vec!["missing".into()];
+    let report = run(&mut s, "intent.list", json!({"kind":"hole_fit"}));
+    assert_eq!(report["items"][0]["status"], "lost");
+}

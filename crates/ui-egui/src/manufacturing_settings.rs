@@ -39,6 +39,7 @@ struct Fields {
     layer_height: String,
     line_width: String,
     min_wall: String,
+    hole_fit_offset: String,
     direction: usize,
     target: usize,
 }
@@ -59,6 +60,7 @@ pub struct ManufacturingSettings {
     layer_height: String,
     line_width: String,
     min_wall: String,
+    hole_fit_offset: String,
     /// An index into [`AXES`], or `AXES.len()` for the setup's own direction.
     direction: usize,
     /// 0 for the whole design, else 1 + the place of the body in `bodies`.
@@ -90,6 +92,7 @@ pub fn open(app: &mut SolveApp) {
         layer_height: String::new(),
         line_width: String::new(),
         min_wall: String::new(),
+        hole_fit_offset: String::new(),
         direction: 0,
         target: 0,
         drafts: BTreeMap::new(),
@@ -122,6 +125,7 @@ fn stash(app: &SolveApp, d: &mut ManufacturingSettings) {
             layer_height: d.layer_height.clone(),
             line_width: d.line_width.clone(),
             min_wall: d.min_wall.clone(),
+            hole_fit_offset: d.hole_fit_offset.clone(),
             direction: d.direction,
             target: d.target,
         };
@@ -140,6 +144,7 @@ fn load(app: &SolveApp, d: &mut ManufacturingSettings, at: usize) {
     d.bodies.dedup();
     let Some(setup) = at.checked_sub(1).and_then(|i| app.session.doc.manufacturing_intent.setups.get(i)) else { return };
     if let Some(f) = d.drafts.get(&setup.id).cloned() {
+        d.hole_fit_offset = f.hole_fit_offset.clone();
         (d.name, d.process, d.layer_height, d.line_width, d.min_wall, d.direction, d.target) =
             (f.name, f.process, f.layer_height, f.line_width, f.min_wall, f.direction, f.target);
         return;
@@ -149,6 +154,7 @@ fn load(app: &SolveApp, d: &mut ManufacturingSettings, at: usize) {
     d.direction = AXES.iter().position(|a| *a == setup.profile.direction).unwrap_or(AXES.len());
     d.layer_height = format!("{} mm", setup.profile.layer_height);
     d.line_width = format!("{} mm", setup.profile.line_width);
+    d.hole_fit_offset = format!("{} mm", setup.profile.hole_fit_offset);
     d.min_wall = format!("{} mm", setup.profile.min_wall);
     d.target = match &setup.target {
         SetupTarget::Design => 0,
@@ -193,7 +199,9 @@ fn prepare(app: &SolveApp, id: &str, d: &Fields, bodies: &[String]) -> Result<Op
         changed = true;
     }
     if process == FabricationMode::Fdm {
-        let (Some(layer), Some(line), Some(wall)) = (millimetres(&d.layer_height), millimetres(&d.line_width), millimetres(&d.min_wall)) else {
+        let (Some(layer), Some(line), Some(wall), Some(offset)) =
+            (millimetres(&d.layer_height), millimetres(&d.line_width), millimetres(&d.min_wall), millimetres(&d.hole_fit_offset))
+        else {
             return Err(solidcraft_ui_text::tr_by_id("error.intent_layer").to_string());
         };
         let direction = AXES.get(d.direction).copied().unwrap_or(was.profile.direction);
@@ -205,6 +213,7 @@ fn prepare(app: &SolveApp, id: &str, d: &Fields, bodies: &[String]) -> Result<Op
             ("layer_height", layer, was.profile.layer_height),
             ("line_width", line, was.profile.line_width),
             ("min_wall", wall, was.profile.min_wall),
+            ("hole_fit_offset", offset, was.profile.hole_fit_offset),
         ] {
             if now != then {
                 params[key] = json!(now);
@@ -457,6 +466,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 expr_row(ui, t("ui.intent.layer_height"), &mut d.layer_height);
                 expr_row(ui, t("ui.intent.line_width"), &mut d.line_width);
                 expr_row(ui, t("ui.intent.min_wall"), &mut d.min_wall);
+                expr_row(ui, t("ui.intent.hole_fit_offset"), &mut d.hole_fit_offset);
             }
             if action_row(ui, "intent_export_setup", t("ui.intent.export_setup")) {
                 d.act = Some(Act::Export);

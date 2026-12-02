@@ -56,6 +56,9 @@ pub struct SetupAddParams {
     /// FDM: the thinnest wall the print may keep, in mm (0 to 100; 0 is off). Default 0.8.
     #[serde(default)]
     pub min_wall: Option<f64>,
+    /// Additional hole diameter compensation, 0 to 10 mm.
+    #[serde(default)]
+    pub hole_fit_offset: Option<f64>,
     /// Make it the active setup. Default: only when no setup is active.
     #[serde(default)]
     pub activate: Option<bool>,
@@ -89,6 +92,9 @@ pub struct SetupSetParams {
     /// FDM: the thinnest wall in mm (0 to 100; 0 is off).
     #[serde(default)]
     pub min_wall: Option<f64>,
+    /// Additional hole diameter compensation, 0 to 10 mm.
+    #[serde(default)]
+    pub hole_fit_offset: Option<f64>,
 }
 
 /// Move a counterbore's printing bridge from the hole to manufacturing intent. Only an older
@@ -273,6 +279,8 @@ pub struct SetupOut {
     pub line_width: f64,
     /// FDM: the thinnest wall in mm (0: not checked).
     pub min_wall: f64,
+    /// Additional hole diameter compensation in mm.
+    pub hole_fit_offset: f64,
     /// It is the active setup.
     pub active: bool,
 }
@@ -410,11 +418,11 @@ mod tests {
     fn schemas_and_the_key_check_agree() {
         assert_keys(
             input_schema_for::<SetupAddParams>(),
-            &["activate", "body", "direction", "layer_height", "line_width", "min_wall", "name", "process"],
+            &["activate", "body", "direction", "hole_fit_offset", "layer_height", "line_width", "min_wall", "name", "process"],
         );
         assert_keys(
             input_schema_for::<SetupSetParams>(),
-            &["body", "direction", "layer_height", "line_width", "min_wall", "name", "process", "setup"],
+            &["body", "direction", "hole_fit_offset", "layer_height", "line_width", "min_wall", "name", "process", "setup"],
         );
         assert_keys(input_schema_for::<super::MoveFromHoleParams>(), &["feature"]);
         assert_keys(input_schema_for::<SetupRemoveParams>(), &["setup"]);

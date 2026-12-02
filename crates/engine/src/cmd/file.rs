@@ -3892,7 +3892,7 @@ fn export_to(
             parts,
             format,
             &name,
-            &s.doc.metadata,
+            &super::intent::with_intent_notes(&s.doc.metadata, &note.notes, format),
             quality,
             export_thumbnail(s, format, bodies).as_deref(),
         )?;

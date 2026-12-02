@@ -339,6 +339,23 @@ impl ModelBody {
         Ok(section)
     }
 
+    /// Replace the shape on an export copy, preserving placement and provenance while clearing
+    /// measurements, meshes and certificates that belonged to the nominal shape.
+    pub fn reshaped(&self, body: Body) -> ModelBody {
+        ModelBody {
+            source_name: self.source_name.clone(),
+            source_transform: self.source_transform,
+            support_frame: self.support_frame,
+            component: self.component,
+            transferred: self.transferred,
+            split_from: self.split_from.clone(),
+            imported: self.imported.clone(),
+            envelope: self.envelope,
+            sheet: self.sheet,
+            ..ModelBody::new(self.name.clone(), body, self.feature)
+        }
+    }
+
     /// A newly evaluated body with empty caches; a constructor adds its provenance afterward.
     pub fn new(name: String, body: Body, feature: u64) -> Self {
         ModelBody {

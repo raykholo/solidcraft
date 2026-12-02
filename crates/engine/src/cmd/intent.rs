@@ -30,12 +30,12 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("print_face")
         .contract(&SETUP_ADD_CONTRACT)
         .output(crate::schema::output_schema_for::<SetupResult>)
-        .params("name; process: none | fdm | cnc; body?: name (the setup is for that body; default the whole design); direction?: [x, y, z] (FDM: the layers stack along it, up when printing; any non-zero length; default +Z); layer_height?: mm, 0.01 to 5 (FDM, default 0.2); line_width?: mm, 0.05 to 5 (FDM, default 0.45); min_wall?: mm, 0 to 100 (FDM, default 0.8; 0 is off); activate?: bool (default: only when no setup is active) → {setup, setups}: a way the design is made. A design can have several (a part printed and machined, two printers). The first becomes the active setup, which the view shows. File > Export writes the active setup's intent when the view shows it (file.export's manufacturing_intent); intent.setup.export always applies its own setup. Saved in the design; the model never changes. Undoable"),
+        .params("name; process: none | fdm | cnc; body?: name (the setup is for that body; default the whole design); direction?: [x, y, z] (FDM: the layers stack along it, up when printing; any non-zero length; default +Z); layer_height?: mm, 0.01 to 5 (FDM, default 0.2); line_width?: mm, 0.05 to 5 (FDM, default 0.45); hole_fit_offset?: mm, 0 to 10 (additional hole diameter compensation, default 0); min_wall?: mm, 0 to 100 (FDM, default 0.8; 0 is off); activate?: bool (default: only when no setup is active) → {setup, setups}: a way the design is made. A design can have several (a part printed and machined, two printers). The first becomes the active setup, which the view shows. File > Export writes the active setup's intent when the view shows it (file.export's manufacturing_intent); intent.setup.export always applies its own setup. Saved in the design; the model never changes. Undoable"),
     CommandSpec::new("intent.setup.set", "Change Manufacturing Setup", crate::checked!("intent.setup.set", setup_set))
         .icon("print_face")
         .contract(&SETUP_SET_CONTRACT)
         .output(crate::schema::output_schema_for::<SetupResult>)
-        .params("setup?: id or name (default the active one); name?; process?: none | fdm | cnc; body?: name, or \"\" for the whole design; direction?, layer_height?, line_width?, min_wall? (as intent.setup.add) → {setup, setups}: what is left out stays. Undoable"),
+        .params("setup?: id or name (default the active one); name?; process?: none | fdm | cnc; body?: name, or \"\" for the whole design; direction?, layer_height?, line_width?, hole_fit_offset?, min_wall? (as intent.setup.add) → {setup, setups}: what is left out stays. Undoable"),
     CommandSpec::new("intent.setup.remove", "Remove Manufacturing Setup", crate::checked!("intent.setup.remove", setup_remove))
         .icon("print_face")
         .contract(&SETUP_REMOVE_CONTRACT)
@@ -144,6 +144,7 @@ fn setup_out(doc: &solidcraft_doc::Document, x: &IntentSetup) -> SetupOut {
         layer_height: x.profile.layer_height,
         line_width: x.profile.line_width,
         min_wall: x.profile.min_wall,
+        hole_fit_offset: x.profile.hole_fit_offset,
         active: doc.manufacturing_intent.active_setup.as_deref() == Some(x.id.as_str()),
     }
 }
@@ -220,6 +221,7 @@ fn profile_args(cmd: &str, p: &Value, was: &FdmSettings) -> Result<FdmSettings> 
         layer_height: number("layer_height", was.layer_height)?,
         line_width: number("line_width", was.line_width)?,
         min_wall: number("min_wall", was.min_wall)?,
+        hole_fit_offset: number("hole_fit_offset", was.hole_fit_offset)?,
     };
     profile.validate().map_err(|e| bad(cmd, e.to_string()))?;
     Ok(profile)
@@ -396,6 +398,7 @@ pub(crate) fn apply_setup(
 /// What an exporter's `manufacturing_intent` did to its copy.
 #[derive(Default)]
 pub(crate) struct ExportIntent {
+    pub notes: Vec<String>,
     /// What was left out, refused or noted, for the reply's warnings.
     pub warnings: Vec<String>,
     /// Each added body with its host, so laying bodies on their print faces moves them together.
@@ -438,7 +441,7 @@ pub(crate) fn for_export(
         *bodies = world.bodies.iter().map(|b| b.name.clone()).collect();
     }
     bodies.extend(added.names.iter().cloned());
-    Ok(ExportIntent { warnings: added.warnings, hosts: added.hosts })
+    Ok(ExportIntent { notes: added.notes, warnings: added.warnings, hosts: added.hosts })
 }
 
 fn setup_export(s: &mut Session, p: &Value) -> Result<Value> {
@@ -481,8 +484,16 @@ fn setup_export(s: &mut Session, p: &Value) -> Result<Value> {
         .file_stem()
         .map(|x| x.to_string_lossy().to_string())
         .unwrap_or_else(|| format!("{} ({})", s.doc.name, setup.name));
-    let (bytes, notes) =
-        solidcraft_io::export_with_parts_noted(&state, &listed, &[], format, &name, &s.doc.metadata, solidcraft_io::MeshQuality::Standard, None)?;
+    let (bytes, notes) = solidcraft_io::export_with_parts_noted(
+        &state,
+        &listed,
+        &[],
+        format,
+        &name,
+        &with_intent_notes(&s.doc.metadata, &added.notes, format),
+        solidcraft_io::MeshQuality::Standard,
+        None,
+    )?;
     solidcraft_io::vfs::write(&path, &bytes).map_err(|e| EngineError::Other(format!("{path}: {e}")))?;
     let mut warnings = added.warnings.clone();
     warnings.extend(bridge_mesh_notes(notes, &added.names));
@@ -618,6 +629,43 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
         }
         _ => return Err(bad(cmd, "give `face` or `point`, one of them")),
     };
+    let candidate = if target.is_none() {
+        let indices: Vec<usize> = if let Some(face) = face {
+            solidcraft_doc::naming::face_names(body)
+                .iter()
+                .enumerate()
+                .filter_map(|(i, n)| (solidcraft_doc::naming::strip_piece(n) == face).then_some(i))
+                .collect()
+        } else if let Some(point) = at {
+            solidcraft_doc::appearance::faces_within(body, point, 1e-3 * (1.0 + body.body.size()))
+        } else {
+            Vec::new()
+        };
+        let cx = intent::Ctx::of(&s.doc, &world, &setup);
+        let mut candidate = None;
+        for k in intent::kinds().into_iter().filter(|k| kind.as_deref() == Some(k.id()) && k.modes().contains(&mode)) {
+            if let Some(suggestion) = k.pick(&cx, name, &indices).map_err(|e| bad(cmd, e))? {
+                candidate = Some(Entry {
+                    kind: k.id().into(),
+                    instance: suggestion.instance.clone(),
+                    body: suggestion.body.clone(),
+                    target: suggestion.target.clone(),
+                    state: IntentState::Auto,
+                    visible: true,
+                    detected: true,
+                    active: true,
+                    suggestion: Some(suggestion),
+                    status: intent::Status::Ok,
+                    style: None,
+                });
+                break;
+            }
+        }
+        candidate
+    } else {
+        None
+    };
+    let target = target.or(candidate.as_ref());
     let wants_on = crate::params::str_(p, "state") == Some("on");
     // `auto` at a circle the person once set (and no rule finds) also reads the pick, so it can say
     // the thing now follows detection instead of refusing.
@@ -832,3 +880,19 @@ fn move_from_hole(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(test)]
 #[path = "intent_tests.rs"]
 mod tests;
+
+/// Add manufacturing callouts only to the exported metadata copy.
+pub(crate) fn with_intent_notes(meta: &solidcraft_doc::Metadata, notes: &[String], format: solidcraft_io::Format) -> solidcraft_doc::Metadata {
+    let mut out = meta.clone();
+    if format == solidcraft_io::Format::Step && !notes.is_empty() {
+        let mut text = meta.description().unwrap_or_default().trim().to_string();
+        for note in notes {
+            if !text.is_empty() {
+                text.push_str("; ");
+            }
+            text.push_str(note);
+        }
+        out.0.insert(solidcraft_doc::metadata::DESCRIPTION.to_string(), Value::String(text));
+    }
+    out
+}

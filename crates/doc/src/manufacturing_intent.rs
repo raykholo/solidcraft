@@ -131,11 +131,20 @@ pub struct FdmSettings {
     /// a wall below it is skipped in an export from the setup. 0 turns the check off. Default 0.8.
     #[serde(default = "default_min_wall")]
     pub min_wall: f64,
+    /// Additional hole diameter compensation in this setup, in mm.
+    #[serde(default)]
+    pub hole_fit_offset: f64,
 }
 
 impl Default for FdmSettings {
     fn default() -> Self {
-        Self { direction: default_direction(), layer_height: DEFAULT_LAYER_HEIGHT, line_width: DEFAULT_LINE_WIDTH, min_wall: DEFAULT_MIN_WALL }
+        Self {
+            direction: default_direction(),
+            layer_height: DEFAULT_LAYER_HEIGHT,
+            line_width: DEFAULT_LINE_WIDTH,
+            min_wall: DEFAULT_MIN_WALL,
+            hole_fit_offset: 0.0,
+        }
     }
 }
 
@@ -161,6 +170,9 @@ impl FdmSettings {
     /// Check the whole profile: [`FdmSettings::check`], a line width from [`MIN_LINE_WIDTH`] to
     /// [`MAX_LINE_WIDTH`] and a minimum wall from 0 to [`MAX_MIN_WALL`].
     pub fn validate(&self) -> Result<()> {
+        if !(0.0..=10.0).contains(&self.hole_fit_offset) {
+            return Err(DocError::Invalid("hole fit offset must be from 0 to 10 mm".into()));
+        }
         Self::check(self.direction, self.layer_height)?;
         if !(MIN_LINE_WIDTH..=MAX_LINE_WIDTH).contains(&self.line_width) {
             return Err(DocError::Invalid(format!("the line width must be from {MIN_LINE_WIDTH} to {MAX_LINE_WIDTH} mm")));

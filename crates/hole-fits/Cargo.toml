@@ -1,0 +1,11 @@
+[package]
+name = "solidcraft-hole-fits"
+description = "Process-neutral hole fit tables and export compensation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[lints]
+workspace = true
+[dependencies]
+solidcraft-geom = { workspace = true }
+solidcraft-kernel = { workspace = true }

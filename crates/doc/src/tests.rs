@@ -6862,3 +6862,17 @@ fn a_box_moved_through_a_turn_still_turns_about_its_corner() {
     assert_same_points(&box_vertices(&turned), &expected, "a quarter turn");
     assert!(box_turn(&turned).is_some());
 }
+
+#[test]
+fn hole_fit_setup_profile_defaults_and_validation() {
+    let profile: crate::FdmSettings = serde_json::from_value(serde_json::json!({"layer_height": 0.3})).unwrap();
+    assert_eq!(profile.hole_fit_offset, 0.0);
+    assert!(profile.validate().is_ok());
+    for offset in [-0.1, f64::NAN, f64::INFINITY, 10.1] {
+        let profile = crate::FdmSettings { hole_fit_offset: offset, ..Default::default() };
+        assert!(profile.validate().is_err());
+    }
+    let profile = crate::FdmSettings { hole_fit_offset: 0.25, ..Default::default() };
+    let saved = serde_json::to_value(&profile).unwrap();
+    assert_eq!(serde_json::from_value::<crate::FdmSettings>(saved).unwrap(), profile);
+}

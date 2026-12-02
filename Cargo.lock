@@ -6359,6 +6359,7 @@ dependencies = [
  "solidcraft-dynamics",
  "solidcraft-geom",
  "solidcraft-icon-svg",
+ "solidcraft-hole-fits",
  "solidcraft-io",
  "solidcraft-kernel",
  "solidcraft-panel-layout",
@@ -6440,6 +6441,14 @@ dependencies = [
  "solidcraft-viewport-gpu",
  "thiserror 2.0.21",
  "wgpu",
+]
+
+[[package]]
+name = "solidcraft-hole-fits"
+version = "0.54.0"
+dependencies = [
+ "solidcraft-geom",
+ "solidcraft-kernel",
 ]
 
 [[package]]

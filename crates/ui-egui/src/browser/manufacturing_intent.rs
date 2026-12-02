@@ -42,6 +42,7 @@ const STATES: &[&str] = &["auto", "on", "off"];
 /// What the Browser calls a kind.
 fn kind_label(app: &SolveApp, kind: &str) -> String {
     match kind {
+        "hole_fit" => tr!(app, "ui.intent.hole_fit").to_string(),
         "print_bridge" => tr!(app, "ui.intent.kind_print_bridge").to_string(),
         other => other.replace('_', " "),
     }
@@ -212,6 +213,9 @@ pub(crate) fn item_items(app: &SolveApp, kind: &str, body: &str, face: &str) -> 
     out.push(cmd(app, "intent.set", "Show/Hide").with(set(&pick, json!({"visible": !e.visible}))));
     let saved = app.session.doc.manufacturing_intent.item(&e.kind, &e.body, face).is_some();
     let mut forget = json!({"state": "auto"});
+    if e.kind == "hole_fit" {
+        forget["value"] = json!({"mode": "none"});
+    }
     if e.style.is_some() {
         forget["value"] = json!({"mode": app.session.doc.fabrication_mode().name()});
     }
@@ -250,6 +254,26 @@ pub(crate) fn panel(app: &mut SolveApp, ctx: &egui::Context) {
             ui_kit::row(ui, &label, |ui| ui_kit::segmented(ui, &mut state, &options, ui_kit::Segments { targets: &targets, ..Default::default() }));
         if picked && let Some(state) = STATES.get(state) {
             changes.push(set(&pick, json!({"state": state})));
+        }
+        if e.kind == "hole_fit" {
+            let saved = app
+                .session
+                .doc
+                .manufacturing_intent
+                .item(&e.kind, &e.body, &pick.face)
+                .and_then(|i| i.values.get(&solidcraft_engine::doc::FabricationMode::None))
+                .and_then(|v| match v {
+                    solidcraft_engine::doc::IntentValue::Text { value } => Some(value.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let key = egui::Id::new(("hole_fit_draft", &pick.body, &pick.face, &saved));
+            let mut fit = ui.ctx().data_mut(|d| d.get_temp::<String>(key)).unwrap_or(saved);
+            let (enter, _) = ui_kit::text_row(ui, tr!(app, "ui.intent.hole_fit"), &mut fit, "");
+            ui.ctx().data_mut(|d| d.insert_temp(key, fit.clone()));
+            if enter {
+                changes.push(set(&pick, json!({"value": {"mode": "none", "text": fit}})));
+            }
         }
         if let Some(now) = e.style.as_deref() {
             let mut style = STYLES.iter().position(|s| *s == now).unwrap_or(0);
