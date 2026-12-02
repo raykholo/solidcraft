@@ -276,6 +276,7 @@ fn mesh_box_session() -> Session {
         solidcraft_doc::FeatureKind::MeshImport {
             file: "box.stl".into(),
             meshes: vec![solidcraft_doc::MeshData {
+                placement: None,
                 name: "Mesh".into(),
                 positions: mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect::<Vec<f64>>().into(),
                 triangles: mesh.triangles.iter().flatten().copied().collect::<Vec<u32>>().into(),

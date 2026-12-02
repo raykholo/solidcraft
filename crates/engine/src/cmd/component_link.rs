@@ -2332,7 +2332,21 @@ fn session_bodies(part: &Session, shown: &str, structure: bool, joints: bool) ->
         record_bodies.iter().map(|(body_name, body)| solidcraft_kernel::NativeRecordBody { name: body_name.clone(), body }).collect();
     let mut feature = solidcraft_io::native_records_import_feature(&name, &inputs, shown).map_err(|e| EngineError::Other(format!("{shown}: {e}")))?;
     let mesh_sources: Vec<&solidcraft_doc::ModelBody> = world.bodies.iter().filter(|b| b.body.is_mesh() && linked(b)).collect();
-    let meshes: Vec<MeshData> = mesh_sources.iter().map(|b| super::file::mesh_data(&part.doc, b, &b.mesh())).collect();
+    let meshes: Vec<MeshData> = mesh_sources
+        .iter()
+        .map(|b| {
+            let (body, placement) = b.indexed_mesh_in_place();
+            let (positions, triangles) = body.triangle_mesh().ok_or_else(|| EngineError::Other("linked mesh has no indexed source".into()))?;
+            Ok(MeshData {
+                placement: Some(placement),
+                name: b.name.clone(),
+                positions: positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
+                triangles: triangles.iter().flatten().copied().collect(),
+                corner_normals: body.triangle_corner_normals().unwrap_or_default().iter().flatten().flat_map(|n| [n.x, n.y, n.z]).collect(),
+                color: part.doc.body_color(b),
+            })
+        })
+        .collect::<Result<_>>()?;
     // Each kept solid and mesh body's component and the frame that takes it from where the design
     // shows it into that component's own frame, in the order its feature builds it (#25326).
     if !source.is_empty() {
@@ -7295,6 +7309,12 @@ mod tests {
         let mut a = Session::default();
         let inserted = run(&mut a, "component.insert_design", json!({"path": part}));
         assert_eq!(meshes(&a), chip, "{inserted}");
+        for feature in &a.doc.features {
+            if let FeatureKind::MeshImport { meshes, .. } = &feature.kind {
+                assert!(meshes.iter().all(|m| m.placement.is_some() && m.corner_normals.is_empty()),
+                    "links preserve indexed flat input rather than expanded display normals");
+            }
+        }
         assert!(inserted["bodies"].as_array().unwrap().contains(&json!(chip[0])), "{inserted}");
         assert!(!inserted["warnings"].to_string().contains("not linked"), "{inserted}");
         let comp = inserted["component"].as_u64().unwrap();

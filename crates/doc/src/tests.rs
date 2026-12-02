@@ -4129,6 +4129,7 @@ fn saved_mesh_conversion_modes_replay_the_current_converter() {
         FeatureKind::MeshImport {
             file: "box.stl".into(),
             meshes: vec![MeshData {
+                placement: None,
                 name: "Mesh".into(),
                 positions: mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
                 triangles: mesh.triangles.iter().flatten().copied().collect(),
@@ -4205,6 +4206,7 @@ fn saved_partial_arc_conversion_rebuilds_and_reports_obsolete_wall_references() 
         FeatureKind::MeshImport {
             file: "polygon-notch.stl".into(),
             meshes: vec![MeshData {
+                placement: None,
                 name: "Mesh".into(),
                 positions: mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
                 triangles: mesh.triangles.iter().flatten().copied().collect(),

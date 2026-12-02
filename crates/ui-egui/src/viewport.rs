@@ -16951,6 +16951,7 @@ mod tests {
         occurrence.grounded = false;
         let occurrence = occurrence.id;
         let meshes = vec![MeshData {
+            placement: None,
             name: "Small mesh".into(),
             positions: [0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0].into(),
             triangles: [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3].into(),
@@ -17022,6 +17023,7 @@ mod tests {
         let meshes = grids
             .iter()
             .map(|&(name, normal)| MeshData {
+                placement: None,
                 name: name.into(),
                 positions: positions.clone(),
                 triangles: triangles.clone(),
@@ -17233,6 +17235,7 @@ mod tests {
             (0..n).flat_map(|j| (0..n).flat_map(move |i| [[i, j], [i + 1, j], [i + 1, j + 1], [i, j], [i + 1, j + 1], [i, j + 1]])).collect();
         let mut doc = Document::default();
         let meshes = vec![MeshData {
+            placement: None,
             name: "Grid".into(),
             positions: corners.iter().flat_map(|[x, y]| [f64::from(*x), f64::from(*y), 0.0]).collect(),
             triangles: (0..u32::try_from(corners.len()).unwrap()).collect(),
@@ -17384,6 +17387,7 @@ mod tests {
             .collect();
         let mut doc = Document::default();
         let meshes = vec![MeshData {
+            placement: None,
             name: "Scan".into(),
             positions: corners.iter().flatten().copied().collect(),
             triangles: (0..u32::try_from(corners.len()).unwrap()).collect(),
@@ -23981,6 +23985,7 @@ mod grid_plane_tests {
             .into_iter()
             .enumerate()
             .map(|(i, y)| MeshData {
+                placement: None,
                 name: format!("Panel {i}"),
                 positions: vec![-0.25, y, -0.25, 0.25, y, -0.25, 0.0, y, 0.25].into(),
                 triangles: vec![0, 1, 2].into(),

@@ -25269,7 +25269,7 @@ impl PreparedMeshImport {
     /// Keep an indexed source for the flat mesh that the STL reader has just validated.
     /// The feature and its prepared body share the same source identity.
     pub fn build_indexed_flat(mesh: &mut crate::MeshData) -> Result<Self> {
-        if !mesh.corner_normals.is_empty() {
+        if mesh.placement.is_some() || !mesh.corner_normals.is_empty() {
             return Self::build(std::slice::from_ref(mesh));
         }
         let crate::MeshData { name, positions, triangles, .. } = mesh;
@@ -25285,6 +25285,7 @@ impl PreparedMeshImport {
         // The command can generate different shading normals before it adds the feature.
         // Keep the input arrays to prove that the body was built from these exact values.
         (Arc::ptr_eq(&input.positions, &mesh.positions)
+            && input.placement == mesh.placement
             && Arc::ptr_eq(&input.triangles, &mesh.triangles)
             && Arc::ptr_eq(&input.corner_normals, &mesh.corner_normals))
         .then_some(body)
@@ -25295,8 +25296,15 @@ fn build_import_mesh(mesh: &crate::MeshData) -> Result<Body> {
     if !mesh.corner_normals.is_empty() && mesh.corner_normals.len() != mesh.triangles.len().saturating_mul(3) {
         return Err(DocError::Invalid(format!("mesh `{}`: invalid shading normal count", mesh.name)));
     }
-    Body::from_packed_mesh(mesh.positions.as_chunks::<3>().0, mesh.triangles.as_chunks::<3>().0, mesh.corner_normals.as_chunks::<9>().0)
-        .map_err(|e| DocError::Invalid(format!("mesh `{}`: {e}", mesh.name)))
+    if mesh.placement.is_some_and(|m| !crate::is_placement(&m)) {
+        return Err(DocError::Invalid("invalid mesh placement".into()));
+    }
+    let body = Body::from_packed_mesh(mesh.positions.as_chunks::<3>().0, mesh.triangles.as_chunks::<3>().0, mesh.corner_normals.as_chunks::<9>().0)
+        .map_err(|e| DocError::Invalid(format!("mesh `{}`: {e}", mesh.name)))?;
+    match mesh.placement {
+        Some(m) => kernel::transform_matrix(&body, m).map_err(DocError::from),
+        None => Ok(body),
+    }
 }
 
 /// Mesh bodies of a MeshImport feature.

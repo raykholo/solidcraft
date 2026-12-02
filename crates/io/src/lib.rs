@@ -997,6 +997,7 @@ pub fn mesh_import_feature_in_prepared(
     let mut meshes: Vec<_> = objects
         .into_iter()
         .map(|object| solidcraft_doc::MeshData {
+            placement: None,
             name: object.name,
             positions: object.positions.into_iter().flat_map(<[f64; 3]>::from).collect(),
             triangles: object.triangles.into_iter().flatten().collect(),

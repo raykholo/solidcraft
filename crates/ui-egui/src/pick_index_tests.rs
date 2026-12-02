@@ -106,6 +106,7 @@ fn hover_yields_to_the_worker_but_a_click_can_pick_a_large_scan() {
     use solidcraft_kernel::api::record::Vec3;
     let mut doc = Document::new("Large mesh");
     let mesh = MeshData {
+        placement: None,
         name: "Scan".into(),
         positions: vec![0., 0., 0., 1., 0., 0., 0., 1., 0.].into(),
         triangles: [0, 1, 2].repeat(525_000).into(),

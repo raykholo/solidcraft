@@ -4235,6 +4235,7 @@ fn evaluated_mesh_transfer_refuses_an_oversized_input_without_truncation() {
         solidcraft_doc::FeatureKind::MeshImport {
             file: "budget.stl".into(),
             meshes: vec![solidcraft_doc::MeshData {
+                placement: None,
                 name: "Many".into(),
                 positions: (0..8193).flat_map(|i| [i as f64, (i % 2) as f64, 0.]).collect(),
                 triangles: (0..2731).flat_map(|i| [3 * i, 3 * i + 1, 3 * i + 2]).collect(),
@@ -4270,6 +4271,7 @@ fn strip_of_unshared_triangles(triangles: u32, period: u32) -> Session {
         solidcraft_doc::FeatureKind::MeshImport {
             file: "strip.stl".into(),
             meshes: vec![solidcraft_doc::MeshData {
+                placement: None,
                 name: "Strip".into(),
                 positions: positions.into(),
                 triangles: (0..3 * triangles).collect(),

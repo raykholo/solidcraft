@@ -1742,6 +1742,7 @@ fn shared_imported_mesh_inputs_keep_payload_identity_and_invalidate_replacements
             FeatureKind::MeshImport {
                 file: "triangle.stl".into(),
                 meshes: vec![MeshData {
+                    placement: None,
                     name: "Triangle".into(),
                     positions: Arc::from([0., 0., 0., 1., 0., 0., 0., 1., 0.]),
                     triangles: Arc::from([0, 1, 2]),
@@ -1789,6 +1790,7 @@ fn shared_imported_mesh_inputs_keep_payload_identity_and_invalidate_replacements
 #[test]
 fn mesh_import_reuses_the_validated_body_only_for_its_input_arrays() {
     let mesh = crate::MeshData {
+        placement: None,
         name: "Triangle".into(),
         positions: vec![0., 0., 0., 1., 0., 0., 0., 1., 0.].into(),
         triangles: vec![0, 1, 2].into(),
@@ -2012,6 +2014,7 @@ fn saved_named_face_points_refuse_missing_malformed_and_excessive_records() {
 #[test]
 fn comparing_a_copied_mesh_does_not_read_its_shared_arrays() {
     let mesh = MeshData {
+        placement: None,
         name: "Scan".into(),
         positions: Arc::from([0., 0., 0., 1., 0., 0., 0., 1., f64::NAN]),
         triangles: Arc::from([0, 1, 2]),
@@ -4096,6 +4099,7 @@ fn a_hole_classifies_its_bottom_in_the_bodies_there_only() {
 fn targeted_holes_and_their_copies_classify_only_the_plate() {
     let mut doc = Document::new("plate and reference");
     let reference = MeshData {
+        placement: None,
         name: "Reference".into(),
         // A tetrahedron whose box contains both holes. At the plate's bottom (z = 0)
         // the mesh ends at x + y = 45, and the plate starts at x + y = 48.
@@ -4297,6 +4301,7 @@ fn imported_meshes() -> Document {
     let comp = doc.add_component(Some("Part"), 0).unwrap();
     let meshes = (0..2)
         .map(|i| MeshData {
+            placement: None,
             name: format!("Mesh{i}"),
             positions: [0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 4.0].into(),
             triangles: [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3].into(),

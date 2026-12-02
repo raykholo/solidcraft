@@ -44,6 +44,7 @@ fn mesh_session(solids: &[solidcraft_kernel::Body]) -> Session {
         FeatureKind::MeshImport {
             file: "public-safe-shapes.stl".into(),
             meshes: vec![MeshData {
+                placement: None,
                 name: "Mesh".into(),
                 positions: positions.into(),
                 triangles: triangles.into(),

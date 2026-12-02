@@ -26,6 +26,7 @@ fn design() -> Document {
 
 fn mesh() -> MeshData {
     MeshData {
+        placement: None,
         name: "Preview".into(),
         positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].into(),
         triangles: vec![0, 1, 2].into(),

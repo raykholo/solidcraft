@@ -2310,6 +2310,7 @@ fn draft_uses_the_picked_solid_beside_a_hidden_overlapping_mesh() {
         FeatureKind::MeshImport {
             file: "overlapping-box.stl".into(),
             meshes: vec![MeshData {
+                placement: None,
                 name: "Hidden mesh".into(),
                 positions: mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
                 triangles: mesh.triangles.iter().flatten().copied().collect(),

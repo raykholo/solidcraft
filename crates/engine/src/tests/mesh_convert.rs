@@ -13,6 +13,7 @@ pub(crate) fn imported_box() -> Session {
         FeatureKind::MeshImport {
             file: "public-safe-box.stl".into(),
             meshes: vec![MeshData {
+                placement: None,
                 name: "Mesh".into(),
                 positions: mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
                 triangles: mesh.triangles.iter().flatten().copied().collect(),
@@ -210,6 +211,7 @@ fn edits_share_an_imported_meshs_triangles_with_undo() {
     let (p, t) = arrays(&s);
     assert!(std::sync::Arc::ptr_eq(&p, &positions) && std::sync::Arc::ptr_eq(&t, &triangles), "shared after undo");
     let saved = serde_json::to_value(MeshData {
+        placement: None,
         name: "M".into(),
         positions: vec![1.5, 2.0, 3.0].into(),
         triangles: vec![0, 0, 0].into(),
@@ -265,6 +267,7 @@ fn a_closed_nonprismatic_mesh_converts_to_a_faceted_solid() {
         FeatureKind::MeshImport {
             file: "tetrahedron.stl".into(),
             meshes: vec![MeshData {
+                placement: None,
                 name: "Mesh".into(),
                 positions: vec![0., 0., 0., 8., 0., 0., 0., 8., 0., 0., 0., 8.].into(),
                 triangles: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3].into(),
@@ -970,6 +973,7 @@ fn open_in_easyprint_reports_a_host_that_cannot_start_and_a_model_over_the_limit
         FeatureKind::MeshImport {
             file: "big.stl".into(),
             meshes: vec![MeshData {
+                placement: None,
                 name: "Big".into(),
                 positions: vec![0., 0., 0., 1., 0., 0., 0., 1., 0.].into(),
                 triangles: [0u32, 1, 2].repeat(2_100_000).into(),
@@ -1102,6 +1106,7 @@ fn perpendicular_bores_survive_conversion_undo_and_cold_reopen() {
         FeatureKind::MeshImport {
             file: "analytic-bracket.stl".into(),
             meshes: vec![MeshData {
+                placement: None,
                 name: "Bracket".into(),
                 positions: mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
                 triangles: mesh.triangles.iter().flatten().copied().collect(),

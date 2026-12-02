@@ -577,6 +577,7 @@ fn a_section_stack_is_computed_beside_the_window() {
         FeatureKind::MeshImport {
             file: "box.stl".into(),
             meshes: vec![MeshData {
+                placement: None,
                 name: "Mesh".into(),
                 positions: mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
                 triangles: mesh.triangles.iter().flatten().copied().collect(),
@@ -622,6 +623,7 @@ fn imported_mesh_for_conversion() -> Harness {
         FeatureKind::MeshImport {
             file: "box.stl".into(),
             meshes: vec![MeshData {
+                placement: None,
                 name: "Mesh".into(),
                 positions: mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
                 triangles: mesh.triangles.iter().flatten().copied().collect(),

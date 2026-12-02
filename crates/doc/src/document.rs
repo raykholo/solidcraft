@@ -4168,6 +4168,9 @@ fn fair_keep_edges() -> bool {
 /// megabytes) are not copied for that.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MeshData {
+    /// Source mesh placement; absent in older designs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<crate::Mat>,
     pub name: String,
     /// x, y, z per vertex.
     pub positions: std::sync::Arc<[f64]>,
@@ -4188,7 +4191,8 @@ pub struct MeshData {
 impl PartialEq for MeshData {
     fn eq(&self, other: &Self) -> bool {
         use std::sync::Arc;
-        self.name == other.name
+        self.placement == other.placement
+            && self.name == other.name
             && self.color == other.color
             && (Arc::ptr_eq(&self.triangles, &other.triangles) || self.triangles == other.triangles)
             && (Arc::ptr_eq(&self.positions, &other.positions) || self.positions == other.positions)

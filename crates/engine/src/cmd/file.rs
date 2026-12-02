@@ -3661,6 +3661,7 @@ fn saved_preview(s: &Session) -> Option<solidcraft_io::DesignPreview> {
 /// `body`'s mesh `mesh`, in the design's coordinates, as mesh data with the body's name and colour.
 pub(super) fn mesh_data(doc: &Document, body: &solidcraft_doc::ModelBody, mesh: &solidcraft_geom::Mesh) -> solidcraft_doc::MeshData {
     solidcraft_doc::MeshData {
+        placement: None,
         name: body.name.clone(),
         positions: mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
         triangles: mesh.triangles.iter().flatten().copied().collect(),

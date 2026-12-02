@@ -2333,6 +2333,7 @@ fn model_local_matrix(model: &KicadModel, back: bool) -> Mat {
 
 fn mesh_data(name: String, positions: Vec<Vec3>, triangles: Vec<[u32; 3]>, color: Option<[f32; 3]>) -> solidcraft_doc::MeshData {
     solidcraft_doc::MeshData {
+        placement: None,
         name,
         positions: positions.into_iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
         triangles: triangles.into_iter().flatten().collect(),
@@ -2393,6 +2394,7 @@ fn model_body_meshes(name: &str, body: &solidcraft_kernel::Body, color: Option<[
         }
         let name = if colors.len() == 1 { name.to_string() } else { format!("{name} {}", n + 1) };
         out.push(solidcraft_doc::MeshData {
+            placement: None,
             name,
             positions: positions.into_iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
             triangles: triangles.into(),

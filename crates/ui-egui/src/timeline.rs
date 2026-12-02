@@ -3241,6 +3241,7 @@ mod tests {
 
         let mut doc = Document::default();
         let mesh = MeshData {
+            placement: None,
             name: "Scan".into(),
             positions: [0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0, 0.0].into(),
             triangles: [0, 1, 2].into(),

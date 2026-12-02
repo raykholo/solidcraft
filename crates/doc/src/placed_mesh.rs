@@ -172,6 +172,14 @@ pub(super) fn same_triangles(a: &Body, b: &Body) -> bool {
 }
 
 impl ModelBody {
+    /// Indexed source and placement, retaining authored shading without display expansion.
+    pub fn indexed_mesh_in_place(&self) -> (&Body, crate::Mat) {
+        match self.mesh_placement.as_deref() {
+            Some(placed) => (&placed.body, placed.transform),
+            None => (&self.body, crate::IDENTITY),
+        }
+    }
+
     /// Indexed geometry underlying `mesh_in_place` for a mesh body without authored shading
     /// normals. A rigid occurrence uses the definition's triangles in the definition's frame.
     pub fn flat_mesh_in_place(&self) -> Option<(&[Vec3], &[[u32; 3]])> {

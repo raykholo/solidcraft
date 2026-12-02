@@ -747,6 +747,7 @@ fn mesh_and_solid_body_rows_have_different_icons_and_tooltips() {
         FeatureKind::MeshImport {
             file: "box.stl".into(),
             meshes: vec![MeshData {
+                placement: None,
                 name: "Mesh".into(),
                 positions: mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
                 triangles: mesh.triangles.iter().flatten().copied().collect(),

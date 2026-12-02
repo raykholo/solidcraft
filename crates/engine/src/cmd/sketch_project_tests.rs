@@ -1043,6 +1043,7 @@ fn mount(s: &mut Session) {
 fn mesh_design(positions: Vec<f64>, triangles: Vec<u32>) -> Session {
     let mut doc = solidcraft_doc::Document::default();
     let mesh = solidcraft_doc::MeshData {
+        placement: None,
         name: "Mesh".into(),
         positions: positions.into(),
         triangles: triangles.into(),

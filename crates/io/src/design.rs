@@ -354,7 +354,7 @@ fn write_container(
                     let bytes = encode_mesh(mesh)?;
                     // Fast saves store a mesh that fits. One past the file limit is deflated,
                     // or it could never be saved (#6600). Compact deflates every mesh.
-                    let compress = compression == DesignCompression::Compact || bytes.len() > max_part();
+                    let compress = mesh.placement.is_some() || compression == DesignCompression::Compact || bytes.len() > max_part();
                     let blob = writer.blob(&bytes, "mesh", compress)?;
                     let mut value = replace(mesh, fields([("positions", json!([])), ("triangles", json!([])), ("corner_normals", json!([]))]))
                         .map_err(invalid)?;
@@ -923,6 +923,7 @@ fn read_preview<R: Read + Seek>(reader: &mut PackageReader<R>) -> Result<DesignP
         }
         end = end.checked_add(length).ok_or_else(|| invalid("preview overflow"))?;
         let mut mesh = MeshData {
+            placement: None,
             name: String::new(),
             positions: Vec::new().into(),
             triangles: Vec::new().into(),
@@ -4666,6 +4667,7 @@ mod tests {
 
     fn mesh() -> MeshData {
         MeshData {
+            placement: None,
             name: "Precise mesh".into(),
             positions: vec![0.123456789012345, -0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].into(),
             triangles: vec![0, 1, 2].into(),
@@ -5703,6 +5705,7 @@ mod tests {
         let encoded = overhead + indices * 4;
         assert!(encoded > crate::MAX_DESIGN_BYTES && encoded <= max_mesh_part(), "encoded {encoded}");
         let mesh = MeshData {
+            placement: None,
             name: "Large".into(),
             positions: Arc::clone(&positions),
             triangles: (0..indices).map(|i| (i % 3) as u32).collect(),
@@ -5768,6 +5771,30 @@ mod tests {
         reader.hydrated = max_expanded() - length;
         assert!(reader.blob(reference, "mesh_blob", "mesh").is_ok());
         assert!(reader.blob(reference, "mesh_blob", "mesh").unwrap_err().to_string().contains("resolved payloads too large"));
+    }
+
+    #[test]
+    fn linked_mesh_placements_share_one_compressed_indexed_blob() {
+        let mut doc = Document::new("Linked mesh placements");
+        let meshes = (0..4).map(|i| {
+            let mut source = mesh();
+            source.name = format!("Ball {i}");
+            let mut placement = solidcraft_doc::IDENTITY;
+            placement[0][3] = f64::from(i) * 50.0;
+            source.placement = Some(placement);
+            source
+        }).collect();
+        doc.add_feature(FeatureKind::MeshImport { file: "source.sc".into(), meshes }, None).unwrap();
+        let bytes = write_design_container(&doc).unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let names: Vec<String> = archive.file_names().filter(|n| n.ends_with(".mesh")).map(str::to_owned).collect();
+        assert_eq!(names.len(), 1, "four placements share the source payload");
+        let mut entry = archive.by_name(&names[0]).unwrap();
+        assert_eq!(entry.compression(), zip::CompressionMethod::Deflated);
+        let mut payload = Vec::new();
+        entry.read_to_end(&mut payload).unwrap();
+        assert_eq!(payload, encode_mesh(&mesh()).unwrap(), "retain indexed source without display normals");
+        assert_eq!(crate::read_design(&bytes).unwrap(), doc);
     }
 
     #[test]

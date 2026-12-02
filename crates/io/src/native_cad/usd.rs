@@ -477,6 +477,7 @@ impl<'a> Reader<'a> {
                 Vec::new()
             };
             self.meshes.push(MeshData {
+                placement: None,
                 name,
                 positions: positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
                 triangles: triangles.iter().flatten().copied().collect(),

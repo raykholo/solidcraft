@@ -5556,6 +5556,7 @@ fn automatic_marks_skip_mesh_bodies_and_export_sheet_successfully() {
         solidcraft_doc::FeatureKind::MeshImport {
             file: "mesh.stl".into(),
             meshes: vec![solidcraft_doc::MeshData {
+                placement: None,
                 name: "MeshBody".into(),
                 positions: mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect(),
                 triangles: mesh.triangles.iter().flatten().copied().collect(),
