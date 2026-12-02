@@ -55,6 +55,7 @@ pub mod finger_joint;
 mod form_cell;
 pub mod rigor;
 pub use solidcore_ops::form_curves;
+pub use solidcore_ops::OverhangReport;
 mod freeform;
 pub mod fuzz;
 mod heal;

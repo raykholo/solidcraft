@@ -49,7 +49,7 @@ fn selected<'a>(app: &SolveApp, rows: &'a [ContinuityDetail]) -> Option<&'a Cont
 
 pub(crate) fn primary(effect: &StatusItem) -> &'static str {
     match effect.setting {
-        StatusSetting::Draft { .. } => "angle",
+        StatusSetting::Draft { .. } | StatusSetting::Overhang { .. } => "angle",
         StatusSetting::Zebra { .. } => "stripes",
         StatusSetting::Accessibility { .. } => "direction",
         StatusSetting::Curvature { .. } => "radius",
@@ -66,6 +66,23 @@ pub(crate) fn description(app: &SolveApp, effect: &StatusItem) -> Details {
         StatusSetting::Draft { pull, angle_deg } => {
             details.caption = Some(tr(msg!("ui.details_draft_caption")));
             details.settings = vec![field("pull", "ui.details_pull", axis(pull)), field("angle", "ui.details_angle", DetailValue::Angle(angle_deg))];
+        }
+        StatusSetting::Overhang { direction, angle_deg, .. } => {
+            details.settings = vec![field("direction", "ui.details_direction", axis(direction)), field("angle", "ui.details_angle", DetailValue::Angle(angle_deg))];
+            match app.session.overhang_measurements() {
+                Ok(rows) => {
+                    details.findings = rows.into_iter().map(|(body, report)| DetailFinding {
+                        id: body.clone(), label: body,
+                        value: match report.area_mm2 {
+                            Some(area) => format!("{area:.3} mm²"),
+                            None => format!("{:.3} … {:.3} mm² (?)", report.area_lower_mm2, report.area_upper_mm2),
+                        },
+                        warning: report.area_mm2.is_none() || report.affected_faces > 0,
+                        target: false,
+                    }).collect();
+                }
+                Err(e) => details.caption = Some(e.to_string()),
+            }
         }
         StatusSetting::Zebra { stripes } => {
             details.caption = Some(tr(msg!("ui.details_zebra_caption")));
@@ -219,6 +236,11 @@ pub(crate) fn edit_params(app: &SolveApp, effect: &StatusItem, id: &str, value: 
         StatusSetting::Draft { pull, angle_deg } => {
             Some(json!({"pull":if id=="pull" { axis_value(value)? } else {pull},"angle":if id=="angle"{scalar(value)?}else{angle_deg}}))
         }
+        StatusSetting::Overhang { direction, angle_deg, plate, tolerance } => Some(json!({
+            "direction": if id == "direction" { axis_value(value)? } else { direction },
+            "angle": if id == "angle" { scalar(value)? } else { angle_deg },
+            "plate": plate, "tolerance": tolerance
+        })),
         StatusSetting::Zebra { stripes } => Some(json!({"stripes":if id=="stripes"{scalar(value)?}else{stripes}})),
         StatusSetting::Accessibility { direction } => Some(json!({"direction":if id=="direction"{axis_value(value)?}else{direction}})),
         StatusSetting::Curvature { radius_mm } => Some(json!({"radius":if id=="radius"{scalar(value)?}else{radius_mm}})),

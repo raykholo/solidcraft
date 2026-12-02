@@ -49,6 +49,64 @@ pub struct DraftParams {
     pub angle: Option<f64>,
     pub clear: Option<bool>,
 }
+/// Print support analysis, measured against the exact trimmed faces.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct OverhangParams {
+    /// Nonzero build direction, default +Z.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "AxisDir")]
+    pub direction: Option<AxisDir>,
+    /// Critical downward slope from vertical, in degrees, default 45.
+    pub angle: Option<f64>,
+    /// Build plate's signed position along the unit build direction. Default the model's lowest point.
+    pub plate: Option<f64>,
+    /// Contact tolerance in mm, default 0.001.
+    pub tolerance: Option<f64>,
+    /// A single body, otherwise all visible bodies.
+    pub body: Option<String>,
+    /// Compare the six world-axis directions, without rotating the model.
+    pub compare_axes: Option<bool>,
+    /// Compare up to six nonzero build directions instead of the six axes.
+    pub directions: Option<Vec<AxisDir>>,
+    pub clear: Option<bool>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct OverhangResult {
+    pub analysis: Option<Analysis>,
+    pub bodies: Vec<OverhangBody>,
+    pub comparisons: Vec<OverhangOrientation>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct OverhangOrientation {
+    pub direction: [f64; 3],
+    pub area_mm2: Option<f64>,
+    /// Lower classification estimate from exact face area integration; numerical error is not certified.
+    pub area_lower_mm2: f64,
+    /// Upper classification estimate, including whole unresolved faces; numerical error is not certified.
+    pub area_upper_mm2: f64,
+    pub bodies: Vec<OverhangBody>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct OverhangBody {
+    pub body: String,
+    /// Area in mm² when every face is classified; null for unresolved curved regions.
+    pub area_mm2: Option<f64>,
+    /// Lower classification estimate from exact face area integration; numerical error is not certified.
+    pub area_lower_mm2: f64,
+    /// Upper classification estimate, including whole unresolved faces; numerical error is not certified.
+    pub area_upper_mm2: f64,
+    pub affected_faces: usize,
+    pub uncertain_faces: usize,
+    /// Conservative lower projection from face bounds; not necessarily a point on the body.
+    pub lowest_projection: Option<f64>,
+    /// Plate position; automatic diagonal directions use a conservative projected body box.
+    pub plate: f64,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct EnvironmentParams {
@@ -120,6 +178,7 @@ pub struct ContinuityParams {
 pub enum Analysis {
     Zebra { stripes: f64 },
     Draft { pull: [f64; 3], angle: f64 },
+    Overhang { direction: [f64; 3], angle: f64, plate: Option<f64>, tolerance: f64 },
     Curvature { radius: f64 },
     Environment,
     Access { dir: [f64; 3] },

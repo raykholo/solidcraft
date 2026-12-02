@@ -104,6 +104,44 @@ fn centroidal_properties(
     })
 }
 
+/// Classification of a whole trimmed face for print support. `Unresolved` means
+/// a curved normal field or the plate band divides the face, or no normal bound is proved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverhangState {
+    Safe,
+    Plate,
+    Overhang,
+    Unresolved,
+}
+
+/// One record face's print-support classification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverhangFace {
+    pub face: usize,
+    pub state: OverhangState,
+}
+
+/// Overhang measurements from trimmed exact faces, never the display mesh.
+/// Areas use the kernel's numerical integrator at `1e-8` relative requested accuracy.
+/// The lower/upper totals enclose classification uncertainty only: the integrator's
+/// numerical error is estimated, not certified. A scalar is provided only when every
+/// face is classified. Curved faces crossing the threshold are explicitly unresolved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OverhangReport {
+    pub direction: [f64; 3],
+    pub angle_deg: f64,
+    /// Automatic plate: the lowest point of the body in the build frame.
+    pub plate_level: f64,
+    pub area_mm2: Option<f64>,
+    pub area_lower_mm2: f64,
+    pub area_upper_mm2: f64,
+    pub affected_faces: usize,
+    pub unresolved_faces: Vec<usize>,
+    pub faces: Vec<OverhangFace>,
+    /// Conservative lower height of all faces that may overhang, not a point on the body.
+    pub lowest_height_mm: Option<f64>,
+}
+
 /// A planar face square to a direction ([`Body::face_square_level`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SquareFaceLevel {
@@ -2264,6 +2302,106 @@ impl Body {
         }))
     }
 
+    /// Build-plate height from the body's tight box after a rigid move into the build
+    /// frame. No face integration is performed. The original body is unchanged.
+    ///
+    /// # Errors
+    /// Invalid direction or the kernel's bounding-box errors.
+    pub fn build_plate_level(&self, _order: &Order, direction: [f64; 3]) -> Result<f64> {
+        let frame = q::overhang_frame(point(direction)?).map_err(status)?;
+        let bounds = measure_body("build_plate_level", self, |k, b| {
+            transform_matrix(k, b, &frame.m, true)?;
+            brep_bounding_box(k, b, true)
+        })?;
+        let level = bounds.min().z;
+        if !level.is_finite() {
+            return Err(Error::Argument);
+        }
+        Ok(level)
+    }
+
+    /// Classify trimmed faces for print support. Plate contact is removed before areas
+    /// are accumulated. Faces that cross either threshold are returned as unresolved;
+    /// they never masquerade as support-free faces or a precise total.
+    ///
+    /// # Errors
+    /// Invalid direction, angle, plate or tolerance; the errors of face area and normals.
+    pub fn overhang(
+        &self,
+        order: &Order,
+        direction: [f64; 3],
+        angle_deg: f64,
+        plate_level: Option<f64>,
+        tolerance: f64,
+    ) -> Result<OverhangReport> {
+        if !tolerance.is_finite() || tolerance < 0.0 || plate_level.is_some_and(|p| !p.is_finite()) {
+            return Err(Error::Argument);
+        }
+        let (direction, threshold) =
+            q::overhang_parameters(point(direction)?, angle_deg).map_err(status)?;
+        let plate_level = match plate_level {
+            Some(p) => p,
+            None => self.build_plate_level(order, array(direction))?,
+        };
+        let mut report = OverhangReport {
+            direction: array(direction),
+            angle_deg,
+            plate_level,
+            area_mm2: None,
+            area_lower_mm2: 0.0,
+            area_upper_mm2: 0.0,
+            affected_faces: 0,
+            unresolved_faces: Vec::new(),
+            faces: Vec::new(),
+            lowest_height_mm: None,
+        };
+        for face in 0..order.faces.len() {
+            let f = order::face(order, face)?;
+            let span = read_body("overhang_face_span", self, |k, b| {
+                let bounds = q::face_bounding_box(k, b, f, true)?;
+                Ok(q::overhang_box_span(&bounds, direction))
+            })?;
+            let contact = self
+                .face_square_level(order, face, array(direction), [0.0; 3])?
+                .is_some_and(|p| (p.level - plate_level).abs() <= tolerance + p.tolerance);
+            let state = if contact
+                || (span[0] >= plate_level - tolerance && span[1] <= plate_level + tolerance)
+            {
+                OverhangState::Plate
+            } else {
+                match self.face_normal_angle_interval(order, face, array(direction))? {
+                    Some([_, hi]) if hi <= threshold => OverhangState::Safe,
+                    Some([lo, _])
+                        if lo > threshold
+                            && (span[0] > plate_level + tolerance
+                                || span[1] < plate_level - tolerance) =>
+                    {
+                        OverhangState::Overhang
+                    }
+                    _ => OverhangState::Unresolved,
+                }
+            };
+            if matches!(state, OverhangState::Overhang | OverhangState::Unresolved) {
+                let area = self.face_area(order, face, 1e-8)?;
+                report.area_upper_mm2 += area;
+                report.lowest_height_mm = Some(
+                    report.lowest_height_mm.map_or(span[0], |h| h.min(span[0])),
+                );
+                if state == OverhangState::Overhang {
+                    report.area_lower_mm2 += area;
+                    report.affected_faces += 1;
+                } else {
+                    report.unresolved_faces.push(face);
+                }
+            }
+            report.faces.push(OverhangFace { face, state });
+        }
+        if report.unresolved_faces.is_empty() {
+            report.area_mm2 = Some(report.area_lower_mm2);
+        }
+        Ok(report)
+    }
+
     /// Outward normals and estimated areas of this body's planar faces, in record-face order.
     /// Curved faces are omitted. The area estimate uses the kernel integrator at `1e-8` relative
     /// accuracy; planar classification and normals use the face's own tolerance.
@@ -3303,6 +3441,57 @@ pub(crate) mod tests {
 
     fn all_fixes() {
         session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
+    }
+
+    /// A 2 x 3 x 4 box needs no support standing on its base. Lifting the plate
+    /// below the box exposes its 2 x 3 underside, whose area is 6 mm².
+    #[test]
+    fn overhang_box_excludes_only_build_plate_contact() {
+        all_fixes();
+        let b = make_box([0.0, 0.0, 0.0], [2.0, 3.0, 4.0]).unwrap();
+        let order = kernel_order(&b);
+        let standing = b.overhang(&order, [0.0, 0.0, 2.0], 45.0, None, 1e-6).unwrap();
+        assert_eq!(standing.direction, [0.0, 0.0, 1.0]);
+        assert_eq!(standing.plate_level, 0.0);
+        assert_eq!(standing.area_mm2, Some(0.0));
+        assert_eq!(standing.affected_faces, 0);
+        assert_eq!(standing.faces.iter().filter(|f| f.state == OverhangState::Plate).count(), 1);
+        for plate in [-1.0, 5.0] {
+            let floating = b.overhang(&order, [0.0, 0.0, 1.0], 45.0, Some(plate), 1e-6).unwrap();
+            assert!((floating.area_mm2.unwrap() - 6.0).abs() < 1e-8);
+            assert_eq!(floating.affected_faces, 1);
+            assert_eq!(floating.lowest_height_mm, Some(0.0));
+        }
+        let right_angle = b.overhang(&order, [0.0, 0.0, 1.0], 90.0, Some(-1.0), 1e-6).unwrap();
+        assert_eq!(right_angle.area_mm2, Some(0.0));
+        let inverted = b.overhang(&order, [0.0, 0.0, -1.0], 45.0, None, 1e-6).unwrap();
+        assert!((inverted.plate_level + 4.0).abs() < 1e-9);
+        assert_eq!(inverted.area_mm2, Some(0.0));
+        for (direction, angle, plate, tolerance) in [
+            ([0.0; 3], 45.0, None, 1e-6),
+            ([f64::NAN, 0.0, 1.0], 45.0, None, 1e-6),
+            ([0.0, 0.0, 1.0], 91.0, None, 1e-6),
+            ([0.0, 0.0, 1.0], 45.0, Some(f64::NAN), 1e-6),
+            ([0.0, 0.0, 1.0], 45.0, None, -1.0),
+        ] {
+            assert!(b.overhang(&order, direction, angle, plate, tolerance).is_err());
+        }
+    }
+
+    /// The normal field of a sphere crosses the critical angle. Reporting the whole
+    /// sphere as either support-free or one precise overhang area would be false.
+    #[test]
+    fn overhang_curved_partial_faces_report_uncertainty() {
+        all_fixes();
+        let b = crate::make_sphere([0.0, 0.0, 0.0], 3.0).unwrap();
+        let order = kernel_order(&b);
+        let report = b.overhang(&order, [0.0, 0.0, 1.0], 45.0, None, 1e-6).unwrap();
+        assert_eq!(report.area_mm2, None);
+        assert!(!report.unresolved_faces.is_empty());
+        // The underside cap above 45 degrees has area 2 pi r² (1 - sin 45°).
+        let cap = 18.0 * core::f64::consts::PI * (1.0 - solidcore::math::det::sin(core::f64::consts::FRAC_PI_4));
+        assert!(report.area_lower_mm2 < cap);
+        assert!(report.area_upper_mm2 > cap);
     }
 
     /// Two stretches of one line overlap by their common length, whichever way each axis runs;

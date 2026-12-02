@@ -1219,6 +1219,7 @@ pub struct Session {
     pub colored_components: Option<()>,
     /// Surface analysis shading the model (zebra, draft, curvature map).
     pub analysis: Option<SurfaceAnalysis>,
+    overhang_cache: std::sync::Mutex<Option<OverhangCache>>,
     /// The seams `inspect.continuity` last measured, for the viewport to shade. View state: not
     /// part of the design and not an undo step.
     pub continuity: Vec<ContinuitySeam>,
@@ -1349,6 +1350,13 @@ impl std::fmt::Debug for Checkpoint {
     }
 }
 
+/// Measurements retained until the model, visibility or analysis parameters change.
+struct OverhangCache {
+    revision: u64,
+    analysis: SurfaceAnalysis,
+    bodies: Vec<(String, kernel::OverhangReport)>,
+}
+
 /// A way of shading the model's faces to judge their shape (view state, not part of the design).
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1357,6 +1365,8 @@ pub enum SurfaceAnalysis {
     Zebra { stripes: f64 },
     /// Faces by draft angle to `pull`: past +`angle` green, past −`angle` red, between yellow.
     Draft { pull: Vec3, angle: f64 },
+    /// Print overhangs above a build plate; an absent plate follows the model.
+    Overhang { direction: Vec3, angle: f64, plate: Option<f64>, tolerance: f64 },
     /// Colour by curvature: blue flat, through green, to red at 1 / `radius`.
     Curvature { radius: f64 },
     /// Mirror finish reflecting a studio (sky, horizon, floor, light panels).
@@ -1559,6 +1569,7 @@ impl SurfaceAnalysis {
             // Bars standing upright around the viewer, half white: the picture as it always was.
             SurfaceAnalysis::Zebra { stripes } => M::Zebra { stripes, direction: Vec3::new(0.0, 0.0, 1.0), width: 0.5 },
             SurfaceAnalysis::Draft { pull, angle } => M::Draft { pull, angle },
+            SurfaceAnalysis::Overhang { direction, angle, plate, tolerance } => M::Overhang { direction, angle, plate: plate.unwrap_or(0.0), tolerance },
             SurfaceAnalysis::Curvature { radius } => M::Curvature { radius },
             SurfaceAnalysis::Environment => M::Environment,
             SurfaceAnalysis::Access { dir } => M::Access { dir },
@@ -1801,6 +1812,7 @@ impl Session {
             section_hatch: true,
             colored_components: None,
             analysis: None,
+            overhang_cache: Default::default(),
             continuity: Vec::new(),
             isocurves: Vec::new(),
             comb: None,
@@ -3437,6 +3449,31 @@ impl Session {
         self.visibility_revision += 1;
     }
 
+    /// Current overhang numbers, refreshed after rebuilds and cached between redraws.
+    pub fn overhang_measurements(&self) -> Result<Vec<(String, kernel::OverhangReport)>> {
+        let Some(analysis @ SurfaceAnalysis::Overhang { direction, angle, plate, tolerance }) = self.analysis else {
+            return Ok(Vec::new());
+        };
+        if let Ok(cache) = self.overhang_cache.lock()
+            && let Some(cache) = cache.as_ref()
+            && cache.revision == self.revision && cache.analysis == analysis
+        {
+            return Ok(cache.bodies.clone());
+        }
+        let st = self.world_state()?;
+        let bodies: Vec<_> = st.bodies.iter().filter(|b| self.body_visible(&b.name)).collect();
+        let direction = [direction.x, direction.y, direction.z];
+        let plate = match plate {
+            Some(p) => Some(p),
+            None => bodies.iter().map(|b| b.body.build_plate_level(direction)).collect::<kernel::Result<Vec<_>>>()?.into_iter().reduce(f64::min),
+        };
+        let bodies = bodies.into_iter().map(|b| Ok((b.name.clone(), b.body.overhang(direction, angle, plate, tolerance)?))).collect::<Result<Vec<_>>>()?;
+        if let Ok(mut cache) = self.overhang_cache.lock() {
+            *cache = Some(OverhangCache { revision: self.revision, analysis, bodies: bodies.clone() });
+        }
+        Ok(bodies)
+    }
+
     /// Revision of the document and its evaluated model within this session. Selecting or
     /// hiding an item redraws the view without changing either input.
     pub fn model_revision(&self) -> u64 {
@@ -4448,6 +4485,7 @@ impl Session {
             section_hatch: true,
             colored_components: None,
             analysis: None,
+            overhang_cache: Default::default(),
             continuity: Vec::new(),
             isocurves: Vec::new(),
             comb: None,

@@ -1,0 +1,34 @@
+{
+  "en": {
+    "cmd.inspect.overhang": "Overhang Analysis",
+    "help.inspect.overhang": "Shade downward faces that may need support when printing. Choose a build direction and angle to compare printing orientations; faces on the build plate are excluded."
+  },
+  "ar": {
+    "cmd.inspect.overhang": "تحليل البروز",
+    "help.inspect.overhang": "تظليل الأسطح المتجهة للأسفل التي قد تحتاج إلى دعامات عند الطباعة. اختر اتجاه البناء والزاوية؛ تُستثنى الأسطح الموجودة على منصة البناء."
+  },
+  "de": {
+    "cmd.inspect.overhang": "Überhanganalyse",
+    "help.inspect.overhang": "Färbt abwärts gerichtete Flächen, die beim Drucken Stützen benötigen könnten. Wählen Sie Aufbaurichtung und Winkel; Flächen auf der Bauplatte werden ausgeschlossen."
+  },
+  "he": {
+    "cmd.inspect.overhang": "ניתוח בליטות",
+    "help.inspect.overhang": "צביעת פאות הפונות מטה ועשויות להזדקק לתמיכה בהדפסה. בחרו כיוון בנייה וזווית; פאות שעל משטח הבנייה אינן נכללות."
+  },
+  "ja": {
+    "cmd.inspect.overhang": "オーバーハング解析",
+    "help.inspect.overhang": "印刷時にサポートが必要になる下向きの面を色付けします。造形方向と角度を選択します。造形プレート上の面は除外されます。"
+  },
+  "ko": {
+    "cmd.inspect.overhang": "오버행 분석",
+    "help.inspect.overhang": "인쇄 시 지지대가 필요할 수 있는 아래쪽 면을 표시합니다. 적층 방향과 각도를 선택하세요. 빌드 플레이트 위의 면은 제외됩니다."
+  },
+  "vi": {
+    "cmd.inspect.overhang": "Phân tích phần nhô ra",
+    "help.inspect.overhang": "Tô màu các mặt hướng xuống có thể cần vật liệu đỡ khi in. Chọn hướng dựng và góc; bỏ qua các mặt nằm trên bàn in."
+  },
+  "zh": {
+    "cmd.inspect.overhang": "悬垂分析",
+    "help.inspect.overhang": "为打印时可能需要支撑的朝下面着色。选择构建方向和角度；排除位于构建板上的面。"
+  }
+}

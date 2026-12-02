@@ -39,6 +39,7 @@ pub enum StatusSetting {
         /// The stored Draft threshold is in degrees.
         angle_deg: f64,
     },
+    Overhang { direction: [f64; 3], angle_deg: f64, plate: Option<f64>, tolerance: f64 },
     Environment,
     Accessibility {
         /// Normalised direction from which the tool approaches.
@@ -201,6 +202,7 @@ impl Session {
             .map(|a| match a {
                 SurfaceAnalysis::Zebra { stripes } => ("inspect.zebra", StatusSetting::Zebra { stripes }, false),
                 SurfaceAnalysis::Draft { pull, angle } => ("inspect.draft", StatusSetting::Draft { pull: pull.into(), angle_deg: angle }, true),
+                SurfaceAnalysis::Overhang { direction, angle, plate, tolerance } => ("inspect.overhang", StatusSetting::Overhang { direction: direction.into(), angle_deg: angle, plate, tolerance }, true),
                 SurfaceAnalysis::Environment => ("inspect.environment_map", StatusSetting::Environment, false),
                 SurfaceAnalysis::Access { dir } => ("inspect.accessibility", StatusSetting::Accessibility { direction: dir.into() }, true),
                 SurfaceAnalysis::Curvature { radius } => ("inspect.curvature_map", StatusSetting::Curvature { radius_mm: radius }, true),

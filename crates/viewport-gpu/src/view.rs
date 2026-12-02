@@ -1813,6 +1813,9 @@ pub fn analysis_uniform(mode: Option<solidcraft_viewport::AnalysisMode>, access:
             [1.0, stripes as f32, width.clamp(0.05, 0.95) as f32, 0.0, direction.x as f32, direction.y as f32, direction.z as f32, 0.0]
         }
         Some(A::Draft { pull, angle }) => [2.0, angle as f32, 0.0, 0.0, pull.x as f32, pull.y as f32, pull.z as f32, 0.0],
+        Some(A::Overhang { direction, angle, plate, tolerance }) => {
+            [7.0, angle as f32, plate as f32, tolerance as f32, direction.x as f32, direction.y as f32, direction.z as f32, 0.0]
+        }
         Some(A::Curvature { radius }) => [3.0, radius as f32, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
         Some(A::Environment) => [4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
         Some(A::Values { low, high }) => [6.0, low as f32, high as f32, 0.0, 0.0, 0.0, 1.0, 0.0],
@@ -6731,6 +6734,20 @@ pub fn analysis_colors(c: &solidcraft_color::AnalysisColors) -> [f32; 36] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn overhang_uniform_preserves_build_direction_and_plate() {
+        let mode = solidcraft_viewport::AnalysisMode::Overhang {
+            direction: cad_values::Vec3::new(0.0, -1.0, 0.0),
+            angle: 45.0,
+            plate: -12.0,
+            tolerance: 0.001,
+        };
+        assert_eq!(super::analysis_uniform(Some(mode), None), [7.0, 45.0, -12.0, 0.001, 0.0, -1.0, 0.0, 0.0]);
+        let source = include_str!("../shaders/viewport.wgsl");
+        let module = naga::front::wgsl::parse_str(source).unwrap();
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap();
+    }
+
     /// The (colour, slot) -> index lookups of a fixed pseudo-random stream: the new hasher must
     /// intern exactly what the standard one does. Also the timing the PR quotes
     /// (`cargo test -p solidcraft-viewport-gpu --release palette_hasher -- --nocapture --ignored`).

@@ -6911,6 +6911,15 @@ pub(crate) fn analysis_legend_data(app: &SolveApp) -> Option<AnalysisLegend> {
                 (col(a.draft[2]), format!("≤ −{angle:.1}°"), a.hatch),
             ],
         ),
+        Some(A::Overhang { direction, angle, .. }) => (
+            tr("Overhang Analysis"),
+            Some(dir(direction)),
+            vec![
+                (col(a.draft[0]), "0°".to_string(), false),
+                (col(a.draft[1]), format!("0° … {angle:.1}°"), false),
+                (col(a.draft[2]), format!("> {angle:.1}°"), a.hatch),
+            ],
+        ),
         Some(A::Access { dir: d }) => (
             tr("Accessibility Analysis"),
             Some(format!("{} {}", tr("Tool direction"), dir(d))),

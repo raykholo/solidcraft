@@ -3651,6 +3651,20 @@ impl Body {
         Ok(hits.into_iter().map(|h| solidcraft_kernel_api::FaceHit { face: h.face, point: h.point, distance: h.distance }).collect())
     }
 
+    /// Print overhangs measured on exact trimmed faces. Unresolved faces remain explicit.
+    pub fn overhang(&self, direction: [f64; 3], angle: f64, plate: Option<f64>, tolerance: f64) -> Result<solidcore_ops::OverhangReport> {
+        let form = self.exact_form("overhang analysis")?;
+        let (body, order) = &*form;
+        guard("overhang analysis", || body.overhang(order, direction, angle, plate, tolerance).map_err(|e| ops_failure("overhang analysis", e)))
+    }
+
+    /// Lowest build-direction level, from the kernel's conservative exact-body bounds.
+    pub fn build_plate_level(&self, direction: [f64; 3]) -> Result<f64> {
+        let form = self.exact_form("build plate level")?;
+        let (body, order) = &*form;
+        guard("build plate level", || body.build_plate_level(order, direction).map_err(|e| ops_failure("build plate level", e)))
+    }
+
     /// The outward unit normal of face `face` when it is flat, with its proved bound
     /// ([`solidcore_ops::Body::face_plane_normal`]); `None` for a face that is not flat.
     ///

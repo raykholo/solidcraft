@@ -12,6 +12,9 @@ pub enum AnalysisMode {
     Zebra { stripes: f64, direction: Vec3, width: f64 },
     /// Faces by draft angle (degrees) to `pull`.
     Draft { pull: Vec3, angle: f64 },
+    /// Print overhangs past `angle` degrees from vertical, excluding points within
+    /// `tolerance` mm of the plate at `dot(point, direction) = plate`.
+    Overhang { direction: Vec3, angle: f64, plate: f64, tolerance: f64 },
     /// Colour by curvature, reaching the tight end at 1 / `radius`.
     Curvature { radius: f64 },
     /// Mirror finish reflecting a studio.

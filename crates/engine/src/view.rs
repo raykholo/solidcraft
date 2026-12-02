@@ -1078,7 +1078,17 @@ fn build_scene(
         cap: Some(p.cap),
         plain_cap: !s.section_hatch,
         part_hatch: Some([p.cap, p.hatch[0], p.hatch[1]]),
-        analysis: s.analysis.map(|a| SceneAnalysis { mode: a.mode(), colors: p.analysis }),
+        analysis: s.analysis.map(|a| {
+            let mode = match a {
+                crate::SurfaceAnalysis::Overhang { direction, angle, plate, tolerance } => {
+                    let plate = plate.unwrap_or_else(|| st.bodies.iter().filter(|b| s.body_visible(&b.name))
+                        .filter_map(|b| b.body.build_plate_level(direction.into()).ok()).reduce(f64::min).unwrap_or(0.0));
+                    solidcraft_viewport::AnalysisMode::Overhang { direction, angle, plate, tolerance }
+                }
+                _ => a.mode(),
+            };
+            SceneAnalysis { mode, colors: p.analysis }
+        }),
         ..Default::default()
     };
     let b = bounds(s)?;

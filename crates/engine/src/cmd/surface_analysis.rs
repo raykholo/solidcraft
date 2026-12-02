@@ -13,6 +13,7 @@ use crate::schema::{TypedContract, output_schema_for, surface_analysis as contra
 use crate::{ContinuitySeam, Result, Session, SurfaceAnalysis, kernel};
 
 const ZEBRA: TypedContract<contract::ZebraParams> = TypedContract::new();
+const OVERHANG: TypedContract<contract::OverhangParams> = TypedContract::new();
 const DRAFT: TypedContract<contract::DraftParams> = TypedContract::new();
 const ENVIRONMENT: TypedContract<contract::EnvironmentParams> = TypedContract::new();
 const ACCESSIBILITY: TypedContract<contract::AccessibilityParams> = TypedContract::new();
@@ -37,6 +38,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("draft_analysis")
         .noundo()
         .params("pull?: [x,y,z] direction (default Z); angle?: degrees (default 1); clear?: true turns the analysis off"),
+    CommandSpec::new("inspect.overhang", "Overhang Analysis", crate::checked!("inspect.overhang", overhang))
+        .contract(&OVERHANG)
+        .output(output_schema_for::<contract::OverhangResult>)
+        .at("SKETCH", "INSPECT")
+        .icon("draft_analysis")
+        .noundo()
+        .params("direction?: build direction (default +Z); angle?: critical degrees from vertical (default 45); plate?: signed build plate position; tolerance?: contact tolerance in mm (default .001); body?: name (default visible bodies); compare_axes?: compare six axis directions; directions?: up to six build directions to compare; clear?: true turns the analysis off. Returns face area bounds; unresolved curved regions are explicitly reported"),
     CommandSpec::new("inspect.environment_map", "Environment Map Analysis", crate::checked!("inspect.environment_map", environment))
         .contract(&ENVIRONMENT)
         .output(output_schema_for::<contract::AnalysisResult>)
@@ -141,6 +149,7 @@ impl SurfaceAnalysis {
         match self {
             SurfaceAnalysis::Zebra { .. } => "inspect.zebra",
             SurfaceAnalysis::Draft { .. } => "inspect.draft",
+            SurfaceAnalysis::Overhang { .. } => "inspect.overhang",
             SurfaceAnalysis::Curvature { .. } => "inspect.curvature_map",
             SurfaceAnalysis::Environment => "inspect.environment_map",
             SurfaceAnalysis::Access { .. } => "inspect.accessibility",
@@ -179,6 +188,7 @@ fn set(s: &mut Session, p: &Value, a: SurfaceAnalysis) -> Result<Value> {
     let analysis = s.analysis.map(|a| match a {
         SurfaceAnalysis::Zebra { stripes } => contract::Analysis::Zebra { stripes },
         SurfaceAnalysis::Draft { pull, angle } => contract::Analysis::Draft { pull: vector(pull), angle },
+        SurfaceAnalysis::Overhang { direction, angle, plate, tolerance } => contract::Analysis::Overhang { direction: vector(direction), angle, plate, tolerance },
         SurfaceAnalysis::Curvature { radius } => contract::Analysis::Curvature { radius },
         SurfaceAnalysis::Environment => contract::Analysis::Environment,
         SurfaceAnalysis::Access { dir } => contract::Analysis::Access { dir: vector(dir) },
@@ -205,6 +215,108 @@ fn draft(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`angle` must be 0…90 degrees"));
     }
     set(s, p, SurfaceAnalysis::Draft { pull, angle })
+}
+
+/// Compare exact face normals with the build direction, excluding build-plate contact.
+fn overhang(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "inspect.overhang";
+    if bool_(p, "clear").unwrap_or(false) {
+        if matches!(s.analysis, Some(SurfaceAnalysis::Overhang { .. })) {
+            s.analysis = None;
+            s.status_analysis_changed(None);
+            s.refresh_display();
+        }
+        return serde_json::to_value(contract::OverhangResult { analysis: None, bodies: Vec::new(), comparisons: Vec::new() }).map_err(|e| bad(cmd, e.to_string()));
+    }
+    let direction = match p.get("direction") {
+        Some(v) => direction3(v).and_then(Vec3::normalized).ok_or_else(|| bad(cmd, "`direction` must be a non-zero [x,y,z]"))?,
+        None => Vec3::Z,
+    };
+    let number = |key: &str, default: f64| -> Result<f64> {
+        match p.get(key) {
+            None => Ok(default),
+            Some(v) => v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad(cmd, format!("`{key}` must be a finite number"))),
+        }
+    };
+    let angle = number("angle", 45.0)?;
+    if !(0.0..=90.0).contains(&angle) {
+        return Err(bad(cmd, "`angle` must be 0…90 degrees"));
+    }
+    let tolerance = number("tolerance", 0.001)?;
+    if !(0.0..1e9).contains(&tolerance) {
+        return Err(bad(cmd, "`tolerance` must be non-negative and less than 1e9 mm"));
+    }
+    let plate = p.get("plate").filter(|v| !v.is_null()).map(|_| number("plate", 0.0)).transpose()?;
+    if p.get("body").is_some_and(|v| !v.is_string()) {
+        return Err(bad(cmd, "`body` must be a body name"));
+    }
+    let st = s.world_state()?;
+    let candidates: Vec<&solidcraft_doc::ModelBody> = match str_(p, "body") {
+        Some(name) => vec![st.body(name).ok_or_else(|| bad(cmd, format!("no body `{name}`")))?],
+        None => st.bodies.iter().filter(|b| s.body_visible(&b.name)).collect(),
+    };
+    if candidates.is_empty() || candidates.len() > MAX_BODIES {
+        return Err(bad(cmd, "analyse 1…64 visible bodies, or name a `body`"));
+    }
+    let dir = [direction.x, direction.y, direction.z];
+    let measure = |dir: [f64; 3]| -> Result<Vec<contract::OverhangBody>> {
+        // All visible bodies share one build plate. Comparing kernel-returned levels computes no geometry here.
+        let shared_plate = match plate {
+            Some(level) => Some(level),
+            None => candidates.iter().map(|b| b.body.build_plate_level(dir)).collect::<kernel::Result<Vec<_>>>()?.into_iter().reduce(f64::min),
+        };
+        let mut bodies = Vec::new();
+        for body in &candidates {
+            let report = body.body.overhang(dir, angle, shared_plate, tolerance)?;
+            bodies.push(contract::OverhangBody {
+                body: body.name.clone(),
+                area_mm2: report.area_mm2,
+                area_lower_mm2: report.area_lower_mm2,
+                area_upper_mm2: report.area_upper_mm2,
+                affected_faces: report.affected_faces,
+                uncertain_faces: report.unresolved_faces.len(),
+                lowest_projection: report.lowest_height_mm,
+                plate: report.plate_level,
+            });
+        }
+        Ok(bodies)
+    };
+    let compare_axes = match p.get("compare_axes") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(bad(cmd, "`compare_axes` must be true or false")),
+    };
+    let directions = match p.get("directions") {
+        Some(Value::Array(values)) if !values.is_empty() && values.len() <= 6 && !compare_axes => values.iter().map(|v| {
+            direction3(v).and_then(Vec3::normalized).map(|v| [v.x, v.y, v.z]).ok_or_else(|| bad(cmd, "each `directions` entry must be a non-zero [x,y,z]"))
+        }).collect::<Result<Vec<_>>>()?,
+        Some(_) => return Err(bad(cmd, "`directions` must contain 1…6 directions and cannot be combined with `compare_axes`")),
+        None if compare_axes => vec![[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]],
+        None => Vec::new(),
+    };
+    let bodies = measure(dir)?;
+    let mut comparisons = Vec::new();
+    for direction in directions {
+        let bodies = measure(direction)?;
+        comparisons.push(contract::OverhangOrientation {
+            direction,
+            area_mm2: bodies.iter().map(|b| b.area_mm2).sum(),
+            area_lower_mm2: bodies.iter().map(|b| b.area_lower_mm2).sum(),
+            area_upper_mm2: bodies.iter().map(|b| b.area_upper_mm2).sum(),
+            bodies,
+        });
+    }
+    // Rank by the possible support area; unresolved orientations retain their full uncertainty range.
+    comparisons.sort_by(|a, b| a.area_upper_mm2.total_cmp(&b.area_upper_mm2));
+    s.analysis = Some(SurfaceAnalysis::Overhang { direction, angle, plate, tolerance });
+    s.analyses_off(Some(cmd));
+    s.status_analysis_changed(Some(crate::status_items::StatusId::SurfaceAnalysis));
+    s.refresh_display();
+    serde_json::to_value(contract::OverhangResult {
+        analysis: Some(contract::Analysis::Overhang { direction: dir, angle, plate, tolerance }),
+        bodies,
+        comparisons,
+    }).map_err(|e| bad(cmd, e.to_string()))
 }
 
 fn accessibility(s: &mut Session, p: &Value) -> Result<Value> {
@@ -503,6 +615,57 @@ mod tests {
 
     fn status(s: &mut Session) -> Vec<crate::status_items::StatusItem> {
         serde_json::from_value::<crate::status_items::StatusItems>(s.execute("view.status_items", &json!({})).unwrap()).unwrap().items
+    }
+
+    #[test]
+    fn overhang_compares_orientations_without_rotating_the_model() {
+        let mut s = Session::default();
+        boxed(&mut s, 10.0);
+        let before = s.doc.to_json();
+        let result = s.execute("inspect.overhang", &json!({"compare_axes":true})).unwrap();
+        let comparisons = result["comparisons"].as_array().unwrap();
+        assert_eq!(comparisons.len(), 6);
+        assert!(comparisons.iter().all(|c| c["area_mm2"] == json!(0.0)));
+        assert_eq!(s.doc.to_json(), before);
+        let custom = s.execute("inspect.overhang", &json!({"directions":[[0,0,2],[0,0,-3]]})).unwrap();
+        assert_eq!(custom["comparisons"].as_array().unwrap().len(), 2);
+        assert!(s.execute("inspect.overhang", &json!({"directions":[]})).is_err());
+        assert!(s.execute("inspect.overhang", &json!({"compare_axes":true,"directions":[[0,0,1]]})).is_err());
+    }
+
+    #[test]
+    fn overhang_excludes_build_plate_and_rejects_bad_parameters_without_changing_view() {
+        let mut s = Session::default();
+        boxed(&mut s, 10.0);
+        let before = (s.model_revision(), s.undo.len(), s.doc.to_json());
+        let result = s.execute("inspect.overhang", &json!({})).unwrap();
+        assert_eq!(s.active_analysis(), Some("inspect.overhang"));
+        assert_eq!(result["bodies"][0]["area_mm2"], json!(0.0));
+        assert_eq!(result["bodies"][0]["affected_faces"], json!(0));
+        assert_eq!(before, (s.model_revision(), s.undo.len(), s.doc.to_json()));
+        let analysis = s.analysis;
+        for params in [json!({"direction":[0,0,0]}), json!({"angle":91}), json!({"angle":"45"}), json!({"tolerance":-1}), json!({"plate":"XY"})] {
+            assert!(s.execute("inspect.overhang", &params).is_err());
+            assert_eq!(s.analysis, analysis);
+        }
+        s.execute("inspect.overhang", &json!({"clear":true})).unwrap();
+        assert_eq!(s.active_analysis(), None);
+    }
+
+    #[test]
+    fn overhang_live_measurements_follow_parameters_and_clear() {
+        let mut s = Session::default();
+        boxed(&mut s, 10.0);
+        s.execute("inspect.overhang", &json!({})).unwrap();
+        assert_eq!(s.overhang_measurements().unwrap()[0].1.area_mm2, Some(0.0));
+        s.execute("inspect.overhang", &json!({"plate":-1})).unwrap();
+        let floating = s.overhang_measurements().unwrap();
+        assert!(floating[0].1.area_mm2.unwrap() > 0.0);
+        assert_eq!(s.overhang_measurements().unwrap(), floating);
+        s.execute("inspect.overhang", &json!({"plate":null})).unwrap();
+        assert_eq!(s.overhang_measurements().unwrap()[0].1.area_mm2, Some(0.0));
+        s.execute("inspect.overhang", &json!({"clear":true})).unwrap();
+        assert!(s.overhang_measurements().unwrap().is_empty());
     }
 
     #[test]

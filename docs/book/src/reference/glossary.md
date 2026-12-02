@@ -1317,3 +1317,27 @@ its display name. Replies and scripts use the design-file key (`timeline.inspect
 ## Gusset
 
 A reinforcing plate fitted between two structural support faces. SolidCraft keeps it as a separate fabrication body with its own dimensions and persistent attachments.
+
+## Print overhang analysis
+
+**Build direction** — The direction away from the build plate in which printed layers accumulate.
+
+**Build plate** — The plane on which the print starts, perpendicular to the build direction.
+
+**Critical overhang angle** — The downward surface slope from vertical beyond which a face may need printing supports.
+
+`inspect.overhang` defaults to build direction +Z and a critical angle of 45°.
+`plate` is a signed offset in millimetres along the normalised build direction;
+without it, the lowest point of the visible bodies determines the plate.
+`compare_axes: true` compares the six axis directions without moving the model.
+Alternatively, `directions` accepts up to six directions. Comparisons sort by their
+upper area estimate, smallest first.
+
+Areas come from integration on the exact trimmed faces, with requested relative
+accuracy `1e-8`, rather than from the display triangles. Where a curved face crosses
+the angle or plate threshold, the result reports classification uncertainty:
+`area_mm2` is null, and `area_lower_mm2` and `area_upper_mm2` bracket the possible
+area using whole unresolved faces. These are numerical estimates, not certified
+integration bounds. `lowest_projection` is a conservative height bound, not a point
+on the face. Plane and face picking for the plate is not yet available; use its
+offset. Shading and the details card follow model rebuilds.

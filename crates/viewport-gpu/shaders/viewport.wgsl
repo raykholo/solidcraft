@@ -5,7 +5,7 @@ struct U {
     screen: vec4<f32>, // viewport width, height (px), one past the last motion slot that moves (0: none), silhouettes on (1)
     clip: array<vec4<f32>, 6>, // section planes: normal, d each, the first ones (zero normal: unused)
     cap: vec4<f32>,    // colour of the inside of cut bodies
-    ana: vec4<f32>,    // surface analysis: mode (1 zebra, 2 draft, 3 curvature, 6 values), parameter
+    ana: vec4<f32>,    // surface analysis: mode (1 zebra, 2 draft, 3 curvature, 6 values, 7 overhang), parameter
     pull: vec4<f32>,   // draft pull direction
     acc_u: vec4<f32>,  // accessibility map axes (xyz, offset)
     acc_v: vec4<f32>,
@@ -829,6 +829,19 @@ fn analysis(i: TOut, k: f32) -> vec4<f32> {
         // frame to frame while the view turned (#2153). Straight ahead is white.
         let c = select(0.08, 0.95, s < u.ana.z || abs(x) < 1e-4);
         return out_color(vec4<f32>(vec3<f32>(c), 1.0));
+    }
+    if (u.ana.x > 6.5) {
+        // Build direction points up. Use the outward normal, before the lighting normal
+        // is turned toward the viewer, so orbiting cannot change the classification.
+        let d = normalize(u.pull.xyz);
+        let slope = dot(normalize(i.n), d);
+        let on_plate = abs(dot(i.wp, d) - u.ana.z) <= u.ana.w;
+        var c = u.ana_c[0].rgb;
+        if (!on_plate && slope < 0.0) {
+            c = u.ana_c[1].rgb;
+            if (slope < -sin(radians(u.ana.y))) { c = stripe(i, u.ana_c[2].rgb); }
+        }
+        return out_color(vec4<f32>(c * lit, 1.0));
     }
     if (u.ana.x > 5.5) {
         // By the vertices' values, `ana.y` (flat) to `ana.z` (tight); a face without values by

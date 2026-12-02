@@ -190,3 +190,26 @@ fn values_ramp_through_the_curvature_colours() {
     assert!(near(mid, middle), "middle {mid:?}, {middle:?}");
     assert!(near(right, tight), "right {right:?}, tight {tight:?}");
 }
+
+/// The same downward face needs support above the plate, but not where it contacts it.
+/// +Y as the build direction also checks that this is independent of world Z.
+#[test]
+fn overhang_shading_excludes_the_build_plate() {
+    let Some(c) = capturer() else { return };
+    let quad = || Mesh {
+        positions: vec![Vec3::new(-15.0, 0.0, -15.0), Vec3::new(15.0, 0.0, -15.0), Vec3::new(15.0, 0.0, 15.0), Vec3::new(-15.0, 0.0, 15.0)],
+        normals: vec![Vec3::new(0.0, -1.0, 0.0); 4],
+        triangles: vec![[0, 1, 2], [0, 2, 3]],
+        tri_face: vec![0, 0],
+        ..Default::default()
+    };
+    let at = |plate| {
+        let mode = AnalysisMode::Overhang { direction: Vec3::new(0.0, 1.0, 0.0), angle: 45.0, plate, tolerance: 0.001 };
+        let img = picture(c, quad(), None, mode);
+        pixel(&img, SIDE / 2, SIDE / 2)
+    };
+    let contact = at(0.0);
+    let floating = at(-2.0);
+    assert!(contact[1] > contact[0], "plate contact must use the good colour: {contact:?}");
+    assert!(floating[0] > floating[1], "floating underside must use the bad colour: {floating:?}");
+}

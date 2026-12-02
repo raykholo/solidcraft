@@ -2394,6 +2394,50 @@ pub fn edge_inward(k: &Kernel, brep: &mut Brep, e: EdgeId, f: FaceId) -> Result<
     Ok(evaluate_binormal(k, brep, eu, t, true, &BinormalOptions::default())?.binormal)
 }
 
+/// Normalised build direction and the normal-angle threshold of a print overhang.
+/// An underside exceeds `angle_deg` from vertical when its outward normal makes more
+/// than `pi / 2 + angle_deg` with the build direction.
+///
+/// # Errors
+/// Invalid input for a non-finite or zero direction or an angle outside `0..=90`.
+pub fn overhang_parameters(direction: Vec3, angle_deg: f64) -> Result<(Vec3, f64)> {
+    if !angle_deg.is_finite() || !(0.0..=90.0).contains(&angle_deg) {
+        return Err(SolidError::invalid_input(
+            OP,
+            "overhang angle must be in 0..=90 degrees",
+        ));
+    }
+    let direction = line_unit_direction(direction)
+        .ok_or_else(|| SolidError::invalid_input(OP, "build direction must be finite and nonzero"))?;
+    Ok((
+        direction,
+        core::f64::consts::FRAC_PI_2 + angle_deg * core::f64::consts::PI / 180.0,
+    ))
+}
+
+/// A rigid frame whose Z axis is the build direction, for exact directional bounds.
+///
+/// # Errors
+/// A non-finite or zero direction, or a frame the kernel cannot construct.
+pub fn overhang_frame(direction: Vec3) -> Result<crate::Transform> {
+    let (d, _) = overhang_parameters(direction, 45.0)?;
+    let axis = if d.x.abs() < 0.5 {
+        Vec3::new(1.0, 0.0, 0.0)
+    } else {
+        Vec3::new(0.0, 1.0, 0.0)
+    };
+    let x = axis.cross(d).unitize()?;
+    let y = d.cross(x);
+    crate::Transform::into_plane_frame(Point3::new(0.0, 0.0, 0.0), x, y)
+}
+
+/// The world box's projected span along a normalised build direction. This is a
+/// conservative enclosure of the body, not an extremum solve on its trimmed faces.
+#[must_use]
+pub fn overhang_box_span(bounds: &Extent3d, direction: Vec3) -> [f64; 2] {
+    bounds.span_along(Point3::new(0.0, 0.0, 0.0), direction)
+}
+
 /// Where a planar face lies along `direction` when it is square to it: the signed distance from
 /// `origin` to the face's plane along the unit `direction`, measured at `on_face`, a point of the
 /// face (its centroid). `normal` is the face's unit normal with its proved `normal_bound`.
