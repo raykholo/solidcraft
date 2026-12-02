@@ -130,3 +130,72 @@ fn align_points_picked_in_the_dialog_let_a_refused_blend_build() {
     ok(&mut h);
     assert_eq!(align(&h), Some([Vec3::new(0.0, 40.0, 10.0), Vec3::new(120.0, 40.0, 10.0)]));
 }
+
+/// Starting a two-face tool collects picks before it can send an engine command.
+#[test]
+fn surface_fillet_empty_selection_opens_without_sending() {
+    let mut h = Harness::new();
+    let before = h.app.session.log.len();
+    h.step(&json!({"call":"ui.start","params":{"command":"surface.fillet"}})).unwrap();
+    h.frames(3);
+    let d = h.app.dialog.as_ref().unwrap();
+    assert!(matches!(d.kind, Kind::Surface(Surf::Fillet { .. })));
+    assert_eq!(d.inputs.len(), 2);
+    assert!(d.inputs.iter().all(|input| input.items.is_empty()));
+    assert_eq!(h.app.session.log.len(), before);
+    assert!(h.app.session.doc.features.is_empty());
+    assert_eq!(
+        crate::dialogs_surface::commands(
+            &h.app,
+            match &d.kind {
+                Kind::Surface(k) => k,
+                _ => panic!("expected a surface dialog"),
+            },
+            &d.inputs,
+            &Default::default()
+        )
+        .unwrap_err(),
+        "Pick a surface on each side"
+    );
+}
+
+#[test]
+fn surface_fillet_edge_selection_opens_without_sending() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10})).unwrap();
+    let edge = crate::dialogs::edge_sel(&h.app.session, Vec3::new(5.0, 0.0, 0.0)).unwrap();
+    h.app.session.selection = vec![edge];
+    let before = h.app.session.log.len();
+    h.step(&json!({"call":"ui.start","params":{"command":"surface.fillet"}})).unwrap();
+    h.frames(3);
+    let d = h.app.dialog.as_ref().unwrap();
+    assert!(matches!(d.kind, Kind::Surface(Surf::Fillet { .. })));
+    assert!(d.inputs.iter().all(|input| input.items.is_empty()));
+    assert_eq!(h.app.session.log.len(), before);
+}
+
+#[test]
+fn surface_fillet_dialog_sends_two_face_points_and_options() {
+    use solidcraft_engine::Sel;
+    let h = Harness::new();
+    let (mut kind, mut inputs) = crate::dialogs_surface::start(&h.app, "surface.fillet").unwrap();
+    inputs[0].items = vec![Sel::Face { body: "A".into(), index: 0, point: Vec3::new(0.0, 5.0, 0.0) }];
+    inputs[1].items = vec![Sel::Face { body: "B".into(), index: 0, point: Vec3::new(0.0, 0.0, 5.0) }];
+    let Kind::Surface(Surf::Fillet { radius, trim, extend }) = &mut kind else { panic!() };
+    *radius = "3 mm".into();
+    *trim = 2;
+    *extend = true;
+    let Kind::Surface(k) = &kind else { panic!() };
+    let commands = crate::dialogs_surface::commands(&h.app, k, &inputs, &Default::default()).unwrap();
+    assert_eq!(
+        commands,
+        vec![(
+            "surface.fillet".to_string(),
+            json!({
+                "a": {"body": "A", "point": [0.0, 5.0, 0.0]},
+                "b": {"body": "B", "point": [0.0, 0.0, 5.0]},
+                "radius": "3 mm", "trim": "none", "extend": true
+            })
+        )]
+    );
+}

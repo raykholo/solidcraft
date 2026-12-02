@@ -160,7 +160,21 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&FAIR_CONTRACT)
         .output(output_schema_for::<FeatureResult>)
         .params("body: surface name; faces?: [[x,y,z]] points on the faces to fair (default: every face); strength?: number (0..1 of the full fairing step, default 1); iterations?: number (1..1000 steps, default 1); keep_edges?: bool (default true: hold the boundary row and the row next to it, so a face keeps meeting its neighbours in position and in tangent); tolerance?: expr mm (how far a control vertex may move, default 0.001 of the body's size). Moves the interior control vertices of each B-spline face to flatten its curvature variation while the boundary stays put: the face keeps its edges and the body its shape within the tolerance, and the warning in the reply carries the energy before and after; name?"),
-    CommandSpec::new("surface.fillet", "Surface Fillet", crate::checked!("surface.fillet", surface_fillet)).begins_edit()
+    CommandSpec::new("surface.fillet", "Surface Fillet", |s, p| {
+        // Give incomplete picks actionable guidance, while preserving strict unknown-key checks.
+        if ["a", "b"].iter().any(|key| {
+            p.get(key).is_none_or(|side| str_(side, "body").is_none() || side.get("point").and_then(vec3).is_none())
+        })
+            && !(s.param_check == crate::schema::ParamCheck::Strict
+                && p.as_object().is_some_and(|object| {
+                    let keys = crate::schema::Contract::allowed_keys(&SURFACE_FILLET_CONTRACT);
+                    object.keys().any(|key| !keys.contains(key))
+                }))
+        {
+            return Err(crate::EngineError::Other("Pick a surface on each side".into()));
+        }
+        crate::checked!("surface.fillet", surface_fillet)(s, p)
+    }).begins_edit()
         .at("SURFACE", "MODIFY")
         .icon("surface_fillet")
         .contract(&SURFACE_FILLET_CONTRACT)
@@ -1344,6 +1358,17 @@ mod tests {
 
     fn area(s: &Session, name: &str) -> f64 {
         solidcraft_kernel::measure(&s.world_state().unwrap().body(name).unwrap().body).unwrap().area
+    }
+
+    #[test]
+    fn surface_fillet_missing_picks_asks_for_surfaces() {
+        for level in crate::schema::ParamCheck::ALL {
+            let mut s = Session { param_check: level, ..Session::default() };
+            for p in [json!({}), json!({"a": {"body": "A", "point": [0, 0, 0]}}), json!({"a": null, "b": null}), json!({"a": {}, "b": {}})] {
+                assert_eq!(s.execute("surface.fillet", &p).unwrap_err().to_string(), "Pick a surface on each side");
+                assert!(s.doc.features.is_empty());
+            }
+        }
     }
 
     /// Surface Fillet (#769): two crossing sheets are cut at their seam, sewn into the first

@@ -25,6 +25,12 @@ crate::dialog_descriptor::dialog_descriptors! {
     /// A surface tool dialog's values.
     #[derive(Clone, Debug, PartialEq)]
     pub enum Surf {
+        Fillet("surface.fillet", "cmd.surface.fillet", [("ui.surface_fillet_first", FACES, false), ("ui.surface_fillet_second", FACES, false)],
+            FeatureKind::SurfaceFillet { radius, trim, extend, .. }) {
+            radius: String = "2 mm".into() => radius.to_string(),
+            trim: usize = 0 => match trim { solidcraft_engine::doc::FilletTrim::Both => 0, solidcraft_engine::doc::FilletTrim::First => 1, solidcraft_engine::doc::FilletTrim::None => 2 },
+            extend: bool = false => *extend,
+        } => json!({"radius": radius, "trim": (["both", "first", "none"].get(*trim).copied().unwrap_or("both")), "extend": extend});
         Offset("surface.offset", "OFFSET SURFACE", [("Faces", FACES, true)],
             FeatureKind::SurfaceOffset { distance, chain, .. }) {
             distance: String = "2 mm".into() => distance.to_string(),
@@ -177,6 +183,7 @@ impl Surf {
     pub fn primary(&mut self) -> Option<(&'static str, ValueKind, &mut String)> {
         Some(match self {
             Surf::Thicken { thickness, .. } => ("Thickness", ValueKind::Length, thickness),
+            Surf::Fillet { radius, .. } => ("Radius", ValueKind::Length, radius),
             // Extending to an object has no distance to drag.
             Surf::Extend { to_object: true, .. } => return None,
             Surf::Extrude { to_object: true, to_offset, .. } => ("To Offset", ValueKind::Length, to_offset),
@@ -387,6 +394,18 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
 pub fn rows(ui: &mut egui::Ui, k: &mut Surf, inputs: &mut Vec<SelInput>, active: &mut usize) -> bool {
     let mut enter = false;
     match k {
+        Surf::Fillet { radius, trim, extend } => {
+            ui.label(tr!("ui.surface_fillet_pick"));
+            enter |= expr_row(ui, "Radius", radius);
+            choice_row(
+                ui,
+                "ui.trim",
+                "surface_fillet_trim",
+                trim,
+                &["ui.surface_fillet_both", "ui.surface_fillet_first_only", "ui.surface_fillet_none"],
+            );
+            ui_kit::options(ui, "surface_fillet_options", &mut [("ui.extend", extend)]);
+        }
         Surf::Fair { strength, iterations, keep_edges, tolerance } => {
             form_row(ui, "ui.fair_strength", |ui| {
                 ui_kit::scalar_field(ui, strength, f64::MIN_POSITIVE..=1.0);
@@ -1029,6 +1048,13 @@ pub fn commands(app: &SolveApp, k: &Surf, inputs: &[SelInput], extra: &Map<Strin
             put(&mut p, &[("tolerance", tolerance)]);
             ("surface.fair", p)
         }
+        Surf::Fillet { .. } => {
+            let face = |index| match items(inputs, index) {
+                [Sel::Face { body, point, .. }] => Ok(json!({"body": body, "point": pt(*point)})),
+                _ => Err(tr!("ui.surface_fillet_pick").to_string()),
+            };
+            ("surface.fillet", json!({"a": face(0)?, "b": face(1)?}))
+        }
         Surf::Match { .. } => {
             let (body, faces) = body_and_faces(items(inputs, 0))?;
             if items(inputs, 1).len() != 1 {
@@ -1321,6 +1347,13 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind, frame: &Mat) -> Option<(K
                 ],
             )
         }
+        FeatureKind::SurfaceFillet { a, b, .. } => (
+            Surf::simple_restore(kind)?,
+            vec![
+                crate::dialogs::face_sel_on(s, Some(a.body.0.as_str()), a.point.0).into_iter().collect(),
+                crate::dialogs::face_sel_on(s, Some(b.body.0.as_str()), b.point.0).into_iter().collect(),
+            ],
+        ),
         FeatureKind::SurfaceBlend { from, to, continuity, bulge, align, seam, stitch } => {
             let k = Surf::Blend { continuity: *continuity, bulge: *bulge, stitch: *stitch };
             // The align points come back as picks where both are still on a face or a vertex.

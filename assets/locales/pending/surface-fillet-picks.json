@@ -1,0 +1,10 @@
+{
+  "en": {
+    "ui.surface_fillet_first": "First surface",
+    "ui.surface_fillet_second": "Second surface",
+    "ui.surface_fillet_pick": "Pick a surface on each side",
+    "ui.surface_fillet_both": "Both surfaces",
+    "ui.surface_fillet_first_only": "First surface only",
+    "ui.surface_fillet_none": "Neither surface"
+  }
+}
