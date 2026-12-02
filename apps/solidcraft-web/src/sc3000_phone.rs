@@ -1,7 +1,7 @@
 //! Temporary parody form. Deliberately has no browser, persistence, logging or service APIs.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 use solidcraft_ui_egui::ui_kit::{self, Container, Surface};
-use solidcraft_ui_text::tr;
+use solidcraft_ui_text::tr_by_id;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Step {
@@ -70,36 +70,47 @@ impl Phone {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.set_max_width((ctx.content_rect().width() - t.space_16 * 3.0).clamp(t.form_card_width / 3.0, t.form_card_width * 1.5));
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - t.space_24 * 4.0).max(t.space_24)).show(ui, |ui| {
-                ui.heading(tr("sc3000.phone.title"));
+                ui.heading(solidcraft_ui_text::tr!("sc3000.phone.title"));
                 ui.add_space(t.space_12);
                 match step {
                     Step::Number => {
-                        let countries =
-                            [tr("sc3000.phone.us"), tr("sc3000.phone.uk"), tr("sc3000.phone.de"), tr("sc3000.phone.jp"), tr("sc3000.phone.other")];
-                        ui_kit::choice_row(ui, tr("sc3000.phone.country"), "sc3000_phone_country", &mut self.country, &countries);
+                        let countries = [
+                            solidcraft_ui_text::tr!("sc3000.phone.us"),
+                            solidcraft_ui_text::tr!("sc3000.phone.uk"),
+                            solidcraft_ui_text::tr!("sc3000.phone.de"),
+                            solidcraft_ui_text::tr!("sc3000.phone.jp"),
+                            solidcraft_ui_text::tr!("sc3000.phone.other"),
+                        ];
+                        ui_kit::choice_row(
+                            ui,
+                            solidcraft_ui_text::tr!("sc3000.phone.country"),
+                            "sc3000_phone_country",
+                            &mut self.country,
+                            &countries,
+                        );
                         private_field(ui, "sc3000.phone.number", &mut self.number, 64);
-                        if ui_kit::button(ui, tr("sc3000.phone.send"), ui_kit::Button::Normal).clicked() {
+                        if ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.phone.send"), ui_kit::Button::Normal).clicked() {
                             self.send_code();
                         }
                     }
                     Step::Code => {
-                        ui.label(tr("sc3000.phone.enter"));
+                        ui.label(solidcraft_ui_text::tr!("sc3000.phone.enter"));
                         private_field(ui, "sc3000.phone.code", &mut self.code, 6);
-                        ui.label(egui::RichText::new(tr("sc3000.phone.any")).small().color(t.text_dim));
-                        if ui_kit::button(ui, tr("sc3000.phone.verify"), ui_kit::Button::Normal).clicked() {
+                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.phone.any")).small().color(t.text_dim));
+                        if ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.phone.verify"), ui_kit::Button::Normal).clicked() {
                             verified = self.verify();
                         }
                     }
                 }
                 ui.add_space(t.space_12);
-                ui.label(tr("sc3000.phone.terms"));
-                ui_kit::checkbox(ui, tr("sc3000.phone.calls"), &mut self.surprise_calls);
-                if ui.link(tr("sc3000.phone.skip")).clicked() {
+                ui.label(solidcraft_ui_text::tr!("sc3000.phone.terms"));
+                ui_kit::checkbox(ui, solidcraft_ui_text::tr!("sc3000.phone.calls"), &mut self.surprise_calls);
+                if ui.link(solidcraft_ui_text::tr!("sc3000.phone.skip")).clicked() {
                     self.skip(now);
                 }
             });
             ui.separator();
-            ui.label(egui::RichText::new(tr("sc3000.phone.footer")).small().color(t.text_dim));
+            ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.phone.footer")).small().color(t.text_dim));
         });
         if response.should_close() && !verified {
             self.skip(now);
@@ -110,7 +121,7 @@ impl Phone {
 
 /// Mask input in platform accessibility events and disable the editor's retained undo history.
 fn private_field(ui: &mut egui::Ui, label: &str, value: &mut String, limit: usize) {
-    ui_kit::row(ui, tr(label), |ui| {
+    ui_kit::row(ui, tr_by_id(label), |ui| {
         let mut output = egui::TextEdit::singleline(value).password(true).char_limit(limit).show(ui);
         output.state.clear_undoer();
         output.state.store(ui.ctx(), output.response.id);

@@ -92,7 +92,7 @@ fn type_into(h: &mut Harness, handle: &str, text: &str) {
 }
 
 fn shows(h: &Harness, id: &str) -> bool {
-    h.widget(tr(id)).is_some()
+    h.widget(tr_by_id(id)).is_some()
 }
 
 fn sign_in(h: &mut Harness, name: &str, password: &str) {
@@ -584,12 +584,12 @@ fn every_string_is_in_english_and_german() {
     for (id, text) in english {
         let shown = {
             let _language = solidcraft_ui_text::scope("en");
-            tr(id).to_string()
+            tr_by_id(id).to_string()
         };
         assert_eq!(&shown, text.as_str().unwrap(), "{id}");
         let _language = solidcraft_ui_text::scope("de");
-        assert_eq!(tr(id), german[id].as_str().unwrap(), "{id}");
-        assert_ne!(tr(id), shown, "{id} has German text");
+        assert_eq!(tr_by_id(id), german[id].as_str().unwrap(), "{id}");
+        assert_ne!(tr_by_id(id), shown, "{id} has German text");
     }
     // Every message the code names is in the file.
     let source = include_str!("sc3000_account.rs");
@@ -601,7 +601,7 @@ fn every_string_is_in_english_and_german() {
     }
     assert!(named >= english.len(), "{named} names for {} messages", english.len());
     let _language = solidcraft_ui_text::scope("de");
-    assert_eq!(tr("sc3000.account.expired_title"), "Ihre Sitzung ist zu Ihrer Sicherheit abgelaufen");
+    assert_eq!(solidcraft_ui_text::tr!("sc3000.account.expired_title"), "Ihre Sitzung ist zu Ihrer Sicherheit abgelaufen");
 }
 
 #[test]
