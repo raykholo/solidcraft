@@ -54,6 +54,8 @@ const MAX_CLOSURE_WORK: usize = 1 << 16;
 /// A body read from a STEP file.
 #[derive(Clone, Debug)]
 pub struct ImportedBody {
+    /// Source physical material and density in g/cm³, when both could be recovered.
+    pub physical_material: Option<(String, f64)>,
     /// Immutable STEP source item, scoped to its embedded payload.
     pub source_item: u64,
     /// Original STEP face entity of each kernel face, including seam pieces.
@@ -527,6 +529,7 @@ struct Reader {
     /// The figures the file states for its parts (its geometric validation properties), checked
     /// against the bodies read ([`Reader::check_stated`]).
     stated: Vec<solidcore_step::validation::Stated>,
+    physical_materials: BTreeMap<u64, (String, f64)>,
     /// Where the file states figures: each product the walk read, at each place it read it, with
     /// its definition, whether it places products of its own, its world placement and its solids
     /// (planned-solid indices).
@@ -581,6 +584,7 @@ impl Reader {
             solid_items: 0,
             cancelled: false,
             stated: Vec::new(),
+            physical_materials: BTreeMap::new(),
             read_parts: Vec::new(),
             bodies_cut: false,
         }
@@ -1386,6 +1390,7 @@ impl Reader {
                     }
                     self.instances.push((item, m));
                     self.bodies.push(ImportedBody {
+                        physical_material: None,
                         name,
                         common_face_name,
                         body,
@@ -1650,7 +1655,7 @@ impl Reader {
             self.rep_bodies(*r, &world, &path, &name, instance, &mut bodies, 0);
         }
         let children = self.children.get(&pd).cloned().unwrap_or_default();
-        if !self.stated.is_empty() {
+        if !self.stated.is_empty() || !self.physical_materials.is_empty() {
             self.read_parts.push((pd, !children.is_empty(), world, bodies.clone()));
         }
         node.bodies = bodies;
@@ -1974,6 +1979,7 @@ impl StepReading {
             Err(e) => return Err(KernelError::Invalid(e)),
         };
         let mut rd = Reader::new(ex.clone(), workers);
+        rd.physical_materials = solidcore_step::validation::physical_materials(&ex);
         rd.solid_items = ex.entities.values().filter(|e| solidcore_step::topology::is_solid_item(e.name()) || tessellated::is_item(e)).count();
         rd.watch = watch.clone();
         solidcraft_profile::scope("import", "step.index", || rd.index());
@@ -2128,6 +2134,16 @@ impl StepReading {
         let mut tree = std::mem::take(&mut self.tree);
         for n in &mut tree {
             rd.remap_node(n);
+        }
+        for (pd, _, _, planned) in &rd.read_parts {
+            if let Some(material) = rd.physical_materials.get(pd) {
+                let (bodies, _, _) = rd.remap(planned);
+                for index in bodies {
+                    if let Some(body) = rd.bodies.get_mut(index) {
+                        body.physical_material = Some(material.clone());
+                    }
+                }
+            }
         }
         rd.check_stated();
         // A product whose only solid failed stays, so the tree still says where that solid was.

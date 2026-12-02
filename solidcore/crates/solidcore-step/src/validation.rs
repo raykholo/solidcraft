@@ -363,6 +363,112 @@ pub fn check(ex: &Exchange, stated: &[Stated], parts: &[Part], measured: &BTreeM
     warnings
 }
 
+/// Physical material names and densities (g/cm³), keyed by product definition. Unsupported,
+/// ambiguous or incomplete properties are omitted rather than guessed from a material name.
+pub fn physical_materials(ex: &Exchange) -> BTreeMap<u64, (String, f64)> {
+    fn definition(ex: &Exchange, id: u64) -> Option<u64> {
+        let e = ex.get(id)?;
+        if e.has("PRODUCT_DEFINITION") || e.has("PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS") {
+            Some(id)
+        } else {
+            part(ex, id)
+        }
+    }
+    fn unique<T: PartialEq>(map: &mut BTreeMap<u64, Option<T>>, id: u64, value: T) {
+        map.entry(id)
+            .and_modify(|old| {
+                if old.as_ref() != Some(&value) {
+                    *old = None;
+                }
+            })
+            .or_insert(Some(value));
+    }
+    let mut names = BTreeMap::new();
+    let mut densities = BTreeMap::new();
+    for e in ex.entities.values() {
+        if let Some(p) = e.record("MATERIAL_DESIGNATION")
+            && let Some(name) = p.first().and_then(Param::as_str).filter(|n| !n.trim().is_empty())
+            && let Some(targets) = p.get(1)
+        {
+            let targets = targets.as_list().unwrap_or_else(|| std::slice::from_ref(targets));
+            for target in targets {
+                if let Some(pd) = target.as_ref_id().and_then(|id| definition(ex, id)) {
+                    unique(&mut names, pd, name.trim().to_string());
+                }
+            }
+        }
+        let Some(link) = e.record("PROPERTY_DEFINITION_REPRESENTATION") else { continue };
+        let Some(p) = link.first().and_then(Param::as_ref_id).and_then(|id| ex.get(id)).and_then(|e| e.record("PROPERTY_DEFINITION")) else { continue };
+        let Some(pd) = p.get(2).and_then(Param::as_ref_id).and_then(|id| definition(ex, id)) else { continue };
+        let Some(rep) = link.get(1).and_then(Param::as_ref_id).and_then(|id| ex.get(id)) else { continue };
+        let Some((items, _)) = topology::representation(rep) else { continue };
+        for id in items {
+            let Some(item) = ex.get(id) else { continue };
+            let Some(p) = item.record("MEASURE_REPRESENTATION_ITEM") else { continue };
+            let measure = if item.is_complex() { item.record("MEASURE_WITH_UNIT").unwrap_or_default() } else { p.get(1..).unwrap_or_default() };
+            let Some(Param::Typed(kind, values)) = measure.first() else { continue };
+            if kind != "MASS_DENSITY_MEASURE" {
+                continue;
+            }
+            let Some(value) = values.first().and_then(Param::as_f64) else { continue };
+            let Some(unit) = measure.get(1).and_then(Param::as_ref_id) else { continue };
+            if let Some((1, -3, scale)) = physical_unit(ex, unit, 0) {
+                let density = value * scale;
+                if density.is_finite() && density > 0.0 {
+                    unique(&mut densities, pd, density);
+                }
+            }
+        }
+    }
+    names.into_iter().filter_map(|(pd, name)| Some((pd, (name?, densities.get(&pd).copied().flatten()?)))).collect()
+}
+
+// Dimensional evaluation in grams and centimetres; never use the geometry context's units
+// for a measure that carries its own unit. Depth bounds also stop cyclic conversion units.
+fn physical_unit(ex: &Exchange, id: u64, depth: usize) -> Option<(i32, i32, f64)> {
+    if depth > 8 {
+        return None;
+    }
+    let e = ex.get(id)?;
+    if let Some(p) = e.record("SI_UNIT") {
+        match p.first()? {
+            Param::Null => {}
+            Param::Enum(prefix) if matches!(prefix.as_str(),
+                "EXA" | "PETA" | "TERA" | "GIGA" | "MEGA" | "KILO" | "HECTO" | "DECA" |
+                "DECI" | "CENTI" | "MILLI" | "MICRO" | "NANO" | "PICO" | "FEMTO" | "ATTO") => {}
+            _ => return None,
+        }
+        let prefix = units::si_prefix(p.first());
+        return match p.get(1)?.as_enum()? {
+            "GRAM" if e.has("MASS_UNIT") => Some((1, 0, prefix)),
+            "METRE" if e.has("LENGTH_UNIT") => Some((0, 1, 100.0 * prefix)),
+            _ => None,
+        };
+    }
+    if let Some(p) = e.record("CONVERSION_BASED_UNIT") {
+        let m = ex.get(p.get(1)?.as_ref_id()?)?;
+        let p = m.record("MEASURE_WITH_UNIT").unwrap_or_else(|| m.params());
+        let (mass, length, scale) = physical_unit(ex, p.get(1)?.as_ref_id()?, depth + 1)?;
+        let factor = p.first()?.as_f64()? * scale;
+        return (factor.is_finite() && factor > 0.0).then_some((mass, length, factor));
+    }
+    let elements = e.record("DERIVED_UNIT")?.first()?.as_list()?;
+    let (mut mass, mut length, mut scale) = (0i32, 0i32, 1.0f64);
+    for element in elements {
+        let p = ex.get(element.as_ref_id()?)?.record("DERIVED_UNIT_ELEMENT")?;
+        let exponent = p.get(1)?.as_f64()?;
+        if exponent.fract() != 0.0 || exponent.abs() > 16.0 {
+            return None;
+        }
+        let exponent = exponent as i32;
+        let (m, l, f) = physical_unit(ex, p.first()?.as_ref_id()?, depth + 1)?;
+        mass = mass.checked_add(m.checked_mul(exponent)?)?;
+        length = length.checked_add(l.checked_mul(exponent)?)?;
+        scale *= f.powi(exponent);
+    }
+    (scale.is_finite() && scale > 0.0).then_some((mass, length, scale))
+}
+
 #[cfg(test)]
 #[path = "validation_tests.rs"]
 mod tests;

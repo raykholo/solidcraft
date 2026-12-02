@@ -1601,10 +1601,9 @@ fn step_file_schema_normalization_leaves_valid_headers_and_data_untouched() {
     }
 }
 
-/// Physical properties are not transferred by either reader. A successful geometry import
-/// must say so for both application protocols, including explicit Steel at 7,850 kg/m³.
+/// The native reader recovers Steel at 7,850 kg/m³; the external reader warns about its loss.
 #[test]
-fn step_physical_properties_are_explicitly_unavailable() {
+fn step_physical_properties_are_recovered_or_warned() {
     let original = include_str!("../../../../tests/step-conformance/washer.step");
     for schema in [
         "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
@@ -1613,7 +1612,7 @@ fn step_physical_properties_are_explicitly_unavailable() {
         let text = original.replace("AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }", schema);
         // Explicit product material plus density in SI kg/m³, independent of the geometry's
         // millimetre length unit. These properties must not silently imply recovery.
-        let properties = "#300=PROPERTY_DEFINITION('material','Steel',#12);\n\
+        let properties = "#300=MATERIAL_DESIGNATION('Steel',(#13));\n\
             #301=PROPERTY_DEFINITION('mass density','',#12);\n\
             #302=PROPERTY_DEFINITION_REPRESENTATION(#301,#303);\n\
             #303=REPRESENTATION('',(#304),#5);\n\
@@ -1629,9 +1628,17 @@ fn step_physical_properties_are_explicitly_unavailable() {
             let feature = read(text.as_bytes(), "washer.step", reader);
             assert!(!feature.import.bodies.is_empty(), "{schema}: {reader:?}");
             let warnings: Vec<_> = feature.warnings.iter().filter(|w| w.contains("physical material and density")).collect();
-            assert_eq!(warnings.len(), 1, "{schema}: {reader:?}: {:?}", feature.warnings);
-            assert!(warnings[0].contains("material.assign"));
-            assert!(warnings[0].contains("mass or inertia"));
+            if reader == crate::StepReader::SolidCraft {
+                assert!(warnings.is_empty(), "{:?}", feature.warnings);
+                for body in &feature.import.bodies {
+                    let (name, density) = body.physical_material.as_ref().unwrap();
+                    assert_eq!(name, "Steel");
+                    assert!((density - 7.85).abs() < 1e-12);
+                }
+            } else {
+                assert_eq!(warnings.len(), 1, "{schema}: {reader:?}: {:?}", feature.warnings);
+                assert!(warnings[0].contains("material.assign"));
+            }
         }
     }
 }

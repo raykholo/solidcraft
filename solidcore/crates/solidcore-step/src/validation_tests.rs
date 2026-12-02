@@ -214,3 +214,43 @@ fn sheets_and_outer_shells_are_compared_with_their_own_figures() {
     let opened = measured(&[Measured { closed: false, area: 5.0, ..cube([0.5, 0.5, 0.5]) }, sheet, Measured { centroid: [0.0, 0.0, 3.0], ..sheet }]);
     assert_eq!(check(&ex, &right[..2], &parts, &opened), Vec::<String>::new());
 }
+
+#[test]
+fn physical_material_density_units_and_product_scope() {
+    let properties = "#300=MATERIAL_DESIGNATION('Steel',(#13));
+#301=PROPERTY_DEFINITION('density','',#12);
+#302=PROPERTY_DEFINITION_REPRESENTATION(#301,#303);
+#303=REPRESENTATION('',(#304),#5);
+#304=MEASURE_REPRESENTATION_ITEM('density',MASS_DENSITY_MEASURE(7850.),#305);
+#305=DERIVED_UNIT((#306,#307));
+#306=DERIVED_UNIT_ELEMENT(#308,1.);
+#307=DERIVED_UNIT_ELEMENT(#309,-3.);
+#308=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.));
+#309=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT($,.METRE.));
+#400=PRODUCT_DEFINITION('other','',#11,#10);
+#401=MATERIAL_DESIGNATION('Other part',(#400));
+";
+    let read = |properties: &str| {
+        super::physical_materials(&part("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))", properties))
+    };
+    let materials = read(properties);
+    assert_eq!(materials.len(), 1, "a density of one product must not be applied to another");
+    let (name, density) = materials.get(&12).unwrap();
+    assert_eq!(name, "Steel");
+    // 7850 kg/m³ = 7850 × 1000 / 100³ g/cm³ = 7.85 g/cm³.
+    assert!((density - 7.85).abs() < 1e-12);
+    let converted = properties.replace(
+        "#308=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.));",
+        "#308=(MASS_UNIT() NAMED_UNIT(*) CONVERSION_BASED_UNIT('kg',#310));\n#310=MASS_MEASURE_WITH_UNIT(MASS_MEASURE(1000.),#311);\n#311=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT($,.GRAM.));",
+    );
+    assert!((read(&converted).get(&12).unwrap().1 - 7.85).abs() < 1e-12);
+    for invalid in [
+        properties.replace("7850.", "-7850."),
+        properties.replace("#309,-3.", "#309,-2."),
+        properties.replace(".METRE.", ".SECOND."),
+        format!("{properties}\n#402=MATERIAL_DESIGNATION('Conflicting',(#12));"),
+        properties.replace("#308=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.));", "#308=(MASS_UNIT() NAMED_UNIT(*) CONVERSION_BASED_UNIT('cycle',#310));\n#310=MASS_MEASURE_WITH_UNIT(MASS_MEASURE(1.),#308);"),
+    ] {
+        assert!(read(&invalid).is_empty(), "unsupported or conflicting properties must not be guessed");
+    }
+}

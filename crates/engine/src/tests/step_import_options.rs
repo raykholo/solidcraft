@@ -572,3 +572,52 @@ fn an_indexed_step_body_keeps_its_named_root_component() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A material is a physical assignment, not a display colour. The file's kg/m³ and g/cm³
+/// densities give the same document density regardless of the shape's millimetre units.
+#[test]
+fn step_import_recovers_physical_material_and_density() {
+    let original = include_str!("../../../../tests/step-conformance/washer.step");
+    let dir = std::env::temp_dir().join(format!("solidcraft-step-material-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for schema in ["AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }", "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"] {
+        for (value, mass_prefix, length_prefix, name, expected) in [
+            (7850.0, ".KILO.", "$", "Steel", 7.85),
+            (7.85, "$", ".CENTI.", "Test alloy", 7.85),
+            (8000.0, ".KILO.", "$", "Steel", 8.0),
+        ] {
+            let text = original.replace("AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }", schema);
+            let properties = format!("#300=MATERIAL_DESIGNATION('{name}',(#13));
+#301=PROPERTY_DEFINITION('mass density','',#12);
+#302=PROPERTY_DEFINITION_REPRESENTATION(#301,#303);
+#303=REPRESENTATION('',(#304),#5);
+#304=MEASURE_REPRESENTATION_ITEM('density',MASS_DENSITY_MEASURE({value}),#305);
+#305=DERIVED_UNIT((#306,#307));
+#306=DERIVED_UNIT_ELEMENT(#308,1.);
+#307=DERIVED_UNIT_ELEMENT(#309,-3.);
+#308=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT({mass_prefix},.GRAM.));
+#309=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT({length_prefix},.METRE.));
+");
+            let at = text.rfind("ENDSEC;").unwrap();
+            let text = format!("{}{properties}{}", &text[..at], &text[at..]);
+            let path = dir.join("material.step");
+            std::fs::write(&path, text).unwrap();
+            let mut s = Session::default();
+            let reply = run(&mut s, "file.insert_step", json!({"path": path.to_string_lossy(), "reader": "solidcraft"}));
+            assert!(!reply["warnings"].as_array().unwrap().iter().any(|w| w.as_str().is_some_and(|w| w.contains("physical material and density"))), "{reply}");
+            let bodies = s.model.state();
+            assert!(!bodies.bodies.is_empty());
+            for body in &bodies.bodies {
+                assert!(s.doc.body_material(&body.name).starts_with(name));
+                assert!((s.doc.density(&body.name) - expected).abs() < 1e-12);
+            }
+            // Assignments use the existing saved document fields and survive serialization.
+            let saved = serde_json::to_value(s.doc.as_ref()).unwrap();
+            let reopened: solidcraft_doc::Document = serde_json::from_value(saved).unwrap();
+            for body in &bodies.bodies {
+                assert!((reopened.density(&body.name) - expected).abs() < 1e-12);
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

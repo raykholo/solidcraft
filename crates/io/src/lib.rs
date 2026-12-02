@@ -695,11 +695,14 @@ pub fn step_import_feature_selection(
     body_index: Option<usize>,
 ) -> Result<StepFeature> {
     let mut feature = read_step_feature_selection(bytes, file, names, reader, body_index)?;
-    // Neither reader currently transfers physical properties into the document. Warn even
-    // when the source has no material records: the document's default is not source data.
-    if is_step_path(file) && !is_iges_path(file) && !is_native_cad_path(file) {
+    // The default density must not be mistaken for a recovered source property.
+    if is_step_path(file)
+        && !is_iges_path(file)
+        && !is_native_cad_path(file)
+        && feature.import.bodies.iter().any(|b| !b.physical_material.as_ref().is_some_and(|(_, d)| solidcraft_doc::valid_density(*d)))
+    {
         feature.warnings.push(
-            "STEP physical material and density are not imported. Assign a physical material with material.assign before using mass or inertia results."
+            "STEP physical material and density could not be recovered for some bodies. Assign a physical material with material.assign before using mass or inertia results."
                 .into(),
         );
     }

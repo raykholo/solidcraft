@@ -760,6 +760,37 @@ pub(crate) fn add_into_component(
         }
         s.refresh_display();
     }
+    if let Some(imp) = imp {
+        for (body, name) in imp.bodies.iter().zip(&built_names) {
+            let (Some((source_name, density)), Some(name)) = (&body.physical_material, name) else { continue };
+            if !solidcraft_doc::valid_density(*density) {
+                continue;
+            }
+            // Reuse a definition only when both name and density agree. A file may use a
+            // familiar library name for a different alloy, or collide with an earlier import.
+            let mut material = source_name.clone();
+            let mut suffix = 1usize;
+            loop {
+                match s.doc.material_density(&material) {
+                    Some(existing) if (existing - density).abs() <= 1e-12 * density => break,
+                    Some(_) => {
+                        material = format!("{source_name} (imported {suffix})");
+                        suffix += 1;
+                    }
+                    None => {
+                        s.doc_mut().user_materials.push(solidcraft_doc::UserMaterial {
+                            name: material.clone(),
+                            density: *density,
+                            appearance: None,
+                            physical_card: None,
+                        });
+                        break;
+                    }
+                }
+            }
+            s.doc_mut().materials.insert(name.clone(), material);
+        }
+    }
     let layered: Vec<(&str, &str)> = built_names.iter().zip(layers).filter_map(|(name, layer)| Some((name.as_deref()?, layer.as_deref()?))).collect();
     put_in_folders(s, id, &layered)?;
     let name = s.doc.components.iter().find(|c| c.id == top).map(|c| c.name.clone()).unwrap_or_default();
