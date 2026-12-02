@@ -389,10 +389,10 @@ fn pattern_direction_group(app: &SolveApp, d: &mut Dialog, ui: &mut egui::Ui, in
         let mut enter = false;
         input_rows_range(d, ui, &app.session, app.preferences.origin_plane_names, index + 1..index + 2);
         let distance = pattern_distance(&d.extra, index);
-        let mut chosen = PATTERN_DISTANCES.iter().position(|(kind, _)| *kind == distance).unwrap_or(0);
-        let labels = PATTERN_DISTANCES.map(|(_, label)| label);
+        let mut chosen = SOLID_PATTERN_DISTANCES.iter().position(|(kind, _)| *kind == distance).unwrap_or(0);
+        let labels = SOLID_PATTERN_DISTANCES.map(|(_, label)| label);
         choice_row(ui, type_label, type_key, &mut chosen, &labels);
-        let distance = PATTERN_DISTANCES.get(chosen).map(|(kind, _)| *kind).unwrap_or_default();
+        let distance = SOLID_PATTERN_DISTANCES.get(chosen).map(|(kind, _)| *kind).unwrap_or_default();
         if distance.is_default() {
             d.extra.remove(type_key);
         } else {
@@ -407,7 +407,8 @@ fn pattern_direction_group(app: &SolveApp, d: &mut Dialog, ui: &mut egui::Ui, in
                 enter |= expr_row_positive_if(ui, spacing_label, spacing, distance.uses_extent());
             }
             if distance.uses_extent() {
-                enter |= expr_row_positive(ui, extent_label, extent);
+                let label = if distance == PatternDistance::CountTotal { "ui.pattern_total_length" } else { extent_label };
+                enter |= expr_row_positive(ui, label, extent);
             }
             if distance.uses_list() {
                 let row = ui.scope(|ui| ui_kit::row(ui, list_label, |ui| ui_kit::hint_field(ui, list, "10 mm; 20 mm; 30 mm")));
