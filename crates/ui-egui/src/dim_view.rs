@@ -51,6 +51,7 @@ struct Drawn {
 struct Edit {
     param: String,
     expr: String,
+    name: Option<String>,
     /// Where it sits (None until the dimension has been drawn).
     at: Option<Pos2>,
     /// Frames left in which the box (re)takes the keyboard: the rest of the double-click
@@ -336,6 +337,7 @@ pub fn begin_dimension(app: &mut SolveApp, entities: Vec<String>, at: Vec2) -> R
     }
     EDIT.with(|edit| {
         *edit.borrow_mut() = Some(Edit {
+            name: None,
             param,
             expr,
             at: None,
@@ -381,6 +383,7 @@ pub fn begin_live(app: &mut SolveApp, entities: Vec<String>, pointer: Option<Pos
     let live = Some(Live { origin: pointer, moved: false, typed: false });
     EDIT.with(|edit| {
         *edit.borrow_mut() = Some(Edit {
+            name: None,
             param,
             expr,
             at: None,
@@ -661,6 +664,7 @@ fn open_model(app: &mut SolveApp, d: ModelDim) -> bool {
     let expr = app.session.doc.param(&param).map(|p| p.expr.clone()).unwrap_or_default();
     EDIT.with(|e| {
         *e.borrow_mut() = Some(Edit {
+            name: None,
             param,
             expr,
             at: Some(d.text.center()),
@@ -768,6 +772,7 @@ fn open_editor(app: &mut SolveApp, id: Option<String>) -> bool {
     };
     EDIT.with(|e| {
         *e.borrow_mut() = Some(Edit {
+            name: None,
             param,
             expr,
             at: Some(d.text.center()),
@@ -798,6 +803,7 @@ fn open_editor(app: &mut SolveApp, id: Option<String>) -> bool {
 pub(crate) fn edit_sheet_text(target: SheetText, title: &str, text: String, at: Pos2) {
     EDIT.with(|e| {
         *e.borrow_mut() = Some(Edit {
+            name: None,
             param: title.to_owned(),
             expr: text,
             at: Some(at),
@@ -1425,6 +1431,7 @@ pub fn edit_param(app: &SolveApp, param: &str) {
     let expr = app.session.doc.param(param).map(|p| p.expr.clone()).unwrap_or_default();
     EDIT.with(|e| {
         *e.borrow_mut() = Some(Edit {
+            name: None,
             param: param.to_string(),
             expr,
             at: None,
@@ -1823,6 +1830,9 @@ fn edit_box(app: &mut SolveApp, ctx: &egui::Context) {
                     {
                         crate::ui_kit::text(ui, error, crate::ui_kit::Text::Report("dimension_error", true));
                     }
+                    let name = name_field(ui, &mut e);
+                    let in_name = name.as_ref().is_some_and(|r| r.has_focus() || r.clicked());
+                    let name_lost = name.as_ref().is_some_and(|r| r.lost_focus());
                     let create = create_variable_button(ui, e.create_variable.as_ref());
                     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let pointer_pos = ui.input(|i| i.pointer.interact_pos());
@@ -1834,8 +1844,10 @@ fn edit_box(app: &mut SolveApp, ctx: &egui::Context) {
                         && pointer_pos.is_some_and(|p| hit_while_editing_active(p, &e.param, e.sketch.is_some()).is_some());
                     let lost_or_outside_press =
                         r.lost_focus() || (e.live.is_none() && r.has_focus() && in_viewport && ui.input(|i| i.pointer.primary_pressed()));
-                    if r.lost_focus() && enter {
+                    if (r.lost_focus() || name_lost) && enter {
                         done = Some(true);
+                    } else if in_name {
+                        // Tab and clicks into the name keep the edit open.
                     } else if e.fresh > 0 || (lost_or_outside_press && press_on_reference) {
                         if !r.has_focus() {
                             r.request_focus();
@@ -1870,6 +1882,28 @@ fn edit_box(app: &mut SolveApp, ctx: &egui::Context) {
     settle(app, e, done, escaped);
 }
 
+/// The name follows the value in keyboard order in both editors. Sheets have no parameter.
+fn name_field(ui: &mut egui::Ui, e: &mut Edit) -> Option<egui::Response> {
+    if e.sheet.is_some() {
+        return None;
+    }
+    crate::ui_kit::text(ui, tr!("dialog.dimension_parameter_name"), crate::ui_kit::Text::Inline);
+    let name = e.name.get_or_insert_with(|| e.param.clone());
+    let response = crate::ui_kit::cell_editor(ui, egui::Id::unique("sc_dim_name"), name, "", false);
+    crate::scenario::publish_target("dim:name", response.rect);
+    Some(response)
+}
+
+fn named_expression(param: &str, name: Option<&str>, value: &str) -> Result<String, String> {
+    let Some(name) = name.map(str::trim).filter(|name| *name != param) else {
+        return Ok(value.to_string());
+    };
+    if solidcraft_engine::doc::Document::param_name_problem(name).is_some() {
+        return Err(tr!("parameters.redesign.invalid_name").to_string());
+    }
+    Ok(format!("{name} = {value}"))
+}
+
 /// Apply or drop the edit as the box or the window answered (`done`: Some(true) applies, Some(false)
 /// drops it, and `escaped` the Dimension tool's picks with it), or keep it open.
 fn settle(app: &mut SolveApp, mut e: Edit, done: Option<bool>, escaped: bool) {
@@ -1878,8 +1912,13 @@ fn settle(app: &mut SolveApp, mut e: Edit, done: Option<bool>, escaped: bool) {
         Some(true) => {
             // The first attempt submits exactly what was typed. Only the explicit
             // Create variable button can substitute a definition after refusal.
+            let original = e.expr.clone();
+            let expression = named_expression(&e.param, e.name.as_deref(), &e.expr);
+            if let Ok(expression) = &expression {
+                e.expr = expression.clone();
+            }
             let submitted = e.expr.clone();
-            let result = if let Some(target) = e.sheet.clone() {
+            let result = expression.and_then(|_| if let Some(target) = e.sheet.clone() {
                 change_sheet_text(app, target, &e.expr)
             } else if let Some(draft) = &e.draft {
                 if draft.valid(app) {
@@ -1895,7 +1934,8 @@ fn settle(app: &mut SolveApp, mut e: Edit, done: Option<bool>, escaped: bool) {
                 make_driving(app, constraint, &submitted)
             } else {
                 change_value(app, &e.param, &submitted)
-            };
+            });
+            e.expr = original;
             match result {
                 Err(err) => {
                     e.create_variable = variable_offer(app, &e, &err);

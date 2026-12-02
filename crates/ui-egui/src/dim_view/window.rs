@@ -407,6 +407,9 @@ pub(super) fn show(app: &mut SolveApp, ctx: &egui::Context, e: &mut Edit, at: Po
                 if let Some(error) = e.create_variable.as_ref().map(|offer| &offer.error).or(error.as_ref()) {
                     crate::ui_kit::text(ui, error, crate::ui_kit::Text::Report("dimension_error", true));
                 }
+                let name = super::name_field(ui, e);
+                let in_name = name.as_ref().is_some_and(|r| r.has_focus() || r.clicked());
+                let name_lost = name.as_ref().is_some_and(|r| r.lost_focus());
                 let create = super::create_variable_button(ui, e.create_variable.as_ref());
                 // The user parameters the value names, each in its own field (#16319).
                 let row_state = parameter_fields(app, ui, id, width, e, &rows, row_error.is_some());
@@ -422,9 +425,9 @@ pub(super) fn show(app: &mut SolveApp, ctx: &egui::Context, e: &mut Edit, at: Po
                 // A click on a row's field gives it the keyboard; the value field does not take it back.
                 let on_row =
                     ctx.input(|i| i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|p| row_state.rects.iter().any(|r| r.contains(p))));
-                let in_row = row_state.focused || on_row;
+                let in_row = row_state.focused || on_row || in_name;
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let left = r.lost_focus() || row_state.lost;
+                let left = r.lost_focus() || row_state.lost || name_lost;
                 let pointer_pos = ui.input(|i| i.pointer.interact_pos());
                 let in_viewport =
                     pointer_pos.is_some_and(|p| app.viewport.rect.is_none_or(|view| view.contains(p)) && !crate::shell::covered(app, p));

@@ -3196,3 +3196,34 @@ fn hovering_a_dimension_names_its_parameter() {
     h.frames(2);
     assert_eq!(crate::dim_view::hover_tip(), None, "off the dimension the tip is gone");
 }
+
+/// The separate name field uses the same atomic definition path as the value editor.
+#[test]
+fn dimension_name_field_creates_and_renames_parameter() {
+    let mut h = line([25., 0.]);
+    place(&mut h, &[[12.5, 0.]], [12.5, 8.]);
+    type_value(&mut h, "30");
+    h.step(&json!({"key":"Tab"})).unwrap();
+    h.settle();
+    assert!(crate::dim_view::editing());
+    type_value(&mut h, "width");
+    h.step(&json!({"key":"Enter"})).unwrap();
+    h.settle();
+    assert_eq!(h.app.session.doc.param("width").map(|p| p.expr.as_str()), Some("30"));
+    assert!(h.app.session.doc.param("d1").is_none());
+    let before = h.app.session.doc.to_json();
+    let undo = h.app.session.undo.len();
+    crate::dim_view::edit_param(&h.app, "width");
+    h.settle();
+    type_value(&mut h, "40");
+    h.step(&json!({"key":"Tab"})).unwrap();
+    h.settle();
+    type_value(&mut h, "length");
+    h.step(&json!({"key":"Enter"})).unwrap();
+    h.settle();
+    assert!(h.app.session.doc.param("width").is_none());
+    assert_eq!(h.app.session.doc.param("length").map(|p| p.expr.as_str()), Some("40"));
+    assert_eq!(h.app.session.undo.len(), undo + 1);
+    h.app.run("edit.undo", json!({})).unwrap();
+    assert_eq!(h.app.session.doc.to_json(), before);
+}
