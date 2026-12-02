@@ -878,7 +878,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             Section::Start => {
                 #[cfg(feature = "sc3000")]
                 {
-                    app.tr_by_id("sc3000.title").into()
+                    solidcraft_ui_text::tr!(app, "sc3000.title").into()
                 }
                 #[cfg(not(feature = "sc3000"))]
                 {

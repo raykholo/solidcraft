@@ -689,9 +689,9 @@ pub fn notice_toast(app: &mut SolveApp, ui: &egui::Ui, free: egui::Rect) -> Opti
     const ACTIONS: [NoticeAction; 2] = [NoticeAction::Settings, NoticeAction::Ok];
     #[cfg(feature = "sc3000")]
     let (labels, text, close_label) = (
-        [app.tr_by_id("sc3000.usage.accept").to_string(), app.tr_by_id("sc3000.usage.accept_all").to_string()],
-        app.tr_by_id("sc3000.usage.notice").to_string(),
-        Some(app.tr_by_id("sc3000.usage.remind").to_string()),
+        [solidcraft_ui_text::tr!(app, "sc3000.usage.accept").to_string(), solidcraft_ui_text::tr!(app, "sc3000.usage.accept_all").to_string()],
+        solidcraft_ui_text::tr!(app, "sc3000.usage.notice").to_string(),
+        Some(solidcraft_ui_text::tr!(app, "sc3000.usage.remind").to_string()),
     );
     #[cfg(not(feature = "sc3000"))]
     let (labels, text, close_label) =

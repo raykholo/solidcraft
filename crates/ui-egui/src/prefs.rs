@@ -3097,11 +3097,11 @@ fn draw_page(app: &mut SolveApp, ui: &mut egui::Ui, index: usize, t: &Tokens) {
         PAGE_PLUGINS => crate::plugins::page(app, ui),
         #[cfg(feature = "sc3000")]
         PAGE_SC3000 => {
-            ui.label(app.tr("sc3000.preferences_hint"));
+            ui.label(solidcraft_ui_text::tr!(app, "sc3000.preferences_hint"));
             for key in ["sc3000.offline", "sc3000.extra_cloud", "sc3000.predictive_sync"] {
                 let id = egui::Id::unique(key);
                 let mut checked = ui.ctx().data(|d| d.get_temp::<bool>(id).unwrap_or(false));
-                ui_kit::checkbox(ui, app.tr(key), &mut checked);
+                ui_kit::checkbox(ui, app.tr_by_id(key), &mut checked);
                 ui.ctx().data_mut(|d| d.insert_temp(id, checked));
             }
         }
