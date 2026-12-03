@@ -13317,12 +13317,7 @@ fn fillet_on_slot_cut_by_wide_planar_sheet_reimports_and_certifies() {
 #[test]
 fn stacked_twisted_lofts_with_vertical_rounds_shell_inward() {
     all_fixes();
-    let square = [
-        [-20.0, -20.0],
-        [20.0, -20.0],
-        [20.0, 20.0],
-        [-20.0, 20.0],
-    ];
+    let square = [[-20.0, -20.0], [20.0, -20.0], [20.0, 20.0], [-20.0, 20.0]];
     let middle = [
         [-20.0, -20.0],
         [4.911512158758914, -27.854569612800756],
@@ -13337,18 +13332,11 @@ fn stacked_twisted_lofts_with_vertical_rounds_shell_inward() {
             })
             .collect()
     };
-    let lower = solidcore_ops::sweep::loft(
-        &[section(middle, 40.0), section(square, 0.0)],
-        1,
-        true,
-    )
-    .unwrap();
-    let upper = solidcore_ops::sweep::loft(
-        &[section(middle, 40.0), section(square, 80.0)],
-        1,
-        true,
-    )
-    .unwrap();
+    let lower = solidcore_ops::sweep::loft(&[section(middle, 40.0), section(square, 0.0)], 1, true)
+        .unwrap();
+    let upper =
+        solidcore_ops::sweep::loft(&[section(middle, 40.0), section(square, 80.0)], 1, true)
+            .unwrap();
     let part = solidcore_ops::boolean::boolean(lower, upper, solidcore_ops::BooleanOp::Union)
         .unwrap()
         .unwrap();
