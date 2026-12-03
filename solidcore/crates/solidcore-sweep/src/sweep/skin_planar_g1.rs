@@ -211,7 +211,7 @@ fn chord_scale(k: &Kernel, [a, b]: &[Curve; 2], run: Vec3, normal: Vec3) -> Resu
         let lower = bound(lo, hi).filter(|x| x.is_finite()).unwrap_or(0.0);
         if lower > 0.0 {
             scale = scale.min(lower);
-        } else if depth < 10 {
+        } else if depth < 32 {
             let mid = lo + (hi - lo) * 0.5;
             todo.extend([(lo, mid, depth + 1), (mid, hi, depth + 1)]);
         } else {
@@ -256,25 +256,45 @@ fn patch([a, b]: [Curve; 2], end: DerivEnd, d: Vec3) -> Result<Net> {
     refine_control_net(net)
 }
 
-/// Sharply turning control polygons can misrepresent a regular span (e.g. a
-/// tall parabola). Refine only transversely, where the source geometry may
-/// turn sharply, without changing the surface or the quadratic run. Three
-/// bisections per original span bound the extra controls; topology still
-/// validates the result without adjusting its tolerances.
+/// Refine the supports of reversing control triples, without changing the surface
+/// or splitting a wall. A fixed number of uniform bisections cannot resolve a
+/// positive gap near an arbitrarily narrow minimum. Local refinement concentrates
+/// the controls there; depth and storage bounds also terminate for actual folds.
 fn refine_control_net(mut net: Net) -> Result<Net> {
-    for _ in 0..3 {
-        let points: Vec<_> = net.rows().flatten().map(|p| p.to_euclid()).collect();
-        if !grid_has_non_monotonic_points_to_rounding(&points, net.m() + 1, false, false)? {
+    for _ in 0..32 {
+        let rows: Vec<Vec<_>> = net
+            .rows()
+            .map(|r| r.iter().map(|p| p.to_euclid()).collect())
+            .collect();
+        let count = net.m() + 1;
+        let points: Vec<_> = rows.iter().flatten().copied().collect();
+        if !grid_has_non_monotonic_points_to_rounding(&points, count, false, false)? {
             break;
         }
-        let midpoints: Vec<_> = net
-            .v_knots()
-            .windows(2)
-            .filter_map(|pair| {
-                let &[a, b] = pair else { return None };
-                (a < b).then_some(a + (b - a) * 0.5)
-            })
-            .collect();
+        let mut midpoints = Vec::new();
+        for j in 0..count.saturating_sub(2) {
+            let triple: Vec<_> = rows
+                .iter()
+                .flat_map(|r| r.iter().skip(j).take(3).copied())
+                .collect();
+            if !grid_has_non_monotonic_points_to_rounding(&triple, 3, false, false)? {
+                continue;
+            }
+            // A control at j affects spans [knot[j], knot[j+p+1]].
+            // Refine the union of the three controls' supports.
+            for pair in net.v_knots().windows(2).skip(j).take(net.q() + 3) {
+                let &[a, b] = pair else { continue };
+                let mid = a + (b - a) * 0.5;
+                if a < mid && mid < b {
+                    midpoints.push(mid);
+                }
+            }
+        }
+        midpoints.sort_by(f64::total_cmp);
+        midpoints.dedup();
+        if midpoints.is_empty() || count.saturating_add(midpoints.len()) > 32_768 {
+            break;
+        }
         net = insert_knots(&net, &midpoints, Direction::V)?;
     }
     Ok(net)
@@ -511,7 +531,7 @@ mod tests {
         let l = chord_scale(&k, &[a.clone(), b], Vec3::Z, Vec3::Z).unwrap();
         // The true minimum in the max norm is (sqrt(5)−1)/2, where
         // |2t−1| = 4t(1−t). No positive value follows from the unsplit hull.
-        assert!(l > 0.0 && l <= (5.0_f64.sqrt() - 1.0) / 2.0);
+        assert!(l > 0.0 && l <= (crate::math::det::sqrt(5.0) - 1.0) / 2.0);
         let coincident = [a.clone(), a];
         assert!(matches!(
             chord_scale(&k, &coincident, Vec3::Z, Vec3::Z),
@@ -528,6 +548,92 @@ mod tests {
             chord_scale(&k, &coincident, Vec3::Z, Vec3::Z),
             Err(SolidError::OutOfFuel { operation: OP, .. })
         ));
+    }
+
+    #[test]
+    fn separated_parabolic_rims_keep_four_walls_at_either_tangent_end() {
+        // y(t) = 1000(t - 1/3)^2. The matched chord is (0,0,y+m),
+        // positive everywhere for m>0 despite its negative middle coefficient.
+        let rim = Seg2::Conic {
+            a: Vec2::new(0.0, 1000.0 / 9.0),
+            apex: Vec2::new(50.0, -2000.0 / 9.0),
+            b: Vec2::new(100.0, 4000.0 / 9.0),
+            w: 1.0,
+        };
+        for m in [0.0001, 0.002, 1.0, 4.0] {
+            let fa = frame(0.0);
+            let fb = Frame {
+                y_axis: [0.0, 1.0, 1.0],
+                ..frame(m)
+            };
+            let curves = compatible([
+                section_curve(&fa, &rim).unwrap(),
+                section_curve(&fb, &rim).unwrap(),
+            ])
+            .unwrap();
+            let k = Kernel::default();
+            let scale = chord_scale(&k, &curves, Vec3::Z * 300.0, Vec3::Z).unwrap();
+            assert!(scale > 0.0 && scale <= m / 300.0);
+            for end in [DerivEnd::Start, DerivEnd::End] {
+                let net = patch(curves.clone(), end, Vec3::Z * (100.0 * scale)).unwrap();
+                assert_rims(&net, &curves);
+                let points: Vec<_> = net.rows().flatten().map(|p| p.to_euclid()).collect();
+                assert!(
+                    !grid_has_non_monotonic_points_to_rounding(&points, net.m() + 1, false, false,)
+                        .unwrap(),
+                    "gap {m}, end {end:?}"
+                );
+            }
+            let segs = vec![
+                rim.clone(),
+                Seg2::Line {
+                    a: rim.end(),
+                    b: Vec2::new(100.0, 500.0),
+                },
+                Seg2::Line {
+                    a: Vec2::new(100.0, 500.0),
+                    b: Vec2::new(0.0, 500.0),
+                },
+                Seg2::Line {
+                    a: Vec2::new(0.0, 500.0),
+                    b: rim.start(),
+                },
+            ];
+            let sections = [
+                LoftSection {
+                    origin: Vec3::ZERO,
+                    x: Vec3::X,
+                    y: Vec3::Y,
+                    segs: segs.clone(),
+                },
+                LoftSection {
+                    origin: Vec3::Z * m,
+                    x: Vec3::X,
+                    y: Vec3::new(0.0, 1.0, 1.0),
+                    segs,
+                },
+            ];
+            for end in [0, 1] {
+                let mut k = Kernel::default();
+                let skin = skin_planar_g1(&mut k, &sections, end, 0.0, true, 64).unwrap();
+                assert_eq!(skin.sources.len(), 4, "gap {m}, end {end}");
+            }
+        }
+        for m in [0.0, -0.002] {
+            let curves = compatible([
+                section_curve(&frame(0.0), &rim).unwrap(),
+                section_curve(
+                    &Frame {
+                        y_axis: [0.0, 1.0, 1.0],
+                        ..frame(m)
+                    },
+                    &rim,
+                )
+                .unwrap(),
+            ])
+            .unwrap();
+            assert!(chord_scale(&Kernel::default(), &curves, Vec3::Z, Vec3::Z).is_err());
+        }
     }
 
     #[test]
