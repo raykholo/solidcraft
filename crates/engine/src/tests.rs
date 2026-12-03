@@ -6392,6 +6392,40 @@ fn extrude_from_a_cylinder_sweeps_the_surface_at_both_ends() {
     assert!((lo - 11.0).abs() < 1e-6 && (hi - 16.0).abs() < 1e-6, "{lo} {hi}");
 }
 
+/// The cone occupies -10 <= z <= -r. Translating its start surface by 2
+/// along z over a 1 mm² square adds exactly 2 mm³, wholly outside the cone.
+/// A level start at the pick instead adds only about 1.879820268 mm³.
+#[test]
+fn extrude_from_a_cone_along_its_axis_sweeps_the_face() {
+    for operation in ["new", "join"] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0,0,0], "x_dir": [1,0,0], "y_dir": [0,0,1]}, "name": "Section"}));
+        run(&mut s, "sketch.line", json!({"points": [[0,0], [10,-10], [0,-10], [0,0]], "infer": false}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(
+            &mut s,
+            "solid.revolve",
+            json!({"sketch": "Section", "axis": {"origin": [0,0,0], "dir": [0,0,1]}, "angle": "360 deg", "operation": "new", "body_name": "Cone"}),
+        );
+        let (_, _, cone_volume) = z_span_and_volume(&mut s, "Cone");
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Profile"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [4,-0.5], "p1": [5,0.5]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(
+            &mut s,
+            "solid.extrude",
+            json!({"sketch": "Profile", "operation": operation, "distance": 2, "from": [4.5,0,-4.5], "direction": "positive", "body_name": "Probe"}),
+        );
+        let result = s.model.results.last().unwrap();
+        assert!(result.error.is_none(), "{operation}: {:?}", result.error);
+        assert!(result.warning.is_none(), "{operation}: {:?}", result.warning);
+        let body = if operation == "join" { "Cone" } else { "Probe" };
+        let (_, _, volume) = z_span_and_volume(&mut s, body);
+        let added = if operation == "join" { volume - cone_volume } else { volume };
+        assert!((added - 2.0).abs() < 1e-5, "{operation}: {added}");
+    }
+}
+
 /// A profile that doesn't land wholly on the cylinder's side keeps the level start at z = 18 - 7 = 11,
 /// as 0.52.0 builds it: one wider than the cylinder (3 by 16, volume 240) and one hanging past the
 /// cylinder's end at x = 0 (9 by 4, volume 180), each swept by 5.
