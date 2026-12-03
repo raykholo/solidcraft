@@ -7265,7 +7265,10 @@ fn a_curved_station_sweep_unites_with_its_analytic_sweep() {
             start: 0.0,
             end: angle,
         },
-        Curve::Line { start: arc_end, end },
+        Curve::Line {
+            start: arc_end,
+            end,
+        },
     ];
     let station = |a: f64, t| {
         let (s, c) = det::sin_cos(a);
@@ -7285,7 +7288,9 @@ fn a_curved_station_sweep_unites_with_its_analytic_sweep() {
     let skinned = sweep_stations(&profile, &stations, Ends::Capped).unwrap();
     let va = volume(&analytic);
     let vb = volume(&skinned);
-    let joined = boolean(analytic, skinned, BooleanOp::Union).unwrap().unwrap();
+    let joined = boolean(analytic, skinned, BooleanOp::Union)
+        .unwrap()
+        .unwrap();
     assert!(joined.is_manifold_solid().unwrap());
     assert!(joined.check(CheckLevel::All).unwrap().is_valid());
     // A union contains each operand and cannot exceed their summed volumes.

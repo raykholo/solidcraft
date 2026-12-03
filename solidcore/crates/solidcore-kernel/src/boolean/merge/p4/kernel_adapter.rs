@@ -1452,8 +1452,7 @@ impl ManifoldIntersector for ManifoldKernelAdapter<'_> {
                 faceuse,
                 &self.merge.intersector,
                 region,
-            )?
-            {
+            )? {
                 return Ok(found);
             }
             let shared = p1::find_brep_region_of_other_face_with_void(
