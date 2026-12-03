@@ -161,11 +161,7 @@ fn turning(s: &EvalSurface, f: &FacePlan, reach: f64) -> Vec<u32> {
                 .is_ok_and(|limit| (limit - n).len() > TURN)
         })
     });
-    if turns {
-        names
-    } else {
-        Vec::new()
-    }
+    if turns { names } else { Vec::new() }
 }
 
 /// The first direction (u, then v) `s` is collapsed along at `q` to within `reach`, as the
@@ -408,13 +404,14 @@ pub(crate) fn apply(
 mod tests {
     use super::*;
     use solidcore::eval::EvalCurve;
+    use solidcore::math::det;
 
     #[test]
     fn translated_cone_apex_normals_do_not_require_duplicate_position_bits() {
         // The report's 0.7 mm diameter, -55 degree taper at (-15, 17, 1.3).
         // Height to the apex is r / tan(55 degrees), less than the requested 1 mm.
         let r = 0.35;
-        let h = r / 55f64.to_radians().tan();
+        let h = r / det::tan(55f64.to_radians());
         let s = EvalSurface::Revolved {
             profile: EvalCurve::new(
                 1,
@@ -436,11 +433,10 @@ mod tests {
                 triangles: vec![[0, 1, 2], [0, 2, 3]],
                 ..FacePlan::default()
             };
-            f.fixed = f
-                .uv
-                .iter()
-                .map(|q| solidcore_convert::record_vec3(s.eval(q[0], q[1]).unwrap().0))
-                .collect();
+            f.fixed =
+                f.uv.iter()
+                    .map(|q| solidcore_convert::record_vec3(s.eval(q[0], q[1]).unwrap().0))
+                    .collect();
             if separate {
                 // Same pole, independently rounded boundary coordinates.
                 f.uv.push([0.0, 0.0]);
@@ -454,10 +450,10 @@ mod tests {
                 assert!((q[1] - theta).abs() < 1e-12);
                 let n = s.eval(q[0], q[1]).unwrap().1;
                 // Apex-to-base profile cross angular derivative points outward.
-                let length = r.hypot(h);
+                let length = det::hypot(r, h);
                 let exact = solidcore::Vec3::new(
-                    h * theta.cos() / length,
-                    h * theta.sin() / length,
+                    h * det::cos(theta) / length,
+                    h * det::sin(theta) / length,
                     r / length,
                 );
                 assert!((n - exact).length() < 1e-12);
