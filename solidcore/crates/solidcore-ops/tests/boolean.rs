@@ -7226,3 +7226,49 @@ fn a_ball_ended_hole_cutting_a_hair_across_a_circular_edge_cuts_like_the_touch()
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// #25293: the second enclosed countersink was classified inside the cover, then
+/// placed in the outside region by a ray tangent to the first countersink's cone.
+#[test]
+fn countersink_cover_bore_subtraction_is_closed() {
+    all_fixes();
+    let prior: Record = serde_json::from_str(include_str!(
+        "data/countersink_cover_before_enclosed_cut.json"
+    ))
+    .unwrap();
+    let seat: Record =
+        serde_json::from_str(include_str!("data/countersink_enclosed_tool.json")).unwrap();
+    let prior = Body::from_record(&prior, true).unwrap().0;
+    let seat = Body::from_record(&seat, true).unwrap().0;
+    let r = 1.65;
+    let run_on = det::hypot(det::hypot(58.0, 45.0), 11.0) * 0.01;
+    let h = 4.0 - r;
+    let full_cut = PI * ((7.0 - h) * r * r + h * (16.0 + 4.0 * r + r * r) / 3.0 + 16.0 * run_on);
+    let original = (35.5 * 45.0 + PI * 22.5 * 22.5 / 2.0) * 11.0;
+    assert!(near(volume(&prior), original - full_cut));
+    let expected = volume(&prior) - volume(&seat);
+    let enclosed = boolean(prior, seat, BooleanOp::Subtract).unwrap().unwrap();
+    println!(
+        "ENCLOSED volume={} expected={} solids={:?}",
+        volume(&enclosed),
+        expected,
+        enclosed.solid_count()
+    );
+    assert!(near(volume(&enclosed), expected));
+    assert_eq!(enclosed.solid_count().unwrap(), 1);
+    assert_eq!(
+        enclosed.classify_point([-35.5, 17.5, 7.0]).unwrap(),
+        PointClass::Outside
+    );
+    let bore = Body::from_smb(
+        include_bytes!("data/countersink_cut_tool.smb").to_vec(),
+        false,
+    )
+    .unwrap();
+    let cut = boolean(enclosed, bore, BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    assert!(cut.is_manifold_solid().unwrap());
+    assert!(cut.check(CheckLevel::Geometry).unwrap().is_valid());
+    assert!(near(volume(&cut), original - 2.0 * full_cut));
+}

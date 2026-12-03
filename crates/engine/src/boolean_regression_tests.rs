@@ -4378,6 +4378,12 @@ fn countersunk_holes_through_cover_and_posts() {
     use solidcraft_kernel::PointClass::{Inside, Outside};
 
     let fixture = include_str!("../../../examples/regressions/countersunk_holes_through_cover_and_posts.json");
+    let mut uncut: Value = serde_json::from_str(fixture).unwrap();
+    uncut["features"].as_array_mut().unwrap().retain(|f| f["id"] != 7);
+    let before = Session::new(solidcraft_doc::Document::from_json(&uncut.to_string()).unwrap());
+    assert!(before.model.results.iter().all(|r| r.error.is_none()));
+    let original: f64 = before.model.state().bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).sum();
+    let mut volume_errors = Vec::new();
     // The supplied control differs only in this diameter. Keep the reported value first.
     for (diameter, third) in [("3.332 mm", false), ("3.3 mm", false), ("3.332 mm", true), ("3.3 mm", true)] {
         let text = fixture.replace("3.332 mm", diameter);
@@ -4409,10 +4415,31 @@ fn countersunk_holes_through_cover_and_posts() {
                 assert_eq!(b.body.classify_point(Vec3::new(x, y, 5.0)).unwrap(), Outside, "{diameter}, third={third}: {} at ({x}, {y})", b.name);
             }
         }
+        // The saved surface-start rule selects the posts at z=8 (the nearest-hit
+        // tie with the cover's z=12 face is settled by body order). Both bodies
+        // lose a full 90-degree seat: integrate pi*(4-t)^2 down to radius r.
+        // The post extends 8 below that entry, the cover 7. The tool's cylindrical
+        // run-on above z=8 is 1% of the cover's 58 x 45 x 11 bounding-box diagonal.
+        // Its radius is 4. The blind shoulder and drill tip lie below both bodies.
+        let r = if diameter == "3.332 mm" { 1.666 } else { 1.65 };
+        let frustum = |a: f64| (a - r) * (a * a + a * r + r * r) / 3.0;
+        let bounds = solidcraft_geom::Aabb3 { min: Vec3::new(-58.0, -22.5, 1.0), max: Vec3::new(0.0, 22.5, 12.0) };
+        let run_on = bounds.diagonal() * 0.01;
+        let cover_cut = (7.0 - (4.0 - r)) * r * r + frustum(4.0) + 16.0 * run_on;
+        let post_cut = (8.0 - (4.0 - r)) * r * r + frustum(4.0);
+        let count = if third { 3.0 } else { 2.0 };
+        let expected = std::f64::consts::PI * count * (cover_cut + post_cut);
+        let remaining: f64 = bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).sum();
+        let removed = original - remaining;
+        println!("diameter={diameter}, third={third}: removed {removed}, expected {expected} mm^3");
+        if (removed - expected).abs() >= 1e-3 {
+            volume_errors.push(format!("{diameter}, third={third}: removed {removed}, expected {expected}"));
+        }
         let cover = state.body("cover").unwrap();
-        // The holes move back to the cover's top face, z=12. At z=11.5 a 90 degree
-        // countersink has radius 4 - 0.5 = 3.5; at z=5 only the narrow bore remains.
-        assert_eq!(cover.body.classify_point(Vec3::new(-9.3, 17.5, 11.5)).unwrap(), Outside, "{diameter}: seat");
+        // The resolved hole starts at z=8. At z=7.5 a 90 degree countersink has
+        // radius 4 - 0.5 = 3.5; at z=5 only the narrow bore remains.
+        assert_eq!(cover.body.classify_point(Vec3::new(-9.3, 17.5, 7.5)).unwrap(), Outside, "{diameter}: seat");
         assert_eq!(cover.body.classify_point(Vec3::new(-9.3, 17.5, 5.0)).unwrap(), Inside, "{diameter}: bore wall");
     }
+    assert!(volume_errors.is_empty(), "{volume_errors:?}");
 }

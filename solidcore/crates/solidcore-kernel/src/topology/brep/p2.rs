@@ -1898,6 +1898,24 @@ pub fn local_curve_sector(
         (PointClassType::Face, Some(EntityRef::Face(f))) => {
             // Just find the local sectoring of this one face.
             let uv_guess = hit.uv_param();
+            // A tangent hit does not separate regions. Dropping a nearby point back
+            // onto the surface reads the rounding error of a second-order gap and can
+            // select either side (#25293: a ray grazing an earlier countersink cone).
+            // Leave the sector undecided so the point classifier tries another ray.
+            let surface = b
+                .face(f)?
+                .surface
+                .as_ref()
+                .ok_or_else(|| null_deref("face without surface"))?;
+            let normal = surface.evaluate_normal(
+                k,
+                uv_guess,
+                crate::nurbs::knots::Side::Left,
+                crate::nurbs::knots::Side::Left,
+            )?;
+            if normal.is_perpendicular_to(test_dir, crate::math::EFF_ZERO_RAD) {
+                return Ok(None);
+            }
             let (_dist, region) =
                 p1::find_sector_of_face(k, b, f, Some(uv_guess), test_pnt, test_dir)?;
             Ok(region)

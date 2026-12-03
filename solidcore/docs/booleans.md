@@ -188,6 +188,13 @@ interval in turn for A's faces, 0.456789 for B's) and classifies it against the 
   that entity, which is no region, and the next edge is tried (#6472). A face set none of whose edge
   points finds a region gets no class, as upstream: a face of A then stays in the result, a face
   of B is not copied (`make_other_faces` copies the kept ones);
+- a face hit whose definition normal is perpendicular to the ray leaves the local sector
+  undecided, so another ray is tried. Stepping back from a tangent hit and dropping onto the
+  surface gives a second-order gap whose rounding can select either side. In #25293 a ray
+  from a second countersink tool grazed the first countersink's cone: placement read the
+  outside region and added an enclosed solid instead of cutting a cavity; the following bore
+  then left an attached sheet. `countersink_cover_bore_subtraction_is_closed` checks the
+  enclosed cut's volume and the subsequent bore;
 - a body with one region answers without a ray;
 - otherwise a ray is fired along +x, then −x, then ±y, then ±z, until one finds a region
   (`CLASSIFY_RAYS`). `bp2::ray_fire_with_bbox_and_solver` (`topology/brep/p2.rs`) solves the ray
