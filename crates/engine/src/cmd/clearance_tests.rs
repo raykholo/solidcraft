@@ -1503,6 +1503,26 @@ fn mirrored_countersunk_nuts_in_rails_are_contact_and_penetration_is_overlap() {
         assert!(entry.get("exact").is_none(), "distance must be exact on analytic cone/cylinder faces: {entry}");
     }
 
+    // Selection direction must preserve the same four distinct contacts, including when the
+    // pair measurements are reused. Comparing identities catches duplicate/missing pairs that
+    // a count alone would miss.
+    let mut contacts: Vec<_> = near.iter().map(pair).collect();
+    contacts.sort();
+    contacts.dedup();
+    assert_eq!(contacts.len(), 4, "expected four distinct nut/rail pairs: {r}");
+    let reversed = run(&mut asm, "inspect.clearance", json!({"bodies": rail_bodies, "against": nut_bodies, "clearance": 0.5, "min_volume": 0.001}));
+    assert_eq!(reversed["unchecked"], json!([]), "{reversed}");
+    assert_eq!(reversed["unchecked_count"], 0, "{reversed}");
+    assert_eq!(reversed["overlaps"], json!([]), "{reversed}");
+    let reversed_near = reversed["near"].as_array().unwrap();
+    let mut reversed_contacts: Vec<_> = reversed_near.iter().map(pair).collect();
+    reversed_contacts.sort();
+    assert_eq!(reversed_contacts, contacts, "{reversed}");
+    for entry in reversed_near {
+        assert_eq!(f(&entry["distance_mm"]), 0.0, "{entry}");
+        assert!(entry.get("exact").is_none(), "distance must be exact on analytic cone/cylinder faces: {entry}");
+    }
+
     let inter = run(&mut asm, "inspect.interference", json!({}));
     assert_eq!(inter["count"], 0, "{inter}");
     assert_eq!(inter["unchecked"], json!([]), "{inter}");
