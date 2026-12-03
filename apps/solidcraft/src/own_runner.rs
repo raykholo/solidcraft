@@ -149,6 +149,9 @@ impl runner::App for OnRunner {
 
 /// Run the window on our own runner, as `eframe::run_native` would with `options` and `creator`:
 /// the same viewport, device setup, settings file and app. `x11` starts winit on X11 (Linux).
+// Compile-time regression guard: event-loop setup must not leave an unused `mut` on
+// platforms where the X11 branch is compiled out.
+#[deny(unused_mut)]
 pub fn run(
     options: eframe::NativeOptions,
     creator: impl FnOnce(
