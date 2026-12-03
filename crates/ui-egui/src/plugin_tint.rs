@@ -69,7 +69,7 @@ fn fail(app: &mut SolveApp, key: &str, error: &str) {
     app.plugin_tint.failed = Some(key.to_owned());
     app.plugin_tint.active = None;
     app.plugin_tint.loading = None;
-    let message = format!("{} {key}: {error}", solidcraft_ui_text::tr(UNREADABLE));
+    let message = format!("{} {key}: {error}", solidcraft_ui_text::locale().tr(UNREADABLE));
     log::warn!("{message}");
     app.set_status(message, true);
 }
