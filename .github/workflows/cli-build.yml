@@ -10,15 +10,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: tangency-labs/solidcraft
-          ref: d28911c8bb97f4be8190043606174f5a87ee0f4b
+          repository: raykholo/solidcraft
+          ref: 80c7965f3245df75fd202b3ee2a3a405704aa0e7
       - uses: dtolnay/rust-toolchain@1.99.1
       - run: scripts/ci/build-jobs.sh
       - run: cargo build --release --locked -p solidcraft -p solidcraft-cli
-      - run: ./target/release/solidcraft-cli --version && objdump -T target/release/solidcraft target/release/solidcraft-cli | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -1 && echo "d28911c8bb97f4be8190043606174f5a87ee0f4b" > target/release/SOURCE_COMMIT
+      - run: ./target/release/solidcraft-cli --version && objdump -T target/release/solidcraft target/release/solidcraft-cli | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -1 && echo "80c7965f32" > target/release/SOURCE_COMMIT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: solidcraft-cli
+          name: solidcraft-pr25746-linux
           path: |
             target/release/solidcraft
             target/release/solidcraft-cli
