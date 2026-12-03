@@ -1611,6 +1611,7 @@ mod tests {
     fn escape_cancels_then_a_quick_second_escape_finishes_the_sketch() {
         let apart = |h: &mut crate::scenario::Harness| h.frames(60);
         let mut h = crate::scenario::Harness::new();
+        h.app.preferences.escape_twice_finishes_sketch = true;
         h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
         h.app.run("sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[40,30]})).unwrap();
         h.settle();
@@ -1653,13 +1654,12 @@ mod tests {
 
     /// With "Double Esc finishes the sketch" off (#12069), any number of quick presses only cancel
     /// the tool and the selection, and the sketch stays open, blank or not; Finish Sketch still
-    /// ends it. On (the default) keeps the double press finishing it.
+    /// ends it. Explicitly opting in keeps the double press finishing it.
     #[test]
-    fn escape_never_leaves_the_sketch_when_the_double_press_preference_is_off() {
-        assert!(crate::prefs::Prefs::default().escape_twice_finishes_sketch, "the default keeps today's double Esc");
+    fn repeated_escape_keeps_the_sketch_open_by_default() {
+        assert!(!crate::prefs::Prefs::default().escape_twice_finishes_sketch, "Escape must not finish a sketch by default");
         let mut h = crate::scenario::Harness::new();
-        h.call("ui.prefs", json!({"escape_twice_finishes_sketch": false}));
-        assert!(!h.app.preferences.escape_twice_finishes_sketch, "set through the control channel");
+        assert!(!h.app.preferences.escape_twice_finishes_sketch, "a fresh session uses the safe default");
         h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
         h.settle();
         let sketch = h.app.session.active_sketch;
@@ -1705,6 +1705,7 @@ mod tests {
     #[test]
     fn a_quick_double_escape_discards_a_blank_sketch_and_keeps_one_with_a_line() {
         let mut h = crate::scenario::Harness::new();
+        h.app.preferences.escape_twice_finishes_sketch = true;
         h.call("ui.view", json!({"view": "iso"}));
         h.frames(3);
         let undo = h.app.session.undo.len();
