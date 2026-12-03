@@ -34,7 +34,7 @@ pub fn cross(a: V3, b: V3) -> V3 {
 }
 /// The Euclidean length.
 pub fn norm(a: V3) -> f64 {
-    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+    det::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
 }
 /// a times s.
 pub fn scale(a: V3, s: f64) -> V3 {
@@ -131,6 +131,18 @@ pub struct Cone {
     pub angle: f64,
 }
 
+// Absolute cosine error for two directions produced by unit-length scaling.
+// With u = EPSILON/2, a three-term squared norm has error gamma(5),
+// sqrt and reciprocal scaling add at most 3u, and a three-term dot adds
+// gamma(5). Allowing both normalisations gives less than 32 EPSILON,
+// including rounding the interval endpoints. The axis sum's error changes
+// the chosen axis, not the enclosure: every generator is tested against it.
+// Unlike an angular slack, this bound survives acos's singularity at +/-1.
+const COSINE_ROUNDOFF: f64 = 32.0 * f64::EPSILON;
+// Allow absolute rounding in acos (angles are bounded by pi) and subsequent
+// angle additions/subtractions, independently of the cosine uncertainty.
+const ANGLE_ROUNDOFF: f64 = 8.0 * f64::EPSILON;
+
 /// The cone holding every direction of positive combinations of `vectors`, or
 /// None when they do not fit in an open half-space. Vectors shorter than 1e-12
 /// of the longest are ignored: they are a collapsed edge's zero differences,
@@ -160,7 +172,7 @@ pub fn cone_of(vectors: &[V3]) -> Option<Cone> {
     }
     Some(Cone {
         axis,
-        angle: det::acos(least.min(1.0)),
+        angle: det::acos((least - COSINE_ROUNDOFF).clamp(-1.0, 1.0)) + ANGLE_ROUNDOFF,
     })
 }
 
@@ -652,7 +664,13 @@ pub fn loop_free(a: &Piece, b: &Piece) -> bool {
     let (Some(ca), Some(cb)) = (a.cone(), b.cone()) else {
         return false;
     };
-    let theta = det::acos(dot(ca.axis, cb.axis).clamp(-1.0, 1.0));
+    let cosine = dot(ca.axis, cb.axis);
+    // acos is decreasing: widen in cosine space before converting to angles.
+    // An undecidable comparison must keep subdividing, never certify a leaf.
+    let lower = det::acos((cosine + COSINE_ROUNDOFF).clamp(-1.0, 1.0))
+        - ANGLE_ROUNDOFF;
+    let upper = det::acos((cosine - COSINE_ROUNDOFF).clamp(-1.0, 1.0))
+        + ANGLE_ROUNDOFF;
     let spread = ca.angle + cb.angle + 1e-9;
-    theta > spread && theta < std::f64::consts::PI - spread
+    lower > spread && upper < std::f64::consts::PI - spread
 }

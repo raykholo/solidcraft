@@ -385,3 +385,106 @@ fn a_plane_1e_14_over_a_paraboloids_apex_cuts_its_loop_of_radius_1e_7() {
     one_loop_about_z(&result, h, h.sqrt(), 1e-2);
     assert!(worst_residual(&result, &paraboloid, &plane) < 1e-15);
 }
+
+// z = s (x² + y² + x²y²/4096) / 128 over [0,96]².
+// All poles are exact; opposite signs touch only at the origin.
+fn shallow_corner_dish(scale: f64) -> Patch {
+    let heights = [
+        [0.0, 0.0, 24.0, 72.0],
+        [0.0, 0.0, 24.0, 72.0],
+        [24.0, 24.0, 66.0, 150.0],
+        [72.0, 72.0, 150.0, 306.0],
+    ];
+    let mut poles = Vec::new();
+    for (i, row) in heights.iter().enumerate() {
+        for (j, height) in row.iter().enumerate() {
+            poles.push([32.0 * i as f64, 32.0 * j as f64, scale * height]);
+        }
+    }
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    Patch {
+        u_degree: 3,
+        v_degree: 3,
+        u_count: 4,
+        v_count: 4,
+        poles,
+        weights: None,
+        u_knots: knots.clone(),
+        v_knots: knots,
+        analytic: None,
+    }
+}
+
+#[test]
+fn corner_touch_pairs_never_certified_loop_free() {
+    use solidcore_ssi::patches::piece::loop_free;
+
+    // The same parallel normals occur at every scale and subdivision level.
+    // Include scales where the old acos cone angle rounded all the way to zero.
+    for exponent in [8, 10, 14, 20] {
+        let s = 1.0 / (1_u64 << exponent) as f64;
+        let pa = shallow_corner_dish(s).bezier_pieces(0).unwrap();
+        let pb = shallow_corner_dish(-s).bezier_pieces(0).unwrap();
+        let (mut a, mut b) = (&pa[0], &pb[0]);
+        let resolution = Options::default().resolution * norm([96.0, 96.0, 612.0 * s]);
+        for level in 0..128 {
+            assert!(
+                !loop_free(a, b),
+                "parallel corner normals certified disjoint at scale 2^-{exponent}, level {level}"
+            );
+            let split_a = a.size() >= b.size();
+            let piece = if split_a { a } else { b };
+            if piece.size() < resolution {
+                break;
+            }
+            assert!(level < 127, "corner subdivision did not reach resolution");
+            let dir = usize::from(!(piece.extent(0) >= piece.extent(1)));
+            let half = piece
+                .halves(dir)
+                .iter()
+                .find(|h| h.u0 == 0.0 && h.v0 == 0.0)
+                .unwrap();
+            if split_a {
+                a = half;
+            } else {
+                b = half;
+            }
+        }
+    }
+}
+
+#[test]
+fn corner_touch_rise_1_2mm() {
+    use solidcore_ssi::patches::Error;
+
+    let s = 1.0 / 256.0;
+    match intersect_bodies(
+        &[shallow_corner_dish(s)],
+        &[shallow_corner_dish(-s)],
+        &Options::default(),
+    ) {
+        Ok(found) => assert!(
+            found.points.iter().any(|q| norm(q.p) < 1e-6),
+            "missing the analytically unique touch at the origin"
+        ),
+        Err(Error::Tangent { .. }) => {}
+        Err(error) => panic!("{} ({error})", error.code()),
+    }
+}
+
+#[test]
+fn cone_encloses_angles_below_acos_resolution() {
+    use solidcore_ssi::patches::piece::{cone_of, loop_free};
+
+    let slope = 1e-9;
+    let cone = cone_of(&[[slope, 0.0, 1.0], [-slope, 0.0, 1.0]]).unwrap();
+    // atan(slope) > slope/2 for 0 < slope < 1; acos(dot) used to give zero.
+    assert!(cone.angle > slope / 2.0);
+
+    let horizontal = square([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let vertical = square([0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let a = horizontal.bezier_pieces(0).unwrap();
+    let b = vertical.bezier_pieces(0).unwrap();
+    assert!(loop_free(&a[0], &b[0]), "transverse planes remain decidable");
+    assert!(!loop_free(&a[0], &a[0]));
+}
