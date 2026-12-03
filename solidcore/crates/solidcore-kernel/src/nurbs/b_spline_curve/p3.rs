@@ -2601,16 +2601,19 @@ impl BSplineCurve {
                 Vec::new()
             };
 
-            // Not upstream (#23062): a UV trim measured on its surface moves slowly only
-            // where its image on the surface does. On a face whose parameters have very
+            // Not upstream (#23062): surface speed can exonerate a raw UV slow point.
+            // This is not a search for slow points of the image: a trim whose raw speed
+            // clears `tol` has no solutions here, even if its image is relatively slow.
+            // Extending test 11 to reject those regular trims needs a separate policy
+            // decision (#23318), not merely a failed surface lower-bound proof. On a face whose parameters have very
             // different lengths on the surface, a trim running along the long one reads as
             // nearly stopped in (u, v) and is not. A solution below `tol` is passed over
             // only where the image's speed |d/dt S(c(t))| is proved by a rounded-interval
             // bound on its composed coefficients to be at least the tolerance on the
             // surface (the mapped box's, as test 13's) over the whole trim
             // ([`speed_clears_on_surface`]). The mapping only sizes that tolerance: whether
-            // the trim is slow is decided on its image, never by the constant metric (exact
-            // on a plane only). Anything the bound does not prove is reported as before.
+            // a raw slow point is excused is decided on its image, never by the constant
+            // metric (exact on a plane only). Unproved raw failures are reported as before.
             let surface_speed_tol = match (ovr.trim_surface, mapped_scale) {
                 (Some(surface), Some((surface_tol, _))) if dim == 2 => Some((surface, surface_tol)),
                 _ => None,
@@ -3528,6 +3531,57 @@ mod tests {
         assert!(idx.contains(&11), "{idx:?}");
         let idx = failed_tests(&k, &trim, None);
         assert!(idx.contains(&11), "{idx:?}");
+    }
+
+    /// Characterize #23318 pending a decision on new parameterisation refusals.
+    /// S(u,v) = (u + (1e7/3)(u-1/4)^3, v, 0) is regular: its u derivative
+    /// is 1 + 1e7(u-1/4)^2 >= 1. The image of c(t)=(t,1/2) has speed 1
+    /// at t=1/4, below its mapped tolerance (about 62.5), but raw speed is 1
+    /// everywhere. Test 11 currently searches only the raw trim.
+    #[test]
+    fn issue_23318_raw_regular_trim_does_not_search_surface_speed() {
+        use crate::nurbs::b_spline_curve::KnotType as SurfaceKnotType;
+        use crate::nurbs::b_spline_surface::{
+            BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData,
+        };
+        let k = Kernel::default();
+        // Cubic blossom of x(u), evaluated at triples of domain ends 0 and 1.
+        let blossom = |a: f64, b: f64, c: f64| {
+            (a + b + c) / 3.0 + (1e7 / 3.0) * (a - 0.25) * (b - 0.25) * (c - 0.25)
+        };
+        let xs = [
+            blossom(0.0, 0.0, 0.0),
+            blossom(0.0, 0.0, 1.0),
+            blossom(0.0, 1.0, 1.0),
+            blossom(1.0, 1.0, 1.0),
+        ];
+        let control: Vec<Point3> = xs
+            .iter()
+            .flat_map(|&x| [Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)])
+            .collect();
+        let surface = Surface::from(
+            BSplineSurface::create_canonical(&CanonicalSurfaceData {
+                u_degree: 3,
+                v_degree: 1,
+                control_points: &control,
+                form: BSplineSurfaceForm::Unspecified,
+                u_multiplicities: &[4, 4],
+                v_multiplicities: &[2, 2],
+                u_knots: &[0.0, 1.0],
+                v_knots: &[0.0, 1.0],
+                knot_type: SurfaceKnotType::Unspecified,
+                weights: None,
+                uv_domain: None,
+            })
+            .unwrap(),
+        );
+        let trim = uv_bezier(&[[0.0, 0.5], [1.0, 0.5]]);
+        // Failure to prove a lower bound must not itself become a new refusal.
+        assert!(!speed_clears_on_surface(&k, &trim, &surface, 0.0, 1.0, 60.0).unwrap());
+        for surface in [None, Some(&surface)] {
+            let idx = failed_tests(&k, &trim, surface);
+            assert!(!idx.contains(&11), "{idx:?}");
+        }
     }
 
     /// A rational quadratic B-spline of dimension `dim` with `points`, `weights` and the
