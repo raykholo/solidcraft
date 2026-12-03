@@ -1018,14 +1018,34 @@ fn cmd_run(args: &[String]) -> Result<(), String> {
             }
         }
     }
+    // Measurement is also a success check, even when the caller requests step results or
+    // suppresses stdout. Keep the report available before returning a failing exit status.
+    let measured = s.execute("inspect.measure", &json!({})).map_err(|e| e.to_string())?;
+    finish_run_report(&measured, results.as_ref(), json_out, args.iter().any(|a| a == "--quiet"))
+}
+
+fn finish_run_report(measured: &Value, results: Option<&Value>, json_out: Option<&str>, quiet: bool) -> Result<(), String> {
     if let Some(results) = results {
-        print_json(&results, json_out)?;
-    } else if json_out.is_some() || !args.iter().any(|a| a == "--quiet") {
-        // `--quiet` silences stdout; a file that was asked for is still written.
-        let m = s.execute("inspect.measure", &json!({})).map_err(|e| e.to_string())?;
-        print_json(&m, json_out)?;
+        print_json(results, json_out)?;
+    } else if json_out.is_some() || !quiet {
+        print_json(measured, json_out)?;
     }
-    Ok(())
+    let failed: Vec<String> = measured
+        .get("bodies")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|body| {
+            let reason = body.get("error").and_then(Value::as_str)?;
+            let name = body.get("name").and_then(Value::as_str).unwrap_or("unnamed body");
+            Some(format!("{name}: {reason}"))
+        })
+        .collect();
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{} body/bodies could not be measured; totals are incomplete:\n{}", failed.len(), failed.join("\n")))
+    }
 }
 
 /// What an export's note for a body it could not mesh has after the body's name.
@@ -2255,6 +2275,38 @@ mod tests {
     use solidcraft_engine::Session;
 
     use super::{MCP_SWITCH_FLAGS, MCP_VALUED_FLAGS, export_chord, known_args, parse_exec_args, read_session, skipped_body_lines};
+
+    // A measurement error is data in an otherwise successful engine reply. Exercise the
+    // reporting boundary directly so this remains independent of any particular kernel bug.
+    #[test]
+    fn run_report_fails_for_unmeasured_bodies_in_every_output_mode() {
+        let failed = json!({"name": "Broken", "error": "mass properties unavailable"});
+        let good = json!({"name": "Box", "volume_mm3": 24});
+        for bodies in [json!([failed]), json!([good, failed])] {
+            let measured = json!({"body_count": bodies.as_array().unwrap().len(), "bodies": bodies,
+                "total": {"volume_mm3": 0}});
+            for quiet in [false, true] {
+                for results in [None, Some(json!([])), Some(json!({"timings": []}))] {
+                    let error = super::finish_run_report(&measured, results.as_ref(), None, quiet).unwrap_err();
+                    assert!(error.contains("1 body/bodies could not be measured"), "{error}");
+                    assert!(error.contains("Broken: mass properties unavailable"), "{error}");
+                    assert!(error.contains("totals are incomplete"), "{error}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn run_report_accepts_measured_empty_and_open_parts() {
+        for measured in [
+            json!({"body_count": 0, "bodies": []}),
+            json!({"body_count": 1, "bodies": [{"name": "Box", "volume_mm3": 24}]}),
+            json!({"body_count": 1, "bodies": [{"name": "Sheet", "closed": false}], "total": {"open_bodies_skipped": 1}}),
+        ] {
+            assert!(super::finish_run_report(&measured, None, None, true).is_ok());
+        }
+    }
+
 
     /// A file removed when the test ends, failed or not.
     struct Temp(std::path::PathBuf);
