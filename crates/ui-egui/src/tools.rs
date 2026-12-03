@@ -150,6 +150,9 @@ pub struct Tool {
     /// True when the constraint/dimension tool was entered from a valid preselection: once that
     /// single operation commits, the tool unselects itself (`app.tool = None`).
     pub preselected: bool,
+    /// The Dimension tool has just applied a dimension and nothing was picked since: its
+    /// shortcut then starts the next dimension instead of closing the tool (#22915).
+    pub applied: bool,
     /// Signals `on_click` not to re-store the tool (used by `Kind::Ext` entity constraints).
     pub finished: bool,
     pub(crate) brush: crate::brush_3d::Brush,
@@ -220,6 +223,7 @@ impl Tool {
             rotatable: crate::sketch_dims::last_rectangle_rotatable(),
             spline_degree: 3,
             preselected: false,
+            applied: false,
             finished: false,
             brush: Default::default(),
         })

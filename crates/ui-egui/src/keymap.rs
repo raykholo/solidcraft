@@ -667,7 +667,11 @@ pub fn press(app: &mut SolveApp, key: &str, repeat: bool) {
             if repeat {
                 return;
             }
-            if crate::toolbar::end_running_command(app, resolved) {
+            // Right after the Dimension tool applies a dimension, with nothing picked since, its
+            // key starts the next one: the tool looked finished, so closing it read as the key
+            // doing nothing (#22915).
+            let just_applied = app.tool.as_ref().is_some_and(|t| t.cmd == resolved && t.applied && t.picks.is_empty() && t.point_picks.is_empty());
+            if !just_applied && crate::toolbar::end_running_command(app, resolved) {
                 return;
             }
         }
