@@ -13340,10 +13340,19 @@ fn rib_top_round_crossing_root_blend_ends_names_its_fit() {
         for radius in [2.2, 2.5] {
             let copy = b.copy().unwrap();
             let edge = edge_at(&copy, [14.5, 0.0, 15.0]);
-            let result = blend(&copy, Blend::Round, &[edge], &[radius], &[], Corners::Filled);
+            let result = blend(
+                &copy,
+                Blend::Round,
+                &[edge],
+                &[radius],
+                &[],
+                Corners::Filled,
+            );
             if side_rounds && radius > 2.25 {
                 match result {
-                    Err(Error::TooLarge { size, kind, why, .. }) => {
+                    Err(Error::TooLarge {
+                        size, kind, why, ..
+                    }) => {
                         assert_eq!(kind, FitKind::Radius);
                         assert_eq!(why, Some(solidcore_ops::RoomReason::RailLeavesFace));
                         // Open fit: the kernel subtracts its tolerance margin.
