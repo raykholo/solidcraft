@@ -13310,3 +13310,75 @@ fn fillet_on_slot_cut_by_wide_planar_sheet_reimports_and_certifies() {
         );
     }
 }
+
+/// #23618: two ruled lofts meeting at a twisted quadrilateral, with all eight
+/// upright edges rounded R5, must admit a 2 mm inward wall open at z = 80.
+/// Coordinates are the three sketch profiles in the public report's design.
+#[test]
+fn stacked_twisted_lofts_with_vertical_rounds_shell_inward() {
+    all_fixes();
+    let square = [
+        [-20.0, -20.0],
+        [20.0, -20.0],
+        [20.0, 20.0],
+        [-20.0, 20.0],
+    ];
+    let middle = [
+        [-20.0, -20.0],
+        [4.911512158758914, -27.854569612800756],
+        [26.578520975546986, 9.673790505919008],
+        [-7.320508075688776, 27.32050807568877],
+    ];
+    let section = |points: [[f64; 2]; 4], z: f64| -> Vec<Curve> {
+        (0..4)
+            .map(|i| Curve::Line {
+                start: [points[i][0], points[i][1], z],
+                end: [points[(i + 1) % 4][0], points[(i + 1) % 4][1], z],
+            })
+            .collect()
+    };
+    let lower = solidcore_ops::sweep::loft(
+        &[section(middle, 40.0), section(square, 0.0)],
+        1,
+        true,
+    )
+    .unwrap();
+    let upper = solidcore_ops::sweep::loft(
+        &[section(middle, 40.0), section(square, 80.0)],
+        1,
+        true,
+    )
+    .unwrap();
+    let part = solidcore_ops::boolean::boolean(lower, upper, solidcore_ops::BooleanOp::Union)
+        .unwrap()
+        .unwrap();
+    let mut edges = Vec::new();
+    for z in [20.0, 60.0] {
+        for (a, b) in square.into_iter().zip(middle) {
+            edges.push(edge_at(
+                &part,
+                [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, z],
+            ));
+        }
+    }
+    blend(&part, Blend::Round, &edges, &[5.0], &[], Corners::Filled).unwrap();
+    part.check_solid().unwrap();
+    let (_, order) = part.to_record().unwrap();
+    let top = part
+        .face_at(&order, [5.25458814727952, -0.7350970406571626, 80.0], 1e-6)
+        .unwrap()
+        .unwrap();
+    solidcore_ops::shell(&part, &order, &[top], -2.0).unwrap();
+    part.check_solid().unwrap();
+    assert!(part.check(CheckLevel::All).unwrap().is_valid());
+    // The axis is well clear of the R5 corner rounds: a wall leaves the floor
+    // at z = 1 in material, and the axis halfway up the upper loft in the cavity.
+    assert_eq!(
+        part.classify_point([0.0, 0.0, 1.0]).unwrap(),
+        solidcore_ops::PointClass::Inside
+    );
+    assert_eq!(
+        part.classify_point([0.0, 0.0, 60.0]).unwrap(),
+        solidcore_ops::PointClass::Outside
+    );
+}
