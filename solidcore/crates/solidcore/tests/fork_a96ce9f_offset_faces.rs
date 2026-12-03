@@ -27,12 +27,11 @@
 
 use std::f64::consts::PI;
 
-use solidcore::Kernel;
 use solidcore::blend::fillet_executive::api::fillet_edges;
 use solidcore::boolean::api_brep::boolean_union;
 use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::geom::object::ObjectRef;
-use solidcore::mass::integrator::properties::{PropertyAttributes, brep_volume, face_area};
+use solidcore::mass::integrator::properties::{brep_volume, face_area, PropertyAttributes};
 use solidcore::math::det;
 use solidcore::math::{Point3, Vec3};
 use solidcore::offset::offset_faces::{OffsetFacesExecutive, OffsetFacesRefusal};
@@ -41,12 +40,13 @@ use solidcore::query::api_queries::brep_is_manifold_solid;
 use solidcore::surface::plane::Plane;
 use solidcore::topology::api_files::read_brep_from_file;
 use solidcore::topology::brep::p1 as bp1;
+use solidcore::topology::brep::p10::TopologyEnv;
 use solidcore::topology::brep::p2::ArenaNotifyState;
 use solidcore::topology::brep::p3;
-use solidcore::topology::brep::p10::TopologyEnv;
 use solidcore::topology::face::p2 as face2;
 use solidcore::topology::topology::NotifyRecords;
-use solidcore::topology::{Brep, EdgeId, FaceId, NamingScheme, edge, vertex};
+use solidcore::topology::{edge, vertex, Brep, EdgeId, FaceId, NamingScheme};
+use solidcore::Kernel;
 
 /// The volume at the integration tolerance 1e-9.
 fn volume(k: &Kernel, b: &mut Brep) -> f64 {
