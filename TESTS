@@ -1,0 +1,9 @@
+solidcraft-doc text_params
+solidcraft-doc params
+solidcraft-engine a_text_parameter_built_from_a_count_follows_it
+solidcraft-engine a_texts_words_follow_a_text_parameter_built_from_a_count
+solidcraft-engine parameters_tests
+solidcraft-engine sketch_text_expr_tests
+solidcraft-engine script_tests
+solidcraft-engine clipboard_foreign
+solidcraft-exchange contract
