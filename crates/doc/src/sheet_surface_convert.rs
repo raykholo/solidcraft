@@ -2696,7 +2696,7 @@ fn read_surfaces(
     }
 
     let mut model = Sheet { thickness: t, k_factor: rule.k_factor, panels, joints, corners: Vec::new(), cuts: Vec::new() };
-    // Each corner where two bends standing on one panel meet, closed as a flanged sheet's is (see
+    // Convert closes each corner where two bends standing on one panel meet, as a flanged sheet's is (see
     // `close_corners_on`): both bends run to the corner, the panels beyond them meet on the line
     // their surfaces share there, and a rip of the rule's gap parts them; settled, the corner
     // then takes the rule's relief. Only a corner the body left open closes: panels that meet
@@ -2712,7 +2712,10 @@ fn read_surfaces(
     let before: Vec<Option<(Vec2, Vec2)>> = model.joints.iter().map(ends_of).collect();
     let body_joints = model.joints.clone();
     for j in 0..made {
-        if before.get(j).copied().flatten().is_some() {
+        // Recognition reads existing flange ends. Closing them again would replace
+        // their clearance with the rule gap, cutting material (or making sliver cuts).
+        // Convert still constructs corners from the selected surfaces.
+        if !recognizing && before.get(j).copied().flatten().is_some() {
             let (_, next_origins) =
                 crate::sheet_surface_features::close_corners_on(&mut model, &panel_origins, &framed, rule.gap, j, Some(&body_joints), &|_, _| false)?;
             panel_origins = next_origins;

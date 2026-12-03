@@ -637,3 +637,36 @@ fn a_bent_wall_widened_by_a_strip_a_hair_off_its_faces_keeps_the_strip() {
     assert!(same_size(size, flush_size, 1e-3), "{size:?} vs {flush_size:?}");
     assert!((area - flush_area).abs() < 1e-2 && bends.len() == 1 && flush_bends.len() == 1, "{area} {bends:?} vs {flush_area} {flush_bends:?}");
 }
+
+/// A tab between channel walls already has 1.5 mm setbacks on each side of its
+/// corners (clearance 1.5 sqrt(2)). Recognition must not recut those ends to a
+/// rule gap, including a gap just above or below that clearance (#24293).
+#[test]
+fn recognition_keeps_a_channels_tab_and_wall_ends() {
+    for gap in [None, Some(1.5), Some(2.1213), Some(2.1214), Some(3.0), Some(5.0)] {
+        let mut s = Session::default();
+        bent_section(&mut s, &[(-20.0, 25.0), (-20.0, 0.0), (20.0, 0.0), (20.0, 25.0)], 3.0, 1.5, 80.0);
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0,0,0], "x_dir": [0,0,1], "y_dir": [0,1,0]}, "name": "Tab"}));
+        run(&mut s, "sketch.arc.three_point", json!({"start": [0,0], "end": [4.5,4.5], "through": [3.1819805153394642,1.3180194846605358]}));
+        run(&mut s, "sketch.line", json!({"points": [[4.5,4.5],[4.5,18],[1.5,18],[1.5,4.5]]}));
+        run(&mut s, "sketch.arc.three_point", json!({"start": [1.5,4.5], "end": [0,3], "through": [1.0606601717798214,3.4393398282201786]}));
+        run(&mut s, "sketch.line", json!({"points": [[0,3],[0,0]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "Tab", "distance": 31, "direction": "symmetric", "operation": "join", "targets": ["Section"]}));
+        let before = volume(&mut s);
+        // Straight web and walls, two channel quarter-annuli and the tab's
+        // straight leg and quarter-annulus. Their interiors do not overlap.
+        let expected = (31.0 * 3.0 + 2.0 * 20.5 * 3.0 + 2.0 * std::f64::consts::PI / 4.0 * (4.5 * 4.5 - 1.5 * 1.5)) * 80.0
+            + (13.5 * 3.0 + std::f64::consts::PI / 4.0 * (4.5 * 4.5 - 1.5 * 1.5)) * 31.0;
+        assert!((before - expected).abs() < 1e-5, "{before} vs {expected}");
+        let params = if let Some(gap) = gap {
+            rule(&mut s, "Given", 3.0, 0.44, 1.5, gap);
+            json!({"body": "Section", "rule": "Given"})
+        } else {
+            json!({"body": "Section", "new_rule": "Read"})
+        };
+        run(&mut s, "sheet.recognize", params);
+        let after = volume(&mut s);
+        assert!((after - before).abs() < 1e-5, "gap {gap:?}: {before} -> {after}");
+    }
+}
