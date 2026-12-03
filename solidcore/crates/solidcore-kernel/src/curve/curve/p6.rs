@@ -1927,12 +1927,26 @@ impl Curve {
             ));
         }
 
+        // Parallel straight supports have a geometric common interval. A drop clamped
+        // to an end can be within `tol` while still lying beyond that interval.
+        // Including it extends the seam and consumes the short shoulders at its ends
+        // (#24025). Test the longitudinal residual separately, to rounding only;
+        // the transverse separation still uses the requested coincidence tolerance.
+        let parallel_lines = matches!(self.kind(), CurveKind::Line(_))
+            && matches!(other.kind(), CurveKind::Line(_))
+            && line_pt1_1.cross(line_pt2_1).length()
+                <= 32.0 * f64::EPSILON * line_pt1_1.length() * line_pt2_1.length();
+        let on_support = |point: Vec3, foot: Vec3, tangent: Vec3| {
+            let rounding = 64.0 * f64::EPSILON * (point.length() + foot.length());
+            (point - foot).dot(tangent).abs() <= rounding * tangent.length()
+        };
+
         // locals
         let mut drops: Vec<(f64, f64, f64)> = Vec::with_capacity(4);
 
         // Drop curve end points using Intersect.
         let solver_op = SolverOperation::Intersect;
-        let snap = |v: Vec3| snap_to_ends.then_some(v);
+        let snap = |v: Vec3| (snap_to_ends && !parallel_lines).then_some(v);
 
         // drop thisCurve StartPoint onto otherCurve snapping to sLinePt1[0]
         let [this_cache, other_cache] = caches;
@@ -1946,7 +1960,11 @@ impl Curve {
             solver_op,
             other_cache,
         )?;
-        if d.success && d.distance < tol {
+        if d.success
+            && d.distance < tol
+            && (!parallel_lines
+                || on_support(line_pt1_0, other.evaluate_point(k, d.parameter)?, line_pt2_1))
+        {
             drops.push((interval.min(), d.parameter, d.distance));
         }
 
@@ -1961,7 +1979,11 @@ impl Curve {
             solver_op,
             this_cache,
         )?;
-        if d.success && d.distance < tol {
+        if d.success
+            && d.distance < tol
+            && (!parallel_lines
+                || on_support(line_pt2_0, self.evaluate_point(k, d.parameter)?, line_pt1_1))
+        {
             drops.push((d.parameter, other_interval.min(), d.distance));
         }
 
@@ -1976,7 +1998,11 @@ impl Curve {
             solver_op,
             this_cache,
         )?;
-        if d.success && d.distance < tol {
+        if d.success
+            && d.distance < tol
+            && (!parallel_lines
+                || on_support(end2_0, self.evaluate_point(k, d.parameter)?, line_pt1_1))
+        {
             let entry = (d.parameter, other_interval.max(), d.distance);
             match drops.last() {
                 Some(&(last_t, _, _)) if d.parameter < last_t => {
@@ -2004,7 +2030,11 @@ impl Curve {
             solver_op,
             other_cache,
         )?;
-        if d.success && d.distance < tol {
+        if d.success
+            && d.distance < tol
+            && (!parallel_lines
+                || on_support(end1_0, other.evaluate_point(k, d.parameter)?, line_pt2_1))
+        {
             drops.push((interval.max(), d.parameter, d.distance));
         }
 
@@ -2775,6 +2805,50 @@ mod tests {
             .unwrap();
         assert_eq!(g.distance, 0.0);
         assert_eq!(g.incorrect_dir, None);
+    }
+
+    /// Endpoint balls overlap, but the common interval stops at the inset ends.
+    #[test]
+    fn parallel_coincidence_preserves_inset_shoulders() {
+        use crate::curve::line::Line;
+        use crate::surface::surface::p4::NoObject;
+
+        let k = Kernel::default();
+        let line = |lo, hi| {
+            Curve::from(
+                Line::create_line_segment(
+                    3,
+                    Vec3::new(lo, 5.0, 0.0),
+                    Vec3::new(hi, 5.0, 0.0),
+                    None,
+                )
+                .unwrap(),
+            )
+        };
+        let long = line(0.0, 100.0);
+        let short = line(0.000018, 99.999982);
+        for (a, b) in [(&long, &short), (&short, &long)] {
+            let out = a
+                .global_coincidence_checker::<NoObject>(
+                    &k,
+                    &a.natural_interval(),
+                    b,
+                    &b.natural_interval(),
+                    4e-5,
+                    true,
+                    [None, None],
+                )
+                .unwrap();
+            let range = out
+                .solutions
+                .iter()
+                .find(|s| s.solution_type == SolutionType::RangeOfValues)
+                .unwrap();
+            for (end, x) in [(&range.start, 0.000018), (&range.end, 99.999982)] {
+                let p = a.evaluate_point(&k, end.param(0).unwrap()).unwrap();
+                assert!((p.x - x).abs() < 1e-10, "{p:?}");
+            }
+        }
     }
 
     #[test]

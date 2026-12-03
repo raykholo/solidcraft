@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use super::profile::{simple_loops_with_data, to_local, Loop2, Region2, Seg2};
 use super::read::{planar_pieces, principal, short_line, Run};
+use crate::curve::curve::CurveKind;
 use crate::error::{Result, SolidError};
 use crate::eval::Frame;
 use crate::geom::vector3d::Vec3;
@@ -543,7 +544,7 @@ fn planar_face_regions_with_data<T: Clone>(
                     return Err(refused("an edge without its vertices"));
                 };
                 let (p0, p1) = (b.vertex(v0)?.point, b.vertex(v1)?.point);
-                let run = Run {
+                let mut run = Run {
                     curve,
                     interval: ed.interval,
                     forward,
@@ -551,6 +552,18 @@ fn planar_face_regions_with_data<T: Clone>(
                 };
                 // no closer than the kernel holds the edge
                 let tol = tol.max(edge::tolerance(b, e)?);
+                // Vertices may cover a larger ball than the incident edge. Read a
+                // straight support at its native ends after checking each against
+                // its own vertex ball; do not apply either ball to the whole edge.
+                if matches!(curve.kind(), CurveKind::Line(_)) {
+                    let a = curve.evaluate_point(k, ed.interval.min())?;
+                    let z = curve.evaluate_point(k, ed.interval.max())?;
+                    if a.distance(p0) <= tol.max(crate::topology::vertex::tolerance(b, v0)?)
+                        && z.distance(p1) <= tol.max(crate::topology::vertex::tolerance(b, v1)?)
+                    {
+                        run.ends = if forward { [a, z] } else { [z, a] };
+                    }
+                }
                 let read = planar_pieces(k, &run, frame, tol, &mut work, true)
                     .or_else(|| short_line(k, &run, frame, tol).map(|s| vec![s]))
                     .ok_or_else(|| refused("an edge not read exactly in the plane"))?;

@@ -3370,3 +3370,59 @@ fn a_box_is_read_by_the_plane_through_its_top_and_a_plane_through_it() {
         Some(false)
     );
 }
+
+/// The seam is [inset, 100-inset] at y=5. Its complement on the
+/// flange's lower edge consists of two shoulders, each `inset` long.
+#[test]
+fn a_flat_band_unites_with_a_longer_flange_at_tolerant_vertices() {
+    use solidcore_ops::prism::planar_regions_boolean_with_history;
+
+    all_fixes();
+    let inset = 0.000018;
+    let flange = Region2 {
+        outer: Loop2::polygon(&[
+            v(0.0, 5.0),
+            v(100.0, 5.0),
+            v(100.2, 25.0),
+            v(-0.2, 25.0),
+        ]),
+        holes: vec![],
+    };
+    let band = rectangle(v(inset, 0.0), v(100.0 - inset, 5.0));
+    for (a, b, flange_operand) in [(&flange, &band, 0), (&band, &flange, 1)] {
+        let result = planar_regions_boolean_with_history(
+            std::slice::from_ref(a),
+            std::slice::from_ref(b),
+            BooleanOp::Union,
+            1e-7,
+        )
+        .unwrap();
+        assert_eq!(result.len(), 1);
+        let r = &result[0];
+        assert!(r.region.holes.is_empty());
+        // Trapezoid: (100+100.4)*20/2; band: (100-2*inset)*5.
+        assert!((area(&r.region) - (2004.0 + (100.0 - 2.0 * inset) * 5.0)).abs() < 1e-8);
+        let segs = &r.region.outer.segs;
+        for (s, next) in segs.iter().zip(segs.iter().cycle().skip(1)) {
+            assert!(dist(end(s), start(next)) < 1e-7, "{segs:?}");
+        }
+        for x in [inset * 0.5, 100.0 - inset * 0.5] {
+            let (shoulder, source) = segs
+                .iter()
+                .zip(&r.outer)
+                .find(|(s, _)| {
+                    let (a, b) = (start(s), end(s));
+                    (a.y - 5.0).abs() < 1e-9
+                        && (b.y - 5.0).abs() < 1e-9
+                        && a.x.min(b.x) < x
+                        && x < a.x.max(b.x)
+                })
+                .expect("the shared interval must leave both shoulders");
+            assert!((length(shoulder) - inset).abs() < 1e-9);
+            let source = source.as_ref().expect("shoulder history");
+            assert!(source.iter().any(|s| {
+                s.operand == flange_operand && s.region == 0 && s.segment == 0 && !s.whole
+            }));
+        }
+    }
+}
