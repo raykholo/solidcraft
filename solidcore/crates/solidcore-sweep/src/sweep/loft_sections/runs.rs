@@ -34,14 +34,10 @@
 //! rounding ([`REMOVAL`]), so a fit point spline's joints become simple knots again.
 //!
 //! **One parameter per column.** The runs of a column are brought to `[0, 1]` and onto one knot
-//! vector. Where sections nearly agree (their joint knots fall within [`super::ONE_DERIVATIVE`]
-//! of each other, or so close that the control points between them would be nearer than the
-//! kernel holds points apart, [`MIN_CONTROL_GAP`]), the sections share one knot, at the mean of
-//! theirs: each moves its knot there by giving its two spans new widths. That leaves every curve
-//! exactly as it was (its spans are Béziers of their own between knots of full multiplicity) and
-//! turns the joint from C1 into G1 by the knots' tiny difference, where two knots a breath apart
-//! would put control points a breath apart. Sections whose ratios agree (one outline at several
-//! sizes) are the case where all knots are shared.
+//! vector by knot insertion alone. Distinct knots remain distinct even when they are close:
+//! moving a knot while retaining its Bézier controls changes the parameter speed and destroys
+//! the original derivative continuity. The skin must interpolate the original curves, not
+//! reparameterised approximations with extra creases.
 //!
 //! **Tangent joints.** The skin is tangent across a joint between the sections only where every
 //! section has the same speed ratio there and the same `w'/w(+) − ratio · w'/w(−)`. Where two or
@@ -67,8 +63,6 @@ const OP: &str = "sweep::loft_sections::runs";
 pub const MAX_DEGREE: usize = 25;
 /// The most Bézier spans the curves of one section may have in all.
 pub const MAX_SPANS: usize = 100_000;
-/// How many times the shared-knot merge of a column repeats at most ([`unify_column`]).
-const SHARE_PASSES: usize = 16;
 /// The kernel's least distance between two control points it holds apart (its check of a
 /// surface's control net refuses closer ones): knots of two sections closer than would put their
 /// control points this near share one knot.
@@ -748,7 +742,7 @@ fn simplified(c: &SectionCurve, breaks: &[f64]) -> Result<SectionCurve> {
 }
 
 /// The curves of one column of chains on one degree and one knot vector over `[0, 1]`, sharing
-/// a knot where the sections nearly agree (see the module notes).
+/// knots only when they are identical (see the module notes).
 fn unify_column(chains: &[Chain]) -> Result<Vec<SectionCurve>> {
     let p = chains.iter().map(|c| c.degree).max().unwrap_or(1);
     let mut chains: Vec<Chain> = chains.to_vec();
@@ -776,56 +770,8 @@ fn unify_column(chains: &[Chain]) -> Result<Vec<SectionCurve>> {
                 .collect()
         })
         .collect();
-    let shortest = chains.iter().map(length).fold(f64::INFINITY, f64::min);
-    let near = if shortest.is_finite() && shortest > 0.0 {
-        ONE_DERIVATIVE.max(MIN_CONTROL_GAP * p as f64 / shortest)
-    } else {
-        ONE_DERIVATIVE
-    };
-    // Every break with its chain and index, in order; runs of breaks of different sections within
-    // `near` of the first of them share their mean. Merged means can come within `near` of the
-    // next run's: the passes repeat until nothing moves (a fixed number at most, as two knots of
-    // one section within `near` of each other are never merged).
-    let mut moved = breaks.clone();
-    for _ in 0..SHARE_PASSES {
-        let mut all: Vec<(f64, usize, usize)> = moved
-            .iter()
-            .enumerate()
-            .flat_map(|(s, b)| b.iter().enumerate().map(move |(i, u)| (*u, s, i)))
-            .collect();
-        all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let mut changed = false;
-        let mut k = 0;
-        while k < all.len() {
-            let Some(&(first, s0, i0)) = all.get(k) else {
-                break;
-            };
-            let mut members: Vec<(usize, usize, f64)> = vec![(s0, i0, first)];
-            let mut j = k + 1;
-            while let Some(&(u, s, i)) = all.get(j) {
-                if u - first > near || members.iter().any(|m| m.0 == s) {
-                    break;
-                }
-                members.push((s, i, u));
-                j += 1;
-            }
-            if members.len() > 1 {
-                let mean = members.iter().map(|m| m.2).sum::<f64>() / members.len() as f64;
-                for (s, i, _) in &members {
-                    if let Some(x) = moved.get_mut(*s).and_then(|b| b.get_mut(*i)) {
-                        changed |= *x != mean;
-                        *x = mean;
-                    }
-                }
-            }
-            k = j;
-        }
-        if !changed {
-            break;
-        }
-    }
     let mut curves: Vec<SectionCurve> = Vec::new();
-    for (c, b) in chains.iter().zip(&moved) {
+    for (c, b) in chains.iter().zip(&breaks) {
         if b.iter().any(|u| !(*u > 0.0 && *u < 1.0))
             || b.iter().zip(b.iter().skip(1)).any(|(x, y)| !(y > x))
         {
@@ -1747,8 +1693,7 @@ fn normalized(c: &SectionCurve) -> SectionCurve {
 }
 
 /// Every column of curves (`columns[k][s]`: section `s`'s curve `k`) on one degree and one knot
-/// vector over `[0, 1]`, the curves unchanged (the shared-knot rule of the module notes applies
-/// to knots that nearly agree). A column whose curves already share their degree and knots is
+/// vector over `[0, 1]`, the curves and their parameterisation unchanged. A column whose curves already share their degree and knots is
 /// given back as it is.
 ///
 /// # Errors
@@ -1868,6 +1813,54 @@ mod tests {
                 let t = f64::from(j) / 10.0;
                 let u = (chords.iter().take(k).sum::<f64>() + t * chords[k]) / total;
                 assert!(at(c, u).distance(at(piece, t)) < 1e-9);
+            }
+        }
+    }
+
+    /// Nearby section knots are distinct parameters, not interchangeable fit points.
+    /// Inserting their union must preserve both curves at the *same* parameter,
+    /// including derivatives (moving the breaks only preserves the outline).
+    #[test]
+    fn nearby_fit_knots_keep_their_parameterisation() {
+        let points = [
+            [0.0, 0.0, 0.0],
+            [1.0, 2.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [4.0, 1.0, 0.0],
+        ];
+        let mut shifted = points;
+        shifted[1][0] += 1e-8;
+        let sections: Vec<_> = [points, shifted]
+            .iter()
+            .map(|pts| RunSection {
+                pieces: fit(pts),
+                joins: vec![false, true, true],
+            })
+            .collect();
+        let originals: Vec<_> = sections
+            .iter()
+            .map(|s| {
+                let c = chain(s, &[0, 1, 2]).unwrap();
+                let total: f64 = c.widths.iter().sum();
+                let mut sum = 0.0;
+                let breaks: Vec<_> = c
+                    .widths
+                    .iter()
+                    .take(2)
+                    .map(|w| {
+                        sum += w;
+                        sum / total
+                    })
+                    .collect();
+                bspline(&c, &breaks).unwrap()
+            })
+            .collect();
+        let runs = loft_runs(&sections, false, true).unwrap();
+        for (original, section) in originals.iter().zip(&runs) {
+            assert_eq!(section.len(), 1);
+            for j in 0..=40 {
+                let u = j as f64 / 40.0;
+                assert!(at(original, u).distance(at(&section[0].curve, u)) < 1e-12);
             }
         }
     }
