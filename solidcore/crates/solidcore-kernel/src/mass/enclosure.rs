@@ -21,8 +21,8 @@
 //!   arithmetic, [`Ivl`]; the surface's partials over a box,
 //!   [`nurbs_partials_within_span_centred`]: its rational quotient taken about the box's
 //!   middle point, so a face's distance from the origin does not widen them).
-//!   A cell is first evaluated at the low degree [`FIRST_ORDER`] and at `ORDER` only once it
-//!   is the widest. The expansion holds where the cell's image lies on one polynomial piece
+//!   A sweep starts with its first-derivative integrand range; a strip starts at the low
+//!   degree [`FIRST_ORDER`]. Both are promoted to `ORDER` only once they are the widest. The expansion holds where the cell's image lies on one polynomial piece
 //!   of the surface; a cell whose image may cross a knot line is enclosed by the integrand's
 //!   range over it times its area [3, ch. 9], which holds whatever the continuity there.
 //! - **Gaps.** Two faces' trimmed boundaries along an edge need not meet: their curves
@@ -1849,7 +1849,7 @@ impl<'a> Work<'a> {
     }
 
     /// A sweep cell's enclosure, signed, whether it is to be cut along `t`, and whether it
-    /// used its Taylor model.
+    /// can benefit from promotion to the full Taylor order.
     fn sweep_cell(
         &mut self,
         piece: usize,
@@ -1948,22 +1948,6 @@ impl<'a> Work<'a> {
         };
         let tcell = Ivl::new(t.0, t.1);
         let scell = Ivl::new(s.0, s.1);
-        let (du_c, dv_c, mut u_c, mut v_c, u_slope, v_slope) = series(tcell, scell, ord + 1)?;
-        let mut taylor = piece_of(&fg.cn, u_c, v_c);
-        if taylor.is_none() {
-            let (u_tight, v_tight_raw) =
-                tighten_monotone(&p.cn, p.span, tcell, u_slope, v_slope, u_c, hull_v)?;
-            u_c = u_tight;
-            if !whole {
-                let vb = Ivl::from(a) + scell * (v_tight_raw - Ivl::from(a));
-                let lo = v_c.lo.max(vb.lo);
-                let hi = v_c.hi.min(vb.hi);
-                if lo <= hi {
-                    v_c = Ivl::new(lo, hi);
-                }
-            }
-            taylor = piece_of(&fg.cn, u_c, v_c);
-        }
         // the range over the cell times its area
         let ranged = || -> Result<(Ivl, bool)> {
             let (du1, dv1, u1, v1, _, _) = series(tcell, scell, 1)?;
@@ -1981,6 +1965,31 @@ impl<'a> Work<'a> {
             let crosses_u = piece_of(&fg.cn, u1, Ivl::from(v1.mid())).is_none();
             Ok((sign * f * area, crosses_u || wt >= ws))
         };
+        // Most shell orientation checks need only a sign, not a tight integral. Enclose
+        // each starting sweep by its first-derivative range before constructing any
+        // Taylor coefficients. If it is too wide, refinement promotes this same cell
+        // to ORDER; the true return value keeps that promotion available in `push`.
+        if ord == FIRST_ORDER {
+            self.counts.ranged += 1;
+            let (enc, split) = ranged()?;
+            return Ok((enc, split, true));
+        }
+        let (du_c, dv_c, mut u_c, mut v_c, u_slope, v_slope) = series(tcell, scell, ord + 1)?;
+        let mut taylor = piece_of(&fg.cn, u_c, v_c);
+        if taylor.is_none() {
+            let (u_tight, v_tight_raw) =
+                tighten_monotone(&p.cn, p.span, tcell, u_slope, v_slope, u_c, hull_v)?;
+            u_c = u_tight;
+            if !whole {
+                let vb = Ivl::from(a) + scell * (v_tight_raw - Ivl::from(a));
+                let lo = v_c.lo.max(vb.lo);
+                let hi = v_c.hi.min(vb.hi);
+                if lo <= hi {
+                    v_c = Ivl::new(lo, hi);
+                }
+            }
+            taylor = piece_of(&fg.cn, u_c, v_c);
+        }
         let Some((ku, kv)) = taylor else {
             self.counts.ranged += 1;
             let (enc, split) = ranged()?;
@@ -3376,6 +3385,36 @@ mod tests {
             ),
             "{r:?}"
         );
+    }
+
+    /// STEP now certifies every solid's orientation (#25043). A unit cube has
+    /// signed volume +/-1: its first-derivative flux ranges already exclude zero,
+    /// so none of its sweep cells needs a Taylor derivative enclosure.
+    #[test]
+    fn shell_sign_uses_ranges_before_taylor_models() -> Result<()> {
+        let mut k = Kernel::default();
+        let mut b =
+            crate::primitive::api_primitives::create_box(&mut k, Point3::ZERO, 1.0, 1.0, 1.0)?;
+        for reversed in [false, true] {
+            if reversed {
+                for f in crate::topology::brep::p1::faces(&b, None)? {
+                    crate::topology::face::p1::flip_face_orientation(&mut b, f)?;
+                }
+            }
+            let w = Work::new(&k, &mut b)?;
+            let starting = w.counts.cells;
+            assert_eq!(w.counts.taylor, 0);
+            let sign = volume_sign_work(w)?;
+            let e = match (reversed, sign) {
+                (false, VolumeSign::Positive(e)) | (true, VolumeSign::Negative(e)) => e,
+                other => panic!("{other:?}"),
+            };
+            let volume = if reversed { -1.0 } else { 1.0 };
+            assert!(e.lo <= volume && volume <= e.hi, "{e:?}");
+            assert_eq!(e.counts.cells, starting);
+            assert_eq!(e.counts.taylor, 0);
+        }
+        Ok(())
     }
 
     /// A body whose face use has no mate (the B-rep's links are public, and the enclosure
