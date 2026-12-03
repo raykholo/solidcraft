@@ -555,3 +555,121 @@ fn two_rounds_past_two_flats_of_one_plane_build_as_each_alone() {
         );
     }
 }
+
+/// Equal rounds consume a short riser as a symmetric ogee, rather than keeping
+/// the disjoint cylinders belonging to the two isolated rounds.
+#[test]
+fn equal_rounds_consume_riser_as_tangent_ogee() {
+    fn step(k: &mut Kernel) -> Brep {
+        let points = [
+            p(0., 0., 0.),
+            p(20., 0., 0.),
+            p(20., 3., 0.),
+            p(12., 3., 0.),
+            p(12., 4.5, 0.),
+            p(0., 4.5, 0.),
+        ];
+        let curves: Vec<Curve> = points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(&a, &b)| Curve::from(create_line_segment(a, b).unwrap()))
+            .collect();
+        let refs: Vec<_> = curves.iter().map(Some).collect();
+        create_linear_sweep(k, &refs, Vec3::Z, 10., true).unwrap()
+    }
+    // The boundary replacement is invariant under point reflection about
+    // (12,3.75). Reflection exchanges the two arcs and exchanges the added and
+    // removed regions, so their signed areas cancel exactly. Thus the volume
+    // remains (20*3 + 12*1.5)*10 = 780 mm^3, independently of the equal radius.
+    // For r=1 the axes are (12 +/- sqrt(15)/4, 4 and 3.5); their midpoint is
+    // (12,3.75), their distance is 2, and both normals there are collinear.
+    let edges = [
+        (p(12., 3., 0.), p(12., 3., 10.)),
+        (p(12., 4.5, 0.), p(12., 4.5, 10.)),
+    ];
+    for picks in [edges, [edges[1], edges[0]]] {
+        assert_builds(&blend_edges(step, &picks, 1., false), 780., CLOSED_REL, 9);
+    }
+    // Unequal rounds retain the existing sized overlap refusal.
+    {
+        let mut k = kernel();
+        let mut body = step(&mut k);
+        let selected: Vec<_> = edges
+            .iter()
+            .map(|&(p, q)| edge_between(&k, &body, p, q))
+            .collect();
+        let mut session = FilletSession::new(&mut k, &mut body).unwrap();
+        session
+            .prepare_per_edge_constant_radius(
+                &mut k,
+                &selected,
+                &[1., 0.9],
+                &[solidcore::blend::fillet_solver::p1::FilletSurfaceGeneratorType::Circular],
+                1,
+                1.,
+            )
+            .unwrap();
+        assert!(session.do_fillet(&mut k).is_err());
+        assert!(
+            session.fit_size().is_some(),
+            "overlap retains its fitted size"
+        );
+    }
+    // The application uses the staged session entry point, after making corners.
+    let mut k = kernel();
+    let mut body = step(&mut k);
+    let selected: Vec<_> = edges
+        .iter()
+        .map(|&(p, q)| edge_between(&k, &body, p, q))
+        .collect();
+    {
+        let mut session = FilletSession::new(&mut k, &mut body).unwrap();
+        session
+            .prepare_constant_radius_edges(&mut k, &selected, 1., 1, 1, 1.)
+            .unwrap();
+        session.create_corners(&mut k, None).unwrap();
+        session.do_filleting(&mut k, None).unwrap();
+    }
+    assert!(is_manifold_solid(&body).unwrap());
+    assert!((volume(&k, &mut body) - 780.).abs() < CLOSED_REL * 780.);
+    edge_between(&k, &body, p(12., 3.75, 0.), p(12., 3.75, 10.));
+    let half_dx = 15_f64.sqrt() / 4.;
+    let centres = [p(12. + half_dx, 4., 0.), p(12. - half_dx, 3.5, 0.)];
+    let mut arcs = 0;
+    for e in body.edges().ids() {
+        let curve = edge::evaluation_curve(&body, e).unwrap().unwrap();
+        if !matches!(curve.kind(), solidcore::curve::curve::CurveKind::Ellipse(_)) {
+            continue;
+        }
+        arcs += 1;
+        let interval = edge::interval(&body, e).unwrap();
+        for fraction in [0., 0.25, 0.5, 0.75, 1.] {
+            let t = interval.min() + (interval.max() - interval.min()) * fraction;
+            let point = curve.evaluate_point(&k, t).unwrap();
+            assert!(
+                centres.iter().any(|c| {
+                    let radial = Vec3::new(point.x - c.x, point.y - c.y, 0.);
+                    (radial.length() - 1.).abs() < 1e-9
+                }),
+                "R1 cylinder section: {point:?}"
+            );
+        }
+        for t in [interval.min(), interval.max()] {
+            let values = curve.evaluate(&k, t, 1, false, false).unwrap();
+            let point = values[0];
+            let tangent = values[1].unitize().unwrap();
+            if (point.x - 12.).abs() < 1e-9 && (point.y - 3.75).abs() < 1e-9 {
+                let radial = Vec3::new(point.x - centres[0].x, point.y - centres[0].y, 0.);
+                assert!(tangent.dot(radial).abs() < 1e-9, "G1 at inflection");
+            } else {
+                assert!(tangent.y.abs() < 1e-9, "G1 at horizontal support");
+            }
+        }
+    }
+    assert_eq!(arcs, 4, "two exact circular sections at each end");
+    body.use_arena_naming().unwrap();
+    assert!(check_brep(&mut k, &mut body, CheckLevel::Level2)
+        .unwrap()
+        .lines()
+        .is_empty());
+}

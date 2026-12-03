@@ -114,6 +114,7 @@ mod original_trim;
 mod overflow_first;
 mod piecewise;
 mod planar_bands;
+mod riser_blend;
 mod surface;
 mod tangent_rollover;
 mod touching_rails;

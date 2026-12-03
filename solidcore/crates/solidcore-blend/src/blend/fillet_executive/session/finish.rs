@@ -953,6 +953,9 @@ impl FilletSession<'_> {
     /// [`Self::create_corners`] as solidcore-ops does, opens the same scope.
     pub fn do_fillet(&mut self, k: &mut Kernel) -> Result<()> {
         crate::profile::profile_scope!(k, "blend::session::do_fillet");
+        if self.finish_riser_blend(k)? {
+            return Ok(());
+        }
         if self.finish_separate_ends(k)? {
             return Ok(());
         }
@@ -1044,6 +1047,9 @@ impl FilletSession<'_> {
         k: &mut Kernel,
         error_out: Option<&mut ErrorInfo<FilletObject>>,
     ) -> Result<()> {
+        if self.finish_riser_blend(k)? {
+            return Ok(());
+        }
         let tolerance = self.net_tolerance(k);
         NetScope::within_mut(k, tolerance, |k| {
             let (status, split_and_logged) = self.filleting_split_and_logged(k, error_out);
