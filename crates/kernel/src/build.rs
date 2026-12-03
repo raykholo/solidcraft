@@ -1248,8 +1248,7 @@ pub fn loft_with_rails(sections: &[(Plane, Loop2)], rails: &[Vec<Vec3>], fit: Ra
 /// `joins` as [`LoftJoins`] says. Without rails, each run of one curve that the sections' matching
 /// keeps (`solidcore_ops::sweep::match_loft_section_runs`) is skinned as one curve, so points pair
 /// by that curve's own parameter and the walls are as smooth as the sections; with one or two
-/// guide rails, the stations are made from those runs too. Along three or more rails the pieces
-/// stay curves of their own, as [`loft_with_rails`] takes them.
+/// guide rails, the stations are made from those runs too. Three or more rails skin the same runs.
 pub fn loft_with_rails_joined(sections: &[(Plane, Loop2)], joins: &[bool], rails: &[Vec<Vec3>], fit: RailFit) -> Result<Body> {
     loft_with_rails_by(sections, Some(joins), rails, fit)
 }
@@ -1261,10 +1260,7 @@ fn loft_with_rails_by(sections: &[(Plane, Loop2)], joins: LoftJoins, rails: &[Ve
         return if joins.is_some() { crate::smlib_sweeps::loft_joined(&pieces, first) } else { crate::smlib_sweeps::loft(&pieces, first) };
     }
     if rails.len() > 2 {
-        // Along three or more rails every piece stays a curve of its own, as before #17014:
-        // solidcore's railed skin fails on a closed section given as one curve ("decompose_to_bez:
-        // index out of range" for the fuselage of `a_fuselage_lofted_along_four_rails_can_be_shelled`).
-        let (_, _, loops, first) = loft_start(sections, None)?;
+        let (_, _, loops, first) = loft_start(sections, joins)?;
         return crate::smlib_sweeps::loft_many_rails(&loft_pieces_of(&loops), first, rails, fit);
     }
     let (reversed, numbered, loops, first) = loft_start(sections, joins)?;

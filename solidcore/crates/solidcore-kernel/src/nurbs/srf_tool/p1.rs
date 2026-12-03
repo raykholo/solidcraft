@@ -752,7 +752,8 @@ pub fn decompose_to_bez(sur: &Surface) -> Result<Vec<Vec<Surface>>> {
             ieu += 1;
         }
         let mlu = ieu - i0 + 1;
-        let ru = p - mlu;
+        // A full-multiplicity interior knot shares no control points.
+        let ru = (p - mlu).max(0);
 
         // Insert the knot.
         if mlu < p {
@@ -814,7 +815,8 @@ pub fn decompose_to_bez(sur: &Surface) -> Result<Vec<Vec<Surface>>> {
                 iev += 1;
             }
             let mlv = iev - i0 + 1;
-            let rv = q - mlv;
+            // A full-multiplicity interior knot shares no control points.
+            let rv = (q - mlv).max(0);
 
             // Insert the knot.
             if mlv < q {
@@ -1545,6 +1547,32 @@ mod tests {
         assert_eq!(b.u_knots(), &[0.4, 0.4, 0.4, 0.4, 1.0, 1.0, 1.0, 1.0]);
         assert_eq!(b.v_knots(), &[0.5, 0.5, 0.5, 1.0, 1.0, 1.0]);
         assert_eq!(b.cpt(3, 2).unwrap(), s.cpt(4, 3).unwrap());
+    }
+
+    /// Two independent quadratic spans share no controls at a triple knot.
+    #[test]
+    fn decompose_full_multiplicity_knots() {
+        let knots = vec![0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0];
+        let net: Net = (0..6)
+            .map(|i| {
+                (0..6)
+                    .map(|j| CPoint::new(f64::from(i), f64::from(j), 0.0, NOW))
+                    .collect()
+            })
+            .collect();
+        let s = Surface::new(net.clone(), 2, 2, knots.clone(), knots).unwrap();
+        let patches = decompose_to_bez(&s).unwrap();
+        assert_eq!(patches.len(), 2);
+        for (i, row) in patches.iter().enumerate() {
+            assert_eq!(row.len(), 2);
+            for (j, patch) in row.iter().enumerate() {
+                for a in 0..3 {
+                    for b in 0..3 {
+                        assert_eq!(patch.cpt(a, b).unwrap(), net[3 * i + a][3 * j + b]);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
