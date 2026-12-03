@@ -670,6 +670,106 @@ impl CrvOnSurf {
         &self.surface
     }
 
+    /// A hull of an isoparametric line's image on an exact spline surface, in order
+    /// of travel. A UV line with one nonzero direction coordinate is monotone, even
+    /// after its parameter conversion rounds, so its image is the isocurve between
+    /// its evaluated UV endpoints. No fitted correspondence or gap bisection is needed.
+    ///
+    /// `extract_iso_crv` uses at most the fixed direction's degree of homogeneous
+    /// convex combinations. `piece_slack` encloses those roundings (including weight
+    /// division and underflow); `crv_piece_hull_points` encloses the subsequent two
+    /// splits. The two coordinate errors are added outward. Positive weights make
+    /// these bounds hold on the whole rational curve, not just its control points.
+    /// Only continuous, clamped exact spline nets and UV ranges inside them are taken
+    /// here: continuity is also needed for the chord to lie within the tube of the image.
+    pub(crate) fn iso_piece_hull_points(
+        &self,
+        k: &Kernel,
+        interval: &Extent1d,
+    ) -> Result<Option<Vec<(Point3, f64)>>> {
+        use crate::curve::curve::CurveKind;
+        use crate::geom::certified::next_up;
+        use crate::nurbs::nurbs_crv::{crv_piece_hull_points, piece_slack};
+        use crate::nurbs::srf_basic::Direction;
+        use crate::nurbs::srf_tool::p1::extract_iso_crv;
+        use crate::surface::surface::SurfaceKind;
+
+        if !(interval.min().is_finite()
+            && interval.max().is_finite()
+            && interval.min() < interval.max())
+        {
+            return Ok(None);
+        }
+        let (CurveKind::Line(line), SurfaceKind::BSpline(surface)) =
+            (self.uv_curve.kind(), self.surface.kind())
+        else {
+            return Ok(None);
+        };
+        let v = line.line_vector();
+        let along_u = v.x != 0.0 && v.y == 0.0 && v.z == 0.0;
+        let along_v = v.x == 0.0 && v.y != 0.0 && v.z == 0.0;
+        if !(along_u || along_v) {
+            return Ok(None);
+        }
+        let (a, b) = (
+            self.uv_curve.evaluate_point(k, interval.min())?,
+            self.uv_curve.evaluate_point(k, interval.max())?,
+        );
+        let hull = || -> Option<Vec<(Point3, f64)>> {
+            let net = surface.gw_nurb()?;
+            for (knots, degree) in [(net.u_knots(), net.p()), (net.v_knots(), net.q())] {
+                let (&lo, &hi) = (knots.first()?, knots.last()?);
+                if degree == 0
+                    || !(lo < hi && (hi - lo).is_finite())
+                    || !knots.iter().all(|x| x.is_finite())
+                    || knots.windows(2).any(|w| w.first() > w.get(1))
+                    || knots.iter().enumerate().any(|(i, &x)| {
+                        lo < x
+                            && x < hi
+                            && i.checked_add(degree).and_then(|j| knots.get(j)) == Some(&x)
+                    })
+                    || !knots.get(..=degree)?.iter().all(|&x| x == lo)
+                    || !knots
+                        .get(knots.len().checked_sub(degree.checked_add(1)?)?..)?
+                        .iter()
+                        .all(|&x| x == hi)
+                {
+                    return None;
+                }
+            }
+            let domain = surface.natural_uv_domain();
+            for p in [a, b] {
+                if !(domain.min().x <= p.x
+                    && p.x <= domain.max().x
+                    && domain.min().y <= p.y
+                    && p.y <= domain.max().y)
+                {
+                    return None;
+                }
+            }
+            let (direction, fixed, from, to, degree) = if along_u {
+                (Direction::U, a.y, a.x, b.x, net.q())
+            } else {
+                (Direction::V, a.x, a.y, b.y, net.p())
+            };
+            let error = piece_slack(net.cpts().into_iter().flatten(), degree)?;
+            let iso = extract_iso_crv(net, fixed, direction).ok()?;
+            let range = Extent1d::from_min_max(from.min(to), from.max(to));
+            let mut points = crv_piece_hull_points(&iso, &range)?;
+            for (_, slack) in &mut points {
+                *slack = next_up(*slack + error);
+                if !slack.is_finite() {
+                    return None;
+                }
+            }
+            if from > to {
+                points.reverse();
+            }
+            Some(points)
+        };
+        Ok(hull())
+    }
+
     /// The domain of interest on the surface (`GetUVDomain`).
     #[must_use]
     pub const fn uv_domain(&self) -> &Extent2d {

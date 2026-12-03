@@ -2823,8 +2823,9 @@ const CRV_ON_SURF_TUBE_PIECES: usize = 256;
 /// its projection onto the chord's line covers the chord: every point of the chord is within
 /// `rho` of the piece too.
 ///
-/// A curve on a surface `S(W(t))` (its UV curve `W` and its surface `S`) has no control points
-/// of its own. Its chord is taken as the line `L` of degree 1 over `interval` through its two
+/// An isoparametric line on an exact spline surface uses the extracted isocurve's hull,
+/// with extraction and splitting rounded outward (`CrvOnSurf::iso_piece_hull_points`).
+/// Other curves on surfaces `S(W(t))` have no control points of their own. Its chord is taken as the line `L` of degree 1 over `interval` through its two
 /// end points as evaluated, and `rho` is the proved bound on the distance between `L` and the
 /// image `S(W)` over `interval` both ways ([`trim_image_gap_bound_within`]: the surface's exact
 /// net and the UV curve's NURBS data in rounded interval arithmetic). The chord is `L` itself,
@@ -2851,7 +2852,14 @@ const CRV_ON_SURF_TUBE_PIECES: usize = 256;
 ///
 /// Those of the end evaluations, of the surface's copy and of the enclosure.
 fn piece_tube(k: &Kernel, curve: &Curve, interval: &Extent1d, tol: f64) -> Result<Option<Tube>> {
-    if let Some(points) = curve.piece_hull_points(interval) {
+    let points = match curve.piece_hull_points(interval) {
+        Some(points) => Some(points),
+        None => match curve.kind() {
+            CurveKind::CrvOnSurf(cos) => cos.iso_piece_hull_points(k, interval)?,
+            _ => None,
+        },
+    };
+    if let Some(points) = points {
         let (Some(&(a, ea)), Some(&(b, eb))) = (points.first(), points.last()) else {
             return Ok(None);
         };
@@ -2906,6 +2914,7 @@ fn piece_tube(k: &Kernel, curve: &Curve, interval: &Extent1d, tol: f64) -> Resul
     let _ = surface.set_owner(None);
     // (below a thousandth of the tolerance a tighter bound changes nothing)
     let floor = 1.0e-3 * tol;
+    k.work_counters.add_curve_tube_gap_bound();
     let rho = crate::query::curve_surface_gap::trim_image_gap_bound_within(
         k,
         &surface,
@@ -4326,7 +4335,170 @@ pub fn is_topology_handle<O: ClassObject>(object: O) -> bool {
 mod tests {
     use super::*;
     use crate::curve::line::Line;
+    use crate::geom::vector2d::Point2;
     use crate::math::det;
+
+    /// A rational quarter cylinder has circular isocurves in one direction and straight
+    /// generators in the other. Their tubes come from at most three control points,
+    /// including interior isocurves, reversed travel and subintervals. They must not
+    /// start the nested adaptive trim-image solves that dominated STEP seam checking.
+    #[test]
+    fn isoparametric_spline_tubes_need_no_gap_bisections() {
+        use crate::curve::crv_on_surf::CrvOnSurf;
+        use crate::nurbs::b_spline_curve::BSplineCurve;
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::math::CPoint;
+        use crate::nurbs::srf_basic::{Direction, Surface as NurbSurface};
+        use crate::nurbs::srf_tool::p1::extract_iso_crv;
+        use crate::surface::surface::Surface;
+
+        let k = Kernel::default();
+        let long = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let short = vec![0.0, 0.0, 1.0, 1.0];
+        for offset in [0.0, 1e5] {
+            let w = std::f64::consts::FRAC_1_SQRT_2;
+            let rows: Vec<Vec<CPoint>> = [(1.0, 0.0, 1.0), (1.0, 1.0, w), (0.0, 1.0, 1.0)]
+                .into_iter()
+                .map(|(x, y, w)| {
+                    [0.0, 1.0]
+                        .into_iter()
+                        .map(|z| {
+                            CPoint::new((x + offset) * w, (y + offset) * w, (z + offset) * w, w)
+                        })
+                        .collect()
+                })
+                .collect();
+            for swap in [false, true] {
+                let net = if swap {
+                    NurbSurface::new(
+                        (0..2)
+                            .map(|j| rows.iter().map(|r| r[j]).collect())
+                            .collect(),
+                        1,
+                        2,
+                        short.clone(),
+                        long.clone(),
+                    )
+                    .unwrap()
+                } else {
+                    NurbSurface::new(rows.clone(), 2, 1, long.clone(), short.clone()).unwrap()
+                };
+                let surface = Surface::from(BSplineSurface::from_nurb(net.clone(), false));
+                for fixed in [0.0, 0.375, 1.0] {
+                    let reference = Curve::from(BSplineCurve::from_nurb(
+                        extract_iso_crv(
+                            &net,
+                            fixed,
+                            if swap { Direction::V } else { Direction::U },
+                        )
+                        .unwrap(),
+                        3,
+                        false,
+                    ));
+                    for reverse in [false, true] {
+                        let uv = |t| {
+                            if swap {
+                                Point2::new(fixed, t)
+                            } else {
+                                Point2::new(t, fixed)
+                            }
+                        };
+                        let (start, end) = if reverse { (1.0, 0.0) } else { (0.0, 1.0) };
+                        let cos = CrvOnSurf::from_uv_line(
+                            &k,
+                            uv(start),
+                            uv(end),
+                            surface.clone(),
+                            None,
+                            0,
+                        )
+                        .unwrap();
+                        let curve = Curve::from(cos);
+                        for (lo, hi) in [(0.0, 1.0), (0.125, 0.75)] {
+                            let piece = Extent1d::from_min_max(lo, hi);
+                            let reference_piece = if reverse {
+                                Extent1d::from_min_max(1.0 - hi, 1.0 - lo)
+                            } else {
+                                piece
+                            };
+                            let CurveKind::CrvOnSurf(cos) = curve.kind() else {
+                                unreachable!()
+                            };
+                            assert_eq!(
+                                cos.iso_piece_hull_points(&k, &piece)
+                                    .unwrap()
+                                    .unwrap()
+                                    .len(),
+                                3
+                            );
+                            let tube = piece_tube(&k, &curve, &piece, 1e-4)
+                                .unwrap()
+                                .expect("certified tube");
+                            assert!(tube.rho.is_finite() && tube.rho < 2.0);
+                            if fixed == 0.375 && !reverse && lo == 0.0 && offset == 0.0 {
+                                assert!(curve_runs_along(
+                                    &k,
+                                    &curve,
+                                    &piece,
+                                    &reference,
+                                    &reference_piece,
+                                    1e-4,
+                                )
+                                .unwrap());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            k.work_counters.curve_tube_gap_bounds(),
+            0,
+            "an isoparametric tube started an inner gap solver"
+        );
+    }
+
+    #[test]
+    fn non_isoparametric_spline_trims_keep_the_general_tube_enclosure() {
+        use crate::curve::crv_on_surf::CrvOnSurf;
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::nurbs::math::{CPoint, NOW};
+        use crate::nurbs::srf_basic::Surface as NurbSurface;
+        use crate::surface::surface::Surface;
+
+        let k = Kernel::default();
+        let net = NurbSurface::new(
+            vec![
+                vec![
+                    CPoint::new(0.0, 0.0, 0.0, NOW),
+                    CPoint::new(0.0, 1.0, 0.0, NOW),
+                ],
+                vec![
+                    CPoint::new(1.0, 0.0, 0.0, NOW),
+                    CPoint::new(1.0, 1.0, 1.0, NOW),
+                ],
+            ],
+            1,
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+        )
+        .unwrap();
+        let surface = Surface::from(BSplineSurface::from_nurb(net, false));
+        let uv = chord_line(
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            0.0,
+            1.0,
+            2,
+        )
+        .unwrap();
+        let cos = CrvOnSurf::new(&k, uv, surface, None, 0).unwrap();
+        let interval = cos.natural_interval();
+        assert!(cos.iso_piece_hull_points(&k, &interval).unwrap().is_none());
+        let _ = piece_tube(&k, &Curve::from(cos), &interval, 1e-4).unwrap();
+        assert_eq!(k.work_counters.curve_tube_gap_bounds(), 1);
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq)]
     struct H(usize, ClassObjectKind);

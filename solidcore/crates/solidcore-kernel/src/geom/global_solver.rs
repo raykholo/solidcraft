@@ -152,8 +152,8 @@ pub const MAX_SOLVE_BRANCHES: u64 = 1 << 23;
 /// Keeping this exact test in both places ensures a coarse excluded leaf never reaches
 /// a local solve that would have run in the fully subdivided tree.
 pub(crate) fn minimum_outside_target(
-    a: &crate::geom::extent3d::Extent3d,
-    b: &crate::geom::extent3d::Extent3d,
+    a: &Extent3d,
+    b: &Extent3d,
     best_sq: f64,
     tolerance: f64,
 ) -> bool {

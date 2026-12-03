@@ -289,6 +289,7 @@ pub struct WorkCounters {
     contact_stretch_certifications: Cell<u64>,
     uv_trim_builds: Cell<u64>,
     trim_deviation_bounds: Cell<u64>,
+    curve_tube_gap_bounds: Cell<u64>,
     split_face_classifications: Cell<u64>,
     face_intersections: Cell<u64>,
     same_parameter_bisections: Cell<u64>,
@@ -674,6 +675,13 @@ impl WorkCounters {
         self.trim_deviation_bounds.get()
     }
 
+    /// Adaptive trim-image gap bounds used to enclose curves on surfaces in
+    /// `curve_runs_along`. Isoparametric spline hulls need none of these inner solves.
+    #[must_use]
+    pub fn curve_tube_gap_bounds(&self) -> u64 {
+        self.curve_tube_gap_bounds.get()
+    }
+
     /// Points a boolean's imprint classifies on the two faces a face was just split into,
     /// to tell which of them a definition still to be imprinted lies on
     /// (`ProtoTopologyManager::update_faces`): one for each classification past the faces'
@@ -852,6 +860,7 @@ impl WorkCounters {
         self.contact_stretch_certifications.set(0);
         self.uv_trim_builds.set(0);
         self.trim_deviation_bounds.set(0);
+        self.curve_tube_gap_bounds.set(0);
         self.split_face_classifications.set(0);
         self.face_intersections.set(0);
         self.same_parameter_bisections.set(0);
@@ -943,6 +952,12 @@ impl WorkCounters {
     pub(crate) fn add_trim_deviation_bound(&self) {
         self.trim_deviation_bounds
             .set(self.trim_deviation_bounds.get().saturating_add(1));
+    }
+
+    /// Counts one inner adaptive curve-on-surface tube bound.
+    pub(crate) fn add_curve_tube_gap_bound(&self) {
+        self.curve_tube_gap_bounds
+            .set(self.curve_tube_gap_bounds.get().saturating_add(1));
     }
 
     /// Counts one point classified on the two faces a face was split into.
