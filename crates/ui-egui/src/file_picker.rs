@@ -31,7 +31,7 @@ impl Wake for Repaint {
 }
 
 // AppKit can return nil when constructing a native panel. The Objective-C
-// binding panics in that case; treat just this known failure as cancellation.
+// binding panics in that case; report just this known failure without closing the design.
 fn guard_picker<T>(f: impl FnOnce() -> T) -> Result<T, ()> {
     #[cfg(any(target_os = "macos", test))]
     {
@@ -122,8 +122,8 @@ impl SolveApp {
         }
         match self.services.pick_files.as_ref() {
             Some(pick) => {
-                let future = pick(label, extensions);
-                self.begin_file_task(future, complete);
+                let future = guard_picker(|| pick(label, extensions));
+                self.begin_guarded_picker(future, complete);
             }
             None => self.pick_file(label, extensions, move |app, path| complete(app, path.into_iter().collect())),
         }
@@ -138,8 +138,8 @@ impl SolveApp {
         }
         match self.services.pick_folders.as_ref() {
             Some(pick) => {
-                let future = pick();
-                self.begin_file_task(future, complete);
+                let future = guard_picker(pick);
+                self.begin_guarded_picker(future, complete);
             }
             None => self.pick_folder("", move |app, path| complete(app, path.into_iter().collect())),
         }
@@ -154,8 +154,8 @@ impl SolveApp {
         }
         match self.services.pick_files_or_folders.as_ref() {
             Some(pick) => {
-                let future = pick();
-                self.begin_file_task(future, complete);
+                let future = guard_picker(pick);
+                self.begin_guarded_picker(future, complete);
             }
             None => complete(self, Vec::new()),
         }
@@ -173,15 +173,26 @@ impl SolveApp {
     }
 
     fn begin_picker(&mut self, open: impl FnOnce(&crate::Services) -> Option<FilePickerFuture>, complete: Completion) {
-        let mut future = match guard_picker(|| open(&self.services)) {
-            Ok(Some(future)) => future,
-            Ok(None) => {
-                complete(self, None);
-                return;
-            }
+        let future = guard_picker(|| open(&self.services));
+        match future {
+            Ok(Some(future)) => self.begin_guarded_picker(Ok(future), complete),
+            Ok(None) => complete(self, None),
+            Err(()) => self.begin_guarded_picker::<Option<String>>(Err(()), complete),
+        }
+    }
+
+    /// Guard both eager panel construction and lazy construction while polling. Batch open
+    /// and folder panels use the same boundary as single-file Open and Save.
+    fn begin_guarded_picker<T: Default + 'static>(
+        &mut self,
+        future: Result<Pin<Box<dyn Future<Output = T>>>, ()>,
+        complete: impl FnOnce(&mut SolveApp, T) + 'static,
+    ) {
+        let mut future = match future {
+            Ok(future) => future,
             Err(()) => {
-                complete(self, None);
-                self.set_status(self.tr("file.picker_unavailable").to_string(), true);
+                complete(self, T::default());
+                self.picker_unavailable();
                 return;
             }
         };
@@ -193,10 +204,21 @@ impl SolveApp {
         self.begin_file_task(future, move |app, result| match result {
             Ok(path) => complete(app, path),
             Err(()) => {
-                complete(app, None);
-                app.set_status(app.tr("file.picker_unavailable").to_string(), true);
+                complete(app, T::default());
+                app.picker_unavailable();
             }
         });
+    }
+
+    fn picker_unavailable(&mut self) {
+        // Do not depend on the next timed autosave: a newly created design may never
+        // have reached it. No native dialog is needed to write this recovery copy.
+        let message = match self.autosave.as_mut().map(|a| a.save(&self.session)) {
+            Some(Ok(_)) => self.tr("file.picker_recovery_saved").to_string(),
+            Some(Err(error)) => format!("{} {error}", self.tr("file.picker_recovery_failed")),
+            None => self.tr("file.picker_unavailable").to_string(),
+        };
+        self.set_status(message, true);
     }
 
     /// Keep the existing picker/input lock while asynchronous file work runs.
@@ -378,6 +400,66 @@ mod tests {
             assert_eq!(h.app.session.doc.to_json(), before);
             assert!(h.app.status.as_ref().is_some_and(|(_, _, error)| *error));
         }
+    }
+
+    #[test]
+    fn unavailable_native_open_panels_release_the_picker() {
+        for during_poll in [false, true] {
+            for kind in 0..3 {
+                let mut h = crate::scenario::Harness::new();
+                let pick = move || -> FilesPickerFuture {
+                    if during_poll {
+                        Box::pin(async { panic!("unexpected NULL returned from +[NSOpenPanel openPanel]") })
+                    } else {
+                        panic!("unexpected NULL returned from +[NSOpenPanel openPanel]")
+                    }
+                };
+                let completed = Rc::new(Cell::new(0));
+                let count = completed.clone();
+                let complete = move |_: &mut SolveApp, paths: Vec<String>| {
+                    assert!(paths.is_empty());
+                    count.set(count.get() + 1);
+                };
+                match kind {
+                    0 => {
+                        h.app.services.pick_files = Some(Box::new(move |_, _| pick()));
+                        h.app.pick_files("Files", &[], complete);
+                    }
+                    1 => {
+                        h.app.services.pick_folders = Some(Box::new(pick));
+                        h.app.pick_folders(complete);
+                    }
+                    _ => {
+                        h.app.services.pick_files_or_folders = Some(Box::new(pick));
+                        h.app.pick_files_or_folders(complete);
+                    }
+                }
+                tick(&mut h.app, &h.ctx);
+                assert_eq!(completed.get(), 1);
+                assert!(!h.app.file_picker_busy());
+                assert!(h.app.status.as_ref().is_some_and(|(_, _, error)| *error));
+            }
+        }
+    }
+
+    #[test]
+    fn unavailable_panel_writes_a_fresh_design_to_recovery() {
+        let mut h = crate::scenario::Harness::new();
+        let dir = h.dir.join("recovery");
+        crate::recovery_ui::start(&mut h.app, &dir, std::time::Duration::MAX);
+        h.app.run("solid.box", json!({"length":10,"width":10,"height":10})).unwrap();
+        let before = h.app.session.doc.to_json();
+        h.app.services.pick_save = Some(Box::new(|_, _| panic!("unexpected NULL returned from +[NSSavePanel savePanel]")));
+        crate::toolbar::save(&mut h.app);
+        assert!(h.app.session.is_dirty());
+        assert_eq!(h.app.session.doc.to_json(), before);
+        assert!(h.app.autosave.as_ref().and_then(|a| a.active.as_ref()).is_some_and(|a| a.caught_up(&h.app.session)));
+        // Dropping the lock models an unclean exit, leaving the recovery entry intact.
+        h.app.autosave = None;
+        let entries = solidcraft_engine::recovery::orphans(&dir);
+        assert_eq!(entries.len(), 1);
+        let (doc, _) = solidcraft_engine::recovery::load(&dir, &entries[0].id).unwrap();
+        assert_eq!(doc.to_json(), before);
     }
 
     #[test]

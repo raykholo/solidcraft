@@ -1,0 +1,6 @@
+{
+  "en": {
+    "file.picker_recovery_failed": "The system could not open the file dialog, and the recovery copy could not be saved. Your design is still open.",
+    "file.picker_recovery_saved": "The system could not open the file dialog. A copy of your design is saved in the recovery folder. Your design is still open."
+  }
+}
