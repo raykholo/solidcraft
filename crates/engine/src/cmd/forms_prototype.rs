@@ -1302,12 +1302,30 @@ mod tests {
         session.execute("form.prototype.create", &json!({"primitive":"quadball","size":40.0})).unwrap();
         let definition = session.forms_prototype.as_ref().unwrap().definition();
         let (body, _) = crate::doc::forms::convert(&definition, 0.01).unwrap();
+        let original_volume = crate::kernel::measure(&body).unwrap().volume;
+        let mut previous_volume = 0.0;
+        let mut failures = Vec::new();
+        assert!(!body.is_surface() && body.validity().is_empty());
         for thickness in [2.0, 4.0] {
-            let shelled = crate::kernel::shell(&body, &[], thickness)
-                .unwrap_or_else(|e| panic!("quadball wall {thickness}: {e:?}"));
+            let shelled = match crate::kernel::shell(&body, &[], thickness) {
+                Ok(body) => body,
+                Err(error) => {
+                    failures.push(format!("quadball wall {thickness}: {error:?}"));
+                    continue;
+                }
+            };
             assert!(!shelled.is_surface());
             assert!(shelled.validity().is_empty());
+            assert_eq!(shelled.shell_count(), 2, "closed shell has an outer skin and a cavity");
+            let volume = crate::kernel::measure(&shelled).unwrap().volume;
+            assert!(
+                volume > previous_volume && volume < original_volume,
+                "a thicker wall retains more material and still has a cavity: {volume}"
+            );
+            previous_volume = volume;
         }
+        assert_eq!(crate::kernel::measure(&body).unwrap().volume, original_volume);
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[test]
