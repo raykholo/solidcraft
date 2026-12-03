@@ -362,3 +362,57 @@ fn bottom_notch_edges_fillet_at_matching_radius_between_outline_fillets() {
     let after = volume(&mut s);
     assert!(after < before, "expected fillet material removal: {after} < {before}");
 }
+
+/// #25357: the round removes only a quarter-square strip along the selected edge.
+#[test]
+fn a_large_single_edge_round_preserves_the_rest_of_the_box() {
+    // Permuting the dimensions exercises edges along each box axis, including the
+    // short edge whose two adjacent faces allow a radius approaching 20 mm.
+    for [length, width, height] in [[40.0, 20.0, 10.0], [20.0, 10.0, 40.0], [10.0, 40.0, 20.0]] {
+        let limit = f64::min(width, height);
+        for radius in [1.0, 5.0, 0.9 * limit, 0.99 * limit] {
+            let mut s = Session::default();
+            run(&mut s, "solid.box", json!({"length":length,"width":width,"height":height,"corner":[0,0,0],"body_name":"Block"}));
+            run(&mut s, "solid.fillet", json!({"body":"Block","edges":[[length / 2.0,0,0]],"radius":radius}));
+            let expected = 8000.0 - (1.0 - std::f64::consts::FRAC_PI_4) * radius * radius * length;
+            let measured = valid_volume(&mut s, "Block");
+            assert!((measured - expected).abs() < 1e-6, "{length}x{width}x{height} r{radius}: {measured} vs {expected}");
+            let inspected = run(&mut s, "document.inspect", json!({"measure":true}));
+            let bounds = &inspected["bodies"][0]["bbox"];
+            for (axis, maximum) in [length, width, height].into_iter().enumerate() {
+                assert!(bounds["min"][axis].as_f64().unwrap().abs() < 1e-6, "r{radius}: {bounds}");
+                assert!((bounds["max"][axis].as_f64().unwrap() - maximum).abs() < 1e-6, "r{radius}: {bounds}");
+            }
+            for (point, area) in [(json!([length / 2.0,width,height / 2.0]), length * height), (json!([length / 2.0,width / 2.0,height]), length * width)] {
+                let m = run(&mut s, "inspect.measure", json!({"items":[{"type":"face","body":"Block","point":point}]}));
+                let face = &m["items"][0];
+                assert_eq!(face["planar"], true, "r{radius}: {m}");
+                assert!((face["area_mm2"].as_f64().unwrap() - area).abs() < 1e-6, "r{radius}: {m}");
+            }
+        }
+    }
+}
+
+/// #25357: on a right-angle edge the contact setback equals the radius.
+/// The side ends 40 mm below the top; R43 would contact its continued plane
+/// 3 mm below the box and trim the unselected bottom face.
+#[test]
+fn single_top_edge_round_stops_at_the_side_face_boundary() {
+    for radius in [40.0, 43.0] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length":100,"width":100,"height":40,"corner":[0,0,0],"body_name":"Block"}));
+        let before = s.doc.to_json();
+        let result = s.execute("solid.fillet", &json!({"body":"Block","edges":[[50,0,40]],"radius":radius}));
+        if radius == 40.0 {
+            // At equality the contact is on the boundary, rather than beyond it.
+            result.unwrap();
+            let expected = 400000.0 - (1.0 - std::f64::consts::FRAC_PI_4) * 1600.0 * 100.0;
+            assert!((valid_volume(&mut s, "Block") - expected).abs() < 1e-6);
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("face"), "{error}");
+            assert!(error.contains("40"), "the refusal must name the limit: {error}");
+            assert_eq!(s.doc.to_json(), before);
+        }
+    }
+}

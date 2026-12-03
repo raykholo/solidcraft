@@ -3444,6 +3444,18 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 overflowing.push(edge);
             }
             let adds_material = access.geometry_blend_adds_material(k, solver)?;
+            // #25357: a lone convex round must retain its contacts on the selected
+            // faces. Continuing a support across its far rim also trims the face
+            // beyond that rim, which the selected edge does not touch. Keep end
+            // sections and bounded continued cliffs on their existing paths.
+            if self.solvers.len() == 1 && !judged.fit && !adds_material && !continued {
+                self.note_fit_on_its_faces(k, access, solver)?;
+                self.error.edge = access.geometry_overflow_edge(solver)?;
+                return self.record_no_room(
+                    NoRoomReason::RailLeavesFace,
+                    "Fillet Error: the radius is larger than the face it trims (the contact would run past the face boundary)",
+                );
+            }
             takes_overflow |= !adds_material;
             if adds_material && !judged.fit {
                 end_fit = access.geometry_end_sections_fit(k, solver, self)?;
