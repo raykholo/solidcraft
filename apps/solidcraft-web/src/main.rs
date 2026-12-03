@@ -29,12 +29,12 @@ mod keep;
 mod linked;
 #[cfg(any(target_arch = "wasm32", test))]
 mod mouse_buttons;
+#[cfg(any(target_arch = "wasm32", test))]
+mod pointer_stream;
 #[cfg(all(feature = "sc3000", any(target_arch = "wasm32", test)))]
 mod sc3000;
 #[cfg(all(feature = "sc3000", any(target_arch = "wasm32", test)))]
 mod sc3000_phone;
-#[cfg(any(target_arch = "wasm32", test))]
-mod pointer_stream;
 #[cfg(any(target_arch = "wasm32", test))]
 mod space_mouse;
 #[cfg(target_arch = "wasm32")]
