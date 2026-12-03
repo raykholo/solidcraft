@@ -1,5 +1,5 @@
-//! Delete for everything that can be selected, in one undo step: sketch entities (while
-//! sketching), timeline features and sketches (with the features that depend on them),
+//! Delete for everything that can be selected, in one undo step: sketch entities (in their
+//! source sketch), timeline features and sketches (with the features that depend on them),
 //! construction planes and axes, bodies (a Remove feature from here on in the timeline), occurrences and
 //! components, canvases, point clouds and joints; or, with a drawing open, its views and
 //! annotations. `dry_run` reports what would go and what would fail without changing anything, so the UI
@@ -298,6 +298,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let mut entities = Vec::new();
     let mut ink = BTreeMap::<u64, Vec<String>>::new();
+    let mut source_entities = BTreeMap::<u64, Vec<String>>::new();
     let mut features: Vec<u64> = Vec::new();
     let mut bodies: Vec<String> = Vec::new();
     let mut faces: Vec<(String, Vec<Vec3>)> = Vec::new();
@@ -368,6 +369,9 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
             {
                 ink.entry(*sketch).or_default().push(id.clone());
             }
+            Sel::ExternalSketchCurve { sketch, id } | Sel::ExternalSketchPoint { sketch, id } if s.active_sketch.is_none() => {
+                source_entities.entry(*sketch).or_default().push(id.clone());
+            }
             Sel::ExternalSketchCurve { .. } | Sel::ExternalSketchPoint { .. } => skip("edit the source sketch to delete its geometry".into()),
             Sel::Drawing { .. } => skip("a drawing's objects are deleted with the drawing open".into()),
         }
@@ -389,6 +393,19 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
             )?;
             done = true;
         }
+    }
+    // Reuse the sketch command's deletion and constraint cleanup without entering an editor.
+    // The enclosing selection.delete owns the undo snapshot and rebuilds the timeline.
+    for (sketch, mut entities) in source_entities.into_iter().filter(|(sketch, _)| !features.contains(sketch)) {
+        entities.sort();
+        entities.dedup();
+        super::sketch::sketch_delete(
+            s,
+            &json!({ "sketch": sketch, "entities": entities,
+                "preserve_projection_link": p.get("preserve_projection_link").cloned().unwrap_or(json!(false)) }),
+        )?;
+        s.refresh();
+        done = true;
     }
     let mut emptied_ink_sketches = Vec::new();
     for (sketch, entities) in ink.into_iter().filter(|(sketch, _)| !features.contains(sketch)) {
@@ -1247,6 +1264,59 @@ mod tests {
         let id = s.model.state().sketch(sk).unwrap().sketch.curves[0].id.clone();
         run(&mut s, "selection.delete", json!({"items": [{"type": "sketch_curve", "id": id}]}));
         assert!(s.model.state().sketch(sk).unwrap().sketch.curves.is_empty());
+    }
+
+    #[test]
+    fn external_sketch_geometry_deletes_outside_edit_and_undo_restores() {
+        for point in [false, true] {
+            let mut s = Session::default();
+            let sk = run(&mut s, "sketch.create", json!({"plane": "XY"}))["sketch"].as_u64().unwrap();
+            run(&mut s, "sketch.line", json!({"points": [[2, 3], [12, 3]], "ids": ["cut"]}));
+            run(&mut s, "sketch.constraint.horizontal_vertical", json!({"line": "cut", "mode": "horizontal"}));
+            let source = sketch_store::read(&s.doc, sk).unwrap();
+            assert!(!source.constraints.is_empty());
+            let id = if point { source.points[source.curves[0].kind.point_ids()[0]].id.clone() } else { "cut".into() };
+            run(&mut s, "sketch.finish", json!({}));
+            let before = s.doc.clone();
+            let params = json!({"items": [{"type": if point { "external_sketch_point" } else { "external_sketch_curve" }, "sketch": sk, "id": id}]});
+            let mut dry = params.clone();
+            dry["dry_run"] = json!(true);
+            run(&mut s, "selection.delete", dry);
+            assert_eq!(*s.doc, *before, "dry run must not change the source sketch");
+            run(&mut s, "selection.delete", params);
+            assert_eq!(s.active_sketch, None);
+            assert!(curves(&s, sk).is_empty(), "the rebuilt sketch no longer contains the line");
+            assert!(sketch_store::read(&s.doc, sk).unwrap().constraints.is_empty(), "dependent constraints go too");
+            if point {
+                assert!(sketch_store::read(&s.doc, sk).unwrap().point_index(&id).is_none());
+            }
+            run(&mut s, "edit.undo", json!({}));
+            assert_eq!(*s.doc, *before, "one undo restores geometry and constraints");
+            assert_eq!(curves(&s, sk), vec!["cut".to_string()]);
+            run(&mut s, "edit.redo", json!({}));
+            assert!(curves(&s, sk).is_empty());
+        }
+    }
+
+    #[test]
+    fn external_sketch_geometry_refuses_while_another_sketch_is_active() {
+        let mut s = Session::default();
+        let sk = run(&mut s, "sketch.create", json!({"plane": "XY"}))["sketch"].as_u64().unwrap();
+        run(&mut s, "sketch.line", json!({"points": [[2, 3], [12, 3]], "ids": ["keep"]}));
+        let point = {
+            let source = sketch_store::read(&s.doc, sk).unwrap();
+            source.points[source.curves[0].kind.point_ids()[0]].id.clone()
+        };
+        run(&mut s, "sketch.finish", json!({}));
+        let other = run(&mut s, "sketch.create", json!({"plane": "XY"}))["sketch"].as_u64().unwrap();
+        let before = s.doc.clone();
+        for (kind, id) in [("external_sketch_curve", "keep"), ("external_sketch_point", point.as_str())] {
+            let err = s.execute("selection.delete", &json!({"items": [{"type": kind, "sketch": sk, "id": id}]})).unwrap_err().to_string();
+            assert!(err.contains("edit the source sketch to delete its geometry"), "{err}");
+            assert_eq!(*s.doc, *before);
+            assert_eq!(s.active_sketch, Some(other));
+            assert_eq!(curves(&s, sk), vec!["keep".to_string()]);
+        }
     }
 
     /// A rectangle picked by clicking inside it (a profile) goes with Delete while sketching
