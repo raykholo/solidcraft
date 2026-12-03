@@ -1,0 +1,3 @@
+solidcraft-ui-egui importer_missing_parts_error_stays_visible_until_acknowledged
+solidcraft-ui-egui importer_traps_and_plain_failures_require_acknowledgement
+solidcraft-ui-egui importer_refusal_from_a_programmatic_open_never_opens_a_dialog
