@@ -454,6 +454,7 @@ fn input_only_command(id: &str) -> bool {
     matches!(
         id,
         "component.insert_design"
+            | "parts.insert"
             | "component.links"
             | "component.relink"
             | "component.replace_with_link"
@@ -980,7 +981,7 @@ fn run_package(
         // What this call may reach: the groups both the manifest asks for and the user granted,
         // and for `file` commands the granted folders the manifest may both read and write.
         let mut grants = session.plugin_state.grants.get(&package.manifest.id).cloned().unwrap_or_default();
-        if read_only {
+        if read_only || session.plugin_state.preview {
             // After the last grant-store refresh, so nothing can restore write access.
             for folder in &mut grants.folders {
                 folder.write = false;
@@ -1261,6 +1262,14 @@ impl PluginHost for SolidCraftHost {
             return Err(HostError::PermissionDenied { permission: format!("command {name} is not granted") });
         }
         let group = command_group(name);
+        // Preview may import approved catalogue files into its scratch design, but must
+        // never open/replace a tab, write files or invoke other application services.
+        if self.session.plugin_state.preview
+            && group.is_some()
+            && !matches!(name, "component.insert_design" | "file.insert_step" | "parts.insert")
+        {
+            return Err(HostError::PermissionDenied { permission: format!("command {name} from a preview") });
+        }
         if let Some(group) = group
             && !self.groups.contains(group)
         {
