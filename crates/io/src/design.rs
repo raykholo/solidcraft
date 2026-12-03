@@ -5787,7 +5787,7 @@ mod tests {
         doc.add_feature(FeatureKind::MeshImport { file: "source.sc".into(), meshes }, None).unwrap();
         let bytes = write_design_container(&doc).unwrap();
         let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
-        let names: Vec<String> = archive.file_names().filter(|n| n.ends_with(".mesh")).map(str::to_owned).collect();
+        let names: Vec<String> = archive.file_names().filter_map(Result::ok).filter(|n| n.ends_with(".mesh")).map(std::borrow::Cow::into_owned).collect();
         assert_eq!(names.len(), 1, "four placements share the source payload");
         let mut entry = archive.by_name(&names[0]).unwrap();
         assert_eq!(entry.compression(), zip::CompressionMethod::Deflated);
