@@ -58,23 +58,72 @@ enum FontBytes {
     Builtin(&'static [u8]),
     /// The file read, and its bytes.
     File(PathBuf, Arc<Vec<u8>>),
+    Local(Arc<Vec<u8>>),
 }
 
 impl FontData {
     pub fn bytes(&self) -> &[u8] {
         match &self.bytes {
             FontBytes::Builtin(bytes) => bytes,
-            FontBytes::File(_, b) => b.as_slice(),
+            FontBytes::File(_, b) | FontBytes::Local(b) => b.as_slice(),
         }
     }
 
     /// The file the face was read from; None for the built-in font.
     pub fn path(&self) -> Option<&Path> {
         match &self.bytes {
-            FontBytes::Builtin(_) => None,
+            FontBytes::Builtin(_) | FontBytes::Local(_) => None,
             FontBytes::File(path, _) => Some(path),
         }
     }
+}
+
+/// Font outlines explicitly supplied by the host after the user grants local-font access.
+/// Kept in memory only; a saved design continues to name the original family.
+#[derive(Default)]
+struct LocalFonts {
+    files: Vec<(Arc<Vec<u8>>, Vec<FaceNames>)>,
+    bytes: usize,
+}
+
+static LOCAL_FONTS: OnceLock<Mutex<LocalFonts>> = OnceLock::new();
+
+/// Register a browser-provided font. Names and styles come from the font tables, never
+/// from browser metadata. Invalid or excessive input leaves the registry unchanged.
+pub fn provide_local_font(bytes: Vec<u8>) -> Result<()> {
+    if bytes.len() as u64 > MAX_FONT_BYTES {
+        return Err(SketchError::Invalid("local font exceeds the size limit".into()));
+    }
+    let mut names = Vec::new();
+    for index in 0..ttf_parser::fonts_in_collection(&bytes).unwrap_or(1).min(64) {
+        let face = ttf_parser::Face::parse(&bytes, index)
+            .map_err(|e| SketchError::Invalid(format!("invalid local font: {e}")))?;
+        let face_names = face.names().into_iter().filter_map(|n| {
+            n.to_string().map(|name| (n.name_id, normalize(&name)))
+        }).collect();
+        names.push(FaceNames { index, bold: face.is_bold(), italic: face.is_italic() || face.is_oblique(), names: face_names });
+    }
+    let mut fonts = LOCAL_FONTS.get_or_init(|| Mutex::new(LocalFonts::default())).lock()
+        .map_err(|_| SketchError::Invalid("local font registry unavailable".into()))?;
+    if fonts.files.iter().any(|(b, _)| b.as_slice() == bytes.as_slice()) {
+        return Ok(());
+    }
+    if fonts.files.len() >= MAX_FONT_FILES || fonts.bytes.saturating_add(bytes.len()) > MAX_CACHED_BYTES {
+        return Err(SketchError::Invalid("local fonts exceed the memory limit".into()));
+    }
+    fonts.bytes += bytes.len();
+    fonts.files.push((Arc::new(bytes), names));
+    Ok(())
+}
+
+fn local_style(name: &str, bold: bool, italic: bool) -> Option<(FontData, bool, bool)> {
+    let fonts = LOCAL_FONTS.get()?.lock().ok()?;
+    let want = normalize(name);
+    fonts.files.iter().flat_map(|(bytes, faces)| faces.iter().map(move |face| (bytes, face)))
+        .filter_map(|(bytes, face)| {
+            let score = face.score(&want, bold, italic);
+            (score > 0).then(|| (score, FontData { bytes: FontBytes::Local(bytes.clone()), index: face.index, weight: None }, face.bold, face.italic))
+        }).max_by_key(|entry| entry.0).map(|(_, data, bold, italic)| (data, bold, italic))
 }
 
 /// The bundled paper fallback for depth, counterbore and countersink symbols.
@@ -212,6 +261,9 @@ pub fn find_family_in(dirs: &[PathBuf], name: &str) -> Result<Option<FontData>> 
 /// The installed face of `name` (a family, full or PostScript name) nearest to the style, in
 /// `dirs`, with whether it is bold and italic.
 pub fn find_style_in(dirs: &[PathBuf], name: &str, bold: bool, italic: bool) -> Result<Option<(FontData, bool, bool)>> {
+    if let Some(found) = local_style(name, bold, italic) {
+        return Ok(Some(found));
+    }
     let want = normalize(name);
     if want.is_empty() {
         return Ok(None);
@@ -252,7 +304,22 @@ pub fn find_style_in(dirs: &[PathBuf], name: &str, bold: bool, italic: bool) -> 
 /// The family names of the installed fonts, for choosing one by name: sorted, without repeats
 /// and without the built-in family. Only each file's name table is read.
 pub fn installed_families() -> Vec<String> {
-    families_in(&font_dirs())
+    let mut families = families_in(&font_dirs());
+    if let Some(fonts) = LOCAL_FONTS.get().and_then(|fonts| fonts.lock().ok()) {
+        for (bytes, faces) in &fonts.files {
+            for names in faces {
+                if let Ok(face) = ttf_parser::Face::parse(bytes, names.index)
+                    && let Some(family) = face.tables().name.as_ref().and_then(family_name)
+                    && normalize(&family) != normalize(DEFAULT_FONT_FAMILY)
+                    && !families.contains(&family)
+                {
+                    families.push(family);
+                }
+            }
+        }
+    }
+    families.sort_by_cached_key(|f| f.to_lowercase());
+    families
 }
 
 /// The family names of the fonts under `dirs` (see [`installed_families`]).

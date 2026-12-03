@@ -4,7 +4,9 @@
 //! back. The Text tool places a text and opens this dialog on it, so a new text is typed here too.
 use crate::ui_kit::BackingTooltipExt as _;
 use solidcraft_engine::geom::prelude::*;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 use solidcraft_engine::{
@@ -632,8 +634,20 @@ fn path_row(ui: &mut egui::Ui, k: &mut Tx, inputs: &mut [SelInput], active: &mut
     }
 }
 
-/// The installed font families, listed once in the background (none on the web).
+/// Installed font families: native discovery is cached; permission-granted browser fonts
+/// can arrive while the dialog is open.
 pub(crate) fn families(ctx: &egui::Context) -> Option<Arc<Vec<String>>> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = ctx;
+        Some(Arc::new(solidcraft_engine::sketch::installed_families()))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    families_native(ctx)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn families_native(ctx: &egui::Context) -> Option<Arc<Vec<String>>> {
     static FAMILIES: OnceLock<Arc<Vec<String>>> = OnceLock::new();
     static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if let Some(list) = FAMILIES.get() {
@@ -704,6 +718,7 @@ fn vertical_glyph(p: &egui::Painter, r: egui::Rect, align: TextVerticalAlign, in
 }
 
 fn font_row(ui: &mut egui::Ui, k: &mut Tx) {
+    crate::fonts::local_font_access(ui);
     let builtin = tr!("sketch_text.builtin_font", family = solidcraft_engine::sketch::DEFAULT_FONT_FAMILY);
     let current = if k.font.trim().is_empty() { builtin.clone() } else { k.font.clone() };
     let families = families(ui.ctx());

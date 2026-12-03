@@ -1658,3 +1658,22 @@ mod cjk_loader_tests {
         assert_eq!(loader.persisted_language(&language), "de");
     }
 }
+
+/// Host callback for permission-gated local-font access. Called directly by the button so
+/// browsers see a user gesture; desktop hosts leave it unset.
+pub fn set_local_font_access(ctx: &egui::Context, access: fn(&egui::Context)) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("local_font_access"), access));
+}
+
+pub(crate) fn local_font_access(ui: &mut egui::Ui) {
+    let access = ui.ctx().data(|d| d.get_temp::<fn(&egui::Context)>(egui::Id::new("local_font_access")));
+    if let Some(access) = access {
+        if ui.button(solidcraft_ui_text::tr!("sketch_text.local_fonts")).clicked() {
+            access(ui.ctx());
+        }
+        ui.label(solidcraft_ui_text::tr!("sketch_text.local_fonts_hint"));
+        if let Some(ok) = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("local_font_result"))) {
+            ui.label(if ok { solidcraft_ui_text::tr!("sketch_text.local_fonts_ready") } else { solidcraft_ui_text::tr!("sketch_text.local_fonts_failed") });
+        }
+    }
+}

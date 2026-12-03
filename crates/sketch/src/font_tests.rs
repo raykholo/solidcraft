@@ -598,3 +598,21 @@ fn arabic_letters_join_in_an_arabic_font() {
     // Its first letter, an alef, never joins to the one after it: it stands at the line's right end.
     check_right_to_left(Some("Noto Naskh Arabic"), word);
 }
+
+#[test]
+fn browser_local_font_bytes_resolve_saved_family() {
+    let family = "Browser local outline regression";
+    let bytes = build_font(family, &[Glyph { ch: 'I', advance: 600, contours: vec![block(0, 0, 100, 700)] }]);
+    assert!(font_data(Some(family)).is_err());
+    assert!(provide_local_font(vec![0, 1, 2]).is_err());
+    provide_local_font(bytes.clone()).unwrap();
+    provide_local_font(bytes.clone()).unwrap();
+    let font = font_data(Some(family)).unwrap();
+    assert_eq!(font.bytes(), bytes);
+    assert!(font.path().is_none());
+    assert_eq!(installed_families().iter().filter(|f| f.as_str() == family).count(), 1);
+    let ((saved, _), note) = font_data_saved(Some(family), false, false).unwrap();
+    assert!(note.is_none());
+    assert_eq!(saved.bytes(), bytes);
+    assert!(font_data_styled(Some(family), true, false).is_err(), "a regular font must not invent a bold face");
+}

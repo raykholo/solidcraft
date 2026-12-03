@@ -1,0 +1,8 @@
+{
+  "en": {
+    "sketch_text.local_fonts": "Use local fonts",
+    "sketch_text.local_fonts_hint": "Allow browser access to font outlines. Reopen the design after loading to rebuild saved text.",
+    "sketch_text.local_fonts_ready": "Local fonts loaded.",
+    "sketch_text.local_fonts_failed": "Local font access did not finish. Check browser permissions; fonts already loaded remain available."
+  }
+}
