@@ -611,31 +611,30 @@ impl Cone {
         )?))
     }
 
-    /// A radial edit keeps its source axis. End-circle recognition supplies the
-    /// parameter conventions, but its fitted centres must not redefine that axis.
-    /// Use the positive neutral circle as origin and certify both the implicit
-    /// support and its UV parametrisation on the edited form.
+    /// A radial edit preserves the source's angular and height parameters. Keep its
+    /// converter rather than fitting end circles or regenerating an arc: trimmed
+    /// quarter arcs need not have the regenerated arc's knot parametrisation.
     fn drafted_on_source_axis(
         &self,
         k: &Kernel,
         form: BSplineSurface,
         d: ConeDraft,
     ) -> Result<Cone> {
-        let mut placement = self.canonical().origin;
-        placement.set_origin(d.centre);
-        let support = AnalyticSupport::Cone {
-            placement,
-            base_radius: d.r0,
-            semi_angle_deg: det::atan(d.sense * d.turned).to_degrees(),
-        };
-        let surface = support.build(k, form)?;
-        match surface.kind() {
-            SurfaceKind::Cone(cone) => Ok((**cone).clone()),
-            _ => Err(SolidError::invalid_input(
+        let mut cone = self.clone();
+        let slope = d.sense * d.turned;
+        // R(v) = r0 + slope * (v - v0), in the source's unchanged height datum.
+        cone.base_radius = d.r0 - slope * d.v0;
+        cone.semi_angle_deg = det::atan(slope).to_degrees();
+        cone.cylinder = false;
+        cone.rev.base = form.copy();
+        let surface = Surface::from(cone.clone());
+        if !AnalyticSupport::proved_on(k, &surface, &form)? {
+            return Err(SolidError::invalid_input(
                 OP,
-                "a drafted cone keeps its cone kind",
-            )),
+                "a radial draft preserves its source parametrisation",
+            ));
         }
+        Ok(cone)
     }
 }
 

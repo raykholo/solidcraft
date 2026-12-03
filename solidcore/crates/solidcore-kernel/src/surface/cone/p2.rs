@@ -3962,6 +3962,64 @@ mod tests {
             .is_none());
     }
 
+    /// A slot end can stop just either side of a half turn after sketch solving.
+    /// Cutting a circle's existing net preserves its quarter-arc parametrisation;
+    /// rebuilding an arc from its endpoint angles need not preserve that mapping.
+    #[test]
+    fn draft_keeps_trimmed_half_circle_parameters() {
+        use crate::offset::draft::definition::Draft;
+        use crate::surface::implicit::AnalyticSupport;
+        use crate::surface::surface::Surface;
+        let k = kernel();
+        for end_y in [-1.417e-11_f64, 2.003e-11_f64] {
+            let frame = Axis2Placement::new(Point3::new(0.0, 10.0, 0.0), Vec3::X, Vec3::Y);
+            let mut source = Cone::create_canonical_cylinder(&k, &frame, 5.0).unwrap();
+            let domain = Extent2d::from_bounds(0.0, -4.0, 360.0, 4.0);
+            source.adjust_step_uv_domain(&k, &domain).unwrap();
+            let end = det::atan2(end_y, -5.0).to_degrees();
+            let end = if end < 0.0 { end + 360.0 } else { end };
+            let uv = source
+                .convert_uv_from_step_to_nurbs(&k, Point2::new(end, 0.0))
+                .unwrap();
+            let direction = if source.rev.swap_uv {
+                SurfParamType::V
+            } else {
+                SurfParamType::U
+            };
+            let cut = if source.rev.swap_uv { uv.y } else { uv.x };
+            source.rev.base = source.rev.base.split_at(cut, direction).unwrap().0;
+            let draft = Draft::new(
+                Point3::new(0.0, 0.0, -4.0),
+                Vec3::Z,
+                Vec3::Z,
+                1.0_f64.to_radians(),
+            )
+            .unwrap();
+            let result = source
+                .drafted_about_plane(&k, true, &draft)
+                .unwrap()
+                .unwrap();
+            let form = result.rev.base();
+            assert!(
+                AnalyticSupport::proved_on(&k, &Surface::from(result.clone()), form).unwrap()
+            );
+            for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let d = form.natural_uv_domain();
+                let uv = Point2::new(
+                    d.u_min() + t * (d.u_max() - d.u_min()),
+                    d.v_min(),
+                );
+                let old = source.convert_uv_from_nurbs_to_step(&k, uv).unwrap();
+                let new = result.convert_uv_from_nurbs_to_step(&k, uv).unwrap();
+                assert!((old - new).length() < 1e-12);
+                let p = result.evaluate_step_point(new).unwrap();
+                let radius = det::hypot(p.x, p.y - 10.0);
+                let expected = 5.0 - (p.z + 4.0) * det::tan(draft.angle);
+                assert!((radius - expected).abs() < 1e-10);
+            }
+        }
+    }
+
     /// `lean_cylinder`: a cylinder of radius 5 (frame at (1, 2, 3), heights 0 to 10) leaning at
     /// 0.1 per unit of height, radius 5 at height 4. Same parameters point for point, the radius
     /// the straight law of the height, the cone's own data (base radius, semi-angle) rebuilt.
