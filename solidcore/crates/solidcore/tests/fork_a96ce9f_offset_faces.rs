@@ -27,11 +27,12 @@
 
 use std::f64::consts::PI;
 
+use solidcore::Kernel;
 use solidcore::blend::fillet_executive::api::fillet_edges;
 use solidcore::boolean::api_brep::boolean_union;
 use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::geom::object::ObjectRef;
-use solidcore::mass::integrator::properties::{brep_volume, face_area, PropertyAttributes};
+use solidcore::mass::integrator::properties::{PropertyAttributes, brep_volume, face_area};
 use solidcore::math::det;
 use solidcore::math::{Point3, Vec3};
 use solidcore::offset::offset_faces::{OffsetFacesExecutive, OffsetFacesRefusal};
@@ -40,13 +41,12 @@ use solidcore::query::api_queries::brep_is_manifold_solid;
 use solidcore::surface::plane::Plane;
 use solidcore::topology::api_files::read_brep_from_file;
 use solidcore::topology::brep::p1 as bp1;
-use solidcore::topology::brep::p10::TopologyEnv;
 use solidcore::topology::brep::p2::ArenaNotifyState;
 use solidcore::topology::brep::p3;
+use solidcore::topology::brep::p10::TopologyEnv;
 use solidcore::topology::face::p2 as face2;
 use solidcore::topology::topology::NotifyRecords;
-use solidcore::topology::{edge, vertex, Brep, EdgeId, FaceId, NamingScheme};
-use solidcore::Kernel;
+use solidcore::topology::{Brep, EdgeId, FaceId, NamingScheme, edge, vertex};
 
 /// The volume at the integration tolerance 1e-9.
 fn volume(k: &Kernel, b: &mut Brep) -> f64 {
@@ -798,10 +798,10 @@ fn conical_hole_lip_offset_crosses_plate_sides() {
     // the axis. Their circular segments are disjoint (R < sqrt(50)).
     // Integrating r^2 acos(5/r) - 5 sqrt(r^2 - 25) from 5 to R gives cap.
     let r = 3.8 + 1.6 * 2.0_f64.sqrt();
-    let cap = r.powi(3) / 3.0 * (5.0 / r).acos() - 10.0 * r / 3.0 * (r * r - 25.0).sqrt()
+    let cap = det::powi(r, 3) / 3.0 * det::acos(5.0 / r) - 10.0 * r / 3.0 * (r * r - 25.0).sqrt()
         + 125.0 / 3.0 * (r / 5.0).acosh();
-    let want_volume = 2000.0 - PI * 2.5_f64.powi(2) * 10.0
-        + PI * ((r.powi(3) - 2.5_f64.powi(3)) / 3.0 - 6.25 * (r - 2.5))
+    let want_volume = 2000.0 - PI * det::powi(2.5, 2) * 10.0
+        + PI * ((det::powi(r, 3) - det::powi(2.5, 3)) / 3.0 - 6.25 * (r - 2.5))
         - 3.0 * cap;
     let got = volume(&k, &mut b);
     assert!(got > before);
