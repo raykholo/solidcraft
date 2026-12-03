@@ -1394,14 +1394,7 @@ impl<'s> SurfaceDropCurve<'s> {
             // Find interval midPoint projection to Surface
             let mid = curve.evaluate_point(k, ivl.evaluate(0.5))?;
             // Skip intervals without a foot within the on-surface distance.
-            if !midpoint_drops_to_surface(
-                k,
-                surface,
-                &uv_domain,
-                mid,
-                approx_tol,
-                max_drop_dist,
-            )? {
+            if !midpoint_drops_to_surface(k, surface, &uv_domain, mid, approx_tol, max_drop_dist)? {
                 ii += 1;
                 continue;
             }
