@@ -1,0 +1,4 @@
+solidcraft-ui-egui repeated_escape_keeps_the_sketch_open_by_default
+solidcraft-ui-egui double_escape
+solidcraft-ui-egui escape_cancels_then_a_quick_second_escape_finishes_the_sketch
+solidcraft-ui-egui escape_ends_navigation_before_sketch_tools_and_does_not_count_as_a_finish_press
