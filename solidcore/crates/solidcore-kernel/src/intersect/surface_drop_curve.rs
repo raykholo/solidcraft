@@ -75,6 +75,9 @@
 //!   body ([`Surface::drop_curve_base`]) otherwise. The surface point solves defer
 //!   inside their own units
 //!   (`LocalPointSolve_1`, `GlobalPointSolve_1`).
+//! - **Bounded interval midpoint.** `FindBoundaryStartPoints` checks the evaluated
+//!   distance of each midpoint's normal foot against the curve-on-surface bound.
+//!   A Normalize solve alone does not enforce its target distance.
 //! - **Bounded singular start.** In `FindBoundaryStartPoints`, when the drop of the
 //!   point just off a singular start, bounded by the curve-on-surface distance, proves
 //!   that no surface point lies within the bound ([`singular_step_off`]), the curve
@@ -289,6 +292,41 @@ fn surface_global_point_solve_answer(
         requested,
     )?;
     Ok((sols.as_slice().iter().map(start_uv).collect(), answer))
+}
+
+/// Whether an interval midpoint has a normal foot close enough to start a drop.
+/// Normalize solves for normality, not distance: its target does not bound the
+/// returned feet. Check their evaluated distances here for an on-surface curve;
+/// a general projected drop remains unbounded. Consider every foot so a remote
+/// normal foot cannot hide another one within the bound.
+fn midpoint_drops_to_surface(
+    k: &Kernel,
+    surface: &Surface,
+    uv_domain: &Extent2d,
+    mid: Point3,
+    approx_tol: f64,
+    max_drop_dist: Option<f64>,
+) -> Result<bool> {
+    let feet = surface_global_point_solve(
+        k,
+        surface,
+        uv_domain,
+        SolverOperation::Normalize,
+        mid,
+        approx_tol,
+        max_drop_dist,
+        SolutionRequested::All,
+    )?;
+    for uv in feet {
+        if let Some(bound) = max_drop_dist {
+            if surface.evaluate_point(k, uv)?.distance_squared(mid) <= bound * bound {
+                return Ok(true);
+            }
+        } else {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The foot `FindBoundaryStartPoints` takes from the drop of the point just past a
@@ -1355,19 +1393,15 @@ impl<'s> SurfaceDropCurve<'s> {
 
             // Find interval midPoint projection to Surface
             let mid = curve.evaluate_point(k, ivl.evaluate(0.5))?;
-            let mid_sols = surface_global_point_solve(
+            // Skip intervals without a foot within the on-surface distance.
+            if !midpoint_drops_to_surface(
                 k,
                 surface,
                 &uv_domain,
-                SolverOperation::Normalize,
                 mid,
                 approx_tol,
                 max_drop_dist,
-                SolutionRequested::All,
-            )?;
-
-            // skip intervals whose midpoints don't drop to the surface
-            if mid_sols.is_empty() {
+            )? {
                 ii += 1;
                 continue;
             }
@@ -2406,6 +2440,41 @@ mod tests {
         .unwrap();
         assert!(!t.good_point);
         assert_eq!(t.surf_drop_dist, 0.0);
+    }
+
+    /// A plane's normal foot exists at any height. Only a foot at most the
+    /// curve-on-surface tolerance away can keep an on-surface interval (#23520).
+    #[test]
+    fn midpoint_gate_rejects_far_normal_feet() {
+        let k = &Kernel::default();
+        let s = plane();
+        let dom = Extent2d::from_bounds(0.0, 0.0, 10.0, 10.0);
+        let tol = 5e-6;
+        let far = Point3::new(2.0, 3.0, 2.0);
+        let feet = surface_global_point_solve(
+            k,
+            &s,
+            &dom,
+            SolverOperation::Normalize,
+            far,
+            tol,
+            Some(tol),
+            SolutionRequested::All,
+        )
+        .unwrap();
+        assert!(!feet.is_empty(), "Normalize alone accepts a remote foot");
+        for uv in feet {
+            assert!((s.evaluate_point(k, uv).unwrap().distance_squared(far) - 4.0).abs() < 1e-12);
+        }
+        assert!(!midpoint_drops_to_surface(k, &s, &dom, far, tol, Some(tol)).unwrap());
+        // Projected drops still accept remote feet.
+        assert!(midpoint_drops_to_surface(k, &s, &dom, far, tol, None).unwrap());
+        for height in [0.0, 0.5 * tol, tol] {
+            let near = Point3::new(2.0, 3.0, height);
+            assert!(midpoint_drops_to_surface(k, &s, &dom, near, tol, Some(tol)).unwrap());
+        }
+        let outside = Point3::new(2.0, 3.0, 2.0 * tol);
+        assert!(!midpoint_drops_to_surface(k, &s, &dom, outside, tol, Some(tol)).unwrap());
     }
 
     #[test]
