@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 
 use solidcore::heal::bad_gaps::{heal_bad_gaps, BadGapHealed, GapRefusal};
 use solidcore::heal::tolerance_defects::{heal_short_edges_and_slivers, Healed, Refusal};
-use solidcore::topology::brep::p3::{brep_copy_mapped, edit_brep};
+use solidcore::topology::brep::p3::{brep_copy, brep_copy_mapped, edit_brep};
 use solidcore::EntityRef;
 use solidcore_record::brep::Brep as Record;
 
@@ -224,7 +224,6 @@ pub fn heal_tolerance_defects(
             }
             (a, copies, tolerances)
         };
-        let expect = Expect::of(k, &mut a)?;
         let healed = match edit_brep(k, &mut a, |k, b, scope| {
             heal_short_edges_and_slivers(k, b, scope.env)
         }) {
@@ -233,6 +232,12 @@ pub fn heal_tolerance_defects(
             Err(e) if e.is_cancelled() => return Err(e),
             Err(e) => return Ok(Ok(Err(format!("the heal failed: {e}")))),
         };
+        // No edit means no candidate to validate. In particular, do not run Expect::of:
+        // it proves outward validity (including curve/surface gaps) even for an import
+        // whose defects this healer cannot change.
+        if healed.squeezed.is_empty() && healed.collapsed.is_empty() && healed.cut_pieces.is_empty() {
+            return Ok(Ok(Ok((None, healed, copies))));
+        }
         // an entity the heal removed is gone from its arena: nothing to compare
         let mut grew = 0usize;
         for (x, before) in tolerances {
@@ -248,8 +253,11 @@ pub fn heal_tolerance_defects(
         if grew > 0 {
             return Ok(Ok(Err(format!("the heal would grow {grew} tolerances"))));
         }
+        // Derive the contract from the unchanged input, never from the edited candidate.
+        let mut input = brep_copy(k, &body.lock())?;
+        let expect = Expect::of(k, &mut input)?;
         Ok(Ok(match finish(k, a, expect)? {
-            Ok(a) => Ok((a, healed, copies)),
+            Ok(a) => Ok((Some(a), healed, copies)),
             Err(e) => Err(format!("the healed copy fails the result contract: {e:?}")),
         }))
     });
@@ -276,10 +284,10 @@ pub fn heal_tolerance_defects(
         }
     };
     summarise(&healed, &mut report);
-    if healed.squeezed.is_empty() && healed.collapsed.is_empty() && healed.cut_pieces.is_empty() {
+    let Some(healed_brep) = healed_brep else {
         report.why_not = Some("nothing the heal takes could be proved".into());
         return Ok((None, report));
-    }
+    };
     // An edit was proved: the body's check decides whether the healed copy is better.
     let before = body.check(CheckLevel::All)?;
     report.before = Some(before.clone());

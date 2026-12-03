@@ -820,6 +820,39 @@ fn a_body_with_nothing_the_heal_takes_is_given_back_unchecked() {
     );
 }
 
+/// #23032: a no-op heal must not prove outward validity of either its input or
+/// its unchanged copy. Count volume-sign decisions, rather than wall-clock time.
+/// Read from a record so a constructor's held solid proof cannot hide the work.
+#[cfg(feature = "profile")]
+#[test]
+fn a_no_edit_heal_makes_no_solid_proof_decisions() {
+    let rec = box_with_a_bowed_top_edge(
+        0.0,
+        Tols {
+            body: 1e-5,
+            edge: 1e-5,
+            vertex: 1e-5,
+        },
+    );
+    let (body, order) = Body::from_record(&rec, true).unwrap();
+    let ((healed, report), calls) = solidcore_ops::session::profiled(|| {
+        solidcore_ops::heal::heal_tolerance_defects(&body, &order).unwrap()
+    });
+    assert!(healed.is_none());
+    assert_eq!(
+        report.why_not.as_deref(),
+        Some("nothing the heal takes could be proved")
+    );
+    assert_eq!((report.before, report.after), (None, None));
+    let decisions: u64 = calls
+        .iter()
+        .flat_map(|c| &c.profile.summary)
+        .filter(|s| s.name == "mass::enclosure::volume_sign")
+        .map(|s| s.count)
+        .sum();
+    assert_eq!(decisions, 0, "no edit leaves no solid result to prove");
+}
+
 /// The real-defect side of the squeeze's certificate: the riser's end edge, a hair shorter than
 /// its tolerance, is squeezed into its midpoint; a hair longer, the edges re-ended there would
 /// lie more than half their tolerance off the face they leave (SMLib holds a tolerance to twice
