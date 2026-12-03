@@ -190,7 +190,7 @@ pub enum OffsetFailure {
     EdgeVanishes {
         /// The edge, when known.
         edge: Option<EdgeId>,
-        /// A face the edge bounds, when the edge itself is not known.
+        /// A face the edge bounds, when known.
         face: Option<FaceId>,
     },
     /// An edge use of the operation's input names no edge. A caller can build such a body
@@ -1424,11 +1424,8 @@ impl OffsetFailure {
     #[must_use]
     pub const fn on_face(self, face: FaceId) -> Self {
         match self {
-            Self::EdgeVanishes {
-                edge: None,
-                face: None,
-            } => Self::EdgeVanishes {
-                edge: None,
+            Self::EdgeVanishes { edge, face: None } => Self::EdgeVanishes {
+                edge,
                 face: Some(face),
             },
             Self::LoopsCross {
@@ -1624,7 +1621,10 @@ impl core::fmt::Display for OffsetFailure {
             ),
             Self::EdgeVanishes { edge, face } => {
                 let which = match (edge, face) {
-                    (Some(e), _) => format!("edge {}", e.index()),
+                    (Some(e), Some(face)) => {
+                        format!("edge {} of face {}", e.index(), face.index())
+                    }
+                    (Some(e), None) => format!("edge {}", e.index()),
                     (None, Some(face)) => format!("an edge of face {}", face.index()),
                     (None, None) => "an edge".to_owned(),
                 };
@@ -2071,6 +2071,27 @@ pub enum OffsetFacesRefusal {
 mod tests {
     use super::*;
     use crate::SolidError;
+
+    #[test]
+    fn a_vanishing_edge_keeps_both_edge_and_face_context() {
+        let edge = EdgeId::from_index(16);
+        let face = FaceId::from_index(120);
+        let failure = OffsetFailure::EdgeVanishes {
+            edge: Some(edge),
+            face: None,
+        }
+        .on_face(face);
+        assert_eq!(
+            failure,
+            OffsetFailure::EdgeVanishes {
+                edge: Some(edge),
+                face: Some(face),
+            }
+        );
+        assert!(failure.to_string().contains("edge 16 of face 120"));
+        // A caller adding context must not overwrite a more specific source face.
+        assert_eq!(failure.on_face(FaceId::from_index(0)), failure);
+    }
 
     /// The causes that took their class from their status have it whatever status they are
     /// recorded with (#21871).

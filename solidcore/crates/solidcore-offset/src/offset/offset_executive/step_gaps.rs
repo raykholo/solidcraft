@@ -3495,14 +3495,10 @@ impl OffsetExecutive {
 
     /// The refusal of an offset that moves a vertex of an edge of offset face `f` to or
     /// past the edge's other end ([`crate::error::offset::OffsetFailure::EdgeVanishes`]), naming `edge` of
-    /// `original`, else the face of `original` that `f` comes from (error context only:
+    /// `original` and the face of `original` that `f` comes from (error context only:
     /// a lookup that fails names nothing).
     fn edge_vanishes(&self, original: &Brep, f: FaceId, edge: Option<EdgeId>) -> SolidError {
-        let face = if edge.is_none() {
-            self.original_face(original, f)
-        } else {
-            None
-        };
+        let face = self.original_face(original, f);
         Failure::new(OP, OffsetFailure::EdgeVanishes { edge, face }).into_error()
     }
 
@@ -3632,6 +3628,25 @@ mod tests {
         (
             executive, original, offset, face, first, input_face, input_edge,
         )
+    }
+
+    #[test]
+    fn a_vanishing_edge_names_its_input_face_even_when_the_edge_is_known() {
+        let (executive, original, _, face, _, input_face, input_edge) = mapped_gap();
+        let error = executive.edge_vanishes(&original, face, Some(input_edge));
+        assert_eq!(
+            error.offset_failure(),
+            Some(&OffsetFailure::EdgeVanishes {
+                edge: Some(input_edge),
+                face: Some(input_face),
+            })
+        );
+        let message = error.to_string();
+        assert!(message.contains(&format!(
+            "edge {} of face {}",
+            input_edge.index(),
+            input_face.index()
+        )));
     }
 
     /// A gap the search cannot close is a defect of the search (the gaps are in the offset
