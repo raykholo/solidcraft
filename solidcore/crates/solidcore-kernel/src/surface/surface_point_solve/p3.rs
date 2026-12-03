@@ -116,6 +116,51 @@ fn boundary_or_false(value: Result<bool>) -> Result<bool> {
     }
 }
 
+/// The target-bounded solve must not first tessellate every patch of the surface.
+/// Stop constructing a branch as soon as the very same box test used by
+/// `GlobalSolver::branch_may_contain_answers` excludes it. Such a leaf is still in the
+/// tree, with its exact geometry box, and the solver rejects it before local solving.
+/// All other branches retain the ordinary tolerance test. This cache belongs to this
+/// query alone: its coarse excluded leaves are unsuitable for a different target.
+fn point_target_cache<O: Copy + PartialEq>(
+    k: &Kernel,
+    surface: &Surface,
+    handle: Option<O>,
+    point: Point3,
+    tolerance: f64,
+    target: f64,
+) -> Result<crate::surface::surface_cache::SurfaceCache<O>> {
+    use crate::geom::extent3d::Extent3d;
+    use crate::surface::surface_cache::p2::ToleranceTest;
+
+    let point_box = Extent3d::from_point(point);
+    let best_sq = target * target;
+    crate::surface::surface::p1::make_surface_cache_with(
+        k,
+        surface,
+        handle,
+        &mut |cache, k, node| {
+            let excluded = match cache.tree() {
+                Some(tree) => crate::geom::global_solver::minimum_outside_target(
+                    &tree.node(node)?.bbox,
+                    &point_box,
+                    best_sq,
+                    tolerance,
+                ),
+                None => false,
+            };
+            if excluded {
+                Ok(ToleranceTest {
+                    needs_subdivision: false,
+                    direction: SurfParamType::U,
+                })
+            } else {
+                cache.test_against_tolerances(k, node)
+            }
+        },
+    )
+}
+
 impl SurfPtSolveStepper<'_> {
     /// Refines along an outward-pushed boundary (`FindBoundarySolution`).
     ///
@@ -862,12 +907,9 @@ impl Surface {
         let _ = unowned.set_owner(None);
         let tree_on = &unowned;
         let tree = match surface_object {
-            Some(object) => tree_on.global_point_solve_0_answer_in(
+            Some(object) => tree_on.point_tree_answer(
                 k,
                 object,
-                None,
-                None,
-                true,
                 domain,
                 op,
                 point,
@@ -875,15 +917,10 @@ impl Surface {
                 target_distance,
                 requested,
             ),
-            // no handle for the solutions' objects: solve naming a stand-in and
-            // return the solutions without objects
             None => tree_on
-                .global_point_solve_0_answer_in(
+                .point_tree_answer(
                     k,
                     NoObject,
-                    None,
-                    None,
-                    true,
                     domain,
                     op,
                     point,
@@ -897,6 +934,45 @@ impl Surface {
         // tree, such as a STEP surface; a failed evaluation): the global solver's drop
         // stands. Port defects, unported paths and cancellation still propagate.
         native_failure(tree)
+    }
+
+    /// Builds a query-local tree before solving, retaining the ordinary tree for operations
+    /// without a finite minimum target. Errors pass through the caller's `native_failure`.
+    fn point_tree_answer<O: SolutionObject>(
+        &self,
+        k: &Kernel,
+        object: O,
+        domain: &Extent2d,
+        op: SolverOperation,
+        point: Point3,
+        tolerance: f64,
+        target: Option<f64>,
+        requested: SolutionRequested,
+    ) -> Result<(SolutionArray<O>, bool)> {
+        let cache = match (op, target) {
+            (SolverOperation::Minimize, Some(t)) if t.is_finite() => Some(point_target_cache(
+                k,
+                self,
+                Some(object),
+                point,
+                tolerance,
+                t,
+            )?),
+            _ => None,
+        };
+        self.global_point_solve_0_answer_in(
+            k,
+            object,
+            cache.as_ref(),
+            None,
+            true,
+            domain,
+            op,
+            point,
+            tolerance,
+            target,
+            requested,
+        )
     }
 
     /// The new bounded local surface-point solve (`LocalPointSolve_1`).
@@ -1096,6 +1172,76 @@ mod tests {
     use super::*;
     use crate::nurbs::b_spline_surface::BSplineSurface;
     use crate::nurbs::math::{CPoint, NOW};
+
+    /// One biquadratic Bezier dome. A far target excludes its entire control hull:
+    /// construction must keep one coarse leaf instead of refining the whole dome for
+    /// a query that cannot reach it. Compare with the ordinary solve as well as bounding
+    /// the work; nearby targets must still find the exact point at the dome's centre.
+    #[test]
+    fn target_bounded_surface_tree_refines_only_reachable_patches() {
+        let k = Kernel::default();
+        let net: Vec<Vec<CPoint>> = (0..3)
+            .map(|i| {
+                (0..3)
+                    .map(|j| {
+                        CPoint::new(
+                            f64::from(i) / 2.0,
+                            f64::from(j) / 2.0,
+                            if i == 1 && j == 1 { 1.0 } else { 0.0 },
+                            NOW,
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let s = Surface::from(
+            BSplineSurface::from_data(2, 2, 2, 2, 5, 5, &net, &knots, &knots).unwrap(),
+        );
+        let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
+        let ordinary =
+            crate::surface::surface::p1::make_surface_cache(&k, &s, Some(NoObject)).unwrap();
+        assert!(ordinary.tree().unwrap().nodes().len() > 1);
+        for point in [
+            Point3::new(100.0, 100.0, 100.0),
+            Point3::new(0.5, 0.5, 0.25),
+        ] {
+            let targeted = point_target_cache(&k, &s, Some(NoObject), point, 1e-8, 0.01).unwrap();
+            if point.x == 100.0 {
+                assert_eq!(targeted.tree().unwrap().nodes().len(), 1);
+            }
+            let solve = |cache| {
+                s.global_point_solve_0_answer_in(
+                    &k,
+                    NoObject,
+                    Some(cache),
+                    None,
+                    true,
+                    &domain,
+                    SolverOperation::Minimize,
+                    point,
+                    1e-8,
+                    Some(0.01),
+                    SolutionRequested::Single,
+                )
+                .unwrap()
+                .0
+            };
+            let expected = solve(&ordinary);
+            let actual = solve(&targeted);
+            assert_eq!(actual.len(), expected.len());
+            assert_eq!(actual.len(), usize::from(point.x != 100.0));
+            for (a, b) in actual.as_slice().iter().zip(expected.as_slice()) {
+                assert!((a.start.solution_value - b.start.solution_value).abs() < 1e-8);
+                assert!(a
+                    .start
+                    .parameters
+                    .iter()
+                    .zip(&b.start.parameters)
+                    .all(|(a, b)| (a - b).abs() < 1e-8));
+            }
+        }
+    }
 
     /// tangency-labs/solidcore#3446: the saddle `z = 2 x y` over `[-1, 1]²` (an exact
     /// twisted bilinear patch, `S(u, v) = (2u - 1, 2v - 1, 2 (2u - 1)(2v - 1))`) and the

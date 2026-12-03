@@ -1043,6 +1043,19 @@ pub fn make_surface_cache<O: Copy + PartialEq>(
     surface: &Surface,
     handle: Option<O>,
 ) -> Result<SurfaceCache<O>> {
+    make_surface_cache_with(k, surface, handle, &mut |c, k, n| {
+        c.test_against_tolerances(k, n)
+    })
+}
+
+/// Builds the ordinary decomposition with a query's subdivision test. A query-local cache
+/// must not be installed in the surface's general-purpose cache slot.
+pub(crate) fn make_surface_cache_with<O: Copy + PartialEq>(
+    k: &Kernel,
+    surface: &Surface,
+    handle: Option<O>,
+    tester: &mut crate::surface::surface_cache::p2::ToleranceTester<'_, O>,
+) -> Result<SurfaceCache<O>> {
     let tol = cache_tolerances(k, surface)?;
 
     // construct new SurfaceCache Object
@@ -1057,7 +1070,7 @@ pub fn make_surface_cache<O: Copy + PartialEq>(
     cache.set_surface_handle(handle);
 
     // build the surface subdivision tree
-    cache.build_tree(k, false)?;
+    cache.build_tree_with(k, false, tester)?;
     Ok(cache)
 }
 

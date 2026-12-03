@@ -148,6 +148,19 @@ pub const MAX_SOLVE_DEPTH: usize = 1_000;
 /// finding `geom.global_solver--tiny-torus-c-reaches-ub175-2026-10-26`).
 pub const MAX_SOLVE_BRANCHES: u64 = 1 << 23;
 
+/// The minimize branch rejection, shared with construction of query-local surface trees.
+/// Keeping this exact test in both places ensures a coarse excluded leaf never reaches
+/// a local solve that would have run in the fully subdivided tree.
+pub(crate) fn minimum_outside_target(
+    a: &crate::geom::extent3d::Extent3d,
+    b: &crate::geom::extent3d::Extent3d,
+    best_sq: f64,
+    tolerance: f64,
+) -> bool {
+    let distance_sq = a.min_distance_squared(b);
+    distance_sq > best_sq && sqrt(distance_sq) - tolerance > sqrt(best_sq)
+}
+
 /// One node per traversed tree (`SmTreeNode* apBranch[SM_GS_MAX_TREES]`);
 /// `None` is a null pointer. Slots past the solver's tree count are `None`.
 pub type Branch = [Option<NodeId>; MAX_SOLVER_TREES];
@@ -606,7 +619,7 @@ fn subtree_height<O: Copy + PartialEq>(
                 return Err(SolidError::InvalidInput {
                     operation,
                     reason: "tree child links are cyclic",
-                })
+                });
             }
             _ => {}
         }
@@ -1001,10 +1014,7 @@ impl<'t, O: SolutionObject> GlobalSolver<'t, O> {
             SolverOperation::Minimize => {
                 let b0 = self.bbox(branch, 0)?;
                 let b1 = self.bbox(branch, 1)?;
-                let min_dist_sq = b0.min_distance_squared(&b1);
-                if min_dist_sq > self.best_answer_so_far_sq
-                    && sqrt(min_dist_sq) - tol > sqrt(self.best_answer_so_far_sq)
-                {
+                if minimum_outside_target(&b0, &b1, self.best_answer_so_far_sq, tol) {
                     return Ok(false); // no answers in this branch
                 }
                 Ok(true) // possible answers in this branch
