@@ -1,0 +1,3 @@
+craft-plugin-wasm handled_command_refusal_continues_and_commits
+craft-plugin-wasm unhandled_command_refusal_rolls_back
+craft-plugin-wasm handled_host_command_failures_still_poison_the_run
