@@ -137,7 +137,14 @@ pub(super) fn on_nappe(q: &Implicit, x: I3) -> bool {
 /// ([`Radical::quadric`]), in closed form; Newton started at the old edge would converge on
 /// the other nappe once the moved cone's apex passed the edge.
 ///
-/// Not for two cones, a cone and a cylinder whose axis lines are not certified one, a
+/// Two cones with equal absolute slopes also have identical quadratic parts. In the
+/// first axis direction write the second slope as `s`, `w = o₂ − o₁`, `z = a·w`,
+/// and `R = r₂ − s z`. Subtracting their equations gives the radical plane with
+/// `n = w − a z + a (s R − t r₁)` and `h = (r₁² + w·w − z² − R²)/2`.
+/// This includes opposite slopes, whose tangent generators occur in drafted S-bends.
+/// All coefficients are enclosed outward, including the origins' difference.
+///
+/// Not for two cones with unequal absolute slopes, a cone and a cylinder whose axis lines are not certified one, a
 /// cylinder's radius below zero (or a cone's cylinder at radius zero), or axes that differ
 /// in any bit: [`meet`] decides those.
 #[derive(Clone, Copy)]
@@ -208,7 +215,31 @@ impl Radical {
                 ra,
                 *a,
             ),
-            (false, false) => None,
+            (false, false) => {
+                // Equal squared slopes give the same quadratic part, even for
+                // opposite slopes (the convex/concave rounds of a drafted S-bend).
+                // Express b in a's axis direction before cancelling the squares.
+                let tb = if ab == aa { tb } else { -tb };
+                if !(ta == tb || ta == -tb) {
+                    return None;
+                }
+                let (ra, rb, ta, tb) = (
+                    Di::constant(ra),
+                    Di::constant(rb),
+                    Di::constant(ta),
+                    Di::constant(tb),
+                );
+                let rb_at_a = rb - tb * z;
+                Some(Self {
+                    origin: oa,
+                    normal: w
+                        .sub(axis.scale(z))
+                        .add(axis.scale(tb * rb_at_a - ta * ra)),
+                    height: (ra * ra + w.dot(w) - z * z - rb_at_a * rb_at_a)
+                        * Di::constant(0.5),
+                    on: *a,
+                })
+            }
         }
     }
 
