@@ -2989,7 +2989,7 @@ fn between_faces<O: ClassObject + SolutionObject>(
 ///
 /// Not upstream (solidcraft#22787): the depth is measured where it can be, not taken from the
 /// model. The model puts the deepest point at `s = -g1 / g2`; the curve's point there (on its
-/// natural interval) is dropped onto the surface over `domain`, from `uv`, and where it drops
+/// natural interval, without clamping to an endpoint) is dropped onto the surface over `domain`, from `uv`, and where it drops
 /// square onto it (within `tol` of its normal there), its height on the side the curve dips
 /// to is the depth. The model's own value is off by its third-order terms (3.6e-6 of a lens
 /// 1e-5 deep, a boss's offset wall against its side's), and that decided a dip at the
@@ -3067,9 +3067,15 @@ fn passes_through(
     // surface's extension, its drop landing on the side of the domain), nothing measures it
     // and the model's value stands
     let ivl = curve.natural_interval();
-    let t_dip = (t - g1 / (g2 * speed2.sqrt()))
-        .max(ivl.min())
-        .min(ivl.max());
+    let t_dip = t - g1 / (g2 * det::sqrt(speed2));
+    let model_depth = g1 * g1 / (2.0 * g2.abs());
+    let size = pv.first().ok_or_else(short)?.max_dimension();
+    // A constrained endpoint is not the stationary point of the height model.
+    // In particular, clamping to the crossing itself measures zero and erases a
+    // genuine crossing (solidcraft#16806). Only measure an available dip.
+    if !(t_dip >= ivl.min() && t_dip <= ivl.max()) {
+        return Ok(!within_contact_tol(model_depth, tol, size));
+    }
     let dip = curve.evaluate_point(k, t_dip)?;
     let dropped = surface.drop_point::<NoObject>(
         k,
@@ -3080,7 +3086,7 @@ fn passes_through(
             ..DropPointOptions::default()
         },
     )?;
-    let mut depth = g1 * g1 / (2.0 * g2.abs());
+    let mut depth = model_depth;
     if dropped.success {
         let foot = surface.evaluate_point(k, dropped.result_uv)?;
         let normal = surface.evaluate_normal(k, dropped.result_uv, Side::Left, Side::Left)?;
@@ -3091,7 +3097,6 @@ fn passes_through(
             depth = (-g2.signum() * away.dot(n)).max(0.0);
         }
     }
-    let size = pv.first().ok_or_else(short)?.max_dimension();
     Ok(!within_contact_tol(depth, tol, size))
 }
 
@@ -10511,6 +10516,42 @@ mod tests {
         assert!(!passes_through(&k, &dipping, at(tol), &plane, &domain, uv, tol).unwrap());
         let deeper = over_the_plane(-1.1 * tol, -1.0 / 3.0, true);
         assert!(passes_through(&k, &deeper, at(1.1 * tol), &plane, &domain, uv, tol).unwrap());
+    }
+
+    /// A short convex edge starts on z=0 and rises as .001 t + .01 t^2.
+    /// Its model dip is at t=-.05, outside the edge, and has depth 2.5e-5
+    /// (up to the arc-length conversion). Clamping it to t=0 measured zero
+    /// instead. Reversing the edge exercises the upper interval boundary too.
+    #[test]
+    fn a_crossing_at_an_edge_end_is_not_a_touch() {
+        use crate::nurbs::crv_basic::Curve as NlCurve;
+        use crate::nurbs::math::CPoint;
+        use crate::surface::plane::Plane;
+        let k = Kernel::default();
+        let plane = Surface::from(Plane::from_normal(Vec3::ZERO, Vec3::Z));
+        let domain = about_the_curves();
+        for reverse in [false, true] {
+            let mut pw = vec![
+                CPoint::new(0.0, 0.0, 0.0, NOW),
+                CPoint::new(0.5, 0.0, 0.0005, NOW),
+                CPoint::new(1.0, 0.0, 0.011, NOW),
+            ];
+            if reverse {
+                pw.reverse();
+            }
+            let nl = NlCurve::new(pw, 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
+            let curve = Curve::from(BSplineCurve::from_nurb(nl, 3, false));
+            assert!(passes_through(
+                &k,
+                &curve,
+                if reverse { 1.0 } else { 0.0 },
+                &plane,
+                &domain,
+                Point2::new(0.0, 0.0),
+                1e-5,
+            )
+            .unwrap());
+        }
     }
 
     /// The crossing test uses only the second-order jet. An implicit offset keeps
