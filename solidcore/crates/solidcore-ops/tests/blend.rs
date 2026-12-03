@@ -13318,12 +13318,7 @@ fn draft_fold_round_over_round(draft: f64, convex_radius: f64) {
 
     all_fixes();
     let prism = |y0, y1, z0, z1, direction, distance| {
-        let points = [
-            [0.0, y0, z0],
-            [0.0, y1, z0],
-            [0.0, y1, z1],
-            [0.0, y0, z1],
-        ];
+        let points = [[0.0, y0, z0], [0.0, y1, z0], [0.0, y1, z1], [0.0, y0, z1]];
         let profile: Vec<_> = (0..4)
             .map(|i| Curve::Line {
                 start: points[i],
@@ -13370,8 +13365,9 @@ fn draft_fold_round_over_round(draft: f64, convex_radius: f64) {
         let chain = tangent_chain(&body, None, &picks, &[], 2.0 * PI / 180.0)
             .unwrap()
             .members;
-        blend(&body, Blend::Round, &chain, &[radius], &[], Corners::Filled)
-            .unwrap_or_else(|e| panic!("draft {draft}, convex R{convex_radius}, round R{radius}: {e:?}"));
+        blend(&body, Blend::Round, &chain, &[radius], &[], Corners::Filled).unwrap_or_else(|e| {
+            panic!("draft {draft}, convex R{convex_radius}, round R{radius}: {e:?}")
+        });
         body.check_solid().unwrap();
         let report = body.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{}", report.text);
