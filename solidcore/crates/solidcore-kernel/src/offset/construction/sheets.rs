@@ -801,10 +801,95 @@ fn smooth_pole_boundary(ps: &[Vec<Patch>], side: PoleSide) -> Result<Option<(Vec
     Ok(Some((pole, n_hat)))
 }
 
+/// Source-patch data shared by every sample and every offset refinement round.
+/// Derivative construction and pole factoring scale with source patches, rather than
+/// with the growing tensor grid of interpolation points.
+struct OffsetSamples {
+    range: [f64; 4],
+    p: Bernstein3,
+    pu: Bernstein3,
+    pv: Bernstein3,
+    w: Option<[Bernstein2; 3]>,
+    pole: Option<(PoleSide, Vec3)>,
+}
+
+impl OffsetSamples {
+    fn of(patch: &Patch) -> Result<Self> {
+        let mut p = patch.p.clone();
+        let mut w = patch.w.clone();
+        let mut pole_data = None;
+        if let Some((side, pole)) = detect_pole(patch) {
+            let (shifted, _) = shift_and_zero_pole(patch, side, pole)?;
+            if let Some(q) = div_v1_3(&side.to_v1_vec(&shifted)) {
+                p = q;
+                w = patch.w.as_ref().map(|w| side.to_v1_scalar(w));
+                pole_data = Some((side, pole));
+            }
+        }
+        Ok(Self {
+            range: patch.range,
+            pu: deriv_u3(&p),
+            pv: deriv_v3(&p),
+            p,
+            w: w.map(|w| {
+                let wu = w.deriv_u();
+                let wv = w.deriv_v();
+                [w, wu, wv]
+            }),
+            pole: pole_data,
+        })
+    }
+
+    fn at(&self, u: f64, v: f64) -> Result<(Vec3, Vec3)> {
+        let (s, t) = local(self.range, u, v);
+        let (s, t) = self.pole.map_or((s, t), |(side, _)| side.to_v1_uv(s, t));
+        let p = eval3(&self.p, s, t);
+        let pu = eval3(&self.pu, s, t);
+        let pv = eval3(&self.pv, s, t);
+        let (point, au, av) = if let Some((_, pole)) = self.pole {
+            let l = 1.0 - t;
+            match &self.w {
+                None => (pole + p * l, pu, pv * l - p),
+                Some([w, wu, wdv]) => {
+                    let wv = w.eval(s, t);
+                    let wu = wu.eval(s, t);
+                    let wdv = wdv.eval(s, t);
+                    (
+                        pole + p * (l / wv),
+                        pu * wv - p * wu,
+                        (pv * wv - p * wdv) * l - p * wv,
+                    )
+                }
+            }
+        } else {
+            match &self.w {
+                None => (p, pu, pv),
+                Some([w, wu, wdv]) => {
+                    let wv = w.eval(s, t);
+                    let wu = wu.eval(s, t);
+                    let wdv = wdv.eval(s, t);
+                    (p * (1.0 / wv), pu * wv - p * wu, pv * wv - p * wdv)
+                }
+            }
+        };
+        let n = au.cross(av);
+        let n = self.pole.map_or(n, |(side, _)| n * side.normal_sign());
+        let len = n.length();
+        if !positive(len) {
+            return Err(SolidError::Degenerate {
+                operation: OP,
+                entity: None,
+            });
+        }
+        Ok((point, n * (1.0 / len)))
+    }
+}
+
 /// The point `S` and unit normal `n` (`S_u x S_v`, normalised) of the surface whose
 /// patches are `ps` at `(u, v)`. On a patch with a collapsed boundary side (order-1 pole),
 /// factors out the vanishing boundary parameter so the exact limit normal is evaluated all
 /// the way to the pole.
+#[cfg(test)]
 fn point_and_normal(
     ub: &[f64],
     vb: &[f64],
@@ -1756,6 +1841,10 @@ pub fn certified_offset(k: &Kernel, s: &Nurb, d: f64, tol: f64) -> Result<Certif
             pole_clamps.push((side, pole + n_apex * d));
         }
     }
+    let samples = ps
+        .iter()
+        .map(|row| row.iter().map(OffsetSamples::of).collect::<Result<Vec<_>>>())
+        .collect::<Result<Vec<_>>>()?;
     let mut extra_u: Vec<f64> = Vec::new();
     let mut extra_v: Vec<f64> = Vec::new();
     for _round in 0..MAX_ROUNDS {
@@ -1781,7 +1870,11 @@ pub fn certified_offset(k: &Kernel, s: &Nurb, d: f64, tol: f64) -> Result<Certif
                 let pt = if let Some(q) = clamped {
                     q
                 } else {
-                    let (point, n) = point_and_normal(&ub, &vb, &ps, u, v)?;
+                    let sample = samples
+                        .get(span_of(&ub, u))
+                        .and_then(|row| row.get(span_of(&vb, v)))
+                        .ok_or_else(|| invalid("no patch at the parameter"))?;
+                    let (point, n) = sample.at(u, v)?;
                     point + n * d
                 };
                 row.push(pt);
@@ -3035,6 +3128,44 @@ mod tests {
         .unwrap()
     }
 
+    /// Preparation is once per source patch, independent of the refined sample grid.
+    /// The reference deliberately constructs the derivatives afresh at each point.
+    fn check_prepared_samples(s: &Nurb) {
+        let (ub, vb, ps) = patches(s).unwrap();
+        let prepared: Vec<Vec<_>> = ps
+            .iter()
+            .map(|row| row.iter().map(|p| OffsetSamples::of(p).unwrap()).collect())
+            .collect();
+        let constructions: usize = prepared.iter().map(Vec::len).sum();
+        assert_eq!(constructions, ps.iter().map(Vec::len).sum::<usize>());
+        let bits = |v: Vec3| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()];
+        let mut evaluations = 0;
+        for patch in ps.iter().flatten() {
+            let [u0, u1, v0, v1] = patch.range;
+            for i in 0..=16 {
+                for j in 0..=16 {
+                    let u = u0 + (u1 - u0) * f64::from(i) / 16.0;
+                    let v = v0 + (v1 - v0) * f64::from(j) / 16.0;
+                    let reference = point_and_normal(&ub, &vb, &ps, u, v).unwrap();
+                    let actual = prepared[span_of(&ub, u)][span_of(&vb, v)]
+                        .at(u, v)
+                        .unwrap();
+                    assert_eq!(bits(actual.0), bits(reference.0));
+                    assert_eq!(bits(actual.1), bits(reference.1));
+                    evaluations += 1;
+                }
+            }
+        }
+        assert_eq!(evaluations, constructions * 289);
+    }
+
+    #[test]
+    fn offset_samples_prepare_each_source_patch_once() {
+        for s in [parabola(false), parabola(true), elevated_quarter_cylinder(7, 3)] {
+            check_prepared_samples(&s);
+        }
+    }
+
     /// `|G - (S + d n)|` at a fresh grid of parameters, its largest value.
     fn sampled_error(s: &Nurb, g: &Nurb, d: f64) -> f64 {
         let (ub, vb, ps) = patches(s).unwrap();
@@ -3891,6 +4022,7 @@ mod tests {
         ];
         let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
         let s = Nurb::new(net.clone(), 2, 2, knots.clone(), knots.clone()).unwrap();
+        check_prepared_samples(&s);
         let k = Kernel::default();
 
         // Certified regular on both sides within the patch's minimum curvature radius
