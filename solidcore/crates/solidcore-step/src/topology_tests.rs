@@ -6636,3 +6636,32 @@ fn an_inside_out_outer_shell_is_read_facing_out() {
     faces_away(&s.brep, 0, |_| [5.0, 10.0, 15.0]);
     assert!(s.notes.iter().any(|n| n.contains("turned outward")), "{:?}", s.notes);
 }
+
+/// Cylinder projection must not turn a spline's sub-tolerance radial gap into a warning.
+/// x = r, y = 0.02 t - 0.01, z = t^2: the maximum gap is sqrt(r^2 + 0.01^2) - 14.
+#[test]
+fn spline_cylinder_gap_near_stated_tolerance_is_radial_distance() {
+    let stated = 0.05;
+    let cylinder = BSurface::Cylinder { frame: Frame { origin: [0.0; 3], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] }, radius: 14.0 };
+    let on = SurfaceEval::new(&cylinder).unwrap();
+    for (offset, within) in [(0.04999, true), (0.05003, false)] {
+        let r = 14.0 + offset;
+        let curve = BCurve::Spline { knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], points: vec![[r, -0.01, 0.0], [r, 0.0, 0.0], [r, 0.01, 1.0]] };
+        let edge = CurveEval::new(&curve).unwrap();
+        let starts = crate::kernel::Starts::default();
+        let mut gap = 0.0_f64;
+        for i in 0..=128 {
+            let t = f64::from(i) / 128.0;
+            let p = edge.point(t).unwrap();
+            let uv = on.project_with(&starts, p, None, f64::INFINITY).unwrap();
+            let q = on.point(uv).unwrap();
+            let measured = q.dist(p);
+            let exact = r.hypot(0.02 * t - 0.01) - 14.0;
+            assert!((measured - exact).abs() < 1e-12, "{t}: {measured} vs {exact}");
+            gap = gap.max(measured);
+        }
+        let maximum = r.hypot(0.01) - 14.0;
+        assert!((gap - maximum).abs() < 1e-12);
+        assert_eq!(gap <= stated, within);
+    }
+}
