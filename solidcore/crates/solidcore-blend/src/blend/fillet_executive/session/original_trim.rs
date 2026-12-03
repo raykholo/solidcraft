@@ -2,7 +2,8 @@
 
 use super::{invalid, FilletBody, FilletObject, FilletSession, SessionObjects};
 use crate::blend::fillet_executive::p3::{
-    FilletExecutive, OriginalSurfaceDeletionAccess, OriginalSurfaceTrimAccess,
+    BrepCreationAccess, FilletExecutive, FitKind, NoRoomReason, OriginalSurfaceDeletionAccess,
+    OriginalSurfaceTrimAccess,
 };
 use crate::blend::fillet_geom::p1::FilletErrorType;
 use crate::blend::fillet_geom::p6::{
@@ -223,6 +224,35 @@ impl OriginalSurfaceTrimAccess<FilletObject, FaceId> for TrimAccess<'_, '_> {
         // 'leaked' outside the fillet's boundaries are an error. The trim used to be
         // dropped then, and the fillet's faces merged into the body left whole.
         if leaked {
+            // A leaking selection alone is a trim defect. When the ball is beyond
+            // the first boundary of its supports, however, this is the unbuilt
+            // consumption of the adjoining faces (including earlier blends).
+            // Size that refusal from the boundary, never by retrying the blend.
+            let solver = FilletObject::Solver(id);
+            if let Some(fit) = self.objects.creation_solver_fit(solver)? {
+                if let Some([a, b]) = fit.offsets {
+                    if let Some(bound) = self
+                        .objects
+                        .creation_largest_size_on_its_faces(k, solver, None)?
+                    {
+                        if bound.kind == FitKind::Radius
+                            && a.abs().max(b.abs()) > bound.size + fit.tolerance
+                        {
+                            executive.note_open_fit(
+                                self.objects,
+                                true,
+                                bound.size,
+                                bound.kind,
+                                solver,
+                            )?;
+                            return executive.record_no_room(
+                                NoRoomReason::RailLeavesFace,
+                                "Fillet Error: a rail crosses the boundary of its support and the trim cannot consume the adjoining faces (the blend is larger than the faces allow)",
+                            );
+                        }
+                    }
+                }
+            }
             executive.error.note_error(
                 FilletErrorType::BadMerge,
                 Some(

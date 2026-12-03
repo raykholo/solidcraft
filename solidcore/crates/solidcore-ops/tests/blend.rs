@@ -13310,3 +13310,52 @@ fn fillet_on_slot_cut_by_wide_planar_sheet_reimports_and_certifies() {
         );
     }
 }
+
+/// A rib's R1.25 root blends end 1.25 from the wall. The top rail
+/// first reaches those ends at 3.5 - 1.25 = 2.25, independently of
+/// the rib width. A larger round must consume them or name that bound.
+#[test]
+fn rib_top_round_crossing_root_blend_ends_names_its_fit() {
+    rig_fixes();
+    let join = |a, b| {
+        solidcore_ops::boolean::boolean(a, b, solidcore_ops::BooleanOp::Union)
+            .unwrap()
+            .unwrap()
+    };
+    for side_rounds in [false, true] {
+        let b = join(
+            join(
+                make_box([-20.0, -15.0, 0.0], [40.0, 30.0, 3.0]).unwrap(),
+                make_box([18.0, -15.0, 3.0], [2.0, 30.0, 17.0]).unwrap(),
+            ),
+            make_box([14.5, -0.6, 3.0], [3.5, 1.2, 12.0]).unwrap(),
+        );
+        if side_rounds {
+            let edges = [
+                edge_at(&b, [18.0, 0.6, 9.0]),
+                edge_at(&b, [18.0, -0.6, 9.0]),
+            ];
+            blend(&b, Blend::Round, &edges, &[1.25], &[], Corners::Filled).unwrap();
+        }
+        for radius in [2.2, 2.5] {
+            let copy = b.copy().unwrap();
+            let edge = edge_at(&copy, [14.5, 0.0, 15.0]);
+            let result = blend(&copy, Blend::Round, &[edge], &[radius], &[], Corners::Filled);
+            if side_rounds && radius > 2.25 {
+                match result {
+                    Err(Error::TooLarge { size, kind, why, .. }) => {
+                        assert_eq!(kind, FitKind::Radius);
+                        assert_eq!(why, Some(solidcore_ops::RoomReason::RailLeavesFace));
+                        // Open fit: the kernel subtracts its tolerance margin.
+                        assert!(size <= 2.25 && size > 2.24, "fit {size}");
+                    }
+                    Ok(_) => assert!(copy.check(CheckLevel::All).unwrap().is_valid()),
+                    other => panic!("expected consumption or a sized refusal: {other:?}"),
+                }
+            } else {
+                result.unwrap();
+                assert!(copy.check(CheckLevel::All).unwrap().is_valid());
+            }
+        }
+    }
+}
