@@ -2044,12 +2044,14 @@ pub(crate) fn stitch_faces_exact_sweep(
     b: &mut Brep,
     xsect_tol_3d: f64,
     identity: Option<crate::query::brep::BrepIdentity<'_>>,
+    outside: Option<FaceuseId>,
 ) -> Result<StitchOutcome> {
     let mut lockit = LockBrepBox::new(k, b)?;
     let b = lockit.brep();
     let mut callback = DefaultStitchCallback::new();
     let mut stitch = Stitch::new(&mut callback, xsect_tol_3d, true, true);
     stitch.query_identity = identity;
+    stitch.outside = outside;
     stitch.fast_edge_compare = true;
     stitch.ignore_problems = true;
     stitch.squeeze_small_edges = false;

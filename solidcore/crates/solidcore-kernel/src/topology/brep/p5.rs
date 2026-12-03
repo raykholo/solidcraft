@@ -3308,6 +3308,7 @@ pub(crate) fn stitch_and_orient_exact_sweep(
     k: &mut Kernel,
     b: &mut Brep,
     identity: Option<crate::query::brep::BrepIdentity<'_>>,
+    outside: Option<FaceuseId>,
 ) -> Result<()> {
     k.check_cancelled(OP)?;
     let raises = StitchRaises::before(b);
@@ -3316,7 +3317,7 @@ pub(crate) fn stitch_and_orient_exact_sweep(
     } else {
         initial_stitch_tolerance(b.tolerance(), -0.1)
     };
-    let outcome = super::p4::stitch_faces_exact_sweep(k, b, tol, identity)?;
+    let outcome = super::p4::stitch_faces_exact_sweep(k, b, tol, identity, outside)?;
     let lamina = outcome.lamina_edges as usize;
     let covered = raises.covered(k, b)?;
     let joined = raises.joined(b);

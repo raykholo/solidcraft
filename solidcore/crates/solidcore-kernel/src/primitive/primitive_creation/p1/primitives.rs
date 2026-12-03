@@ -364,7 +364,7 @@ fn stitch_faces_of(
 /// Stitches a capped linear sweep whose walls and caps share identical profile curves strictly
 /// within `b.tolerance()`, without squeezing short profile edges or splitting edges at nearby
 /// vertices.
-fn stitch_exact_sweep(k: &mut Kernel, b: &mut Brep) -> Result<()> {
+fn stitch_exact_sweep(k: &mut Kernel, b: &mut Brep, outside: Option<FaceuseId>) -> Result<()> {
     use crate::query::brep::BrepIdentity;
     use crate::topology::brep::p5::stitch_and_orient_exact_sweep;
     let keys = |object| {
@@ -374,7 +374,7 @@ fn stitch_exact_sweep(k: &mut Kernel, b: &mut Brep) -> Result<()> {
         keys: &keys,
         ..BrepIdentity::default()
     });
-    stitch_and_orient_exact_sweep(k, b, identity)
+    stitch_and_orient_exact_sweep(k, b, identity, outside)
 }
 
 /// Stitches the walls of an uncapped sweep, whose lamina edges are the profile's two
@@ -1520,7 +1520,8 @@ impl PrimitiveCreation {
             let mut analytic_domain = Extent2d::from_bounds(0.0, 0.0, 1.0, distance);
             // A single full-circle sweep into an empty B-rep makes the same convex right cylinder
             // as `create_cylinder`, so `stitch_solid` can orient its shell without a closing ray.
-            let was_empty = cap_ends && curves.len() == 1 && is_empty(brep);
+            let empty_sweep = cap_ends && is_empty(brep);
+            let was_empty = empty_sweep && curves.len() == 1;
             let mut single_cylinder: Option<FaceId> = None;
             for curve in &curves {
                 let interval = match curve.kind() {
@@ -1627,7 +1628,8 @@ impl PrimitiveCreation {
                 create_face_strict(k, brep, surface, domain)?;
             }
             if cap_ends {
-                planar_faces(k, brep, self.region(), &curves, brep.tolerance())?;
+                let start_caps =
+                    planar_faces(k, brep, self.region(), &curves, brep.tolerance())?;
                 let mut translation = Axis2Placement::IDENTITY;
                 translation.translate(sweep_dir * distance);
                 let mut end_curves = Vec::new();
@@ -1636,7 +1638,8 @@ impl PrimitiveCreation {
                     copy.transform(k, &translation, None)?;
                     end_curves.push(copy);
                 }
-                planar_faces(k, brep, self.region(), &end_curves, brep.tolerance())?;
+                let end_caps =
+                    planar_faces(k, brep, self.region(), &end_curves, brep.tolerance())?;
                 let outside = if brep.face_list().len() == 3 {
                     single_cylinder.and_then(|side| {
                         side_away_from(k, brep, (side, [0.25, 0.5]), (side, [0.75, 0.5]))
@@ -1647,7 +1650,32 @@ impl PrimitiveCreation {
                 if outside.is_some() {
                     stitch_solid(k, brep, outside)?;
                 } else {
-                    stitch_exact_sweep(k, brep)?;
+                    // All walls lie between the two cap planes, including concave profiles
+                    // and holes. The side of a start cap away from the end plane is outside.
+                    // An existing body may enclose the sweep, so it cannot use this proof.
+                    let outside = if empty_sweep {
+                        start_caps.first().zip(end_caps.first()).and_then(|(&start, &end)| {
+                            side_away_from(k, brep, (start, [0.5, 0.5]), (end, [0.5, 0.5]))
+                        })
+                    } else {
+                        None
+                    };
+                    stitch_exact_sweep(k, brep, outside)?;
+                    if outside.is_some() {
+                        // Classification used to populate these lazily on whichever faces
+                        // its rays reached. Build the same UV data explicitly, independent
+                        // of the classifier's choice of ray. Trims remain necessary for
+                        // subsequent face queries, even though orientation is already known.
+                        for edge in brep.edge_list().to_vec() {
+                            let uses = brep.edge(edge)?.edgeuses.clone();
+                            for eu in uses {
+                                let fetched = crate::topology::edgeuse::p3::get_or_create_uv_trim_curve(
+                                    k, brep, eu, false, false, true,
+                                )?;
+                                ignore_status(fetched.status)?;
+                            }
+                        }
+                    }
                 }
             } else {
                 // the profile's two copies stay open: the walls are a sheet
@@ -2097,6 +2125,42 @@ mod tests {
     use super::*;
     use crate::topology::topology_traverser::Marks;
     use crate::topology::{Face, ShellId};
+
+    /// The six-sided concave profile is a single prism: its cap planes separate
+    /// the entire solid from the exterior even though the walls are not convex.
+    #[test]
+    fn capped_concave_sweep_knows_outside_and_builds_trims_without_rays() {
+        for height in [3.0, -3.0] {
+            let mut k = Kernel::default();
+            let mut b = Brep::new();
+            let points = [
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(4.0, 0.0, 0.0),
+                Vec3::new(4.0, 1.0, 0.0),
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::new(1.0, 4.0, 0.0),
+                Vec3::new(0.0, 4.0, 0.0),
+            ];
+            let curves = points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(&a, &b)| {
+                    Curve::from(Line::create_line_segment(3, a, b, None).unwrap())
+                })
+                .collect();
+            PrimitiveCreation::new(None, 0, true)
+                .create_linear_sweep(&mut k, &mut b, curves, Vec3::Z, height, true)
+                .unwrap();
+            assert_eq!(k.work_counters.infinite_region_searches(), 0);
+            assert_eq!(crate::topology::brep::p1::regions(&b, None).unwrap().len(), 2);
+            assert_eq!(b.face_list().len(), 8);
+            for &edge in b.edge_list() {
+                for &eu in &b.edge(edge).unwrap().edgeuses {
+                    assert!(b.edgeuse(eu).unwrap().uv_trim_curve.is_some());
+                }
+            }
+        }
+    }
 
     /// SolidCraft #11394's cubic, `shift` along x, as drawn or the other way round.
     fn near_straight_cubic(shift: f64, reversed: bool) -> Curve {
