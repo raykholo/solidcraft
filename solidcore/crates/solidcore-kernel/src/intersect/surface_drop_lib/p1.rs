@@ -1884,13 +1884,8 @@ mod tests {
                 let mut start = point(a);
                 let mut end = point(b);
                 let before = [start.uv_pd, end.uv_pd];
-                changed += usize::from(start.fix_boundary_tangents(
-                    &domain,
-                    &mut end,
-                    0.001,
-                    0.001,
-                    1e-5,
-                ));
+                changed +=
+                    usize::from(start.fix_boundary_tangents(&domain, &mut end, 0.001, 0.001, 1e-5));
                 assert_eq!([start.uv_pd, end.uv_pd], before);
             }
             assert_eq!(changed, 0, "reach {reach}");
