@@ -51,7 +51,7 @@
 //! Deviations: none. Sizes are bounded by [`MAX_DEGREE`] and [`MAX_SPANS`].
 
 use crate::error::{Result, SolidError};
-use crate::math::{det, Vec3};
+use crate::math::{Vec3, det};
 use crate::nurbs::crv_basic::Curve as NCurve;
 use crate::nurbs::math::{CPoint, NOW};
 
@@ -504,11 +504,7 @@ fn speed(s: &[H], t: f64) -> f64 {
         (point(m) - point(a)) * (a[3] / m[3] * p / t)
     };
     let v = d.length();
-    if v.is_finite() {
-        v
-    } else {
-        0.0
-    }
+    if v.is_finite() { v } else { 0.0 }
 }
 
 /// A Bézier span split at `t` by de Casteljau's construction on its homogeneous points.
@@ -1859,7 +1855,7 @@ mod tests {
         for (original, section) in originals.iter().zip(&runs) {
             assert_eq!(section.len(), 1);
             for j in 0..=40 {
-                let u = j as f64 / 40.0;
+                let u = f64::from(j) / 40.0;
                 assert!(at(original, u).distance(at(&section[0].curve, u)) < 1e-12);
             }
         }
@@ -2343,8 +2339,10 @@ mod tests {
         use crate::curve::curve::Curve;
         use crate::nurbs::b_spline_curve::BSplineCurve;
         use crate::sweep::api_surfaces::create_skin_primitive;
-        use crate::topology::brep::validation::{check_brep, CheckLevel};
-        let data: &[(f64, &[[f64; 2]], &[[f64; 2]])] = &[
+        use crate::topology::brep::validation::{CheckLevel, check_brep};
+        // A section: its height, then the crown's fit points and the sides' corners.
+        type Section<'a> = (f64, &'a [[f64; 2]], &'a [[f64; 2]]);
+        let data: &[Section] = &[
             (
                 0.0,
                 &[
