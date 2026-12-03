@@ -2917,6 +2917,25 @@ fn after_a_dimension_is_applied_the_status_shows_the_tool_is_still_on() {
     crate::dim_view::cancel();
 }
 
+/// D pressed straight after Enter applies a dimension starts the next one: the tool that stayed on
+/// is kept, not closed as a second press of its own key closes a running tool (#22915). A pick then
+/// lands on the next dimension.
+#[test]
+fn d_starts_the_next_dimension_right_after_one_is_applied() {
+    let mut h = line([25., 0.]);
+    h.step(&json!({"key":"D"})).unwrap();
+    h.step(&json!({"click":{"world":[12.5,0,0]}})).unwrap();
+    type_value(&mut h, "30");
+    h.step(&json!({"key":"Enter"})).unwrap();
+    assert!(!crate::dim_view::editing());
+    h.step(&json!({"key":"D"})).unwrap();
+    assert_eq!(h.app.tool.as_ref().map(|t| t.cmd), Some("sketch.dimension"), "D right after Enter keeps the Dimension tool on");
+    assert!(h.app.tool.as_ref().is_some_and(|t| t.picks.is_empty()), "the tool waits for the next picks");
+    h.step(&json!({"click":{"world":[5.0,0,0]}})).unwrap();
+    assert_eq!(h.app.tool.as_ref().map(|t| t.picks.len()), Some(1), "the next pick starts the next dimension");
+    crate::dim_view::cancel();
+}
+
 /// A 20 mm line near the top of the drawable area: room below its dimension's text whatever
 /// panels dock around the view.
 fn roomy_line() -> Harness {

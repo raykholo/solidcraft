@@ -239,7 +239,16 @@ fn shown_error(id: &str, e: &str) -> String {
     crate::friendly_error(id, e).replacen(&format!("{label}: value: "), &format!("{label}: "), 1)
 }
 
+/// Right after a value is applied the Dimension tool stays on with no picks, waiting for the next
+/// dimension. Its key then starts that dimension and keeps the tool on, instead of closing it.
+/// Consumes the wait on every press, so a later press closes the tool as before (#22915).
+pub(crate) fn keep_next_dimension(app: &SolveApp) -> bool {
+    let waiting = NEXT_IDLE.replace(false);
+    waiting && app.tool.as_ref().is_some_and(|t| t.kind == crate::tools::Kind::Dimension && t.picks.is_empty() && t.point_picks.is_empty())
+}
+
 pub fn cancel() {
+    NEXT_IDLE.set(false);
     EDIT.with(|edit| *edit.borrow_mut() = None);
     PLACEMENT.with(|preview| *preview.borrow_mut() = None);
     CONSUMED_OUTSIDE_PRESS.set(false);
@@ -588,6 +597,8 @@ thread_local! {
     /// The half-axis of an ellipse the last placed draft for these picks in this sketch
     /// measured (see `previous_axis`).
     static AXIS: RefCell<Option<(u64, Vec<String>, String)>> = const { RefCell::new(None) };
+    /// A value was applied and the Dimension tool stayed on with no picks (see `keep_next_dimension`).
+    static NEXT_IDLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Value texts of finished sketches' shown dimensions (Show Dimensions), as the model view
     /// drew them last frame: sketch, constraint id, parameter (None: driven), text box.
     static MODEL: RefCell<Vec<ModelDim>> = const { RefCell::new(Vec::new()) };
@@ -1933,6 +1944,7 @@ fn settle(app: &mut SolveApp, mut e: Edit, done: Option<bool>, escaped: bool) {
                     // do once they finish; the confirmation alone read as the tool having ended,
                     // so its own shortcut (which closes a running tool) seemed to do nothing (#22915).
                     if app.tool.as_ref().is_some_and(|t| t.kind == crate::tools::Kind::Dimension) {
+                        NEXT_IDLE.set(true);
                         app.set_tool_hint(solidcraft_ui_text::format("sketch.dimension_applied_next", &[("applied", &status)]));
                     } else {
                         app.set_status(status, false);
@@ -1949,6 +1961,7 @@ fn settle(app: &mut SolveApp, mut e: Edit, done: Option<bool>, escaped: bool) {
 /// The Dimension tool starts over (its picks became a dimension, or were cancelled).
 fn clear_picks(app: &mut SolveApp) {
     AXIS.with(|axis| *axis.borrow_mut() = None);
+    NEXT_IDLE.set(false);
     if let Some(tool) = app.tool.as_mut().filter(|t| t.kind == crate::tools::Kind::Dimension) {
         tool.picks.clear();
         tool.point_picks.clear();

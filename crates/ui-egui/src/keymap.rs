@@ -667,6 +667,11 @@ pub fn press(app: &mut SolveApp, key: &str, repeat: bool) {
             if repeat {
                 return;
             }
+            // Right after a dimension is applied, the Dimension tool waits for its next picks:
+            // its key starts that dimension, so it is kept on rather than closed (#22915).
+            if crate::dim_view::keep_next_dimension(app) {
+                return;
+            }
             if crate::toolbar::end_running_command(app, resolved) {
                 return;
             }
