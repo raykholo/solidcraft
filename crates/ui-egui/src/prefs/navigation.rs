@@ -475,7 +475,7 @@ fn button_rows(app: &mut SolveApp, ui: &mut egui::Ui) {
         msg!("prefs.gesture_pan"),
         msg!("prefs.gesture_zoom"),
     ]
-    .map(solidcraft_ui_text::tr);
+    .map(solidcraft_ui_text::Msg::tr);
     let keys = [tr!("nav.buttons.no_key"), tr!("prefs.shift"), "Ctrl/Cmd", "Alt/Option"];
     let columns = [
         ui_kit::Column::new(tr!("ui.3d_mouse_buttons"), 1.0)
