@@ -667,10 +667,8 @@ pub fn loop_free(a: &Piece, b: &Piece) -> bool {
     let cosine = dot(ca.axis, cb.axis);
     // acos is decreasing: widen in cosine space before converting to angles.
     // An undecidable comparison must keep subdividing, never certify a leaf.
-    let lower = det::acos((cosine + COSINE_ROUNDOFF).clamp(-1.0, 1.0))
-        - ANGLE_ROUNDOFF;
-    let upper = det::acos((cosine - COSINE_ROUNDOFF).clamp(-1.0, 1.0))
-        + ANGLE_ROUNDOFF;
+    let lower = det::acos((cosine + COSINE_ROUNDOFF).clamp(-1.0, 1.0)) - ANGLE_ROUNDOFF;
+    let upper = det::acos((cosine - COSINE_ROUNDOFF).clamp(-1.0, 1.0)) + ANGLE_ROUNDOFF;
     let spread = ca.angle + cb.angle + 1e-9;
     lower > spread && upper < std::f64::consts::PI - spread
 }

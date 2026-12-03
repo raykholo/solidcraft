@@ -485,6 +485,9 @@ fn cone_encloses_angles_below_acos_resolution() {
     let vertical = square([0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     let a = horizontal.bezier_pieces(0).unwrap();
     let b = vertical.bezier_pieces(0).unwrap();
-    assert!(loop_free(&a[0], &b[0]), "transverse planes remain decidable");
+    assert!(
+        loop_free(&a[0], &b[0]),
+        "transverse planes remain decidable"
+    );
     assert!(!loop_free(&a[0], &a[0]));
 }
