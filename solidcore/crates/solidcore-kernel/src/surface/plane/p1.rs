@@ -2840,8 +2840,7 @@ mod tests {
                 .unwrap(),
             );
             let natural = curve.natural_interval();
-            let interval =
-                Extent1d::from_min_max(natural.evaluate(0.13), natural.evaluate(0.87));
+            let interval = Extent1d::from_min_max(natural.evaluate(0.13), natural.evaluate(0.87));
             let out = plane
                 .drop_curve(&k, &domain, &curve, &interval, 1e-5, false, true, None)
                 .unwrap();
@@ -2849,11 +2848,9 @@ mod tests {
             assert_eq!(out.max_approx_dev, 0.0);
             assert!(out.max_drop_to_surf < 1e-12);
             let uv = &out.uv_curves[0];
-            assert!(uv.natural_interval().are_equal_bounds(
-                interval.min(),
-                interval.max(),
-                1e-14,
-            ));
+            assert!(uv
+                .natural_interval()
+                .are_equal_bounds(interval.min(), interval.max(), 1e-14,));
             for i in 0..=128 {
                 let t = interval.evaluate(f64::from(i) / 128.0);
                 let p = uv.evaluate_point(&k, t).unwrap();
