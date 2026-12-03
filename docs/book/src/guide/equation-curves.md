@@ -149,6 +149,12 @@ in it; change them and click **OK**.
   `360` along x in a new curve, and every `2 * pi` in an older radians curve.
 - **The circle has a gap.** Starting at `0`, use `360` for `sin(t)` and `cos(t)` in a new curve.
   Use `2 * pi` or `360 deg` for a curve that reads `t` in radians.
+- **A tooth or spiral splits into several profiles when replaying an older script.** New curves
+  read bare trig arguments in degrees. For an involute whose parameter runs from `0` to
+  `0.648518158`, write `cos(t rad)` and `sin(t rad)` everywhere, keeping the factors `t`
+  outside those functions unchanged. Bare `cos(t)` and `sin(t)` describe different geometry
+  and can make the flanks cross. Opening an existing saved design preserves its convention;
+  replaying commands creates new curves.
 - **A rule is rejected.** Use `*` for multiply (`2 * t`, not `2t`), and close every bracket.
 
 ## For scripts and agents

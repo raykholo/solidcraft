@@ -486,3 +486,43 @@ fn new_and_migrated_equation_curves_keep_their_own_angle_convention() {
     assert!(curve_points(&reopened, legacy).iter().all(|p| (p.y - (1.0 + 90.0_f64.sin())).abs() < 1e-12));
     assert!(curve_points(&reopened, new).iter().all(|p| (p.y - 1.0).abs() < 1e-12));
 }
+
+/// #23508: the involute parameter is a number measured in radians. Replaying a script
+/// with bare trig arguments under the degrees convention describes a different, crossing loop.
+#[test]
+fn involute_tooth_with_explicit_radians_and_legacy_equations_is_one_body() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+    let x = "(18.793852 * (cos(t rad) + t * sin(t rad))) * 0.995637267 + (18.793852 * (sin(t rad) - t * cos(t rad))) * 0.09330827";
+    let y = "-(18.793852 * (cos(t rad) + t * sin(t rad))) * 0.09330827 + (18.793852 * (sin(t rad) - t * cos(t rad))) * 0.995637267";
+    let mut ids = Vec::new();
+    for y in [y.to_string(), format!("-({y})")] {
+        let r = run(&mut s, "sketch.equation_curve", json!({"x": x, "y": y, "start": 0, "end": 0.648518158}));
+        ids.push(r["curve"].as_str().unwrap().to_string());
+    }
+    run(&mut s, "sketch.line", json!({"points": [format!("{}.end", ids[0]), format!("{}.end", ids[1])]}));
+    run(&mut s, "sketch.line", json!({"points": [format!("{}.start", ids[1]), [16.925834, 1.586241], [16.925834, -1.586241], format!("{}.start", ids[0])]}));
+    run(&mut s, "sketch.finish", json!({}));
+    // Also rebuild an old file containing the original bare-radian expressions.
+    let mut legacy: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    legacy["format"] = json!("solidcraft/66");
+    legacy.as_object_mut().unwrap().remove("format_pending");
+    for record in legacy["features"][0]["sketch"]["equations"].as_array_mut().unwrap() {
+        let mut flat = record.as_object_mut().unwrap().remove("degrees").unwrap();
+        for axis in ["x", "y"] {
+            flat[axis] = json!(flat[axis].as_str().unwrap().replace("t rad", "t"));
+        }
+        *record = flat;
+    }
+    let reopened = Session::new(solidcraft_doc::Document::from_json(&legacy.to_string()).unwrap());
+    for mut session in [s, reopened] {
+        assert_eq!(solidcraft_sketch::find_profiles(&solved(&session)).len(), 1);
+        run(&mut session, "solid.extrude", json!({"sketch": "S", "distance": 10}));
+        no_trouble(&session);
+        assert_eq!(session.model.state().bodies.len(), 1);
+        // Green's theorem: each flank contributes r² t³/3 times the rotation determinant;
+        // add the four closing line cross products. Area = 15.4265457 mm². Allow the
+        // equation fit's 0.01 mm deviation along the boundary, rather than release output.
+        near(volume(&mut session), 154.265457, 0.02);
+    }
+}
