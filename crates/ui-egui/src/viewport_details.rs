@@ -10,7 +10,7 @@ use solidcraft_engine::{
 };
 
 fn tr(msg: solidcraft_ui_text::Msg) -> String {
-    solidcraft_ui_text::tr(msg).to_owned()
+    solidcraft_ui_text::locale().tr(msg).to_owned()
 }
 fn field(id: &str, label: &str, value: DetailValue) -> DetailSetting {
     DetailSetting { id: id.into(), label: solidcraft_ui_text::tr_by_id(label).to_owned(), value, enabled: true, stacked: false }

@@ -32,7 +32,7 @@ impl Mode {
         Mode::ALL.into_iter().find(|m| m.id() == s)
     }
     pub fn label(self) -> &'static str {
-        solidcraft_ui_text::tr(match self {
+        solidcraft_ui_text::locale().tr(match self {
             Mode::Ask => msg!("ui.ai_mode_ask"),
             Mode::Edits => msg!("ui.ai_mode_edits"),
             Mode::All => msg!("ui.ai_mode_all"),
@@ -127,7 +127,7 @@ impl ServiceTier {
     }
 
     pub(super) fn label(self) -> &'static str {
-        solidcraft_ui_text::tr(match self {
+        solidcraft_ui_text::locale().tr(match self {
             Self::Default => msg!("ui.agent_chat_service_tier_default"),
             Self::Fast => msg!("ui.agent_chat_service_tier_fast"),
             Self::Ultrafast => msg!("ui.agent_chat_service_tier_ultrafast"),
