@@ -60,6 +60,26 @@ command that was running and didn't finish.
   `SOLIDCRAFT_WATCHDOG=1` keeps it on there too.
 - The crash still leaves its report, listed in Crash Reports as any other.
 
+## Windows crashes when opening a viewport context menu
+
+Reports from versions 0.50.0–0.51.2 describe an immediate exit when right-clicking a
+face or body with Vulkan, including Intel Iris Xe on Windows 11 and NVIDIA GeForce
+940MX. The reports alone do not establish which driver or rendering operation failed.
+
+Windows Automatic graphics selection now uses Direct3D 12 alone. First try the same
+design and right-click in a current released build with **Preferences ▸ Graphics ▸
+Graphics API** set to Automatic, then restart. Remove any `WGPU_BACKEND` environment
+override for that comparison: it takes precedence over Preferences. An explicit Vulkan
+choice still loads Vulkan. The change to Automatic avoids that backend, but does not
+prove that the reported context-menu crash is fixed.
+
+If it still crashes, keep the crash report and record the release version, Windows
+version, GPU and driver version, display scaling, installation method and actual graphics
+backend. Include whether the same action works with Direct3D 12 and whether a new plain
+box also triggers it. Review reports for private paths and design data before sharing.
+A native exception report or dump is needed to distinguish a driver failure from an
+application error; a command replay alone may not reproduce a viewport interaction.
+
 ## Where they are
 
 `<data dir>/solidcraft/crashes/`, next to the recovery folder:
