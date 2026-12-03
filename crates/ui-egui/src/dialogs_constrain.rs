@@ -71,7 +71,7 @@ pub(crate) fn shape(s: &SnapPt) -> RefShape {
 
 /// A rule's name in the user's language.
 pub(crate) fn label(c: Constraint) -> &'static str {
-    solidcraft_ui_text::tr(match c {
+    solidcraft_ui_text::locale().tr(match c {
         Constraint::Mate => msg!("constrain.rule_mate"),
         Constraint::Flush => msg!("constrain.rule_flush"),
         Constraint::Distance => msg!("constrain.rule_distance"),

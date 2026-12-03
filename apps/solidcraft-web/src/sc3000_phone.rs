@@ -70,47 +70,47 @@ impl Phone {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
             ui.set_max_width((ctx.content_rect().width() - t.space_16 * 3.0).clamp(t.form_card_width / 3.0, t.form_card_width * 1.5));
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - t.space_24 * 4.0).max(t.space_24)).show(ui, |ui| {
-                ui.heading(solidcraft_ui_text::tr!("sc3000.phone.title"));
+                ui.heading(solidcraft_ui_egui::tr!("sc3000.phone.title"));
                 ui.add_space(t.space_12);
                 match step {
                     Step::Number => {
                         let countries = [
-                            solidcraft_ui_text::tr!("sc3000.phone.us"),
-                            solidcraft_ui_text::tr!("sc3000.phone.uk"),
-                            solidcraft_ui_text::tr!("sc3000.phone.de"),
-                            solidcraft_ui_text::tr!("sc3000.phone.jp"),
-                            solidcraft_ui_text::tr!("sc3000.phone.other"),
+                            solidcraft_ui_egui::tr!("sc3000.phone.us"),
+                            solidcraft_ui_egui::tr!("sc3000.phone.uk"),
+                            solidcraft_ui_egui::tr!("sc3000.phone.de"),
+                            solidcraft_ui_egui::tr!("sc3000.phone.jp"),
+                            solidcraft_ui_egui::tr!("sc3000.phone.other"),
                         ];
                         ui_kit::choice_row(
                             ui,
-                            solidcraft_ui_text::tr!("sc3000.phone.country"),
+                            solidcraft_ui_egui::tr!("sc3000.phone.country"),
                             "sc3000_phone_country",
                             &mut self.country,
                             &countries,
                         );
                         private_field(ui, "sc3000.phone.number", &mut self.number, 64);
-                        if ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.phone.send"), ui_kit::Button::Normal).clicked() {
+                        if ui_kit::button(ui, solidcraft_ui_egui::tr!("sc3000.phone.send"), ui_kit::Button::Normal).clicked() {
                             self.send_code();
                         }
                     }
                     Step::Code => {
-                        ui.label(solidcraft_ui_text::tr!("sc3000.phone.enter"));
+                        ui.label(solidcraft_ui_egui::tr!("sc3000.phone.enter"));
                         private_field(ui, "sc3000.phone.code", &mut self.code, 6);
-                        ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.phone.any")).small().color(t.text_dim));
-                        if ui_kit::button(ui, solidcraft_ui_text::tr!("sc3000.phone.verify"), ui_kit::Button::Normal).clicked() {
+                        ui.label(egui::RichText::new(solidcraft_ui_egui::tr!("sc3000.phone.any")).small().color(t.text_dim));
+                        if ui_kit::button(ui, solidcraft_ui_egui::tr!("sc3000.phone.verify"), ui_kit::Button::Normal).clicked() {
                             verified = self.verify();
                         }
                     }
                 }
                 ui.add_space(t.space_12);
-                ui.label(solidcraft_ui_text::tr!("sc3000.phone.terms"));
-                ui_kit::checkbox(ui, solidcraft_ui_text::tr!("sc3000.phone.calls"), &mut self.surprise_calls);
-                if ui.link(solidcraft_ui_text::tr!("sc3000.phone.skip")).clicked() {
+                ui.label(solidcraft_ui_egui::tr!("sc3000.phone.terms"));
+                ui_kit::checkbox(ui, solidcraft_ui_egui::tr!("sc3000.phone.calls"), &mut self.surprise_calls);
+                if ui.link(solidcraft_ui_egui::tr!("sc3000.phone.skip")).clicked() {
                     self.skip(now);
                 }
             });
             ui.separator();
-            ui.label(egui::RichText::new(solidcraft_ui_text::tr!("sc3000.phone.footer")).small().color(t.text_dim));
+            ui.label(egui::RichText::new(solidcraft_ui_egui::tr!("sc3000.phone.footer")).small().color(t.text_dim));
         });
         if response.should_close() && !verified {
             self.skip(now);
