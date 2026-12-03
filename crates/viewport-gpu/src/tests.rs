@@ -280,3 +280,56 @@ fn the_window_device_request_fits_the_adapter_and_opens() {
         assert!(view::reversed_depth(Some(depth)));
     }
 }
+
+/// A rational quarter-cylinder between a flat end and z = -30 - x, the mitred
+/// end of a 45-degree path corner (#22908). Check every evaluated vertex, including
+/// interior vertices which have no fixed boundary position to mask a shader error.
+/// The shader's variable-backed basis arrays already fix the NVIDIA Vulkan defect
+/// (#18685); this case exercises its curved swept-wall geometry on the GPU.
+#[test]
+fn a_mitred_tube_patch_keeps_its_gpu_vertices_on_the_cylinder() {
+    let Some(gpu) = gpu() else { return };
+    let mut plan = TessPlan::default();
+    let mut expected = Vec::new();
+    let weight = std::f64::consts::FRAC_1_SQRT_2;
+    for radius in [50.0, 47.6] {
+        let mut ctrl = Vec::new();
+        for end in [false, true] {
+            for (x, y, w) in [(radius, 0.0, 1.0), (radius, radius, weight), (0.0, radius, 1.0)] {
+                let z = if end { -30.0 - x } else { 0.0 };
+                ctrl.push([(60.0 + x) * w, y * w, z * w, w]);
+            }
+        }
+        let surface = plan.surfaces.len() as u32;
+        plan.surfaces.push(EvalSurface::nurbs(
+            [2, 1],
+            [vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
+            [3, 2],
+            ctrl,
+        ));
+        let mut uv = Vec::new();
+        for j in 0..=16 {
+            let v = f64::from(j) / 16.0;
+            for i in 0..=32 {
+                let u = f64::from(i) / 32.0;
+                uv.push([u, v]);
+                // Rational quadratic Bernstein form of a quarter circle, independent
+                // of the shader's span search and B-spline basis recurrence.
+                let a = (1.0 - u) * (1.0 - u);
+                let b = 2.0 * u * (1.0 - u) * weight;
+                let c = u * u;
+                let x = radius * (a + b) / (a + b + c);
+                let y = radius * (b + c) / (a + b + c);
+                expected.push(Vec3::new(60.0 + x, y, v * (-30.0 - x)));
+            }
+        }
+        plan.faces.push(solidcore_tess::FacePlan { face: surface, surface: Some(surface), uv, ..Default::default() });
+    }
+    let mesh = ok(gpu.evaluate(&plan));
+    assert_eq!(mesh.positions.len(), expected.len());
+    for (index, (actual, want)) in mesh.positions.iter().zip(expected).enumerate() {
+        // At coordinates below 128 mm, 0.0001 mm allows f32 accumulation
+        // rounding while rejecting the millimetre-scale torn vertices.
+        assert!((*actual - want).length() < 1e-4, "vertex {index}: {actual:?}, expected {want:?}");
+    }
+}
