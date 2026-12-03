@@ -287,3 +287,60 @@ fn insertion_keeps_catalogue_provenance_in_component_metadata() {
     let saved = serde_json::to_value(&c.metadata).unwrap().to_string();
     assert!(saved.contains("fixture table") && saved.contains("verified"), "{saved}");
 }
+
+#[test]
+fn generator_codes_rebuild_threads_on_stably_named_pattern_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut source = Session::default();
+    run(&mut source, "parameters.add", json!({"name": "size_name", "expression": "M4", "unit": "text"}));
+    run(&mut source, "solid.box", json!({"length": 20, "width": 20, "height": 10, "body_name": "Seed"}));
+    run(&mut source, "solid.hole", json!({"position": [10, 10, 10], "thread": "size_name", "depth": 8, "modeled": false}));
+    run(
+        &mut source,
+        "solid.pattern.rectangular",
+        json!({"bodies": ["Seed"], "dir1": [1, 0, 0], "count1": 3, "spacing1": 30, "body_names": ["CopyA", "CopyB"]}),
+    );
+    run(&mut source, "config.configure", json!({"params": ["size_name"]}));
+    for size in ["M4", "M5"] {
+        run(&mut source, "config.row", json!({"name": size, "values": {"param:size_name": size}}));
+    }
+    run(&mut source, "file.save", json!({"path": dir.path().join("nuts.sc")}));
+    std::fs::write(
+        dir.path().join("generator.toml"),
+        r#"
+format = "solidcraft-generator/2"
+id = "threaded-nut-array"
+name = "Threaded nut array"
+model = "nuts.sc"
+row_from = ["size"]
+[parameters]
+size = { type = "choice", values = ["M4", "M5"] }
+[[template]]
+pattern = "NUT-{size}"
+"#,
+    )
+    .unwrap();
+
+    let mut s = Session::default();
+    // Reinsert into the same design after undo: the only changed input is the ordering code.
+    // Returning to M4 also catches stale configuration/cache state from the M5 insertion.
+    for size in ["M4", "M5", "M4"] {
+        let inserted = run(&mut s, "generator.insert", json!({"generator": path(&dir), "code": format!("NUT-{size}")}));
+        assert_eq!(inserted["configuration"], size);
+        let world = s.world_state().unwrap();
+        let mut names: Vec<_> = world.bodies.iter().map(|body| body.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["CopyA", "CopyB", "Seed"], "{size}");
+        let reply = run(&mut s, "model.threads", json!({}));
+        let threads = reply["threads"].as_array().unwrap();
+        assert_eq!(threads.len(), 3, "{size}: {reply}");
+        for name in ["Seed", "CopyA", "CopyB"] {
+            let markings: Vec<_> = threads.iter().filter(|thread| thread["body"] == name).collect();
+            assert_eq!(markings.len(), 1, "{size}, {name}: {reply}");
+            assert_eq!(markings[0]["designation"], size, "{size}, {name}: {reply}");
+        }
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(body_count(&mut s), 0);
+        assert_eq!(run(&mut s, "model.threads", json!({}))["threads"], json!([]));
+    }
+}
