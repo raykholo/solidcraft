@@ -1597,11 +1597,8 @@ fn square_disc_screw_has_no_flat_seam_corner() {
     let mut k = Kernel::default();
     for axis in [Z, -Z] {
         for reference in [Vec3::X, Vec3::Y] {
-            let frame = Axis2Placement::new(
-                Point3::new(10.0, 0.0, 0.0),
-                reference,
-                Z.cross(reference),
-            );
+            let frame =
+                Axis2Placement::new(Point3::new(10.0, 0.0, 0.0), reference, Z.cross(reference));
             let disc = Curve::from(
                 BSplineCurve::create_circle_segment(
                     3,
