@@ -385,3 +385,54 @@ fn a_plane_1e_14_over_a_paraboloids_apex_cuts_its_loop_of_radius_1e_7() {
     one_loop_about_z(&result, h, h.sqrt(), 1e-2);
     assert!(worst_residual(&result, &paraboloid, &plane) < 1e-15);
 }
+
+/// z = scale (x² + y² + x²y²/4096) / 128 on [0, 96]².
+/// These integer bicubic poles represent the quartic exactly. Opposite signs
+/// touch only at the lowest corner; reversing both indices moves that corner.
+fn corner_dish(scale: f64, far: bool) -> Patch {
+    const Z: [[f64; 4]; 4] = [
+        [0.0, 0.0, 24.0, 72.0],
+        [0.0, 0.0, 24.0, 72.0],
+        [24.0, 24.0, 66.0, 150.0],
+        [72.0, 72.0, 150.0, 306.0],
+    ];
+    let mut poles = Vec::new();
+    for i in 0..4 {
+        for j in 0..4 {
+            let z = if far { Z[3 - i][3 - j] } else { Z[i][j] };
+            poles.push([32.0 * i as f64, 32.0 * j as f64, scale * z]);
+        }
+    }
+    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    Patch {
+        u_degree: 3,
+        v_degree: 3,
+        u_count: 4,
+        v_count: 4,
+        poles,
+        weights: None,
+        u_knots: knots.clone(),
+        v_knots: knots,
+        analytic: None,
+    }
+}
+
+#[test]
+fn field_corner_touch_survives_both_rounding_signs() {
+    for scale in [0.125, 0.0625] {
+        for far in [false, true] {
+            for ratio in [1.0, 0.5] {
+                let contact = if far { [96.0, 96.0, 0.0] } else { [0.0; 3] };
+                let found = intersect_bodies(
+                    &[corner_dish(scale, far)],
+                    &[corner_dish(-ratio * scale, far)],
+                    &Options::default(),
+                )
+                .unwrap();
+                assert!(found.curves.is_empty(), "scale={scale}, far={far}, ratio={ratio}");
+                assert_eq!(found.points.len(), 1, "scale={scale}, far={far}, ratio={ratio}");
+                assert!(norm(sub(found.points[0].p, contact)) < 1e-6);
+            }
+        }
+    }
+}

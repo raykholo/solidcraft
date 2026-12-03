@@ -1525,6 +1525,10 @@ fn cells(
         if cell.g.one_sign(clear) {
             continue;
         }
+        if let Some(corners) = corner_contacts(&cell.g, clear) {
+            found.touches.extend(corners.into_iter().map(|(s, t)| cell.at(s, t)));
+            continue;
+        }
         let monotone = (0..2)
             .rev()
             .find(|&d| cell.g.derivative(d).one_sign(1e-14 * cell.dscale));
@@ -1630,6 +1634,29 @@ fn cells(
         }
     }
     Some(found)
+}
+
+/// A one-signed Bernstein net, to the coefficient rounding band, has no
+/// interior zero unless the whole net is zero. On an open edge the same is
+/// true of its row. Thus, when every edge has a nonzero coefficient, its only
+/// zeros on the closed square are zero-valued corners. This is a boundary
+/// certificate, independent of the winding of the gradient (undefined at a
+/// corner contact). Coefficients within CLEAR are zero, as in `contact`;
+/// their rounded signs must not turn a touch into a tiny arc or an empty set.
+fn corner_contacts(g: &Bern, clear: f64) -> Option<Vec<(f64, f64)>> {
+    let positive = g.c.iter().all(|&x| x >= -clear);
+    let negative = g.c.iter().all(|&x| x <= clear);
+    if !positive && !negative {
+        return None;
+    }
+    if !(0..4).all(|e| g.edge(e).iter().any(|x| x.abs() > clear)) {
+        return None;
+    }
+    let corners: Vec<_> = [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)]
+        .into_iter()
+        .filter(|&(s, t)| g.at(s, t).abs() <= clear)
+        .collect();
+    (!corners.is_empty()).then_some(corners)
 }
 
 /// The deepest cells whose edges are tried as zero edges: lines 1/16 of the
@@ -2480,5 +2507,36 @@ mod tests {
             let (s, t) = sweep.at(sweep.x1 * f64::from(k) / 64.0);
             assert!((s * s + t * t - 0.5).abs() < 1e-15, "s {s} t {t}");
         }
+    }
+
+    #[test]
+    fn corner_certificate_preserves_edges_and_crossings() {
+        // s² + t²: its degree-two Bernstein net has one isolated corner.
+        for sign in [-1.0, 1.0] {
+            for rounding in [-0.5e-14, 0.5e-14] {
+                let mut g = Bern {
+                    du: 2,
+                    dv: 2,
+                    c: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0],
+                };
+                for c in &mut g.c {
+                    *c = sign * *c + rounding;
+                }
+                assert_eq!(corner_contacts(&g, 1e-14), Some(vec![(0.0, 0.0)]));
+            }
+        }
+        // A whole zero edge (s), and a branch crossing the square (s - t),
+        // must continue through the existing edge and sweep constructions.
+        for c in [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, -1.0, 1.0, 0.0]] {
+            let g = Bern { du: 1, dv: 1, c };
+            assert!(corner_contacts(&g, 1e-14).is_none());
+        }
+        // A resolved gap is not a touch, even though all coefficients agree.
+        let g = Bern {
+            du: 1,
+            dv: 1,
+            c: vec![1e-10, 1.0, 1.0, 2.0],
+        };
+        assert!(corner_contacts(&g, 1e-14).is_none());
     }
 }
