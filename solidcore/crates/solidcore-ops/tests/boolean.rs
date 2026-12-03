@@ -7230,6 +7230,7 @@ fn a_ball_ended_hole_cutting_a_hair_across_a_circular_edge_cuts_like_the_touch()
 /// #23244: a rail sweep skins transported sections, whereas the ordinary sweep keeps
 /// the line/arc/line path analytic. Their almost coincident walls must still unite.
 #[test]
+#[allow(clippy::disallowed_methods)] // the test's operand geometry, not ops computing it
 fn a_curved_station_sweep_unites_with_its_analytic_sweep() {
     use solidcore_ops::sweep::{sweep_placed, sweep_stations, Affine, Ends, SweepFrame};
 
