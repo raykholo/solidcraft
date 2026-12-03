@@ -132,16 +132,16 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::curve::curve::p1::ApproximateCurveOptions;
 use crate::curve::curve::p2::{
-    at, evaluate_continuity, is_kind_of as curve_is_kind_of, knots_ignoring_status, Curve,
-    CurveEvaluate, CurveKind, KnotsWithStatus, CRV_ON_SURF_TYPE,
+    CRV_ON_SURF_TYPE, Curve, CurveEvaluate, CurveKind, KnotsWithStatus, at, evaluate_continuity,
+    is_kind_of as curve_is_kind_of, knots_ignoring_status,
 };
 use crate::curve::curve::p5::CurveMemoKey;
-use crate::curve::curve::p6::{calculate_bounding_box_base, CurveHandle, DroppedPoint};
+use crate::curve::curve::p6::{CurveHandle, DroppedPoint, calculate_bounding_box_base};
 use crate::curve::curve_cache::CurveCache;
 use crate::curve::line::Line;
 use crate::curve::tangent_field::{TangentFieldCurve, TangentFieldMembers};
 use crate::error::curve::{CurveEdit, CurveFailure};
-use crate::error::{ignored, Result, SolidError};
+use crate::error::{Result, SolidError, ignored};
 use crate::geom::axis2_placement::Axis2Placement;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
@@ -226,11 +226,7 @@ fn lift_third_derivative(c: [Vec3; 3], d1: [Vec3; 2], d2: [Vec3; 3], d3: [Vec3; 
 
 /// The span side of a `bFromLeft` flag.
 const fn side(from_left: bool) -> Side {
-    if from_left {
-        Side::Left
-    } else {
-        Side::Right
-    }
+    if from_left { Side::Left } else { Side::Right }
 }
 
 // ---- results ------------------------------------------------------------------------
@@ -1041,11 +1037,61 @@ impl CrvOnSurf {
 
     // ---- knots ----------------------------------------------------------------------
 
+    // A degree-p surface knot of multiplicity p permits a first-derivative
+    // jump even when its two patches are geometrically tangent. Composition
+    // with a crossing UV curve therefore needs a C0 knot (3 for a cubic),
+    // rather than a C1 knot. Use the parametric knot data, not G1 grading.
+    fn preserve_surface_c0_breaks(
+        &self,
+        k: &Kernel,
+        knots: &[f64],
+        mults: &mut [usize],
+    ) -> Result<()> {
+        use crate::nurbs::b_spline_surface::SurfParamType;
+
+        if knots.len() <= 2 {
+            return Ok(());
+        }
+        let tol = EFF_ZERO * (1.0 + self.surface.natural_uv_domain_with_nurb(k)?.max_dimension());
+        for direction in [SurfParamType::U, SurfParamType::V] {
+            let degree = self.surface.degree_with_nurb(k, direction)?;
+            let (surface_knots, surface_mults) =
+                self.surface.knots_with_nurb(k, direction, None)?;
+            for (i, (&t, mult)) in knots.iter().zip(mults.iter_mut()).enumerate() {
+                if i == 0 || i + 1 == knots.len() || *mult >= 3 {
+                    continue;
+                }
+                let uv = self.uv_curve.evaluate_point(k, t)?;
+                let value = if direction == SurfParamType::U {
+                    uv.x
+                } else {
+                    uv.y
+                };
+                if surface_knots
+                    .iter()
+                    .zip(&surface_mults)
+                    .enumerate()
+                    .any(|(j, (&knot, &m))| {
+                        j > 0
+                            && j + 1 < surface_knots.len()
+                            && m >= degree
+                            && (value - knot).abs() <= tol
+                    })
+                {
+                    *mult = 3;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The breaks ("knots"), as unique values, and multiplicities as if the curve were
     /// a cubic B-spline (`GetKnots`): the cached breaks (all of them, with
-    /// multiplicities `4, 2, ..., 2, 4`) when at least two are cached; else the UV
+    /// cubic multiplicities) when at least two are cached; else the UV
     /// curve's knots (in `interval`, if given) plus every crossing of the surface's
-    /// knot lines (as a C1 knot, multiplicity 2), which become the cache. On a
+    /// knot lines, which become the cache. Crossings of parametrically C0 knot
+    /// lines have multiplicity 3; other crossings have multiplicity 2, including
+    /// on cached queries. On a
     /// failing classification: the adjusted UV curve knots with that status, nothing
     /// cached (upstream's `SER`).
     ///
@@ -1069,6 +1115,7 @@ impl CrvOnSurf {
                 mults.push(4);
                 mults.extend(core::iter::repeat_n(2, num - 2));
                 mults.push(4);
+                self.preserve_surface_c0_breaks(k, &breaks, &mut mults)?;
                 return Ok(KnotsWithStatus::success(breaks, mults));
             }
         }
@@ -1170,6 +1217,8 @@ impl CrvOnSurf {
             }
             uv_knot = *knots.get(jj).ok_or_else(short)?;
         }
+
+        self.preserve_surface_c0_breaks(k, &knots, &mut mults)?;
 
         // cache the discontinuity break points
         *self.lock_break_cache() = BreakCache {
@@ -1616,7 +1665,7 @@ impl CrvOnSurf {
                     op,
                     derived,
                     cache,
-                )
+                );
             }
         };
 
@@ -2971,6 +3020,56 @@ mod tests {
         }
     }
 
+    /// The planar image has no geometric crease, but its speed changes from
+    /// 2 to 6 at parameter 1/2. A diagonal crossing consequently has different
+    /// one-sided tangents and must not be constrained to C1 by a cubic fit.
+    #[test]
+    fn c0_surface_crossings_keep_c0_multiplicity_on_cached_queries() {
+        use crate::nurbs::nurbs_srf::allocate_nurb_surface;
+
+        let k = Kernel::default();
+        for transpose in [false, true] {
+            let mut raw = allocate_nurb_surface(2, 1, 1, 1, 4, 3).unwrap();
+            raw.u_knots_mut()
+                .copy_from_slice(&[0.0, 0.0, 0.5, 1.0, 1.0]);
+            raw.v_knots_mut().copy_from_slice(&[0.0, 0.0, 1.0, 1.0]);
+            for (i, x) in [0.0, 1.0, 4.0].into_iter().enumerate() {
+                for j in 0..2 {
+                    let p = raw.cpt_mut(i, j).unwrap();
+                    p.x = x;
+                    p.y = j as f64;
+                    p.z = 0.0;
+                    p.w = 1.0;
+                }
+            }
+            let mut surface = BSplineSurface::from_nurb(raw, true);
+            if transpose {
+                surface.swap_uv().unwrap();
+            }
+            let mut raw_uv = allocate_nurb_curve(1, 1, 3).unwrap();
+            raw_uv.knots_mut().copy_from_slice(&[0.0, 0.0, 1.0, 1.0]);
+            for (p, a) in raw_uv.cpts_mut().iter_mut().zip([0.0, 1.0]) {
+                p.x = a;
+                p.y = a;
+                p.z = f64::MAX;
+                p.w = -f64::MAX;
+            }
+            let curve = CrvOnSurf::new(
+                &k,
+                BSplineCurve::from_nurb(raw_uv, 2, false).into(),
+                surface.into(),
+                None,
+                3,
+            )
+            .unwrap();
+            for _ in 0..2 {
+                let (knots, mults) = curve.knots(&k, None).unwrap();
+                assert_eq!(knots, vec![0.0, 0.5, 1.0]);
+                assert_eq!(mults, vec![4, 3, 4]);
+            }
+        }
+    }
+
     #[test]
     fn shared_close_knots_remain_exact_through_evaluation_and_approximation() {
         use crate::nurbs::nurbs_srf::allocate_nurb_surface;
@@ -3062,9 +3161,10 @@ mod tests {
         assert!(c.is_kind_of(CrvOnSurf::TYPE) && c.is_kind_of(crate::curve::curve::p2::TYPE));
         assert_eq!(c.type_string(), "SmCrvOnSurf_TYPE");
         assert_eq!(c.natural_interval().max(), 1.0);
-        assert!(c
-            .approx_eq(k, &c.copy(&Kernel::default()).unwrap())
-            .unwrap());
+        assert!(
+            c.approx_eq(k, &c.copy(&Kernel::default()).unwrap())
+                .unwrap()
+        );
         let l = CrvOnSurf::from_uv_line(
             &Kernel::default(),
             Point2::new(0.0, 0.0),
