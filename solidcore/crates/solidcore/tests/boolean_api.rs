@@ -3367,7 +3367,7 @@ fn solids_touching_along_a_line_boolean_exactly_with_or_without_a_naming_scheme(
 /// Off-axis sphere/cylinder sections are quartics even inside the pair tolerance.
 #[test]
 fn sphere_bore_axis_within_pair_tolerance() {
-    let ball_volume = 4.0 * PI * 2.5_f64.powi(3) / 3.0;
+    let ball_volume = 4.0 * PI * det::powi(2.5, 3) / 3.0;
     for cy in [0.0_f64, 1.2e-5, 1.9e-5, 2e-5, 3e-5] {
         for (base_z, height, fraction) in [(-3.0, 6.0, 1.0), (0.0, 3.0, 0.5)] {
             let mut k = Kernel::default();
@@ -3387,7 +3387,8 @@ fn sphere_bore_axis_within_pair_tolerance() {
             // r+d. A concentric through bore leaves 4*pi/3*(R²-r²)^(3/2).
             // The blind cut removes half of the through bore, by z symmetry.
             let remaining = |radius: f64| {
-                let napkin_ring = 4.0 * PI / 3.0 * (2.5_f64.powi(2) - radius.powi(2)).powf(1.5);
+                let napkin_ring =
+                    4.0 * PI / 3.0 * det::powf(det::powi(2.5, 2) - det::powi(radius, 2), 1.5);
                 ball_volume - fraction * (ball_volume - napkin_ring)
             };
             let volume = volume_of(&k, &mut result);
