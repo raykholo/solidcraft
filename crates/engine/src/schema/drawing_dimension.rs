@@ -319,7 +319,7 @@ pub enum KindParam {
         #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
         #[schemars(with = "Value")]
         direction: Option<LinearDirection>,
-        /// `projected` (the default) or `true` (measured aligned).
+        /// `true` by default for aligned pictorial dimensions; otherwise `projected`.
         #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
         #[schemars(with = "String")]
         reading: Option<Reading>,
@@ -330,6 +330,7 @@ pub enum KindParam {
         #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
         #[schemars(with = "Value")]
         direction: Option<LinearDirection>,
+        /// `true` by default for aligned pictorial dimensions; otherwise `projected`.
         #[serde(default, deserialize_with = "super::present", skip_serializing_if = "Option::is_none")]
         #[schemars(with = "String")]
         reading: Option<Reading>,

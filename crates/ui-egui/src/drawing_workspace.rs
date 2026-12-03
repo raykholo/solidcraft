@@ -1535,7 +1535,7 @@ mod tests {
         drawing_with_a_view(&mut h).unwrap();
         let view =
             h.app.run("drawing.view.base", json!({"sheet":"Sheet 1","view":"iso","scale":"1:1","position_mm":[300,150]})).unwrap()["view"].clone();
-        h.app.run("drawing.dimension.add", json!({"view":view,"kind":{"length":{"edge":[20,0,3]}}})).unwrap();
+        h.app.run("drawing.dimension.add", json!({"view":view,"kind":{"length":{"edge":[20,0,3],"reading":"projected"}}})).unwrap();
         let id = h.app.session.drawing("test").unwrap().dimensions[0].id;
         let value = |h: &mut Harness| {
             let dimension = solidcraft_engine::doc::ids::encode(id);

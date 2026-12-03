@@ -16,8 +16,11 @@ use solidcraft_doc::drawing::dimension::{
 };
 use solidcraft_doc::drawing::line_maths::LineCoords;
 use solidcraft_doc::drawing::measure::{LinearDirection, Reading};
+use solidcraft_doc::drawing::view::ViewKind;
 use solidcraft_doc::drawing::{ByNumber, Drawing, kept_by_number};
+use solidcraft_doc::drawing_view::ViewDirection;
 use solidcraft_doc::ids;
+use solidcraft_geom::drawing_view::NamedView;
 use solidcraft_geom::prelude::*;
 
 use solidcraft_geom::paper::Scene;
@@ -61,7 +64,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<DimensionResult>)
         .params(
             "view: a saved view's id; kind: {linear: {a, b: corners, direction?: aligned (default), horizontal, vertical or {along: [x, y]}, \
-             reading?: projected (default) or true}}, {length: {edge, direction?, reading?}}, {angle: {a, b: straight edges, reading?, \
+             reading?: projected or true (default for aligned pictorial dimensions; otherwise projected)}}, {length: {edge, direction?, reading?}}, {angle: {a, b: straight edges, reading?, \
              other_side?}}, {radial: {edge: a circle or an arc the view sees face on, diameter?: by default for a whole circle or \
              half a turn or more}}, {cylinder: {face: a face of a whole cylinder the view doesn't see end-on, read as Ø between its \
              silhouettes}}, {sphere: {face: a face of a sphere, read as SØ when the body's faces on it are the whole sphere, else as SR \
@@ -142,7 +145,26 @@ fn add(s: &mut Session, p: &Value) -> Result<Value> {
 fn added(s: &mut Session, request: AddParams) -> Result<Value> {
     let mut record = Drawing::clone(s.drawing(ADD)?);
     let view = request.view.0;
-    record.view(view).ok_or_else(|| bad(ADD, format!("the drawing has no view {}", ids::encode(view))))?;
+    let saved_view = record.view(view).ok_or_else(|| bad(ADD, format!("the drawing has no view {}", ids::encode(view))))?;
+    // Pictorial dimensions describe the model, rather than the foreshortened picture.
+    // Keep explicit readings (including those saved in older drawings) unchanged.
+    let pictorial = matches!(
+        &saved_view.kind,
+        ViewKind::Pictorial { .. }
+            | ViewKind::Base {
+                view: ViewDirection::Named(
+                    NamedView::IsoFrontRight | NamedView::IsoFrontLeft | NamedView::IsoBackRight | NamedView::IsoBackLeft
+                ),
+                ..
+            }
+    );
+    let default_reading = |direction: Option<LinearDirection>| {
+        if pictorial && matches!(direction.unwrap_or(LinearDirection::Aligned), LinearDirection::Aligned) {
+            Reading::True
+        } else {
+            Reading::Projected
+        }
+    };
     // Read on the session its view draws from, as the dimension is, so before the picks borrow `s`.
     let overall = match &request.kind {
         KindParam::Overall { body, path, direction } => Some(overall_kind(s, &record, view, body, path, *direction == Some(OverallAxis::Vertical))?),
@@ -158,12 +180,12 @@ fn added(s: &mut Session, request: AddParams) -> Result<Value> {
             a: corner(&a)?,
             b: corner(&b)?,
             direction: direction.unwrap_or(LinearDirection::Aligned),
-            reading: reading.unwrap_or(Reading::Projected),
+            reading: reading.unwrap_or_else(|| default_reading(direction)),
         },
         KindParam::Length { edge: e, direction, reading } => DimensionKind::Length {
             edge: edge(&e)?,
             direction: direction.unwrap_or(LinearDirection::Aligned),
-            reading: reading.unwrap_or(Reading::Projected),
+            reading: reading.unwrap_or_else(|| default_reading(direction)),
         },
         KindParam::Angle { a, b, reading, other_side } => {
             DimensionKind::Angle { a: edge(&a)?, b: edge(&b)?, reading: reading.unwrap_or(Reading::Projected), other_side }

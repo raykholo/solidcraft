@@ -3752,3 +3752,30 @@ fn dimensions_follow_greek_mu_drawing_units_across_templates_undo_and_reopen() {
     assert_eq!(run(&mut opened, "drawing.inspect", json!({}))["units"], json!({"fixed": {"unit": "\u{3bc}m"}}));
     assert_texts(&mut opened, "25400.00", "L = 25400.00", "Ø6000.00", "2× Ø6000.00 THRU");
 }
+
+/// An orthographic isometric picture shortens each box axis by sqrt(2/3), but
+/// newly placed aligned dimensions describe the model's 80, 40 and 30 mm edges.
+#[test]
+fn pictorial_aligned_dimensions_default_to_model_lengths() {
+    for named in [NamedView::IsoFrontRight, NamedView::IsoFrontLeft, NamedView::IsoBackRight, NamedView::IsoBackLeft] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 80, "width": 40, "height": 30, "body_name": "Box"}));
+        let (mut s, view) = drawn_from(s, named);
+        for (end, length, text) in [([80, 0, 0], 80.0, "80.00"), ([0, 40, 0], 40.0, "40.00"), ([0, 0, 30], 30.0, "30.00")] {
+            let index = edge_index(&s, [0.0; 3], end.map(f64::from));
+            let edge = json!({"body": "Box", "index": index});
+            let by_edge = add(&mut s, view, json!({"length": {"edge": edge}}));
+            reads(&by_edge, length, text);
+            assert_eq!(by_edge["record"]["kind"]["length"]["reading"], "true");
+            let by_points = add(&mut s, view, json!({"linear": {"a": [0, 0, 0], "b": end}}));
+            reads(&by_points, length, text);
+            let projected = add(&mut s, view, json!({"length": {"edge": edge, "reading": "projected"}}));
+            let expected = length * (2.0f64 / 3.0).sqrt();
+            assert!((projected["value"].as_f64().unwrap() - expected).abs() < 1e-9, "{projected}");
+            assert_eq!(projected["record"]["kind"]["length"]["reading"], "projected");
+        }
+        // Screen-horizontal dimensions retain their projected meaning.
+        let horizontal = add(&mut s, view, json!({"linear": {"a": [0, 0, 0], "b": [80, 0, 0], "direction": "horizontal"}}));
+        assert_eq!(horizontal["record"]["kind"]["linear"]["reading"], "projected");
+    }
+}
