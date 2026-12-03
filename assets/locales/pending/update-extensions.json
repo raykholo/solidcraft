@@ -1,0 +1,5 @@
+{
+  "en": {
+    "update.extensions_busy": "The update could not stop the Finder extensions in this folder. Close Finder previews and try updating again."
+  }
+}

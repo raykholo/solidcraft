@@ -989,11 +989,11 @@ fn poll_install(app: &mut SolveApp) {
             crate::documents::request_quit(app);
         }
         Ok(install::Outcome::Opened(dmg)) => {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let _ = std::process::Command::new("open").arg(dmg).spawn();
+            if let InstallKind::MacApp(bundle) = app.updater.kind().clone() {
+                app.updater.launch = Some(install::macos_disk_image(&bundle, dmg, std::process::id()));
+                app.updater.graphics_restart = false;
+                crate::documents::request_quit(app);
             }
-            let _ = dmg;
         }
         Ok(install::Outcome::Restart(_)) => {}
         Err(e) => log::warn!("update: {e}"),

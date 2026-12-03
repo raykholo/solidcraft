@@ -1643,3 +1643,23 @@ fn a_check_started_by_the_app_reads_the_policy_feed() {
     assert_eq!(*asked.lock().unwrap(), [FEED]);
     assert_eq!(h.app.updater.release.as_ref().map(|r| r.tag.as_str()), Some("v1.2.3"));
 }
+
+#[test]
+fn macos_disk_image_uses_cancellable_quit_flow() {
+    let mut h = crate::scenario::Harness::new();
+    h.app.updater.started = true;
+    h.app.preferences.save_prompt_one_at_a_time = true;
+    h.app.updater.kind = Some(InstallKind::MacApp("/Applications/SolidCraft.app".into()));
+    h.app.run("solid.box", json!({"length":10,"width":10,"height":10})).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.app.updater.job = Some((rx, Arc::new(install::Progress::default())));
+    tx.send(Ok(install::Outcome::Opened("/downloads/update.dmg".into()))).unwrap();
+    poll_install(&mut h.app);
+    assert!(h.app.docs.quitting.is_some() && !h.app.quit_requested);
+    let expected = install::macos_disk_image(Path::new("/Applications/SolidCraft.app"), Path::new("/downloads/update.dmg"), std::process::id());
+    assert_eq!(h.app.updater.launch, Some(expected));
+    crate::documents::control(&mut h.app, &json!({"answer":"cancel"}));
+    tick(&mut h.app, &h.ctx);
+    assert!(take_launch(&mut h.app).is_none());
+    assert!(h.app.session.is_dirty());
+}

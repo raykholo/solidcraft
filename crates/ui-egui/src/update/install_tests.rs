@@ -573,3 +573,61 @@ mod feed {
         let _ = std::fs::remove_dir_all(target.parent().unwrap());
     }
 }
+
+#[test]
+fn macos_disk_image_paths_are_arguments() {
+    let bundle = Path::new("/Applications/Someone's $CAD [test].app");
+    let image = Path::new("/downloads/update $(touch unwanted).dmg");
+    let (program, args) = macos_disk_image(bundle, image, 123);
+    assert_eq!(program, Path::new("/bin/sh"));
+    assert_eq!(args[3], bundle.to_string_lossy());
+    assert_eq!(args[4], image.to_string_lossy());
+    assert_eq!(args[5], "123");
+    assert!(!args[1].contains("Someone"));
+}
+
+#[cfg(unix)]
+#[test]
+fn macos_disk_image_stops_only_own_extensions_before_opening() {
+    // Mock process discovery and signalling: never signal real processes.
+    let mocks = r#"
+stopped=0
+kill() {
+    [ "$1" = '-0' ] && return 1
+    printf 'signal:%s:%s\n' "$1" "$2"
+    stopped=1
+}
+ps() {
+    if [ "$stopped" = 0 ]; then
+        printf '%s\n' '41 /Applications/My CAD.app/Contents/PlugIns/Thumbnail.appex/Contents/MacOS/thumbnail' '42 /Applications/My CAD.app/Contents/PlugIns/Preview.appex/Contents/MacOS/preview'
+    fi
+    printf '%s\n' '43 /Applications/Other.app/Contents/PlugIns/Thumbnail.appex/Contents/MacOS/thumbnail' '44 /usr/bin/other' '45 /Applications/My CAD.app.backup/Contents/PlugIns/Preview.appex/Contents/MacOS/preview'
+}
+sleep() { :; }
+open() { printf 'open:%s\n' "$1"; }
+"#;
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", &format!("{mocks}\n{MACOS_DISK_IMAGE_SCRIPT}"), "test", "/Applications/My CAD.app", "/downloads/new.dmg", "123", "busy"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "signal:-TERM:41\nsignal:-TERM:42\nopen:/downloads/new.dmg\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn macos_disk_image_does_not_open_with_busy_extensions() {
+    let mocks = r#"
+kill() { [ "$1" != '-0' ]; }
+ps() { printf '%s\n' '41 /Applications/S.app/Contents/PlugIns/T.appex/Contents/MacOS/t'; }
+sleep() { :; }
+osascript() { printf 'busy\n'; }
+open() { printf 'unexpected open\n'; }
+"#;
+    let output = std::process::Command::new("/bin/sh")
+        .args(["-c", &format!("{mocks}\n{MACOS_DISK_IMAGE_SCRIPT}"), "test", "/Applications/S.app", "/new.dmg", "123", "busy"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "busy\n");
+}

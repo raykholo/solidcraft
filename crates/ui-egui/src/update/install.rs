@@ -84,7 +84,7 @@ pub enum Outcome {
     Restart(PathBuf),
     /// Start this installer (program, arguments) after SolidCraft exits.
     Installer(PathBuf, Vec<String>),
-    /// The disk image was opened for the user.
+    /// The verified disk image is ready to open after quitting.
     Opened(PathBuf),
 }
 
@@ -131,6 +131,53 @@ pub fn relaunch_after(installer: &Path, args: &[String], exe: &Path) -> (PathBuf
         vec!["-NoProfile".into(), "-NonInteractive".into(), "-WindowStyle".into(), "Hidden".into(), "-Command".into(), script],
     )
 }
+
+/// A detached helper: release this bundle's Finder extensions only after the app has
+/// exited, then open the verified image. Paths are positional arguments, never shell code.
+pub fn macos_disk_image(bundle: &Path, image: &Path, pid: u32) -> (PathBuf, Vec<String>) {
+    (
+        PathBuf::from("/bin/sh"),
+        vec![
+            "-c".into(),
+            MACOS_DISK_IMAGE_SCRIPT.into(),
+            "solidcraft-update".into(),
+            bundle.to_string_lossy().into_owned(),
+            image.to_string_lossy().into_owned(),
+            pid.to_string(),
+            tr!("update.extensions_busy").to_string(),
+        ],
+    )
+}
+
+// `comm` is the executable path, without arguments (so a document path cannot match).
+// Quote the literal bundle prefix separately from the extension glob: spaces and shell
+// metacharacters in an installation path must not widen the set of processes signalled.
+pub(super) const MACOS_DISK_IMAGE_SCRIPT: &str = r#"
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+while kill -0 "$3" 2>/dev/null; do sleep 1; done
+extensions() {
+    processes=$(ps -axww -o pid= -o comm=) || return 1
+    printf '%s\n' "$processes" | while read -r pid executable; do
+        case "$executable" in
+            "$1/Contents/PlugIns/"*.appex/Contents/MacOS/*) printf '%s\n' "$pid" ;;
+        esac
+    done
+}
+remaining=10
+while :; do
+    pids=$(extensions "$1") || exit 1
+    [ -z "$pids" ] && break
+    if [ "$remaining" -eq 0 ]; then
+        osascript -e 'on run argv' -e 'display alert "SolidCraft" message (item 1 of argv & return & item 2 of argv)' -e 'end run' "$4" "$1/Contents/PlugIns"
+        exit 1
+    fi
+    for pid in $pids; do kill -TERM "$pid" 2>/dev/null || :; done
+    remaining=$((remaining - 1))
+    sleep 1
+done
+open "$2"
+"#;
 
 /// `sums` is signed by `key` (minisign, prehashed) with a trusted comment naming `tag`.
 pub fn verify_signature(sums: &[u8], signature: &str, key: &str, tag: &str) -> Result<(), String> {
