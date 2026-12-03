@@ -13120,12 +13120,11 @@ fn hole_drill_scope(f: &Feature) -> &[String] {
     if f.participants.iter().any(|b| b == "*") { &[] } else { &f.participants }
 }
 
-/// Where hole `f`, placed at one spot `p` (a position, or a Single hole's sketch point), starts
-/// ([`hole_on_surface`]). A spot on a face of any body starts there. Off every face, it moves along
-/// the axis only onto the bodies the hole cuts ([`hole_targets`]): a spot over an opening in its
-/// body never slides through it onto a body the hole leaves alone, such as one of another
-/// component under the opening (#17358). A body the hole cuts further along the axis still takes
-/// it. When the hole cuts every body, or none, every body counts.
+/// Where hole `f`, placed at one spot `p`, starts. A spot on a face starts there,
+/// including a face pick within display tolerance. An explicit position off every
+/// face keeps its tool origin, so air before material counts in its depth (#23613).
+/// A Single hole's sketch point instead projects onto the bodies the hole cuts
+/// ([`hole_targets`]), never onto an unrelated body under an opening (#17358).
 pub fn hole_start(st: &ModelState, f: &Feature, p: Vec3, dir: Vec3) -> Vec3 {
     let scope = hole_drill_scope(f);
     // A spot already on a named solid's face stays there. Prove that before asking a
@@ -13144,6 +13143,12 @@ pub fn hole_start(st: &ModelState, f: &Feature, p: Vec3, dir: Vec3) -> Vec3 {
     // that face, where the axis meets its exact surface (#20741).
     if let Some(q) = brep_face_start(st, p, dir) {
         return q;
+    }
+    // An explicit position over an opening is still the origin of its tool. Moving
+    // it to the next face would add the intervening air to every blind depth
+    // (#23613). Sketch points retain their projection onto the target bodies.
+    if matches!(&f.kind, FeatureKind::Hole { points: None, .. }) {
+        return p;
     }
     let targets = hole_targets(st, f);
     if targets.len() == st.bodies.len() {

@@ -2894,3 +2894,41 @@ fn opposite_bore_wall_sharing_entry_region_stays_uncut() {
     assert!(!solid_at(&s, 7.0, 0.0, 300.0), "hole bore must be drilled into entry wall");
     assert!(solid_at(&s, -5.5, 0.0, 300.0), "opposite bore wall must stay uncut");
 }
+
+// The depth includes air between the supplied position and the material, rather
+// than starting afresh at the first face the axis meets (#23613).
+#[test]
+fn a_blind_hole_over_a_pocket_counts_air_in_its_depth() {
+    for z in [0.0, -2.0] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [-5, -5, -10], "body_name": "B"}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "pk"}));
+        run(&mut s, "sketch.line", json!({"points": [[-2, -2], [2, -2], [2, 2], [-2, 2], [-2, -2]], "infer": false}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "pk", "operation": "cut", "distance": 2, "direction": "negative", "name": "pocket"}));
+        let before = volume(&mut s);
+        run(&mut s, "solid.hole", json!({"position": [0, 0, z], "direction": [0, 0, -1], "diameter": 1.5, "type": "drilled", "depth": 2.3, "tip_angle": "118 deg", "name": "h"}));
+        // Cylinder length is 0.3 at the mouth, 2.3 at the floor; cone height
+        // is r / tan(59 degrees), with volume pi*r*r*height/3.
+        let r = 0.75;
+        let tip = r / (59.0_f64.to_radians()).tan();
+        let expected = std::f64::consts::PI * r * r * (2.3 - (z + 2.0) + tip / 3.0);
+        let removed = before - volume(&mut s);
+        assert!((removed - expected).abs() < 1e-5, "z={z}: {removed} != {expected}");
+    }
+}
+
+#[test]
+fn a_blind_hole_with_its_axis_in_air_keeps_its_position() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, -2], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "c"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [3, 0.4], "radius": 3}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "c", "operation": "new", "distance": 4, "direction": "positive", "body_name": "B"}));
+    let before = volume(&mut s);
+    run(&mut s, "solid.hole", json!({"position": [0, 0, 0], "direction": [1, 0, 0], "diameter": 1, "type": "drilled", "depth": 2, "tip_angle": "118 deg"}));
+    // Integral over y in [-0.5,0.5] of
+    // 2*sqrt(0.25-y*y)*(2 - (3-sqrt(9-(y-0.4)^2))), plus the 118 degree tip.
+    let removed = before - volume(&mut s);
+    assert!((removed - 1.619973844).abs() < 1e-5, "removed {removed}");
+}
