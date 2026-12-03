@@ -7226,3 +7226,70 @@ fn a_ball_ended_hole_cutting_a_hair_across_a_circular_edge_cuts_like_the_touch()
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// #23244: a rail sweep skins transported sections, whereas the ordinary sweep keeps
+/// the line/arc/line path analytic. Their almost coincident walls must still unite.
+#[test]
+fn a_curved_station_sweep_unites_with_its_analytic_sweep() {
+    use solidcore_ops::sweep::{sweep_placed, sweep_stations, Affine, Ends, SweepFrame};
+
+    all_fixes();
+    let corners = [
+        [-10.0, -1.5, 0.0],
+        [10.0, -1.5, 0.0],
+        [10.0, 1.5, 0.0],
+        [-10.0, 1.5, 0.0],
+        [-10.0, -1.5, 0.0],
+    ];
+    let profile: Vec<_> = corners
+        .windows(2)
+        .map(|w| Curve::Line {
+            start: w[0],
+            end: w[1],
+        })
+        .collect();
+    let angle = PI / 6.0;
+    let (s, c) = det::sin_cos(angle);
+    let arc_end = [0.0, -40.0 + 40.0 * c, 20.0 + 40.0 * s];
+    let end = [0.0, arc_end[1] - 20.0 * s, arc_end[2] + 20.0 * c];
+    let path = [
+        Curve::Line {
+            start: [0.0; 3],
+            end: [0.0, 0.0, 20.0],
+        },
+        Curve::Arc {
+            center: [0.0, -40.0, 20.0],
+            axis: [1.0, 0.0, 0.0],
+            reference: [0.0, 1.0, 0.0],
+            radius: 40.0,
+            start: 0.0,
+            end: angle,
+        },
+        Curve::Line { start: arc_end, end },
+    ];
+    let station = |a: f64, t| {
+        let (s, c) = det::sin_cos(a);
+        Affine {
+            m: [[1.0, 0.0, 0.0], [0.0, c, s], [0.0, -s, c]],
+            t,
+        }
+    };
+    let mut stations = vec![station(0.0, [0.0; 3])];
+    for i in 0..=30 {
+        let a = angle * f64::from(i) / 30.0;
+        let (s, c) = det::sin_cos(a);
+        stations.push(station(a, [0.0, -40.0 + 40.0 * c, 20.0 + 40.0 * s]));
+    }
+    stations.push(station(angle, end));
+    let (analytic, _, _) = sweep_placed(&profile, &path, SweepFrame::Follow, true).unwrap();
+    let skinned = sweep_stations(&profile, &stations, Ends::Capped).unwrap();
+    let va = volume(&analytic);
+    let vb = volume(&skinned);
+    let joined = boolean(analytic, skinned, BooleanOp::Union).unwrap().unwrap();
+    assert!(joined.is_manifold_solid().unwrap());
+    assert!(joined.check(CheckLevel::All).unwrap().is_valid());
+    // A union contains each operand and cannot exceed their summed volumes.
+    let v = volume(&joined);
+    let rounding = 1e-7 * (va + vb);
+    assert!(v + rounding >= va.max(vb) && v <= va + vb + rounding);
+}
