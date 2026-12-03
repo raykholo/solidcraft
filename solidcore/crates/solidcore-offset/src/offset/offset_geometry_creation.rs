@@ -3067,7 +3067,7 @@ fn passes_through(
     // surface's extension, its drop landing on the side of the domain), nothing measures it
     // and the model's value stands
     let ivl = curve.natural_interval();
-    let t_dip = t - g1 / (g2 * det::sqrt(speed2));
+    let t_dip = t - g1 / (g2 * d1.length());
     let model_depth = g1 * g1 / (2.0 * g2.abs());
     let size = pv.first().ok_or_else(short)?.max_dimension();
     // A constrained endpoint is not the stationary point of the height model.

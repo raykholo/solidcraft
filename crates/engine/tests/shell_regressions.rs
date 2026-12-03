@@ -244,3 +244,23 @@ fn cut_into_shelled_spline_extrusion_void() {
     assert_eq!(state.bodies.len(), 1);
     assert!(state.bodies[0].body.validity().is_empty(), "{:?}", state.bodies[0].body.validity());
 }
+
+/// #16806: a rectangle-to-circle loft joined to a coaxial cylinder, open at both ends.
+/// The reporter measured 7660.503 mm³ and 16 faces before #23690.
+#[test]
+fn shell_rectangle_to_circle_loft_with_cylinder_16806() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "YZ"}));
+    run(&mut s, "sketch.rectangle.center", json!({"center": [0, 0], "corner": [25, 15]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [60, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}}));
+    run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 20}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.loft", json!({"sections": [{"sketch": "Sketch1"}, {"sketch": "Sketch2"}], "body_name": "Body1"}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 20, "height": 20, "base": [60, 0, 0], "axis": "X", "operation": "join", "targets": ["Body1"]}));
+    run(&mut s, "solid.shell", json!({"faces": [[0, 2.85, -6.9], [80, 0, 0]], "thickness": "1 mm", "body": "Body1"}));
+    sound(&s);
+    let got = volume(&s);
+    assert!((got - 7660.503).abs() <= 0.0005, "volume {got}, want 7660.503 to three decimals");
+    assert_eq!(s.model.state().bodies[0].body.face_count(), 16);
+}
