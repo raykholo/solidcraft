@@ -6521,6 +6521,33 @@ fn a_finer_read_holds_only_while_no_edge_gap_reaches_the_shortest_edge() {
     assert!(!fine_read_holds(&brep, shortest));
 }
 
+/// The worm shaft report (#22992) combines a 0.05 mm file uncertainty, a roughly
+/// 0.0005 mm edge and a 0.1501 mm edge/surface gap. Reducing the base tolerance
+/// cannot repair that gap: it must not select the finer record for modelling.
+#[test]
+fn worm_shaft_gap_prevents_selecting_a_finer_read() {
+    let mut brep = one_solid(&cube(BoxStyle::default())).brep;
+    // The cube's shortest edge is 10 mm. Uniform scaling gives the reported
+    // short edge without importing third-party geometry or approximating a helix.
+    let scale = 0.00050005 / 10.0;
+    for vertex in &mut brep.vertices {
+        for coordinate in &mut vertex.point {
+            *coordinate *= scale;
+        }
+        vertex.tolerance *= scale;
+    }
+    for edge in &mut brep.edges {
+        edge.tolerance *= scale;
+    }
+    let shortest = shortest_edge(&brep);
+    let fine = feature_tolerance(&brep, 0.05).unwrap();
+    assert!((shortest - 0.00050005).abs() < 1e-18);
+    assert!((fine - 0.0001250125).abs() < 1e-18);
+    assert!(fine_read_holds(&brep, shortest));
+    brep.edges[0].tolerance = 0.1501;
+    assert!(!fine_read_holds(&brep, shortest));
+}
+
 /// A 10 mm box whose top steps up by `step` along y = 5, as a file stating `uncertainty`, with
 /// the corner at (10, 0, 0) written `gap` above where its three edges' LINEs and the bottom's
 /// PLANE put it.
