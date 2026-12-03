@@ -1,0 +1,4 @@
+solidcore-kernel offset_samples_prepare_each_source_patch_once
+solidcore-kernel smooth_order1_pole_patch_is_certified_and_offset
+solidcore-kernel parabola_offsets_are_certified_and_agree_at_fresh_points
+solidcore-kernel rational_cylinder_offset_is_certified
