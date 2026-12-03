@@ -5498,7 +5498,7 @@ pub(crate) fn as_saved<'a>(doc: &'a Document, visibility: &Visibility, dimension
     std::borrow::Cow::Owned(copy)
 }
 
-/// The values of a sketch's driving dimensions that come from parameters: what a value edit
+/// The values of a sketch's driving inputs that come from parameters: what a value edit
 /// changes in it (as opposed to geometry it projects or links from upstream).
 fn own_values(sk: &solidcraft_sketch::Sketch) -> std::collections::BTreeMap<String, f64> {
     let mut values: std::collections::BTreeMap<_, _> = sk
@@ -5519,6 +5519,18 @@ fn own_values(sk: &solidcraft_sketch::Sketch) -> std::collections::BTreeMap<Stri
             Some((c.id.clone(), v))
         })
         .collect();
+    // Planar points placed by expressions are driving inputs too, even when no
+    // dimension refers to a parameter (for example a two-point rectangle).
+    for p in &sk.points {
+        if let Some(e) = &p.exprs {
+            if e.x.is_some() {
+                values.insert(format!("point:{}.x", p.id), p.pos.x);
+            }
+            if e.y.is_some() {
+                values.insert(format!("point:{}.y", p.id), p.pos.y);
+            }
+        }
+    }
     // 3D dimensions, and 3D points placed by expressions (#10608).
     for c in &sk.wire_constraints {
         match &c.kind {

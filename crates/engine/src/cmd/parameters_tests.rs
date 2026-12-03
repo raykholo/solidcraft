@@ -1845,3 +1845,48 @@ fn driven_dimension_parameter_rejects_cycles_forward_refs_and_mutations() {
     let fwd_err = err(&mut s, "parameters.change", json!({"name": "w", "expression": "late_dim"}));
     assert!(fwd_err.contains("forward reference"), "{fwd_err}");
 }
+
+/// Expression-placed rectangle points must participate in the value-edit transaction,
+/// including when rounded corners make a solve fail (#23248).
+#[test]
+fn rounded_rectangle_value_edits_never_silently_keep_a_failed_sketch() {
+    for (initial, changed) in [("3 mm", "2 mm"), ("2 mm", "2.2 mm")] {
+        for configuration in [false, true] {
+            let mut s = Session::default();
+            run(&mut s, "parameters.add", json!({"name": "E", "expression": initial, "unit": "mm"}));
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+            run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [10, "E"]}));
+            run(&mut s, "sketch.fillet", json!({"points": ["p2", "p3"], "radius": 1}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"distance": 5, "name": "Plate", "body_name": "Plate"}));
+            let feature = s.doc.find_feature("S").unwrap().id;
+            assert!(s.model.state().sketch(feature).unwrap().report.keeps_orientation());
+            let before = volume(&mut s);
+            let old_expression = expr_of(&mut s, "E");
+            let (command, params) = if configuration {
+                run(&mut s, "config.configure", json!({"params": ["E"]}));
+                run(&mut s, "config.row", json!({"name": "Changed", "values": {"param:E": changed}}));
+                ("config.activate", json!({"row": "Changed"}))
+            } else {
+                ("parameters.change", json!({"changes": {"E": changed}}))
+            };
+            match s.execute(command, &params) {
+                Ok(reply) => {
+                    assert_eq!(reply["errors"], json!([]), "{reply}");
+                    // A successful edit must actually solve and replace the old solid.
+                    assert!(s.model.state().sketch(feature).unwrap().report.keeps_orientation(), "{reply}");
+                    assert!((volume(&mut s) - before).abs() > 1.0);
+                }
+                Err(error) => {
+                    assert!(error.to_string().contains("the values were not changed"), "{error}");
+                    assert_eq!(expr_of(&mut s, "E"), old_expression);
+                    assert!((volume(&mut s) - before).abs() < 1e-9);
+                    assert!(s.model.state().sketch(feature).unwrap().report.keeps_orientation());
+                    if configuration {
+                        run(&mut s, "config.activate", json!({"row": "Default"}));
+                    }
+                }
+            }
+        }
+    }
+}
