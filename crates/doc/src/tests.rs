@@ -403,6 +403,31 @@ fn component_lookup_refuses_duplicate_names_and_keeps_explicit_ids() {
     assert_eq!(named.resolve_component("Design").unwrap(), Some(0));
 }
 
+/// The assembly in #23823 has 11,205 parameters, 11,033 of them sketch dimensions.
+/// Recover an already-saved design above the old 10,000 cap, then keep modelling.
+#[test]
+fn large_assembly_parameters_open_grow_and_round_trip() {
+    let mut saved = Document::new("Large assembly");
+    saved.params = (1..=11_205)
+        .map(|i| Param {
+            name: if i <= 11_033 { format!("d{i}") } else { format!("p{i}") },
+            expr: "1 mm".into(),
+            unit: "mm".into(),
+            comment: String::new(),
+            model: i <= 11_033,
+        })
+        .collect();
+    let mut recovered = Document::from_json(&saved.to_json()).unwrap();
+    assert_eq!(recovered.params, saved.params);
+    assert_eq!(recovered.new_model_param("2 mm", "mm").unwrap(), "d11034");
+    recovered.new_named_model_param("next_dimension", "3 mm", "mm").unwrap();
+    recovered.set_param("next_user_parameter", "4 mm", Some("mm"), None).unwrap();
+    assert_eq!(recovered.params.len(), 11_208);
+    let reopened = Document::from_json(&recovered.to_json()).unwrap();
+    assert_eq!(reopened.params, recovered.params);
+    assert_eq!(reopened.eval("d11034 + next_dimension + next_user_parameter", crate::expr::Kind::Length).unwrap(), 9.0);
+}
+
 #[test]
 fn model_parameters_respect_the_document_limit() {
     for named in [false, true] {
