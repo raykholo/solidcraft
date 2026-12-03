@@ -491,7 +491,7 @@ fn parametric_plate_reevaluates() {
     let (mut doc, _) = plate_doc();
     let mut m = Model::new();
     m.evaluate(&doc);
-    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results);
+    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| &r.error).collect::<Vec<_>>());
     let st = m.state();
     assert_eq!(st.bodies.len(), 1);
     assert_eq!(st.bodies[0].name, "Body1");
@@ -607,7 +607,7 @@ fn an_outline_closed_by_point_on_curve_tangent_joints_extrudes() {
     .unwrap();
     let mut m = Model::new();
     m.evaluate(&doc);
-    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results);
+    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| &r.error).collect::<Vec<_>>());
     let st = m.state();
     assert_eq!(st.sketches[0].profiles.len(), 1);
     assert_eq!(st.bodies.len(), 1);
@@ -1085,6 +1085,65 @@ fn sketch_extrude_and_move_keep_their_results() {
     m.evaluate(&doc);
     assert_eq!((m.last_recomputed, m.last_restored), (3, 2));
     assert_eq!(summary(&m.state()), from_scratch(&doc));
+}
+
+/// Through All reads explicit targets for its reach, on either side. An empty target
+/// list still reads the whole model, even when participants restrict the boolean.
+#[test]
+fn through_all_extrude_cache_tracks_extent_targets() {
+    for second in [false, true] {
+        for explicit in [false, true] {
+            let mut doc = Document::new("through all cache");
+            doc.set_param("L", "50 mm", None, None).unwrap();
+            doc.set_param("H", "20 mm", None, None).unwrap();
+            for (name, corner, length, height) in [
+                ("Mover", ["-200", "0", "0"], "L", "10"),
+                ("Block", ["0", "0", "0"], "20", "H"),
+            ] {
+                add_in(
+                    &mut doc,
+                    0,
+                    name,
+                    serde_json::json!({"type": "box", "corner": corner, "length": length, "width": "20", "height": height, "operation": "new_body"}),
+                );
+                doc.features.last_mut().unwrap().body_names = vec![name.into()];
+            }
+            let mut sk = Sketch::new();
+            sk.add_circle(Vec2::new(10.0, 10.0), 2.0, None, None).unwrap();
+            let sketch = doc
+                .add_feature(FeatureKind::Sketch { plane: PlaneRef::Origin { name: "XY".into() }, sketch: sk }, Some("Sketch"))
+                .unwrap();
+            let extent = if second {
+                serde_json::json!({"distance": "-1", "distance2": "1", "through_all2": true})
+            } else {
+                serde_json::json!({"distance": "1", "direction": "symmetric", "through_all": true})
+            };
+            let targets: Vec<&str> = if explicit { vec!["Block"] } else { vec![] };
+            add_in(
+                &mut doc,
+                0,
+                "Cut",
+                serde_json::json!({"type": "extrude", "sketch": sketch, "profiles": {"type": "all"}, "extent": extent, "operation": "cut", "targets": targets}),
+            );
+            doc.features.last_mut().unwrap().participants = vec!["Block".into()];
+            let mut m = Model::new();
+            m.evaluate(&doc);
+            assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| &r.error).collect::<Vec<_>>());
+            for length in ["60 mm", "70 mm"] {
+                doc.set_param("L", length, None, None).unwrap();
+                m.evaluate(&doc);
+                let expected = if explicit { (1, 3) } else { (2, 2) };
+                assert_eq!((m.last_recomputed, m.last_restored), expected, "second: {second}, explicit: {explicit}");
+                assert_eq!(summary(&m.state()), from_scratch(&doc));
+            }
+            // A changed target must rebuild the cut, including when its first side is fixed.
+            doc.set_param("H", "30 mm", None, None).unwrap();
+            m.evaluate(&doc);
+            assert_eq!(m.last_recomputed, 2, "second: {second}, explicit: {explicit}");
+            assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| &r.error).collect::<Vec<_>>());
+            assert_eq!(summary(&m.state()), from_scratch(&doc));
+        }
+    }
 }
 
 /// A feature that cuts a body of another component reads it: it is recomputed when that body
@@ -2742,7 +2801,7 @@ fn primitives_and_combine() {
     .unwrap();
     let mut m = Model::new();
     m.evaluate(&doc);
-    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results);
+    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| &r.error).collect::<Vec<_>>());
     let st = m.state();
     assert_eq!(st.bodies.len(), 1);
     assert!(rel(measure(&st.bodies[0].body).unwrap().volume, 1000.0 - std::f64::consts::PI * 40.0) < 1e-3);
@@ -3306,7 +3365,7 @@ fn cube(doc: &mut Document, corner: Vec3, size: [f64; 3], operation: Operation) 
 fn joined(doc: &Document, feature: u64) -> (Vec<(String, f64, usize)>, Option<KeptSeparate>) {
     let mut m = Model::new();
     m.evaluate(doc);
-    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results);
+    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| &r.error).collect::<Vec<_>>());
     let kept = m.results.iter().find(|r| r.id == feature).and_then(|r| r.state.kept_separate(feature));
     let bodies = m.state().bodies.iter().map(|b| (b.name.clone(), measure(&b.body).unwrap().volume, b.body.lumps().unwrap().len())).collect();
     (bodies, kept)
@@ -4010,7 +4069,7 @@ fn an_extruded_ellipse_or_spline_is_one_wall_named_by_its_curve() {
         let names = |doc: &Document| {
             let mut m = Model::new();
             m.evaluate(doc);
-            assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results);
+            assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| &r.error).collect::<Vec<_>>());
             let st = m.state();
             let mut names = crate::naming::face_names(&st.bodies[0]).as_ref().clone();
             names.sort();
@@ -6429,7 +6488,7 @@ fn driven_dimension_parameter_drives_downstream_feature_and_recomputes_on_geomet
 
     let mut m = Model::new();
     m.evaluate(&doc);
-    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results);
+    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| &r.error).collect::<Vec<_>>());
     assert!(m.is_current(&doc));
     assert!((m.state().driven_params().get("diag").unwrap().v - 50.0).abs() < 1e-6);
     assert!(rel(measure(&m.state().bodies[0].body).unwrap().volume, 40.0 * 30.0 * 25.0) < 1e-6);
@@ -6441,7 +6500,7 @@ fn driven_dimension_parameter_drives_downstream_feature_and_recomputes_on_geomet
     // Changing upstream `width` updates `diag` and forces the downstream extrude to recompute.
     doc.set_param("width", "60 mm", None, None).unwrap();
     m.evaluate(&doc);
-    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results);
+    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| &r.error).collect::<Vec<_>>());
     assert!(m.is_current(&doc));
     assert_eq!(m.last_recomputed, 2);
     let expected_diag = (60.0_f64.powi(2) + 30.0_f64.powi(2)).sqrt();
@@ -6585,7 +6644,7 @@ fn driven_dimension_parameter_drives_another_dimension_of_its_own_sketch() {
 
     let mut m = Model::new();
     m.evaluate(&doc);
-    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results);
+    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| &r.error).collect::<Vec<_>>());
     assert!((length(&m) - 25.0).abs() < 1e-6, "{}", length(&m));
     m.evaluate(&doc);
     assert_eq!((m.last_recomputed, m.last_restored), (0, 0), "nothing changed, nothing is built again");
@@ -6593,7 +6652,7 @@ fn driven_dimension_parameter_drives_another_dimension_of_its_own_sketch() {
     // A wider plate: the diagonal and the line follow in one rebuild.
     doc.set_param("width", "60 mm", None, None).unwrap();
     m.evaluate(&doc);
-    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results);
+    assert!(m.results.iter().all(|r| r.error.is_none()), "{:?}", m.results.iter().map(|r| &r.error).collect::<Vec<_>>());
     let diag = (60.0_f64.powi(2) + 30.0_f64.powi(2)).sqrt();
     assert!((length(&m) - diag / 2.0).abs() < 1e-6, "{} != {}", length(&m), diag / 2.0);
 

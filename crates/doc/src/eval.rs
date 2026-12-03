@@ -4510,8 +4510,8 @@ impl Feature {
     /// component's bodies, a move or pattern of named bodies, a sketch on a plane given by
     /// numbers or a construction plane (its projections reading the bodies and sketches they
     /// name), an extrude or revolve from a sketch of its component on the bodies it names or its
-    /// component's bodies (no To / From Object, through all or taper), a fillet or chamfer of
-    /// the body its edges lie on (#6183), an import (the file it names, and nothing of the
+    /// component's bodies (no To / From Object or taper; Through All needs explicit targets),
+    /// a fillet or chamfer of the body its edges lie on (#6183), an import (the file it names, and nothing of the
     /// model), a boundary surface through curves of a sketch of its component. Construction geometry it names is in its key already
     /// ([`construct_digest`]). Never with a face picked by name, or an edge picked by name outside
     /// a fillet or chamfer; everything else may read anything (faces, To Object, `*` for every
@@ -4775,16 +4775,25 @@ impl Feature {
                 read.sketches.dedup();
                 Some(read)
             }
-            FeatureKind::Extrude { sketch: s, extent, .. }
+            FeatureKind::Extrude { sketch: s, extent, targets, .. }
                 if extent.to.is_none()
                     && extent.from.is_none()
-                    && !extent.through_all
-                    && !extent.through_all2
                     && extent.to2.is_none()
                     && extent.taper.is_none()
                     && extent.taper2.is_none() =>
             {
-                Some(Reads { bodies: operated(self, feature_op(self))?, ..sketch(s)? })
+                let mut read = Reads { bodies: operated(self, feature_op(self))?, ..sketch(s)? };
+                if extent.through_all || extent.through_all2 {
+                    // The reach reads the raw extent targets, not the operation's participants
+                    // or default component scope. With no targets it reads every body.
+                    if targets.is_empty() {
+                        return None;
+                    }
+                    read.bodies.extend(named(&crate::plain(targets))?);
+                    read.bodies.sort_unstable();
+                    read.bodies.dedup();
+                }
+                Some(read)
             }
             // About an edge or round face of the model: that geometry is read too.
             FeatureKind::Revolve { axis: crate::AxisRef::Model { .. }, .. } => None,
