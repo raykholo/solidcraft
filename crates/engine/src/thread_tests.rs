@@ -2835,6 +2835,36 @@ fn a_hole_with_wall_for_the_groove_is_set_to_the_minor_diameter_with_no_warning(
     assert!(e.contains("does not fit a 20.00 mm hole") && e.contains("takes M20"), "{e}");
 }
 
+/// #24279: adding a modelled M4 to an existing Ø4 bore must resize the face rather than
+/// require an edit of the earlier hole. A cross hole stays open; a bore smaller than the
+/// minor diameter grows instead. ISO 724 gives D1 = D - 5 sqrt(3) P / 8, with P = 0.7 mm.
+#[test]
+fn an_m4_modelled_thread_resizes_an_existing_bore_in_both_directions() {
+    let minor = 4.0 - 1.082532 * 0.7;
+    for (diameter, cross) in [(4.0, true), (3.2, false)] {
+        let mut s = block_with_bore(diameter);
+        if cross {
+            run(&mut s, "solid.cylinder", json!({"diameter": 2, "height": 20, "base": [-20, 0, 10], "axis": "X", "operation": "cut"}));
+        }
+        let before = s.doc.features.clone();
+        let made = run(&mut s, "solid.thread", json!({"face": [0, diameter / 2.0, 15], "designation": "M4", "modeled": true}));
+        assert!(made["warning"].is_null(), "{diameter}: {made}");
+        assert_eq!(&s.doc.features[..before.len()], before.as_slice(), "the earlier hole is unchanged");
+        let check = |s: &Session| {
+            let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
+            assert!(errors.is_empty(), "{diameter}: {errors:?}");
+            assert!((across_crests(s, "Blk") - minor).abs() < 1e-6, "{diameter}: {}", across_crests(s, "Blk"));
+            if cross {
+                let state = s.model.state();
+                let body = &state.body("Blk").unwrap().body;
+                assert_eq!(body.classify_point(Vec3::new(-1.9, 0.0, 10.0)).unwrap(), solidcraft_kernel::PointClass::Outside);
+            }
+        };
+        check(&s);
+        check(&Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap()));
+    }
+}
+
 /// #14191: a hole whose wall is open along the thread (one that breaks out of the side of the part,
 /// one a cross hole meets, one drilled into a slanted face) is not filled in all the way round,
 /// which would close the opening and stand out of the part: the modelled thread sets the hole to
