@@ -660,3 +660,36 @@ fn sc3000_account_clicks_survive_one_second_frames() {
         assert_eq!(h.app.help.sc3000_account.screen, Some(expected), "{target}");
     }
 }
+
+#[test]
+fn reset_after_wrong_password_accepts_the_web_control_frame_sequence() {
+    for language in ["en", "de"] {
+        let _language = solidcraft_ui_text::scope(language);
+        let (mut h, _) = harness(None);
+        h.app.preferences.language = language.into();
+        h.call("ui.resize", json!({"width":1280,"height":720}));
+        sign_in(&mut h, "drafter", "abcdef");
+        h.app.help.sc3000_account.expire_now();
+        h.frames(4);
+        click(&mut h, "sc3000_account:expired:sign_in");
+        type_into(&mut h, "sc3000_account:password", "wrong");
+        h.call("ui.key", json!({"key":"Enter"}));
+        h.frames(4);
+        assert_eq!(h.app.help.sc3000_account.error, Some("sc3000.account.incorrect"));
+
+        // The browser sends ui.click directly at the published target, with no preceding
+        // ui.move. The raw-input hook consumes the move on one frame and the adjacent
+        // press/release together on the next, even when frames are a second apart.
+        let at = rect_of("sc3000_account:reset").unwrap().center();
+        let (request, _) = crate::control::ControlRequest::new("ui.click", json!({"x":at.x,"y":at.y}));
+        crate::control::handle(&mut h.app, &h.ctx, &request);
+        for _ in 0..4 {
+            h.ctx.input_mut(|i| i.time += 1.0);
+            h.frame();
+        }
+        assert!(h.app.synthetic.is_empty());
+        assert!(!h.ctx.input(|i| i.pointer.any_down()));
+        assert_eq!(h.app.help.sc3000_account.screen, Some(Screen::Reset), "{language}");
+        assert!(rect_of("sc3000_account:new_password").is_some());
+    }
+}
