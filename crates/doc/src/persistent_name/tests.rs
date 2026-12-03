@@ -311,3 +311,11 @@ fn a_text_that_cannot_be_written_into_a_name_whole_is_told() {
         assert!(!text_fits_name(bad), "`{bad}` does not fit a name");
     }
 }
+
+#[test]
+fn owned_qualifier_entries_round_trip_and_follow_feature_remapping() {
+    let name = "F5:blend(F2:side:l2|F2:top#[!F2:side:l2,F4:side:l2])@F9.1";
+    assert_eq!(face(name).to_string(), name);
+    let ids = std::collections::BTreeMap::from([(2, 12)]);
+    assert_eq!(map_features(name, &ids).as_deref(), Some("F5:blend(F12:side:l2|F12:top#[!F12:side:l2,F4:side:l2])@F9.1"));
+}

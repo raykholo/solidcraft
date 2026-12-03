@@ -1,5 +1,5 @@
 //! The grammar of piece names: a face split into pieces is named `<face>#[<faces around it>]`
-//! (the faces only that piece touches), `#k` after that when nothing tells pieces apart, and
+//! (`!` before an entry certifies that only this piece touches that neighbour), `#k` after that when nothing tells pieces apart, and
 //! designs saved before format 14 numbered pieces `<face>#k`. Parsing never panics on hostile
 //! names: an unbalanced or empty qualifier is simply not one.
 
@@ -11,6 +11,12 @@ pub fn parent_piece(n: &str) -> Option<&str> {
 /// A piece name's stem and the faces its qualifier lists (`F2:top`, [`F2:side:l4`, `F4:side:l4`]
 /// for `F2:top#[F2:side:l4,F4:side:l4]`; none for an older design's numbered piece).
 pub(crate) fn piece_parts(n: &str) -> Option<(&str, Vec<&str>)> {
+    let (stem, around) = piece_entries(n)?;
+    Some((stem, around.into_iter().map(|f| f.strip_prefix('!').unwrap_or(f)).collect()))
+}
+
+/// Raw entries retain `!`, which certifies that no sibling touches that neighbour.
+pub(crate) fn piece_entries(n: &str) -> Option<(&str, Vec<&str>)> {
     let (stem, around) = piece_split(n)?;
     Some((stem, around.map(split_top_level).unwrap_or_default()))
 }
@@ -144,4 +150,10 @@ pub(crate) fn strip_edge_number(n: &str) -> &str {
         Some(i) if n.get(i + 1..).is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())) => n.get(..i).unwrap_or(n),
         _ => n,
     }
+}
+
+/// Compatibility spelling before neighbour ownership was recorded. Only qualifier-entry
+/// markers are removed, including entries nested in blend and inner-wall names.
+pub(crate) fn without_ownership(n: &str) -> String {
+    n.replace("#[!", "#[").replace(",!", ",")
 }

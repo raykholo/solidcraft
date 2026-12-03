@@ -777,14 +777,20 @@ const MAX_LINK_DEPTH: usize = 32;
 /// piece keeps its qualifier, with the faces around it named the same way (`F<fid>:link:…`), so
 /// its pieces are told apart and found as they are in that design.
 pub(crate) fn link_role(fid: u64, name: &str, depth: usize) -> String {
-    let Some((stem, around)) = crate::piece_names::piece_parts(name).filter(|_| depth < MAX_LINK_DEPTH) else {
+    let Some((stem, around)) = crate::piece_names::piece_entries(name).filter(|_| depth < MAX_LINK_DEPTH) else {
         // FNV-1a: the same digest on every build and platform.
         let digest = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
         return format!("link:{digest:016x}");
     };
     let mut role = link_role(fid, stem, depth + 1);
     if name.get(stem.len()..).is_some_and(|rest| rest.starts_with("#[")) {
-        let around: Vec<String> = around.iter().map(|a| format!("F{fid}:{}", link_role(fid, a, depth + 1))).collect();
+        let around: Vec<String> = around
+            .iter()
+            .map(|a| {
+                let (marker, a) = a.strip_prefix('!').map_or(("", *a), |a| ("!", a));
+                format!("{marker}F{fid}:{}", link_role(fid, a, depth + 1))
+            })
+            .collect();
         role.push_str(&format!("#[{}]", around.join(",")));
     }
     if let Some((_, k)) = name.rsplit_once('#').filter(|(_, k)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())) {

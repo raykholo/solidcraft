@@ -281,11 +281,22 @@ impl<'a> Parser<'a> {
                 }
                 Kind::Open => {
                     self.at += 1;
+                    let mut exclusive = Vec::new();
+                    let own = self.peek(0).is_some_and(|t| t.kind == Kind::Exclusive);
+                    if own {
+                        self.at += 1;
+                    }
+                    exclusive.push(own);
                     let mut around = vec![self.face(depth + 1)?];
                     loop {
                         match self.peek(0).map(|t| t.kind) {
                             Some(Kind::Comma) => {
                                 self.at += 1;
+                                let own = self.peek(0).is_some_and(|t| t.kind == Kind::Exclusive);
+                                if own {
+                                    self.at += 1;
+                                }
+                                exclusive.push(own);
                                 around.push(self.face(depth + 1)?);
                             }
                             Some(Kind::Close) => {
@@ -302,7 +313,7 @@ impl<'a> Parser<'a> {
                         }
                         _ => None,
                     };
-                    face.suffixes.push(Suffix::Piece(Qualifier { around, tie }));
+                    face.suffixes.push(Suffix::Piece(Qualifier { around, exclusive, tie }));
                 }
                 Kind::Hash(k) => {
                     self.at += 1;

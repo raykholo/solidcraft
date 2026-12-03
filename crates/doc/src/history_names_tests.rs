@@ -33,8 +33,8 @@ fn pieces_are_told_apart_by_the_faces_only_they_touch() {
     let faces = named(&["top", "top", "front", "back", "left", "right", "slot:a", "slot:b"]);
     let adjacent = [(0, 2), (0, 3), (0, 4), (0, 6), (1, 2), (1, 3), (1, 5), (1, 7)];
     let names = qualify(faces, &adjacent);
-    assert_eq!(names.faces[0], "top#[left,slot:a]");
-    assert_eq!(names.faces[1], "top#[right,slot:b]");
+    assert_eq!(names.faces[0], "top#[!left,!slot:a]");
+    assert_eq!(names.faces[1], "top#[!right,!slot:b]");
     assert!(names.verified(0) && names.verified(1));
     // A stored name finds its piece, though the faces around it have changed since.
     assert_eq!(matches(&names, 0, "top#[left]"), Some(Match::Piece));
@@ -107,8 +107,8 @@ fn pieces_are_numbered_along_their_definition_where_the_feature_says() {
 fn a_piece_split_again_does_not_grow_its_name() {
     // A face split in two: the pieces are told apart by the walls only they touch.
     let first = qualify(named(&["top", "top", "wall:a", "wall:b"]), &[(0, 2), (1, 3)]);
-    assert_eq!(first.faces[0], "top#[wall:a]");
-    assert_eq!(first.faces[1], "top#[wall:b]");
+    assert_eq!(first.faces[0], "top#[!wall:a]");
+    assert_eq!(first.faces[1], "top#[!wall:b]");
     // The piece that touches wall:a is split again, and again: its name lists the walls
     // around it, not the qualifiers of the pieces it came from.
     let mut piece = first.faces[0].clone();
@@ -116,7 +116,7 @@ fn a_piece_split_again_does_not_grow_its_name() {
         let names = qualify(named(&[piece.as_str(), piece.as_str(), "wall:a", "wall:b"]), &[(0, 2), (1, 3)]);
         piece = names.faces[0].clone();
     }
-    assert_eq!(piece, "top#[wall:a]");
+    assert_eq!(piece, "top#[!wall:a]");
 }
 
 /// A name has to stay within the length a command accepts for a face name (512 bytes), or
@@ -199,7 +199,7 @@ fn a_face_made_from_several_roles_is_named_by_each_and_keeps_them_when_merged() 
     assert_eq!(matches(&names, 0, "F9:side:b"), Some(Match::Alias));
     // Split by a cut: each piece is a piece of what either role names.
     let names = qualify(vec![side.clone(), side, Named { name: "F4:side:x".into(), ..Named::default() }], &[(0, 2)]);
-    assert_eq!(names.faces[0], "F2:side:c1#[F4:side:x]");
+    assert_eq!(names.faces[0], "F2:side:c1#[!F4:side:x]");
     assert_eq!(matches(&names, 0, "F2:side:c2"), Some(Match::Piece));
 }
 
@@ -340,8 +340,8 @@ fn a_face_named_by_its_index_never_qualifies_an_exact_piece() {
     faces.extend([groove("F7:face:12"), groove("F7:face:13")]);
     // Each piece touches one end of the part and a groove face of its own.
     let names = qualify(faces, &[(0, 2), (0, 4), (1, 3), (1, 5)]);
-    assert_eq!(names.faces[0], "F2:side#[F2:end]");
-    assert_eq!(names.faces[1], "F2:side#[F2:start]");
+    assert_eq!(names.faces[0], "F2:side#[!F2:end]");
+    assert_eq!(names.faces[1], "F2:side#[!F2:start]");
     assert!(names.verified(0) && names.verified(1));
     assert!(names.info.iter().all(|i| !i.bounds.iter().any(|b| b.contains(":face:"))), "{:?}", names.info);
     assert!(matches(&names, 0, "F2:side#[F7:face:12]").is_none_or(|m| m < Match::Piece), "an index never finds a piece");
@@ -518,7 +518,7 @@ fn piece_overlap_and_resuffixed_lookup_survive_adjacent_neighbour_changes() {
         &[(0, 2), (0, 3), (0, 4), (0, 5), (0, 6), (1, 7), (1, 8)],
     );
     let stored = before.faces[0].clone();
-    assert_eq!(stored, "side#[bevel,bottom,hole1,hole2,hole3]");
+    assert_eq!(stored, "side#[!bevel,!bottom,!hole1,!hole2,!hole3]");
 
     // Shortening the bevel removes `bevel` from piece 0's bounds while the other 4 remain.
     let after =
@@ -678,7 +678,26 @@ fn qualifier_status_tracks_surviving_and_missing_context_for_whole_and_split_fac
     // On a still-split face where one sibling piece has bare stem (`own` empty), `unique_resuffixed_on_body`
     // must not abort on the unqualified sibling and must still recover the qualified piece.
     let split_with_bare_sibling = qualify(named(&["side", "side", "common_a", "hole1", "hole2", "hole3"]), &[(0, 2), (0, 3), (0, 4), (0, 5), (1, 2)]);
-    assert_eq!(split_with_bare_sibling.faces[0], "side#[hole1,hole2,hole3]");
+    assert_eq!(split_with_bare_sibling.faces[0], "side#[!hole1,!hole2,!hole3]");
     assert_eq!(split_with_bare_sibling.faces[1], "side");
     assert_eq!(crate::name_lookup::unique_resuffixed_on_body(&split_with_bare_sibling, "side#[bevel,hole1,hole2,hole3]"), Some(0));
+}
+
+#[test]
+fn piece_ownership_distinguishes_exclusive_from_pairwise_shared_neighbours() {
+    let two = qualify(named(&["F1:-y", "F1:-y", "F1:+x", "F2:+x", "F1:-x"]), &[(0, 2), (0, 3), (1, 4)]);
+    assert_eq!(two.faces[0], "F1:-y#[!F1:+x,!F2:+x]");
+    // Older references still identify the very same split piece exactly.
+    assert_eq!(matches(&two, 0, "F1:-y#[F1:+x,F2:+x]"), Some(Match::Exact));
+    let whole = qualify(named(&["F1:-y", "F1:+x"]), &[(0, 1)]);
+    assert!(qualifier_status(&whole, 0, &two.faces[0], "F1:+x").unwrap().owns_other);
+    assert!(!qualifier_status(&whole, 0, "F1:-y#[F1:+x,F2:+x]", "F1:+x").unwrap().owns_other);
+    // {A,B}, {A,C}, {B,C}: no neighbour belongs to only one piece.
+    let three = qualify(named(&["F", "F", "F", "A", "B", "C"]), &[(0, 3), (0, 4), (1, 3), (1, 5), (2, 4), (2, 5)]);
+    assert_eq!(three.faces.as_ref(), &["F#[A,B]", "F#[A,C]", "F#[B,C]"]);
+    let whole = qualify(named(&["F", "A"]), &[(0, 1)]);
+    assert!(!qualifier_status(&whole, 0, &three.faces[0], "A").unwrap().owns_other);
+    let copy = qualify(named(&["F1:-y@F9.1", "F1:+x@F9.1"]), &[(0, 1)]);
+    assert!(qualifier_status(&copy, 0, "F1:-y#[!F1:+x,!F2:+x]@F9.1", "F1:+x@F9.1").unwrap().owns_other);
+    assert!(qualifier_status(&copy, 0, "F1:-y#[!F1:+x]@F9.2", "F1:+x@F9.1").is_none());
 }

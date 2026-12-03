@@ -722,6 +722,14 @@ fn qualify_at(named: Vec<Named>, adjacent: &[(usize, usize)], centres: Option<&d
                 })
             })
             .unwrap_or_default();
+        let exclusive = |i: usize, face: &str| {
+            bounds.get(i).is_some_and(|b| b.contains(face))
+                && named.iter().enumerate().all(|(j, other)| {
+                    j == i
+                        || crate::naming::strip_piece(&other.name) != crate::naming::strip_piece(base)
+                        || !bounds.get(j).is_some_and(|b| b.contains(face))
+                })
+        };
         let own = |i: usize| -> Vec<&String> { bounds.get(i).unwrap_or(&empty).iter().filter(|x| !common.contains(x)).collect() };
         // The face's stem, the faces the parent's qualifier lists (the bounds that told the
         // parent apart from its siblings) and the number that told apart the pieces nothing
@@ -740,7 +748,10 @@ fn qualify_at(named: Vec<Named>, adjacent: &[(usize, usize)], centres: Option<&d
                 // otherwise, #5860).
                 let mut key: BTreeSet<&str> = inherited.iter().map(String::as_str).collect();
                 key.extend(own.iter().map(|s| s.as_str()));
-                let key: Vec<&str> = key.into_iter().collect();
+                // Recompute ownership across all siblings; inherited proof must not survive
+                // a split that gives the same neighbour to another child.
+                let key: Vec<String> = key.into_iter().map(|f| if exclusive(i, f) { format!("!{f}") } else { f.to_string() }).collect();
+                let key: Vec<&str> = key.iter().map(String::as_str).collect();
                 piece_name(&stem, &key, tie.as_deref())
             };
             by_key.entry(name).or_default().push(i);
@@ -905,7 +916,10 @@ pub(crate) fn matches(names: &Names, index: usize, name: &str) -> Option<Match> 
 pub(crate) fn matches_read(names: &Names, index: usize, name: &str, wanted: Option<crate::persistent_name::FaceName>) -> Option<Match> {
     let face = names.faces.get(index)?;
     let info = names.info.get(index);
-    if face == name || wanted.as_ref().is_some_and(|w| crate::persistent_name::same_face_read(face, w)) {
+    if face == name
+        || crate::piece_names::without_ownership(face) == name
+        || wanted.as_ref().is_some_and(|w| crate::persistent_name::same_face_read(face, w))
+    {
         return Some(Match::Exact);
     }
     // A name in the older form reads as the name it was, and is compared in today's form: the
@@ -1075,6 +1089,8 @@ pub(crate) struct QualifierStatus {
     pub matched: usize,
     /// Whether `other_face`'s stem was explicitly listed in the stored qualifier.
     pub lists_other: bool,
+    /// The stored name certifies that no sibling touched the other face.
+    pub owns_other: bool,
     /// Qualifier entries that no longer bound the face.
     pub missing: Vec<String>,
 }
@@ -1123,7 +1139,15 @@ pub(crate) fn qualifier_status(names: &Names, index: usize, name: &str, other_fa
             missing.push((*f).to_string());
         }
     }
-    Some(QualifierStatus { matched, lists_other, missing })
+    let owns_other = crate::piece_names::piece_entries(name_core).is_some_and(|(_, entries)| {
+        entries.iter().any(|entry| {
+            entry.strip_prefix('!').is_some_and(|f| {
+                let (core, _) = instance_suffix(f);
+                crate::naming::strip_piece(core) == other_stem
+            })
+        })
+    });
+    Some(QualifierStatus { matched, lists_other, owns_other, missing })
 }
 
 /// A name and the pattern instances after it (`F3:top#[F4:side]@F9.1` is `F3:top#[F4:side]` and

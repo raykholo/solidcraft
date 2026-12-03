@@ -1108,7 +1108,7 @@ fn renamed_edge(b: &ModelBody, m: &Mesh, faces: &Names, wanted: &str, near: Vec3
 ///   unverified face (#19455), or
 /// - the face became whole again without un-splitting this edge: no missing entry is a Split Face
 ///   role or index-only qualifier, and either the edge's other face itself was listed in the
-///   qualifier (with at least one surviving neighbour) or the edge's other face was created after
+///   qualifier as an exclusively owned neighbour (with at least one surviving neighbour) or the edge's other face was created after
 ///   this face and after every missing qualifier face (so the missing neighbour came from an
 ///   earlier unrelated split of this face before the other face existed).
 ///
@@ -1142,7 +1142,7 @@ fn resuffixed_edge(b: &ModelBody, m: &Mesh, faces: &Names, wanted: &str, near: V
         if told_apart_by_index_only(x) || status.missing.iter().any(|m| crate::history_names::is_piece_role(m)) {
             return None;
         }
-        if status.lists_other && status.matched > 0 {
+        if status.lists_other && status.owns_other && status.matched > 0 {
             return Some(true);
         }
         let x_maker = crate::persistent_name::made_by(x)?;

@@ -13,6 +13,7 @@ pub(super) enum Kind {
     /// Text between separators.
     Word,
     Colon,
+    Exclusive,
     Pipe,
     Comma,
     /// `#[`
@@ -46,6 +47,7 @@ fn separator_at(s: &str, i: usize) -> Option<Tok> {
     let b = s.as_bytes();
     let tok = |kind, end| Some(Tok { kind, start: i, end });
     match b.get(i)? {
+        b'!' => tok(Kind::Exclusive, i + 1),
         b':' => tok(Kind::Colon, i + 1),
         b'|' => tok(Kind::Pipe, i + 1),
         b',' => tok(Kind::Comma, i + 1),

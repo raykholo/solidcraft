@@ -49,6 +49,9 @@ impl fmt::Display for FaceName {
                         if i > 0 {
                             f.write_str(",")?;
                         }
+                        if q.exclusive.get(i).copied().unwrap_or(false) {
+                            f.write_str("!")?;
+                        }
                         write!(f, "{a}")?;
                     }
                     f.write_str("]")?;

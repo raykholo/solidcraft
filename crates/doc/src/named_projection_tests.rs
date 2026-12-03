@@ -1505,3 +1505,40 @@ fn a_planar_pick_checks_face_trims_before_testing_plane_ambiguity() {
     assert!(solidcraft_kernel::query::Query::new(state.bodies[0].body.record()).face_contains(index, pick, 1e-6));
     assert!(crate::project::pick_planar_face(&state, Some("L"), Vec3::new(20.0, 15.0, 10.0)).unwrap_err().contains("different planes meet"));
 }
+
+#[test]
+fn owned_piece_edge_survives_slot_moving_off_front() {
+    let evaluate = |sy: i32| {
+        let doc = Document {
+            features: serde_json::from_value(serde_json::json!([
+                {"id": 1, "name": "Block", "type": "box", "corner": [0, 0, 0], "length": "40", "width": "20", "height": "20"},
+                {"id": 2, "name": "Slot", "type": "box", "corner": [10, sy, -1], "length": "4", "width": (6 - sy).to_string(), "height": "22"},
+                {"id": 3, "name": "Cut", "type": "combine", "target": "Body1", "tools": ["Body2"], "operation": "cut"}
+            ]))
+            .unwrap(),
+            ..Document::default()
+        };
+        let doc = crate::format::read(&doc.to_json()).unwrap();
+        let mut model = crate::Model::new();
+        model.evaluate(&doc);
+        assert!(model.results.iter().all(|r| r.error.is_none()), "{:?}", model.results);
+        model
+    };
+    let before = evaluate(-1);
+    let state = before.state();
+    let body = state.body("Body1").unwrap();
+    let pick = Vec3::new(40., 0., 10.);
+    let saved = crate::naming::edge_names(body)
+        .into_iter()
+        .find(|name| {
+            name.contains("F1:-y#[") && name.contains("!F1:+x") && crate::name_lookup::locate_edge(body, name, pick).is_ok_and(|hit| hit.on_point)
+        })
+        .expect("the unchanged right-front edge beside an exclusively owned neighbour");
+    let after = evaluate(1);
+    let state = after.state();
+    let body = state.body("Body1").unwrap();
+    let hit = crate::name_lookup::locate_edge(body, &saved, pick).expect("exclusive neighbour certifies the edge was never split");
+    assert!(hit.on_point);
+    let legacy = crate::piece_names::without_ownership(&saved);
+    assert!(crate::name_lookup::locate_edge(body, &legacy, pick).is_err(), "unmarked names carry no ownership proof");
+}

@@ -20,7 +20,7 @@
 //!          | FEATURE ":" "relief" "(" edge ")"  (its role, as written)
 //!          | FEATURE ":" role
 //!          | text                              (`<body>:face:<k>`, or any other text)
-//! suffix   = COPY | "#[" face { "," face } "]" [HASH] | HASH
+//! suffix   = COPY | "#[" ["!"] face { "," ["!"] face } "]" [HASH] | HASH
 //! FEATURE  = "F" NUMBER        COPY = "@F" NUMBER "." NUMBER
 //! HASH     = "#" NUMBER        TIE  = "~" NUMBER
 //! ```
@@ -133,6 +133,7 @@ pub enum Suffix {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Qualifier {
     around: Vec<FaceName>,
+    exclusive: Vec<bool>,
     pub tie: Option<u32>,
 }
 
@@ -276,7 +277,7 @@ impl FaceName {
 impl Qualifier {
     /// A qualifier listing `around`, at least one face.
     pub fn new(around: Vec<FaceName>, tie: Option<u32>) -> Option<Qualifier> {
-        (!around.is_empty()).then_some(Qualifier { around, tie })
+        (!around.is_empty()).then_some(Qualifier { exclusive: vec![false; around.len()], around, tie })
     }
 
     pub fn around(&self) -> &[FaceName] {
@@ -379,11 +380,15 @@ impl FaceName {
             suffixes.push(match s {
                 Suffix::Copy { feature, instance } => Suffix::Copy { feature: f(*feature, place)?, instance: *instance },
                 Suffix::Piece(q) => {
-                    let mut around = q.around.iter().map(|a| a.map_in(Place::Qualifier, f, body)).collect::<Option<Vec<_>>>()?;
-                    if around.len() > 1 {
-                        around.sort_by_cached_key(ToString::to_string);
-                    }
-                    Suffix::Piece(Qualifier { around, tie: q.tie })
+                    let mut entries = q
+                        .around
+                        .iter()
+                        .enumerate()
+                        .map(|(i, a)| Some((a.map_in(Place::Qualifier, f, body)?, q.exclusive.get(i).copied().unwrap_or(false))))
+                        .collect::<Option<Vec<_>>>()?;
+                    entries.sort_by_cached_key(|(a, _)| a.to_string());
+                    let (around, exclusive) = entries.into_iter().unzip();
+                    Suffix::Piece(Qualifier { around, exclusive, tie: q.tie })
                 }
                 Suffix::Numbered(k) => Suffix::Numbered(*k),
             });
