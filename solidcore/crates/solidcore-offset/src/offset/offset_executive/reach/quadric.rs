@@ -232,11 +232,8 @@ impl Radical {
                 let rb_at_a = rb - tb * z;
                 Some(Self {
                     origin: oa,
-                    normal: w
-                        .sub(axis.scale(z))
-                        .add(axis.scale(tb * rb_at_a - ta * ra)),
-                    height: (ra * ra + w.dot(w) - z * z - rb_at_a * rb_at_a)
-                        * Di::constant(0.5),
+                    normal: w.sub(axis.scale(z)).add(axis.scale(tb * rb_at_a - ta * ra)),
+                    height: (ra * ra + w.dot(w) - z * z - rb_at_a * rb_at_a) * Di::constant(0.5),
                     on: *a,
                 })
             }

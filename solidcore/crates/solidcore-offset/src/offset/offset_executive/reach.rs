@@ -5955,10 +5955,7 @@ mod tests {
                         section_trace(p, tangent, normal, height)
                     };
                     for z in [0.0, 2.0, 10.0] {
-                        let edge = (
-                            Dv::constant(Vec3::new(5.0, 0.0, z)),
-                            Dv::constant(Vec3::Z),
-                        );
+                        let edge = (Dv::constant(Vec3::new(5.0, 0.0, z)), Dv::constant(Vec3::Z));
                         let expected = t * z;
                         match trace_quadric_piece(
                             edge,
