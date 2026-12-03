@@ -4673,7 +4673,7 @@ where
 /// the solve built with `GetTree`, the trimmed cache the face's surface keeps
 /// ([`keep_face_cache_tree`]). Upstream's `GetTree` builds that kept cache
 /// (`SM_OC_TRIMSRF`), so a later `SmFace::PointClassify` of the surface takes its
-/// trimmed-cache fast path; the solve itself reads its own copies, as before.
+/// trimmed-cache fast path. The solve reads a handle-mapped copy of that kept tree.
 ///
 /// # Errors
 ///
@@ -4860,7 +4860,43 @@ where
         }
         let cache = match geometry.face_cache_target(face) {
             Ok(t) if get_tree => {
-                prepare_face_surface_cache(k, t.brep, t.face, t.surface, &*t.handles, &*t.entities)
+                // Read the kept tree through the solve's handle map. The face-cache
+                // lease invalidates it after topology edits, before any reuse.
+                let surface = t
+                    .brep
+                    .face(t.face)?
+                    .surface
+                    .as_ref()
+                    .map(Surface::clone_for_evaluation)
+                    .transpose()?;
+                let kept = if let Some(surface) = surface {
+                    if let Some(owner) = surface.face()? {
+                        crate::query::face::p2::solve_surface_cache_of_face(
+                            k,
+                            t.brep,
+                            t.face,
+                            owner,
+                            &surface,
+                            Some(t.surface),
+                            &*t.handles,
+                        )?
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                match kept {
+                    Some(cache) => Ok(cache),
+                    None => prepare_face_surface_cache(
+                        k,
+                        t.brep,
+                        t.face,
+                        t.surface,
+                        &*t.handles,
+                        &*t.entities,
+                    ),
+                }
             }
             Ok(t) => prepare_face_surface_cache_state(
                 k,

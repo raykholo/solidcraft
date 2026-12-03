@@ -3976,7 +3976,7 @@ fn composed_trim_gap_bound(
     let [lo, hi] = range;
     let mut worst = 0.0_f64;
     let mut any = false;
-    for (j, ends) in breaks.windows(2).enumerate() {
+    for ends in breaks.windows(2) {
         let &[a, b] = ends else {
             return Ok(None);
         };
@@ -3985,7 +3985,7 @@ fn composed_trim_gap_bound(
             continue;
         }
         k.check_cancelled(OP)?;
-        let Some(bound) = composed_segment_bound(cn, wn, net, &knots, j) else {
+        let Some(bound) = composed_segment_bound(cn, wn, net, &knots, [a, b]) else {
             return Ok(None);
         };
         worst = worst.max(bound);
@@ -4021,10 +4021,14 @@ fn composed_inputs(
     {
         return None;
     }
-    let breaks = distinct_knots(&cn.u);
-    if breaks != distinct_knots(&wn.u) {
+    let mut breaks = distinct_knots(&cn.u);
+    let trim_breaks = distinct_knots(&wn.u);
+    if breaks.first() != trim_breaks.first() || breaks.last() != trim_breaks.last() {
         return None;
     }
+    breaks.extend(trim_breaks);
+    breaks.sort_by(f64::total_cmp);
+    breaks.dedup();
     let positive = |pw: &[f64]| {
         pw.chunks_exact(4)
             .all(|c| c.iter().all(|x| x.is_finite()) && c.get(3).is_some_and(|&w| w > 0.0))
@@ -4046,7 +4050,7 @@ fn distinct_knots(k: &[f64]) -> Vec<f64> {
     out
 }
 
-/// [`composed_trim_gap_bound`] on the `j`-th segment of the curve and the trim, `knots` the
+/// [`composed_trim_gap_bound`] on one common span of the curve and the trim, `knots` the
 /// net's distinct knots in `u` and `v`.
 ///
 /// A trim segment that crosses a knot line of the net (a trim running round a cylinder
@@ -4062,28 +4066,45 @@ fn composed_segment_bound(
     wn: &NurbsCurve,
     net: &Nurbs,
     knots: &[Vec<f64>; 2],
-    j: usize,
+    range: [f64; 2],
 ) -> Option<f64> {
-    let (d, r) = (cn.p, wn.p);
-    let homogeneous = |pw: &[f64], i: usize| -> Option<[f64; 4]> {
-        let s = pw.get(4 * i..4 * i + 4)?;
-        Some([*s.first()?, *s.get(1)?, *s.get(2)?, *s.get(3)?])
-    };
-    // (the curve's segment, homogeneous, and the trim's, `(U, V, Ω)`)
-    let mut cw: Vec<[Ivl; 4]> = Vec::with_capacity(d + 1);
-    for i in 0..=d {
-        cw.push(homogeneous(&cn.pw, j.checked_mul(d)?.checked_add(i)?)?.map(Ivl::from));
-    }
-    let mut tw: Vec<[Ivl; 3]> = Vec::with_capacity(r + 1);
-    for i in 0..=r {
-        let [x, y, _, w] = homogeneous(&wn.pw, j.checked_mul(r)?.checked_add(i)?)?;
-        tw.push([Ivl::from(x), Ivl::from(y), Ivl::from(w)]);
-    }
-    // (the reference point: the curve segment's first point, for every piece of it)
-    let [rx, ry, rz, rw] = homogeneous(&cn.pw, j.checked_mul(d)?)?;
-    let reference = [rx / rw, ry / rw, rz / rw].map(Ivl::from);
+    let cw = composed_curve_piece(cn, range)?;
+    let tw = composed_curve_piece(wn, range)?
+        .into_iter()
+        .map(|p| [p[0], p[1], p[3]])
+        .collect();
+    let first = *cw.first()?;
+    let reference = [
+        coordinate(first[0], first[3]),
+        coordinate(first[1], first[3]),
+        coordinate(first[2], first[3]),
+    ];
     let mut cuts = COMPOSED_MAX_CUTS;
     composed_piece_bound(&cw, tw, net, knots, reference, &mut cuts)
+}
+
+/// Restrict a homogeneous Bézier span to common global endpoints. Each local
+/// parameter is an interval quotient: independently rounded curve and trim
+/// parameterisations must still enclose the same exact global breakpoint.
+fn composed_curve_piece(curve: &NurbsCurve, [a, b]: [f64; 2]) -> Option<Vec<[Ivl; 4]>> {
+    let breaks = distinct_knots(&curve.u);
+    let j = breaks.windows(2).position(|w| w[0] <= a && b <= w[1])?;
+    let (lo, hi) = (*breaks.get(j)?, *breaks.get(j + 1)?);
+    let mut points = Vec::with_capacity(curve.p + 1);
+    for i in 0..=curve.p {
+        let at = 4 * j.checked_mul(curve.p)?.checked_add(i)?;
+        let p = curve.pw.get(at..at + 4)?;
+        points.push([p[0], p[1], p[2], p[3]].map(Ivl::from));
+    }
+    if b < hi {
+        let t = (Ivl::from(b) - Ivl::from(lo)) / (Ivl::from(hi) - Ivl::from(lo));
+        points = split_bezier(&points, t).0;
+    }
+    if lo < a {
+        let t = (Ivl::from(a) - Ivl::from(lo)) / (Ivl::from(b) - Ivl::from(lo));
+        points = split_bezier(&points, t).1;
+    }
+    Some(points)
 }
 
 /// Not upstream: the most cuts [`composed_segment_bound`] makes in one segment.
@@ -4108,8 +4129,8 @@ fn composed_piece_bound(
     if *cuts > 0 {
         if let Some(s) = knot_crossing(&tw, knots) {
             *cuts -= 1;
-            let (c0, c1) = split_bezier(cw, s);
-            let (t0, t1) = split_bezier(&tw, s);
+            let (c0, c1) = split_bezier(cw, Ivl::from(s));
+            let (t0, t1) = split_bezier(&tw, Ivl::from(s));
             // (where a part is not bounded, the piece is bounded uncut, as without the cut)
             if let Some(b0) = composed_piece_bound(&c0, t0, net, knots, reference, cuts) {
                 if let Some(b1) = composed_piece_bound(&c1, t1, net, knots, reference, cuts) {
@@ -4281,8 +4302,8 @@ fn knot_crossing(tw: &[[Ivl; 3]], knots: &[Vec<f64>; 2]) -> Option<f64> {
 /// over `[0, s]`, then the part over `[s, 1]`. Each new coordinate `x0 + s (x1 - x0)` is a
 /// convex combination of the two it comes from, so its enclosure is cut to their hull: a
 /// coordinate the points share stays exact (a trim along its net's end row stays on it).
-fn split_bezier<const N: usize>(pts: &[[Ivl; N]], s: f64) -> (Vec<[Ivl; N]>, Vec<[Ivl; N]>) {
-    let t = Ivl::from(s);
+fn split_bezier<const N: usize>(pts: &[[Ivl; N]], s: Ivl) -> (Vec<[Ivl; N]>, Vec<[Ivl; N]>) {
+    let t = s;
     let mut work: Vec<[Ivl; N]> = pts.to_vec();
     let n = work.len();
     let mut left = Vec::new();
@@ -10030,6 +10051,42 @@ mod tests {
         worst
     }
 
+    #[test]
+    fn composed_trim_bound_uses_the_union_of_breakpoints() {
+        let k = Kernel::default();
+        // S(u,v) = (u,v,0). Both chains trace (.2 + .6t, .5, 0),
+        // with different, non-binary breakpoints. The exact gap is zero.
+        let net = Nurbs {
+            p: 1, q: 1, nu: 2, nv: 2,
+            u: vec![0.0, 0.0, 1.0, 1.0],
+            v: vec![0.0, 0.0, 1.0, 1.0],
+            pw: vec![
+                0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0,
+                1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0,
+            ],
+        };
+        let chain = |t: f64, z: f64| NurbsCurve {
+            p: 1, n: 3,
+            u: vec![0.0, 0.0, t, 1.0, 1.0],
+            pw: [0.2, 0.2 + 0.6 * t, 0.8].into_iter()
+                .flat_map(|x| [x, 0.5, z, 1.0]).collect(),
+        };
+        let trim = chain(0.7, 0.0);
+        for z in [0.0, 0.001] {
+            let curve = chain(0.3, z);
+            let bound = composed_trim_gap_bound(&k, &curve, &trim, &net, [0.0, 1.0])
+                .unwrap().expect("different breakpoints have a composed bound");
+            assert!(bound >= z && bound < z + 1e-10, "{bound:e}");
+            assert!(bound >= sampled_data_gap(&curve, &trim, &net, [0.0, 1.0], 100));
+        }
+        // Cancellation is checked for the common spans too.
+        let token = crate::kernel::CancelToken::default();
+        token.cancel();
+        let cancelled = Kernel { cancel: Some(token), ..Kernel::default() };
+        assert!(composed_trim_gap_bound(&cancelled, &chain(0.3, 0.0), &trim, &net, [0.0, 1.0])
+            .unwrap_err().is_cancelled());
+    }
+
     /// #22930: a trim that is its curve taken back through the net (here a polyline in the
     /// UV of a cylinder's side through the side's knots, at the breakpoints of the row it
     /// runs along, under that row) is bounded at once by the net's patches composed with its
@@ -10226,7 +10283,7 @@ mod tests {
             [h, h, 0.0, h].map(Ivl::from),
             [0.0, 1.0, 0.0, 1.0].map(Ivl::from),
         ];
-        let (left, right) = split_bezier(&quarter, 0.3);
+        let (left, right) = split_bezier(&quarter, Ivl::from(0.3));
         assert_eq!((left.len(), right.len()), (3, 3));
         let point = |p: [Ivl; 4]| (p[0] / p[3], p[1] / p[3]);
         let (x, y) = point(left[2]);
