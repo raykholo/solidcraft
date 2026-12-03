@@ -2086,6 +2086,11 @@ impl core::fmt::Display for BlendFailure {
                 "{}: a corner was refused at its vertex (the error info says why)",
                 self.class()
             ),
+            Self::CornerShapeNotBuilt(CornerShape::AlternatingSharpSaddle) => write!(
+                f,
+                "{}: blends at a sharp four-edge vertex with alternating convex and concave edges need separate rail endpoints; this corner construction is not implemented",
+                self.class()
+            ),
             Self::CornerShapeNotBuilt(shape) => write!(f, "{}: {shape:?}", self.class()),
             Self::CornerSurfacesNotIntersected => write!(
                 f,

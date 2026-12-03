@@ -1019,6 +1019,42 @@ impl FilletCorner {
                         == FilletSurfaceGeneratorType::Circular
                 });
         }
+        // A sharp saddle has two disconnected convex sectors. The old Nx2,
+        // 4x3 and NxN topologies identify rail endpoints that need not coincide
+        // (or even exist) on the intervening side edges. Do not send that fan
+        // to those constructions. Single-edge Ends and tangent seams keep their
+        // existing paths; this is a missing construction, not a size limit.
+        if total_eus == 4 && total_solver_eus >= 2 {
+            let mut convex = Vec::new();
+            let mut sharp = true;
+            for &eu in &all_eus {
+                sharp &= !eu2::is_tangent_sector(
+                    k,
+                    b,
+                    eu,
+                    rad_to_deg(tangency_tol_radians),
+                    false,
+                    false,
+                )?;
+                convex.push(eu2::is_convex_radial_sector(k, b, eu, 4, false, 0.0)?);
+            }
+            let alternating =
+                matches!(convex.as_slice(), [a, b, c, d] if a == c && b == d && a != b);
+            let mut selected_convex = 0;
+            for &eu in solver_eus {
+                if eu2::is_convex_radial_sector(k, b, eu, 4, false, 0.0)? {
+                    selected_convex += 1;
+                }
+            }
+            if sharp && alternating && (total_solver_eus >= 3 || selected_convex == 2) {
+                return Err(Failure::new(
+                    OP_CREATE,
+                    BlendFailure::CornerShapeNotBuilt(CornerShape::AlternatingSharpSaddle),
+                )
+                .at(EntityRef::Vertex(vertex))
+                .into_error());
+            }
+        }
         let can_join_at_cliff = is_chamfer_corner || is_constant_round_corner;
 
         let tan_tol_deg = rad_to_deg(tangency_tol_radians);

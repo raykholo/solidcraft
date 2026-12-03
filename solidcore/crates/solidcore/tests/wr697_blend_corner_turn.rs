@@ -292,3 +292,81 @@ fn rounds_at_a_sloping_fin_root_are_independent_of_its_short_edge() {
         }
     }
 }
+
+
+// The saddle in #23148: x=15 is shared by the notch and the upright.
+// B and C are opposite convex edges; A and D are sharp concave side edges.
+#[test]
+fn sharp_four_edge_saddle_names_the_missing_corner_before_building_topology() {
+    use solidcore::blend::fillet_corner::p3::{FilletCorner, FilletExecutiveData};
+    use solidcore::blend::fillet_geom::p1::FilletSolverId;
+    use solidcore::blend::fillet_solver::p1::{FilletSolver, FilletSurfaceGenerator};
+    use solidcore::error::blend::{BlendFailure, CornerShape};
+    use solidcore::EntityRef;
+
+    let mut k = all_fixes();
+    let points = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(15.0, 0.0, 0.0),
+        Point3::new(15.0, 4.0, 0.0),
+        Point3::new(27.5, 14.0, 0.0),
+        Point3::new(0.0, 14.0, 0.0),
+        Point3::new(0.0, 0.0, 0.0),
+    ];
+    let curves: Vec<Curve> = points
+        .windows(2)
+        .map(|p| Curve::from(create_line_segment(p[0], p[1]).unwrap()))
+        .collect();
+    let refs: Vec<Option<&Curve>> = curves.iter().map(Some).collect();
+    let plate = create_linear_sweep(&mut k, &refs, Vec3::Z, 4.0, true).unwrap();
+    let wall = create_box(&mut k, Point3::ZERO, 15.0, 4.0, 21.5).unwrap();
+    let body = boolean_union(&mut k, plate, wall).unwrap();
+    let at = Point3::new(15.0, 4.0, 4.0);
+    let v = body.vertices().ids().find(|&v| {
+        vertex::point(&body, v).unwrap() == at
+    }).unwrap();
+    let picks = [
+        [15.0, 4.0, 2.0],
+        [21.25, 9.0, 4.0],
+        [15.0, 4.0, 12.75],
+        [7.5, 4.0, 4.0],
+    ];
+    let edges: Vec<_> = picks.iter().map(|&p| pick(&k, &body, p).unwrap()).collect();
+    let mut outgoing = Vec::new();
+    for &e in &edges {
+        let eu = body.vertex(v).unwrap().vertexuses.iter().find_map(|&vu| {
+            let eu = solidcore::topology::vertexuse::edgeuse(&body, vu).unwrap()?;
+            (eu1::edge(&body, eu).unwrap() == Some(e)).then_some(eu)
+        }).unwrap();
+        outgoing.push(eu);
+    }
+    // The factory reads only the generator kind and tolerances before this check.
+    // Test both section kinds without allowing a downstream intersection failure
+    // to masquerade as a successful guard.
+    for linear in [false, true] {
+        for selection in [&[1, 2][..], &[0, 1, 2], &[1, 2, 3], &[0, 1, 2, 3]] {
+            let mut b = body.clone();
+            let mut exec = FilletExecutiveData::default();
+            let mut solvers = Vec::new();
+            let selected: Vec<_> = selection.iter().map(|&i| outgoing[i]).collect();
+            for &eu in &selected {
+                let mut solver = FilletSolver::new(1e-6, 1e-6, 0.01);
+                solver.fsg = Some(if linear {
+                    FilletSurfaceGenerator::Linear
+                } else {
+                    FilletSurfaceGenerator::circular(false, 0.05, false, false)
+                });
+                exec.edgeuse_solver_map.insert(eu, FilletSolverId(u32::try_from(solvers.len()).unwrap()));
+                solvers.push(solver);
+            }
+            let error = FilletCorner::create(&k, &mut b, v, &selected, &exec, &solvers)
+                .unwrap_err();
+            assert_eq!(error.entity(), Some(EntityRef::Vertex(v)));
+            assert_eq!(
+                error.blend_failure(),
+                Some(&BlendFailure::CornerShapeNotBuilt(CornerShape::AlternatingSharpSaddle)),
+                "{linear} {selection:?}: {error}"
+            );
+        }
+    }
+}

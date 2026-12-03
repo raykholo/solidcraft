@@ -19,6 +19,10 @@ use crate::error::{ErrorKind, SM_ERR, SM_ERR_INVALID_INPUT, SM_ERR_NULL_POINTER}
 pub enum CornerShape {
     /// A corner of four edges whose two blended edges are next to each other round the vertex.
     AdjacentBlendedEdges,
+    /// A sharp four-edge saddle with alternating convex and concave edges. The
+    /// selected blends need distinct rail endpoints on a side edge, which the
+    /// shared-vertex corner topology cannot represent.
+    AlternatingSharpSaddle,
     /// A bevel corner (every edge blended, the blends not blending) of other than three edges.
     BevelNotOfThreeEdges,
     /// A blended edge use the walk round the vertex left out of the ring of the corner's
@@ -66,6 +70,7 @@ impl CornerShape {
     pub const fn upstream_status(self) -> i32 {
         match self {
             Self::AdjacentBlendedEdges => SM_ERR,
+            Self::AlternatingSharpSaddle => SM_ERR,
             Self::BevelNotOfThreeEdges => SM_ERR,
             Self::BlendedEdgeOffRing => SM_ERR,
             Self::EdgeNotBetweenTwoFaces => SM_ERR,
