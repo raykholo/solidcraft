@@ -429,8 +429,15 @@ fn field_corner_touch_survives_both_rounding_signs() {
                     &Options::default(),
                 )
                 .unwrap();
-                assert!(found.curves.is_empty(), "scale={scale}, far={far}, ratio={ratio}");
-                assert_eq!(found.points.len(), 1, "scale={scale}, far={far}, ratio={ratio}");
+                assert!(
+                    found.curves.is_empty(),
+                    "scale={scale}, far={far}, ratio={ratio}"
+                );
+                assert_eq!(
+                    found.points.len(),
+                    1,
+                    "scale={scale}, far={far}, ratio={ratio}"
+                );
                 assert!(norm(sub(found.points[0].p, contact)) < 1e-6);
             }
         }

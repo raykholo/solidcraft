@@ -1526,7 +1526,9 @@ fn cells(
             continue;
         }
         if let Some(corners) = corner_contacts(&cell.g, clear) {
-            found.touches.extend(corners.into_iter().map(|(s, t)| cell.at(s, t)));
+            found
+                .touches
+                .extend(corners.into_iter().map(|(s, t)| cell.at(s, t)));
             continue;
         }
         let monotone = (0..2)
