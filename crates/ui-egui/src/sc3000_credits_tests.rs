@@ -212,3 +212,29 @@ fn nothing_here_can_reach_the_network_or_take_payment() {
         assert!(!strings.contains(word), "the credits text mentions {word}");
     }
 }
+
+#[test]
+fn account_top_up_accepts_the_web_control_frame_sequence() {
+    for language in ["en", "de"] {
+        let _language = solidcraft_ui_text::scope(language);
+        let mut h = harness();
+        h.app.preferences.language = language.into();
+        let account = &mut h.app.help.sc3000_account;
+        account.name = "drafter".into();
+        account.password = "abcdef".into();
+        account.sign_in();
+        account.open();
+        h.frames(4);
+        let at = rect_of("sc3000_credits:account:top_up").unwrap().center();
+        let (request, _) = crate::control::ControlRequest::new("ui.click", json!({"x":at.x,"y":at.y}));
+        crate::control::handle(&mut h.app, &h.ctx, &request);
+        for _ in 0..4 {
+            h.ctx.input_mut(|i| i.time += 1.0);
+            h.frame();
+        }
+        assert!(h.app.synthetic.is_empty());
+        assert!(!h.ctx.input(|i| i.pointer.any_down()));
+        assert!(h.app.help.sc3000_credits.top_up, "{language}");
+        assert!(rect_of("sc3000_credits:top_up:close").is_some());
+    }
+}
