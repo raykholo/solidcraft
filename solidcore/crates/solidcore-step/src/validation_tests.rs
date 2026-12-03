@@ -230,9 +230,7 @@ fn physical_material_density_units_and_product_scope() {
 #400=PRODUCT_DEFINITION('other','',#11,#10);
 #401=MATERIAL_DESIGNATION('Other part',(#400));
 ";
-    let read = |properties: &str| {
-        super::physical_materials(&part("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))", properties))
-    };
+    let read = |properties: &str| super::physical_materials(&part("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))", properties));
     let materials = read(properties);
     assert_eq!(materials.len(), 1, "a density of one product must not be applied to another");
     let (name, density) = materials.get(&12).unwrap();
@@ -249,7 +247,10 @@ fn physical_material_density_units_and_product_scope() {
         properties.replace("#309,-3.", "#309,-2."),
         properties.replace(".METRE.", ".SECOND."),
         format!("{properties}\n#402=MATERIAL_DESIGNATION('Conflicting',(#12));"),
-        properties.replace("#308=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.));", "#308=(MASS_UNIT() NAMED_UNIT(*) CONVERSION_BASED_UNIT('cycle',#310));\n#310=MASS_MEASURE_WITH_UNIT(MASS_MEASURE(1.),#308);"),
+        properties.replace(
+            "#308=(MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.));",
+            "#308=(MASS_UNIT() NAMED_UNIT(*) CONVERSION_BASED_UNIT('cycle',#310));\n#310=MASS_MEASURE_WITH_UNIT(MASS_MEASURE(1.),#308);",
+        ),
     ] {
         assert!(read(&invalid).is_empty(), "unsupported or conflicting properties must not be guessed");
     }

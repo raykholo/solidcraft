@@ -368,11 +368,7 @@ pub fn check(ex: &Exchange, stated: &[Stated], parts: &[Part], measured: &BTreeM
 pub fn physical_materials(ex: &Exchange) -> BTreeMap<u64, (String, f64)> {
     fn definition(ex: &Exchange, id: u64) -> Option<u64> {
         let e = ex.get(id)?;
-        if e.has("PRODUCT_DEFINITION") || e.has("PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS") {
-            Some(id)
-        } else {
-            part(ex, id)
-        }
+        if e.has("PRODUCT_DEFINITION") || e.has("PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS") { Some(id) } else { part(ex, id) }
     }
     fn unique<T: PartialEq>(map: &mut BTreeMap<u64, Option<T>>, id: u64, value: T) {
         map.entry(id)
@@ -398,7 +394,9 @@ pub fn physical_materials(ex: &Exchange) -> BTreeMap<u64, (String, f64)> {
             }
         }
         let Some(link) = e.record("PROPERTY_DEFINITION_REPRESENTATION") else { continue };
-        let Some(p) = link.first().and_then(Param::as_ref_id).and_then(|id| ex.get(id)).and_then(|e| e.record("PROPERTY_DEFINITION")) else { continue };
+        let Some(p) = link.first().and_then(Param::as_ref_id).and_then(|id| ex.get(id)).and_then(|e| e.record("PROPERTY_DEFINITION")) else {
+            continue;
+        };
         let Some(pd) = p.get(2).and_then(Param::as_ref_id).and_then(|id| definition(ex, id)) else { continue };
         let Some(rep) = link.get(1).and_then(Param::as_ref_id).and_then(|id| ex.get(id)) else { continue };
         let Some((items, _)) = topology::representation(rep) else { continue };
@@ -433,9 +431,26 @@ fn physical_unit(ex: &Exchange, id: u64, depth: usize) -> Option<(i32, i32, f64)
     if let Some(p) = e.record("SI_UNIT") {
         match p.first()? {
             Param::Null => {}
-            Param::Enum(prefix) if matches!(prefix.as_str(),
-                "EXA" | "PETA" | "TERA" | "GIGA" | "MEGA" | "KILO" | "HECTO" | "DECA" |
-                "DECI" | "CENTI" | "MILLI" | "MICRO" | "NANO" | "PICO" | "FEMTO" | "ATTO") => {}
+            Param::Enum(prefix)
+                if matches!(
+                    prefix.as_str(),
+                    "EXA"
+                        | "PETA"
+                        | "TERA"
+                        | "GIGA"
+                        | "MEGA"
+                        | "KILO"
+                        | "HECTO"
+                        | "DECA"
+                        | "DECI"
+                        | "CENTI"
+                        | "MILLI"
+                        | "MICRO"
+                        | "NANO"
+                        | "PICO"
+                        | "FEMTO"
+                        | "ATTO"
+                ) => {}
             _ => return None,
         }
         let prefix = units::si_prefix(p.first());
@@ -464,7 +479,7 @@ fn physical_unit(ex: &Exchange, id: u64, depth: usize) -> Option<(i32, i32, f64)
         let (m, l, f) = physical_unit(ex, p.first()?.as_ref_id()?, depth + 1)?;
         mass = mass.checked_add(m.checked_mul(exponent)?)?;
         length = length.checked_add(l.checked_mul(exponent)?)?;
-        scale *= f.powi(exponent);
+        scale *= det::powi(f, exponent);
     }
     (scale.is_finite() && scale > 0.0).then_some((mass, length, scale))
 }
