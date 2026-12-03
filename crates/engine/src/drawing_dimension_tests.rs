@@ -149,6 +149,7 @@ impl Fixture {
             decimals: 2,
             override_text,
             last_good: None,
+            from_midpoint: false,
             from_model: None,
         })]);
         self.d.validate().unwrap();

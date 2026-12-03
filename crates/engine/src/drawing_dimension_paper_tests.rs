@@ -17,7 +17,7 @@ fn view_at(scale: &str) -> ViewFrame {
 }
 
 fn dimension(kind: DimensionKind, offset_mm: f64, text: TextPlace) -> Dimension {
-    Dimension { id: 7, view: 8, kind, offset_mm, text, decimals: 2, override_text: None, last_good: None, from_model: None }
+    Dimension { id: 7, view: 8, kind, offset_mm, text, decimals: 2, override_text: None, last_good: None, from_midpoint: false, from_model: None }
 }
 
 fn edge() -> ModelEdge {
@@ -870,15 +870,15 @@ fn off_the_line(layout: &Layout, p: Vec2) -> f64 {
 /// A dimension dragged ([`dragged`]) lays out where it was dragged: a text dragged to a point has its
 /// box's centre there, and a line dragged through a point runs through it. A length across, up and at
 /// 30°, with its text of one line or two, at points either side of it; a cylinder and two faces either
-/// side of their ends, and refused between them; an angle's and a cone's arc round their vertex through
+/// side of their ends and between them; an angle's and a cone's arc round their vertex through
 /// the point; a radius's leader turned to it, the text as far out as before; a sphere's text; and a
 /// chain's line, whose text isn't dragged.
 #[test]
 fn a_dragged_dimension_lays_out_where_it_was_dragged() {
     let (frame, fonts) = (view_at("1:1"), PaperFonts::new("", "en", true));
     let after = |d: &Dimension, r: &Resolved, drag: Drag| {
-        let (offset_mm, text) = dragged(d, r, &frame, 0.0, &fonts, drag).unwrap_or_else(|why| panic!("{drag:?}: {why:?}"));
-        laid(&Dimension { offset_mm, text, ..d.clone() }, r, &frame).unwrap().layout
+        let (offset_mm, text, from_midpoint) = dragged(d, r, &frame, 0.0, &fonts, drag).unwrap_or_else(|why| panic!("{drag:?}: {why:?}"));
+        laid(&Dimension { offset_mm, text, from_midpoint, ..d.clone() }, r, &frame).unwrap().layout
     };
     let at = Vec2::new;
     let (c, s) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
@@ -894,16 +894,18 @@ fn a_dragged_dimension_lays_out_where_it_was_dragged() {
     }
 
     // A shaft along x, radius 5, from x 0 to 40, and two faces seen edge-on: the line runs across them
-    // left of their left ends or right of their right ends, never between.
+    // left of their left ends, right of their right ends, or between.
     let shaft = read(&[[0.0, 5.0], [40.0, 5.0], [0.0, -5.0], [40.0, -5.0]], "10.00");
     let faces = DimensionKind::Faces { a: face(), b: face(), direction: LinearDirection::Aligned };
     for kind in [DimensionKind::Cylinder { face: face() }, faces] {
         let d = dimension(kind, 10.0, TextPlace::Centred);
-        for p in [at(-15.0, 2.0), at(55.0, 20.0)] {
+        for p in [at(-15.0, 2.0), at(55.0, 20.0), at(20.0, 0.0), at(5.0, 2.0)] {
             assert!(off_the_line(&after(&d, &shaft, Drag::Line(p)), p) < 1e-9, "{p:?}");
             assert!(box_centre(&after(&d, &shaft, Drag::Text(p))).dist(p) < 1e-9, "{p:?}");
         }
-        assert_eq!(dragged(&d, &shaft, &frame, 0.0, &fonts, Drag::Line(at(20.0, 0.0))), Err(NotDragged::BetweenEnds));
+        let inside = after(&d, &shaft, Drag::Line(at(20.0, 0.0)));
+        assert!(lines_as(&inside, LineRole::Extension).is_empty());
+        assert!(inside.arrows.iter().all(|(tip, _)| close(tip.x, 20.0) && close(tip.y.abs(), 5.0)));
     }
 
     // An angle and a cone, each with its vertex at the origin.
@@ -1007,5 +1009,30 @@ fn a_line_inside_a_longer_one_is_drawn_once_whichever_comes_first() {
         order.into_iter().for_each(|line| drawn.line(LineRole::Extension, line));
         assert_eq!(drawn.lines, std::slice::from_ref(&long));
         assert_eq!(drawn.laid.lines, [(LineRole::Extension, long.clone())], "the layout keeps the longer line too");
+    }
+}
+
+
+/// The reported Ø10 x 30 shaft at 2:1 spans 60 mm on paper. Interior line and text
+/// drags survive serialization and keep the tips on the silhouettes without extensions.
+#[test]
+fn cylinder_interior_placement_survives_saving() {
+    let frame = view_at("2:1");
+    let fonts = PaperFonts::new("", "en", true);
+    let r = read(&[[0.0, 5.0], [30.0, 5.0], [0.0, -5.0], [30.0, -5.0]], "Ø10.00");
+    let d = dimension(DimensionKind::Cylinder { face: face() }, 10.0, TextPlace::Centred);
+    for drag in [Drag::Line(Vec2::new(30.0, 0.0)), Drag::Line(Vec2::new(55.0, 0.0)), Drag::Text(Vec2::new(30.0, 0.0))] {
+        let (offset_mm, text, from_midpoint) = dragged(&d, &r, &frame, 0.0, &fonts, drag).unwrap();
+        let moved = Dimension { offset_mm, text, from_midpoint, ..d.clone() };
+        let saved = serde_json::to_value(&moved).unwrap();
+        let restored: Dimension = serde_json::from_value(saved).unwrap();
+        assert_eq!(restored, moved);
+        let layout = laid(&restored, &r, &frame).unwrap().layout;
+        assert!(lines_as(&layout, LineRole::Extension).is_empty(), "{layout:?}");
+        assert!(layout.arrows.iter().all(|(tip, _)| close(tip.y.abs(), 10.0)));
+        match drag {
+            Drag::Line(p) => assert!(off_the_line(&layout, p) < 1e-9),
+            Drag::Text(p) => assert!(box_centre(&layout).dist(p) < 1e-9),
+        }
     }
 }

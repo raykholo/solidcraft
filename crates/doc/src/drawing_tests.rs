@@ -100,6 +100,7 @@ pub(crate) fn plate() -> Drawing {
             decimals: 1,
             override_text,
             last_good: None,
+            from_midpoint: false,
             from_model: None,
         })]);
     }

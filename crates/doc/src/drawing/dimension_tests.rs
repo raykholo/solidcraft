@@ -72,6 +72,7 @@ fn measured() -> (Drawing, [u64; 3]) {
             decimals: 2,
             override_text: None,
             last_good: None,
+            from_midpoint: false,
             from_model: None,
         })]);
     }
@@ -295,6 +296,7 @@ fn a_radial_dimension_saves_its_edge_and_whether_it_is_a_diameter() {
         decimals: 1,
         override_text: None,
         last_good: None,
+        from_midpoint: false,
         from_model: None,
     })]);
     d.validate().unwrap();
@@ -335,6 +337,7 @@ fn a_chain_saves_its_points_in_order_and_keeps_its_rules() {
         decimals: 1,
         override_text: None,
         last_good: None,
+        from_midpoint: false,
         from_model: None,
     })]);
     d.validate().unwrap();
@@ -381,7 +384,7 @@ fn a_baseline_set_saves_its_origin_and_targets_and_keeps_its_rules() {
     let origin = corner(&["F1:front|F1:bottom", "F1:front|F1:left"]);
     let kind = DimensionKind::Baseline { origin, targets: vec![hole(4), hole(3), hole(5), hole(3)], direction: LinearDirection::Horizontal };
     let dimension =
-        Dimension { id, view, kind, offset_mm: 8.0, text: TextPlace::Centred, decimals: 1, override_text: None, last_good: None, from_model: None };
+        Dimension { id, view, kind, offset_mm: 8.0, text: TextPlace::Centred, decimals: 1, override_text: None, last_good: None, from_midpoint: false, from_model: None };
     d.add_dimensions([Arc::new(dimension)]);
     d.validate().unwrap();
     let set_id = ids::encode(id);
@@ -431,7 +434,7 @@ fn an_ordinate_set_saves_its_origin_and_targets_and_keeps_its_rules() {
     let target = ModelPoint { centre: true, ..corner(&["F3:hole|F1:front"]) };
     let kind = DimensionKind::Ordinate { origin, targets: vec![target], direction: LinearDirection::Vertical };
     let dimension =
-        Dimension { id, view, kind, offset_mm: 8.0, text: TextPlace::Centred, decimals: 1, override_text: None, last_good: None, from_model: None };
+        Dimension { id, view, kind, offset_mm: 8.0, text: TextPlace::Centred, decimals: 1, override_text: None, last_good: None, from_midpoint: false, from_model: None };
     d.add_dimensions([Arc::new(dimension)]);
     d.validate().unwrap();
     let set_id = ids::encode(id);
@@ -480,6 +483,7 @@ fn a_cylinder_sphere_or_cone_dimension_saves_its_face() {
             decimals: 1,
             override_text: None,
             last_good: None,
+            from_midpoint: false,
             from_model: None,
         })]);
         d.validate().unwrap();
@@ -524,6 +528,7 @@ fn a_silhouettes_dimension_saves_each_face_and_side() {
         decimals: 1,
         override_text: None,
         last_good: None,
+        from_midpoint: false,
         from_model: None,
     })]);
     d.validate().unwrap();

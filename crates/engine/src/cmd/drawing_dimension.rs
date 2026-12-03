@@ -222,7 +222,7 @@ fn added(s: &mut Session, request: AddParams) -> Result<Value> {
     if let Some(drag) = drag {
         let mut staged = record.clone();
         staged.add_dimensions([Arc::new(dimension.clone())]);
-        (dimension.offset_mm, dimension.text) = drag_on_sheet(s, &staged, id, drag, ADD)?;
+        (dimension.offset_mm, dimension.text, dimension.from_midpoint) = drag_on_sheet(s, &staged, id, drag, ADD)?;
     }
     s.edit_drawing(ADD, |d| {
         d.add_dimensions([Arc::new(dimension)]);
@@ -295,6 +295,7 @@ pub(crate) fn placed(
         decimals: new.decimals.unwrap_or(DEFAULT_DECIMALS),
         override_text: new.override_text,
         last_good: None,
+        from_midpoint: false,
         from_model: None,
     };
     // Read before it is added: a dimension its view can't measure would show nothing. Its id is the
@@ -531,7 +532,7 @@ fn drag_asked(set: &DimensionSet) -> Result<Option<Drag>> {
 /// ([`dragged`]): read on the session its view draws from and laid out through its view's frame, as
 /// inspect's layout and the sheet are. Refused in their words when its view isn't drawn or it has no
 /// place there, and when the drag can't place it.
-fn drag_on_sheet(s: &Session, d: &Drawing, id: u64, drag: Drag, cmd: &str) -> Result<(f64, TextPlace)> {
+fn drag_on_sheet(s: &Session, d: &Drawing, id: u64, drag: Drag, cmd: &str) -> Result<(f64, TextPlace, bool)> {
     let dimension = d.dimension(id).ok_or_else(|| no_dimension(cmd, id))?;
     let read = crate::drawing_view::ViewSessions::new(s)
         .read_on(d, &[(id, dimension.view)], solidcraft_doc::Document::resolve_dimensions)
@@ -544,7 +545,6 @@ fn drag_on_sheet(s: &Session, d: &Drawing, id: u64, drag: Drag, cmd: &str) -> Re
             NotDragged::NoPlace => NO_PLACE,
             NotDragged::ChainText => "a chain's texts sit on its members: drag its line",
             NotDragged::Set => "not supported yet: dragging a baseline or ordinate set; set its `offset_mm`",
-            NotDragged::BetweenEnds => "the line between silhouettes or faces runs beyond their ends: drag it past one of them",
             NotDragged::TextWaits => TEXT_WAITS,
         };
         bad(cmd, words)
@@ -604,20 +604,22 @@ fn change(
     id: u64,
     set: &DimensionSet,
     mut targets: Option<Vec<ModelPoint>>,
-    placed: Option<(f64, TextPlace)>,
+    placed: Option<(f64, TextPlace, bool)>,
 ) -> Result<Vec<String>> {
     let at = d.dimension_index(id).ok_or_else(|| no_dimension(EDIT, id))?;
     let Some(dimension) = d.dimensions.get_mut(at).map(Arc::make_mut) else { return Ok(Vec::new()) };
     let before = dimension.clone();
     if let Some(offset) = set.offset_mm {
+        dimension.from_midpoint = false;
         dimension.offset_mm = offset;
     }
     if let Some(text) = set.text {
         dimension.text = text;
     }
-    if let Some((offset, text)) = placed {
+    if let Some((offset, text, from_midpoint)) = placed {
         dimension.offset_mm = offset;
         dimension.text = text;
+        dimension.from_midpoint = from_midpoint;
     }
     if let Some(decimals) = set.decimals {
         dimension.decimals = decimals;
@@ -729,7 +731,7 @@ fn targets_of(kind: &DimensionKind) -> &[ModelPoint] {
 fn changed_fields(a: &Dimension, b: &Dimension) -> Vec<String> {
     let (x, y) = (kind_settings(&a.kind), kind_settings(&b.kind));
     let fields = [
-        ("offset_mm", a.offset_mm != b.offset_mm),
+        ("offset_mm", a.offset_mm != b.offset_mm || a.from_midpoint != b.from_midpoint),
         ("text", a.text != b.text),
         ("decimals", a.decimals != b.decimals),
         ("override_text", a.override_text != b.override_text),

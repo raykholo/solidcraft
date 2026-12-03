@@ -225,6 +225,10 @@ pub struct Dimension {
     /// How far the dimension line is from what it measures, in paper millimetres; the sign says on
     /// which side.
     pub offset_mm: f64,
+    /// Across-silhouette offsets measured from the midpoint rather than the selected ends.
+    /// Absent in older drawings, whose end-relative placement is preserved.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub from_midpoint: bool,
     pub text: TextPlace,
     /// 0 to [`MAX_DECIMALS`].
     pub decimals: u8,

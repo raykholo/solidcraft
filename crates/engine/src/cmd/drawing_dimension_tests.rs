@@ -3297,8 +3297,7 @@ fn a_drag_lands_where_an_exploded_view_draws_it() {
 }
 
 /// A drag with no place to put the dimension is refused, in words that say why, and the drawing and its
-/// undo steps are as they were: a chain's text (each sits on its member); a line between the side faces'
-/// ends (no offset draws it there); a drag with the fields it sets, or two drags; a point that puts the
+/// undo steps are as they were: a chain's text (each sits on its member); a drag with the fields it sets, or two drags; a point that puts the
 /// text or the line off the paper; a dimension whose view the sheet can't draw (shaded with lines); and
 /// one that lost its edge.
 #[test]
@@ -3307,6 +3306,7 @@ fn a_drag_that_cant_place_is_refused_and_changes_nothing() {
     let length = add(&mut s, view, json!({"length": {"edge": [40, 0, 30]}}))["dimension"].clone();
     let chain = add(&mut s, view, json!({"chain": {"points": [[0, 0, 0], [80, 0, 0], [80, 0, 30]]}}))["dimension"].clone();
     let faces = add(&mut s, view, json!({"faces": {"a": [0, 20, 15], "b": [80, 20, 15]}}))["dimension"].clone();
+    run(&mut s, EDIT, json!({"dimension": faces, "set": {"line_through_mm": [200, 150]}}));
     let baseline = json!({"baseline": {"origin": [0, 0, 0], "targets": [[80, 0, 0], [80, 0, 30]], "direction": "horizontal"}});
     let set = add(&mut s, view, baseline)["dimension"].clone();
     fn refuses(s: &mut Session, cases: &[(&Value, Value, &str)]) {
@@ -3322,7 +3322,6 @@ fn a_drag_that_cant_place_is_refused_and_changes_nothing() {
         &mut s,
         &[
             (&chain, json!({"text_to_mm": [200, 190]}), "a chain's texts sit on its members"),
-            (&faces, json!({"line_through_mm": [200, 150]}), "runs beyond their ends"),
             (&set, json!({"line_through_mm": [200, 120]}), "not supported yet: dragging a baseline or ordinate set"),
             (&set, json!({"text_to_mm": [200, 120]}), "not supported yet: dragging a baseline or ordinate set"),
             (&length, json!({"text_to_mm": [200, 190], "text": "centred"}), "a drag sets `offset_mm` and `text` itself"),

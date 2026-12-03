@@ -256,9 +256,9 @@ fn pieces(dimension: &Dimension, resolved: &Resolved, on: &[Vec2], set: &impl Fn
             let diameter = resolved.label == Some(LabelKind::SphericalDiameter);
             Some(vec![radial(centre, [start, mid, end], diameter, offset, place, text())?])
         }
-        (DimensionKind::Cylinder { .. }, &[a0, a1, b0, b1]) => across([a0, a1], [b0, b1], LinearDirection::Aligned, offset, place, text()),
+        (DimensionKind::Cylinder { .. }, &[a0, a1, b0, b1]) => across([a0, a1], [b0, b1], LinearDirection::Aligned, (offset, dimension.from_midpoint), place, text()),
         (DimensionKind::Silhouettes { direction, .. } | DimensionKind::Faces { direction, .. }, &[a0, a1, b0, b1]) => {
-            across([a0, a1], [b0, b1], *direction, offset, place, text())
+            across([a0, a1], [b0, b1], *direction, (offset, dimension.from_midpoint), place, text())
         }
         _ => None,
     }
@@ -293,8 +293,6 @@ pub(crate) enum NotDragged {
     ChainText,
     /// A baseline or ordinate set: dragging one isn't supported yet.
     Set,
-    /// Between the ends of two silhouettes or faces: a line across them runs beyond one of them.
-    BetweenEnds,
     /// Its text's size waits for a font to fall back to, and the drag needs it.
     TextWaits,
 }
@@ -312,7 +310,7 @@ pub(crate) fn dragged(
     rotation: f64,
     lettering: &PaperFonts,
     drag: Drag,
-) -> Result<(f64, TextPlace), NotDragged> {
+) -> Result<(f64, TextPlace, bool), NotDragged> {
     let turn = Turn::of(rotation);
     let on: Vec<Vec2> = resolved.points.iter().map(|p| turn.back(frame.to_paper(*p))).collect();
     let drag = match drag {
@@ -330,9 +328,9 @@ pub(crate) fn dragged(
             let coords = LineCoords::forward(*direction, b - a).ok_or(NotDragged::NoPlace)?;
             linear_dragged(a, b, coords, place, drag, &half)
         }
-        (DimensionKind::Cylinder { .. }, &[a0, a1, b0, b1], _) => across_dragged([a0, a1], [b0, b1], LinearDirection::Aligned, place, drag, &half),
+        (DimensionKind::Cylinder { .. }, &[a0, a1, b0, b1], _) => return across_dragged([a0, a1], [b0, b1], LinearDirection::Aligned, place, drag, &half),
         (DimensionKind::Silhouettes { direction, .. } | DimensionKind::Faces { direction, .. }, &[a0, a1, b0, b1], _) => {
-            across_dragged([a0, a1], [b0, b1], *direction, place, drag, &half)
+            return across_dragged([a0, a1], [b0, b1], *direction, place, drag, &half);
         }
         (DimensionKind::Chain { .. }, _, Drag::Text(_)) => Err(NotDragged::ChainText),
         // Its members share the line `offset` from the middle of its two ends.
@@ -357,6 +355,7 @@ pub(crate) fn dragged(
         (DimensionKind::Baseline { .. } | DimensionKind::Ordinate { .. }, _, _) => Err(NotDragged::Set),
         _ => Err(NotDragged::NoPlace),
     }
+    .map(|(offset, text)| (offset, text, false))
 }
 
 /// A line from `a` to `b` along `coords` ([`linear`]) dragged: through a line point, or with its text's
@@ -380,8 +379,7 @@ fn linear_dragged(
     })
 }
 
-/// A line across two silhouettes or faces ([`across`]) dragged: on the side whose ends give an offset of
-/// that side's sign, as the layout picks the ends by the sign. Between them no offset draws it.
+/// Dragged across-silhouette lines use a midpoint reference, so every position is representable.
 fn across_dragged(
     a: [Vec2; 2],
     b: [Vec2; 2],
@@ -389,15 +387,10 @@ fn across_dragged(
     place: TextPlace,
     drag: Drag,
     half: &dyn Fn() -> Result<Vec2, NotDragged>,
-) -> Result<(f64, TextPlace), NotDragged> {
-    for positive in [true, false] {
-        let (p, q, coords) = across_ends(a, b, direction, positive).ok_or(NotDragged::NoPlace)?;
-        let (offset, place) = linear_dragged(p, q, coords, place, drag, half)?;
-        if (offset >= 0.0) == positive {
-            return Ok((offset, place));
-        }
-    }
-    Err(NotDragged::BetweenEnds)
+) -> Result<(f64, TextPlace, bool), NotDragged> {
+    let (_, _, coords) = across_ends(a, b, direction, true).ok_or(NotDragged::NoPlace)?;
+    let (offset, text) = linear_dragged((a[0] + a[1]) * 0.5, (b[0] + b[1]) * 0.5, coords, place, drag, half)?;
+    Ok((offset, text, true))
 }
 
 /// A view's turn on paper about its centre, as its picture is turned
@@ -537,9 +530,24 @@ fn ordinate(
 
 /// A line between two silhouettes or faces, each from one end to the other, at the ends on the side `offset`
 /// is on, so a positive one clears what it measures. `Aligned` runs straight across them.
-fn across(a: [Vec2; 2], b: [Vec2; 2], direction: LinearDirection, offset: f64, place: &TextPlace, text: Text) -> Option<Vec<Piece>> {
+fn across(a: [Vec2; 2], b: [Vec2; 2], direction: LinearDirection, placement: (f64, bool), place: &TextPlace, text: Text) -> Option<Vec<Piece>> {
+    let (offset, from_midpoint) = placement;
     let (p, q, coords) = across_ends(a, b, direction, offset >= 0.0)?;
-    Some(vec![linear(p, q, coords, offset, place, text)])
+    if !from_midpoint {
+        return Some(vec![linear(p, q, coords, offset, place, text)]);
+    }
+    let line = coords.across((a[0] + a[1] + b[0] + b[1]) * 0.25) + offset;
+    // Inside a segment, the arrow tip lies on it and needs no extension. Outside it,
+    // use the nearest end and the ordinary extension-line layout.
+    let tip = |[u, v]: [Vec2; 2]| {
+        let span = coords.across(v - u);
+        if span == 0.0 {
+            return u;
+        }
+        u + (v - u) * ((line - coords.across(u)) / span).clamp(0.0, 1.0)
+    };
+    let (p, q) = (tip(a), tip(b));
+    Some(vec![linear(p, q, coords, line - coords.across((p + q) * 0.5), place, text)])
 }
 
 /// The ends a line across two silhouettes or faces (each from one end to the other) runs between: on
