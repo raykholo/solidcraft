@@ -42,7 +42,7 @@
 //! Deviations: not a port. The result is used only where it checks out: the curve is a
 //! B-spline kind with its NURB (B-spline, line, ellipse or circle, parabola, hyperbola)
 //! over the interval; it does not cross the cylinder's seam or leave the domain; it is
-//! of positive degree and not an iso-parameter line (`DropIsoCurve` already gives those exactly); every
+//! of positive degree; every
 //! piece's denominator has positive Bezier weights (a piece is halved up to
 //! [`MAX_HALVINGS`] times to get there) and the weights fit NLib's range; and the UV
 //! curve lifted onto the surface is within [`ON_SURFACE_REL`] (relative to the model's
@@ -657,7 +657,7 @@ struct UvData {
 /// Joins the pieces into one B-spline (continuous at the piece ends, each end's
 /// control point shared): `None` when the pieces jump across the seam, a curve point
 /// is outside `uv_domain` (by more than `uv_tol`, else it is moved onto it), the
-/// curve is an iso-parameter line or the weights do not fit NLib's range.
+/// weights do not fit NLib's range.
 /// Returns `InvalidInput` for a NaN domain bound at an endpoint to be clamped.
 fn join(pieces: &[Piece], uv_domain: &Extent2d, uv_tol: f64) -> Result<Option<UvData>> {
     let Some(first) = pieces.first() else {
@@ -666,7 +666,7 @@ fn join(pieces: &[Piece], uv_domain: &Extent2d, uv_tol: f64) -> Result<Option<Uv
     let Some(degree) = first.ctrl.len().checked_sub(1) else {
         return Ok(None);
     };
-    // Constant pieces have no endpoint stride and are outside the non-iso construction.
+    // Degree-zero pieces have no endpoint stride for joining.
     if degree == 0 {
         return Ok(None);
     }
@@ -734,20 +734,9 @@ fn join(pieces: &[Piece], uv_domain: &Extent2d, uv_tol: f64) -> Result<Option<Uv
             *c = c.clamp(ivl.min(), ivl.max());
         }
     }
-    // an iso-parameter line is the drop's own
-    let range = |f: fn(&Point3) -> f64| {
-        data.points
-            .iter()
-            .map(f)
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
-                (lo.min(x), hi.max(x))
-            })
-    };
-    let (u_lo, u_hi) = range(|p| p.x);
-    let (v_lo, v_hi) = range(|p| p.y);
-    if u_hi - u_lo <= uv_tol || v_hi - v_lo <= uv_tol {
-        return Ok(None);
-    }
+    // Constant height does not imply an affine UV parameter: rotating the
+    // circle's rational control net changes its parameter relative to the
+    // cylinder's. Retain the algebraic conversion for these curves too.
     // weights in NLib's range
     let w_max = data.weights.iter().copied().fold(0.0_f64, f64::max);
     if !w_max.is_finite() || w_max <= 0.0 {
@@ -1025,6 +1014,38 @@ mod tests {
         assert!(exact_uv_curve(&k, &s, &domain, &curve, &interval)
             .unwrap()
             .is_none());
+    }
+
+    /// Both a matching circular parameterisation and a rotated control net must
+    /// lift at the edge's own parameter, rather than just trace the same circle.
+    #[test]
+    fn coaxial_arc_drop_preserves_exact_same_parameter_uv() {
+        use crate::surface::surface::p4::NoObject;
+
+        let k = Kernel::default();
+        let (s, domain) = cylinder(&k);
+        for turn in [0.0, 0.1] {
+            let curve = section(&k, turn, 0.0);
+            let interval = Extent1d::from_min_max(0.05, 0.95);
+            let exact = exact_uv_curve(&k, &s, &domain, &curve, &interval)
+                .unwrap()
+                .expect("constant height still admits an exact rational UV curve");
+            assert!(lift_gap(&k, &s, &curve, &exact) < EXACT_GAP);
+            let out = s
+                .drop_curve_base::<NoObject>(&k, &domain, &curve, &interval, 1e-5, false, None)
+                .unwrap();
+            assert_eq!(out.uv_curves.len(), 1);
+            assert!(out.max_approx_dev < EXACT_GAP);
+            for i in 0..=400 {
+                let t = interval.evaluate(f64::from(i) / 400.0);
+                let p = out.uv_curves[0].evaluate_point(&k, t).unwrap();
+                let lifted = s.evaluate_point(&k, Point2::new(p.x, p.y)).unwrap();
+                assert!(
+                    lifted.distance(curve.evaluate_point(&k, t).unwrap()) < EXACT_GAP,
+                    "turn {turn}, parameter {t}"
+                );
+            }
+        }
     }
 
     #[test]

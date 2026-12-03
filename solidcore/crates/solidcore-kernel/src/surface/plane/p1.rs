@@ -2810,6 +2810,59 @@ mod tests {
         assert!(p.approx_eq(&p.copy()));
     }
 
+    /// Affine projection commutes with rational evaluation: the weights, knots
+    /// and parameter must survive a drop, including a trimmed, non-circular arc.
+    #[test]
+    fn arc_drop_preserves_exact_same_parameter_uv() {
+        use crate::curve::ellipse::{Ellipse, EllipseOptions};
+
+        let k = Kernel::default();
+        let domain = Extent2d::from_bounds(-10.0, -10.0, 10.0, 10.0);
+        let plane = Plane::new(
+            Point3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec2::new(2.0, 3.0),
+            &domain,
+        );
+        for radius_y in [4.0, 2.0] {
+            let curve = Curve::from(
+                Ellipse::new(
+                    &k,
+                    Point3::new(1.0, 2.0, 3.0),
+                    Vec3::new(0.0, 1.0, 0.0),
+                    Vec3::new(0.0, 0.0, 1.0),
+                    Extent1d::from_min_max(10.0, 250.0),
+                    4.0,
+                    radius_y,
+                    &EllipseOptions::default(),
+                )
+                .unwrap(),
+            );
+            let natural = curve.natural_interval();
+            let interval =
+                Extent1d::from_min_max(natural.evaluate(0.13), natural.evaluate(0.87));
+            let out = plane
+                .drop_curve(&k, &domain, &curve, &interval, 1e-5, false, true, None)
+                .unwrap();
+            assert_eq!(out.uv_curves.len(), 1);
+            assert_eq!(out.max_approx_dev, 0.0);
+            assert!(out.max_drop_to_surf < 1e-12);
+            let uv = &out.uv_curves[0];
+            assert!(uv.natural_interval().are_equal_bounds(
+                interval.min(),
+                interval.max(),
+                1e-14,
+            ));
+            for i in 0..=128 {
+                let t = interval.evaluate(f64::from(i) / 128.0);
+                let p = uv.evaluate_point(&k, t).unwrap();
+                let lifted = plane.evaluate_point_fast(Point2::new(p.x, p.y));
+                assert!(lifted.distance(curve.evaluate_point(&k, t).unwrap()) < 1e-12);
+            }
+        }
+    }
+
     #[test]
     fn drop_point_and_line() {
         let p = unit_plane();
