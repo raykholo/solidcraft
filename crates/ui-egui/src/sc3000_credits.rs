@@ -111,7 +111,8 @@ pub fn account_rows(credits: &mut Credits, ui: &mut egui::Ui) {
     crate::scenario::publish_rect("sc3000_credits:balance", balance.rect);
     crate::scenario::publish_handle("sc3000_credits:balance", balance.rect.center());
     ui.label(egui::RichText::new(crate::tr!("sc3000.credits.owed", total = &amount(credits.charged))).small().color(t.text_dim));
-    let response = ui_kit::button(ui, crate::tr!("sc3000.credits.top_up"), ui_kit::Button::Normal);
+    let response =
+        ui.push_id("sc3000_credits:account:top_up", |ui| ui_kit::button(ui, crate::tr!("sc3000.credits.top_up"), ui_kit::Button::Normal)).inner;
     crate::scenario::publish_target("sc3000_credits:account:top_up", response.rect);
     if response.clicked() {
         credits.top_up = true;
