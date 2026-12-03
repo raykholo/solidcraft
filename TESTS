@@ -1,0 +1,2 @@
+solidcore-ops edge_contact_union_skips_face_intersections_but_not_face_or_volume_overlap
+solidcore-ops union_all_mixed_touching_and_apart_preserves_volume_solids_and_validity
