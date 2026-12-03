@@ -96,7 +96,7 @@ pub(crate) fn prepare(app: &mut SolveApp, ctx: &egui::Context) {
             Ok(active) => app.plugin_panels.active = Some(active),
             Err(error) => {
                 app.plugin_panels.failed = Some(key.clone());
-                let message = format!("{} {key}: {error}", solidcraft_ui_text::tr(UNREADABLE));
+                let message = format!("{} {key}: {error}", solidcraft_ui_text::locale().tr(UNREADABLE));
                 log::warn!("{message}");
                 app.set_status(message, true);
                 return;
@@ -164,7 +164,7 @@ pub(crate) fn forget(app: &mut SolveApp, plugin: &str) {
 
 fn missing(app: &mut SolveApp, key: &str) {
     app.plugin_panels.failed = Some(key.to_owned());
-    let message = format!("{} {key}: {}", solidcraft_ui_text::tr(UNREADABLE), tr!("prefs.background_shader_missing"));
+    let message = format!("{} {key}: {}", solidcraft_ui_text::locale().tr(UNREADABLE), tr!("prefs.background_shader_missing"));
     log::warn!("{message}");
     app.set_status(message, true);
 }

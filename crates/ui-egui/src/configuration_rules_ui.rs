@@ -313,7 +313,7 @@ pub(super) fn show(ui: &mut Ui, app: &mut SolveApp, error: &mut Option<String>, 
                             let (name, status, result) = match key {
                                 "styles" => (
                                     entry["target"].as_str().unwrap_or_else(|| solidcraft_ui_text::tr_label("Appearance")),
-                                    solidcraft_ui_text::tr(if entry["dormant"].as_bool() == Some(true) {
+                                    solidcraft_ui_text::locale().tr(if entry["dormant"].as_bool() == Some(true) {
                                         msg!("config.rules.dormant")
                                     } else {
                                         msg!("config.rules.resolved")

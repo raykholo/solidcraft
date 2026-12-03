@@ -338,7 +338,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
             }
             Err(error) => {
                 state.failed = Some(key.clone());
-                let message = format!("{} {}: {error}", solidcraft_ui_text::tr(UNREADABLE), shown(&key));
+                let message = format!("{} {}: {error}", solidcraft_ui_text::locale().tr(UNREADABLE), shown(&key));
                 log::warn!("{message}");
                 app.set_status(message, true);
                 return;
@@ -491,7 +491,7 @@ pub(crate) fn forget(app: &mut SolveApp, plugin: &str) {
 /// The chosen background's plugin is missing or off: say so once, not every frame.
 fn missing(app: &mut SolveApp, key: &str) {
     app.plugin_shaders.failed = Some(key.to_owned());
-    let message = format!("{} {}: {}", solidcraft_ui_text::tr(UNREADABLE), shown(key), tr!("prefs.background_shader_missing"));
+    let message = format!("{} {}: {}", solidcraft_ui_text::locale().tr(UNREADABLE), shown(key), tr!("prefs.background_shader_missing"));
     log::warn!("{message}");
     app.set_status(message, true);
 }

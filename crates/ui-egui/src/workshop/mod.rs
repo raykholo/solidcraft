@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use solidcraft_ui_text::tr;
+use solidcraft_ui_text::locale;
 
 use crate::{SolveApp, ui_kit};
 use index::{Refusal, Resolved, Tier};
@@ -283,7 +283,7 @@ pub(crate) enum Tone {
 }
 
 pub(crate) fn tier_text(tier: Tier) -> &'static str {
-    tr(match tier {
+    locale().tr(match tier {
         Tier::Official => msg!("workshop.tier_official"),
         Tier::Community => msg!("workshop.tier_community"),
         Tier::Unverified => msg!("workshop.tier_unverified"),

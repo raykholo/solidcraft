@@ -238,7 +238,7 @@ fn dxf_profile_rows(app: &mut SolveApp, ui: &mut egui::Ui, profile: &mut Option<
 /// layers do. A foldable section drawn below the export buttons: however long the list, it never
 /// pushes Export DXF… out of reach.
 fn dxf_profile_change_rows(ui: &mut egui::Ui, profile: Option<&DxfProfileChoice>) {
-    use solidcraft_ui_text::tr;
+    use solidcraft_ui_text::locale;
     let Some(DxfProfileChoice { read: Ok(read), .. }) = profile else { return };
     let t = Tokens::get();
     let changes = dxf_profile_changes(read);
@@ -252,7 +252,7 @@ fn dxf_profile_change_rows(ui: &mut egui::Ui, profile: Option<&DxfProfileChoice>
         for (role, style) in changes {
             let text = match style {
                 Some(style) => {
-                    let linetype = tr(match style.linetype {
+                    let linetype = locale().tr(match style.linetype {
                         DxfLinetype::Continuous => msg!("sheet.dxf_profile.linetype.continuous"),
                         DxfLinetype::Dashed => msg!("sheet.dxf_profile.linetype.dashed"),
                         DxfLinetype::Hidden => msg!("sheet.dxf_profile.linetype.hidden"),
