@@ -3109,23 +3109,33 @@ pub(crate) mod tests {
         let k = Kernel::default();
         let mut b = Brep::new();
         let f = square(&mut b);
-        b.face_mut(f).unwrap().surface.as_mut().unwrap().set_owner(Some(
-            crate::geom::object::ObjectRef {
+        b.face_mut(f)
+            .unwrap()
+            .surface
+            .as_mut()
+            .unwrap()
+            .set_owner(Some(crate::geom::object::ObjectRef {
                 type_code: crate::geom::assert_array::labels::FACE_TYPE,
                 key: crate::geom::attribute::ObjectKey(u64::from(f.index())),
-            },
-        ));
+            }));
         let mut lease = face_surface_cache(&k, &mut b, f).unwrap();
         face_cache_tree(&k, &mut b, f, &mut lease.cache).unwrap();
         let flag = !lease.cache.base().point_test_enabled;
         lease.cache.base_mut().point_test_enabled = flag;
         lease.release();
-        let surface = b.face(f).unwrap().surface.as_ref().unwrap()
-            .clone_for_evaluation().unwrap();
+        let surface = b
+            .face(f)
+            .unwrap()
+            .surface
+            .as_ref()
+            .unwrap()
+            .clone_for_evaluation()
+            .unwrap();
         let owner = surface.face().unwrap().unwrap();
-        let cache = solve_surface_cache_of_face(
-            &k, &mut b, f, owner, &surface, None::<EntityRef>, Ok,
-        ).unwrap().unwrap();
+        let cache =
+            solve_surface_cache_of_face(&k, &mut b, f, owner, &surface, None::<EntityRef>, Ok)
+                .unwrap()
+                .unwrap();
         assert!(cache.tree().is_some());
         assert_eq!(cache.point_test_enabled, flag);
         // A lookup must return its lease so the next solve can reuse it.

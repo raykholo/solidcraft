@@ -10057,34 +10057,46 @@ mod tests {
         // S(u,v) = (u,v,0). Both chains trace (.2 + .6t, .5, 0),
         // with different, non-binary breakpoints. The exact gap is zero.
         let net = Nurbs {
-            p: 1, q: 1, nu: 2, nv: 2,
+            p: 1,
+            q: 1,
+            nu: 2,
+            nv: 2,
             u: vec![0.0, 0.0, 1.0, 1.0],
             v: vec![0.0, 0.0, 1.0, 1.0],
             pw: vec![
-                0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0,
-                1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0,
+                0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0,
             ],
         };
         let chain = |t: f64, z: f64| NurbsCurve {
-            p: 1, n: 3,
+            p: 1,
+            n: 3,
             u: vec![0.0, 0.0, t, 1.0, 1.0],
-            pw: [0.2, 0.2 + 0.6 * t, 0.8].into_iter()
-                .flat_map(|x| [x, 0.5, z, 1.0]).collect(),
+            pw: [0.2, 0.2 + 0.6 * t, 0.8]
+                .into_iter()
+                .flat_map(|x| [x, 0.5, z, 1.0])
+                .collect(),
         };
         let trim = chain(0.7, 0.0);
         for z in [0.0, 0.001] {
             let curve = chain(0.3, z);
             let bound = composed_trim_gap_bound(&k, &curve, &trim, &net, [0.0, 1.0])
-                .unwrap().expect("different breakpoints have a composed bound");
+                .unwrap()
+                .expect("different breakpoints have a composed bound");
             assert!(bound >= z && bound < z + 1e-10, "{bound:e}");
             assert!(bound >= sampled_data_gap(&curve, &trim, &net, [0.0, 1.0], 100));
         }
         // Cancellation is checked for the common spans too.
         let token = crate::kernel::CancelToken::default();
         token.cancel();
-        let cancelled = Kernel { cancel: Some(token), ..Kernel::default() };
-        assert!(composed_trim_gap_bound(&cancelled, &chain(0.3, 0.0), &trim, &net, [0.0, 1.0])
-            .unwrap_err().is_cancelled());
+        let cancelled = Kernel {
+            cancel: Some(token),
+            ..Kernel::default()
+        };
+        assert!(
+            composed_trim_gap_bound(&cancelled, &chain(0.3, 0.0), &trim, &net, [0.0, 1.0])
+                .unwrap_err()
+                .is_cancelled()
+        );
     }
 
     /// #22930: a trim that is its curve taken back through the net (here a polyline in the
