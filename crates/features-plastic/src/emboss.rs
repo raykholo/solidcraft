@@ -276,7 +276,15 @@ pub fn emboss_project_face(body: &Body, face: usize, at: Vec3, plane: &Plane, re
             slab
         } else {
             let sheet = solidcraft_kernel::surfaces::offset_faces(body, &[face], lo, (body.size() * 1e-7).max(1e-7))?;
-            let slab = solidcraft_kernel::thicken(&sheet, hi - lo, false)?;
+            // A periodic face can close by itself (a sphere or torus). Its offset
+            // is then a solid, not an open sheet accepted by thicken. The slab
+            // is the material between the two closed offsets, with no side walls.
+            let slab = if sheet.open_edge_count()? == 0 {
+                let outer = solidcraft_kernel::surfaces::offset_faces(body, &[face], hi, tol)?;
+                solidcraft_kernel::boolean(&outer, &sheet, solidcraft_kernel::BoolOp::Cut)?.ok_or_else(|| refuse("slab"))?
+            } else {
+                solidcraft_kernel::thicken(&sheet, hi - lo, false)?
+            };
             let (h0, h1) = span(slab.exact_bounds()?, plane.origin, plane.normal());
             let (start, end) = (h0 - d - 1.0, h1 + d + 1.0);
             prisms = solidcraft_kernel::extrude(plane, regions, start, end)?;
@@ -2770,6 +2778,34 @@ mod tests {
         for depth in [2., -2.] {
             let e = emboss_project_face(&block, top, at, &sketch, &[square(5.), over.clone()], depth).unwrap_err();
             assert!(e.to_string().contains("profile 2 of 2 lies off it"), "{e}");
+        }
+    }
+
+    #[test]
+    fn projected_emboss_on_a_sphere_keeps_only_the_picked_side() {
+        let ball = solidcraft_kernel::sphere(Vec3::ZERO, 35.).unwrap();
+        let face = face_where(&ball, |s| matches!(s, Surf::Sphere { .. }));
+        let sketch = Plane::new(Vec3::ZERO, Vec3::X, Vec3::Z).unwrap();
+        let profile = Region2 {
+            outer: Loop2::polygon(&[Vec2::new(-5., -3.), Vec2::new(5., -3.), Vec2::new(5., 3.), Vec2::new(-5., 3.)]),
+            holes: vec![],
+        };
+        let original = volume(&ball);
+        for side in [-1., 1.] {
+            let at = Vec3::new(0., side * 35., 0.);
+            for depth in [-0.8, 0.8] {
+                let result = emboss_project_face(&ball, face, at, &sketch, std::slice::from_ref(&profile), depth).unwrap();
+                // Over this rectangle rho² <= 34. The radial shell's height
+                // along y is between d and d / sqrt(1 - 34 / 34.2²).
+                // Thus its volume is between 48 and 48.72 mm³ (area 60).
+                let change = (volume(&result) - original) * depth.signum();
+                assert!((47.99..48.73).contains(&change), "{side}, {depth}: {change}");
+                // The opposite pole must remain on the original sphere.
+                let opposite = Vec3::new(0., -side * 35., 0.);
+                let faces: Vec<_> = (0..result.face_count()).collect();
+                let hit = solidcraft_kernel::point_closest(opposite, &result, solidcraft_kernel::Members::Faces(&faces)).unwrap().unwrap();
+                assert!(hit.distance < 1e-6, "opposite pole moved: {}", hit.distance);
+            }
         }
     }
 
