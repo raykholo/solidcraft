@@ -824,3 +824,66 @@ fn a_session_run_step_by_step_reads_its_rounds_as_do_fillet_does() {
         "do_fillet {whole_counts:?}"
     );
 }
+
+/// The two uniform cubic control outlines from #23594, intersected as perpendicular
+/// extrusions. Keep the control geometry in the test rather than a saved design/cache.
+#[test]
+fn wave_form_edge_one_mm_diagnosis() {
+    use solidcore::boolean::api_brep::boolean_intersection;
+    fn outline(points: &[(f64, f64)], xz: bool) -> Curve {
+        // Each uniform cubic span is represented by its exact cubic Bezier controls.
+        let n = points.len();
+        let mut controls = Vec::new();
+        for i in 0..n {
+            let [a, b, c, d] = [0, 1, 2, 3].map(|j| points[(i + j) % n]);
+            let span = [
+                ((a.0 + 4.0 * b.0 + c.0) / 6.0, (a.1 + 4.0 * b.1 + c.1) / 6.0),
+                ((2.0 * b.0 + c.0) / 3.0, (2.0 * b.1 + c.1) / 3.0),
+                ((b.0 + 2.0 * c.0) / 3.0, (b.1 + 2.0 * c.1) / 3.0),
+                ((b.0 + 4.0 * c.0 + d.0) / 6.0, (b.1 + 4.0 * c.1 + d.1) / 6.0),
+            ];
+            for &(x, y) in span.iter().take(3) {
+                controls.push(if xz { CPoint::new(x, -15.0, -y, 1.0) }
+                    else { CPoint::new(x, y, -86.0, 1.0) });
+            }
+        }
+        controls.push(controls[0]);
+        let knots = (0..=n).flat_map(|i| std::iter::repeat_n(i as f64,
+            if i == 0 || i == n { 4 } else { 3 })).collect();
+        Curve::from(BSplineCurve::from_nurb(NurbCurve::new(controls, 3, knots).unwrap(), 3, false))
+    }
+    let first = outline(&[
+        (-65.0,30.0),(-28.5,41.5),(39.0,39.5),(61.5,39.5),(61.5,37.5),
+        (60.0,35.0),(60.0,33.5),(48.5,34.5),(40.0,32.0),(33.5,25.0),
+        (31.4,24.4),(-66.2,24.4),(-68.6,24.4),(-69.8,26.4),(-69.0,28.2),
+    ], true);
+    let second = outline(&[
+        (-69.47647516207411,-15.0),(-69.47647516207411,15.0),
+        (26.631252571422557,14.999999999782755),(33.1999999999162,14.39999995886501),
+        (40.8,13.4),(46.0,12.4),(49.6,11.6),(52.2,11.0),(53.8,11.0),
+        (61.4,11.0),(61.4,-6.8),(56.8,-6.8),(53.8,-6.8),(36.0,-14.0),
+        (33.86098335856896,-15.0),
+    ], false);
+    let mut k = Kernel { fixes: UpstreamFixes::all(), ..Kernel::default() };
+    let a = create_linear_sweep(&mut k, &[Some(&first)], Vec3::Y, 30.0, true).unwrap();
+    let b = create_linear_sweep(&mut k, &[Some(&second)], Vec3::Z, 86.0, true).unwrap();
+    let mut body = boolean_intersection(&mut k, a, b).unwrap();
+    let lines = check_brep(&mut k, &mut body, CheckLevel::Level2).unwrap().lines();
+    assert!(lines.is_empty(), "wave input: {lines:?}");
+    eprintln!("wave body: {} faces, {} edges", body.face_list().len(), body.edge_list().len());
+    for &e in body.edge_list() {
+        let mut copy = body.clone();
+        let mut s = FilletSession::new(&mut k, &mut copy).unwrap();
+        let prepared = s.prepare_constant_radius_edges(&mut k, &[e], 1.0, 1, 1, 1.0);
+        eprintln!("edge {e:?} prepare {prepared:?}");
+        if prepared.is_ok() {
+            let result = s.do_fillet(&mut k);
+            eprintln!("edge {e:?} result {result:?}, info {:?}, fit {:?}", s.error_info(), s.fit_size());
+            drop(s);
+            if result.is_ok() {
+                let lines = check_brep(&mut k, &mut copy, CheckLevel::Level2).unwrap().lines();
+                assert!(lines.is_empty(), "wave round on {e:?}: {lines:?}");
+            }
+        }
+    }
+}
