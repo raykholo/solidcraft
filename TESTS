@@ -1,0 +1,4 @@
+solidcraft-sketch spatial_edit_
+solidcraft-engine sketch_3d_trim_extend_
+solidcraft-ui-egui sketch_3d_trim_extend_
+solidcraft-engine refresh_listener_uses_changed_fuel_policy_without_reinstall
