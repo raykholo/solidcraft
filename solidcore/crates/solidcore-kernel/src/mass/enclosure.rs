@@ -952,6 +952,29 @@ pub struct FaceGeo {
     sign: f64,
 }
 
+/// Exchange the parameter axes without changing the surface's image. Both the normal
+/// and a loop's winding reverse, so their signs cancel in Green's formula. Edge walks
+/// keep their direction (including the pairing of gap strips).
+fn transpose_surface(cn: &mut Nurbs) -> Result<()> {
+    let mut pw = Vec::new();
+    for v in 0..cn.nv {
+        for u in 0..cn.nu {
+            let start = u
+                .checked_mul(cn.nv)
+                .and_then(|i| i.checked_add(v))
+                .and_then(|i| i.checked_mul(4))
+                .ok_or_else(|| defect(NO_ENTRY))?;
+            let end = start.checked_add(4).ok_or_else(|| defect(NO_ENTRY))?;
+            pw.extend_from_slice(cn.pw.get(start..end).ok_or_else(|| defect(NO_ENTRY))?);
+        }
+    }
+    cn.pw = pw;
+    core::mem::swap(&mut cn.p, &mut cn.q);
+    core::mem::swap(&mut cn.nu, &mut cn.nv);
+    core::mem::swap(&mut cn.u, &mut cn.v);
+    Ok(())
+}
+
 /// A pcurve piece of one face's loop, integrated from `t.0` to `t.1` along its parameter
 /// and counted `dir` times (-1: the edge use runs against its curve).
 struct Piece {
@@ -1474,7 +1497,7 @@ impl<'a> Work<'a> {
             .surface
             .as_ref()
             .ok_or_else(|| SolidError::mass(OP, MassFailure::FaceWithoutSurface))?;
-        let cn = match as_b_spline(k, surface)? {
+        let mut cn = match as_b_spline(k, surface)? {
             Some(bs) => Nurbs::of(&bs)?,
             None => {
                 return Err(SolidError::Unsupported {
@@ -1505,6 +1528,19 @@ impl<'a> Work<'a> {
                 lp.push((e, pcurve(k, b, eu)?, dir));
             }
             loops.push(lp);
+        }
+        // Each trim sweeps all knot spans below it. Put the less subdivided parameter
+        // on that axis; long spline faces otherwise repeat the same long sweep for
+        // every short boundary piece. This is a change of variables, not an estimate.
+        if sorted_unique_knots(&cn.v).len() > sorted_unique_knots(&cn.u).len() {
+            transpose_surface(&mut cn)?;
+            for (_, c, _) in loops.iter_mut().flatten() {
+                for point in c.pw.chunks_exact_mut(4) {
+                    if let [u, v, _, _] = point {
+                        core::mem::swap(u, v);
+                    }
+                }
+            }
         }
         let face = self.faces.len();
         // the levels: the base below every trim, then the v knots between
@@ -3466,6 +3502,60 @@ mod tests {
         w.add_piece(face, &segment([u0, v1], [u1, v1]).unwrap(), 1.0)
             .unwrap();
         assert!(w.items.len() > before.1);
+    }
+
+    /// A short trim near the far end of a 40-span spline used to sweep all 40
+    /// spans. Exchanging axes leaves its image unchanged and needs just one cell.
+    #[test]
+    fn short_trim_on_long_spline_sweeps_one_transverse_span() -> Result<()> {
+        let mut k = Kernel::default();
+        let mut b = crate::primitive::api_primitives::create_cylinder(
+            &mut k, Point3::ZERO, 2.0, 5.0,
+        )?;
+        let mut w = Work::new(&k, &mut b)?;
+        let mut cn = Nurbs {
+            p: 1, q: 1, nu: 2, nv: 41,
+            u: vec![0.0, 0.0, 1.0, 1.0],
+            v: std::iter::once(0.0).chain((0..=40).map(f64::from))
+                .chain(std::iter::once(40.0)).collect(),
+            pw: Vec::new(),
+        };
+        for u in [0.0, 1.0] {
+            for v in 0..=40 {
+                cn.pw.extend_from_slice(&[u, f64::from(v), 1.0, 1.0]);
+            }
+        }
+        let original = cn.clone();
+        let face = w.faces.len();
+        w.faces.push(FaceGeo {
+            cn: cn.clone(), lines_u: vec![0.0, 1.0],
+            levels: (0..40).map(f64::from).collect(), sign: 1.0,
+        });
+        let before = w.counts.cells;
+        w.add_piece(face, &segment([0.2, 39.1], [0.3, 39.2])?, 1.0)?;
+        assert_eq!(w.counts.cells - before, 40);
+
+        transpose_surface(&mut cn)?;
+        let face = w.faces.len();
+        w.faces.push(FaceGeo {
+            cn: cn.clone(), lines_u: (0..=40).map(f64::from).collect(),
+            levels: vec![0.0], sign: 1.0,
+        });
+        let before = w.counts.cells;
+        w.add_piece(face, &segment([39.1, 0.2], [39.2, 0.3])?, 1.0)?;
+        assert_eq!(w.counts.cells - before, 1);
+        let a = partials_at(&original, Ivl::from(0.25), Ivl::from(39.15), 1)?;
+        let z = partials_at(&cn, Ivl::from(39.15), Ivl::from(0.25), 1)?;
+        for (x, y) in [(a.at(0, 0), z.at(0, 0)),
+                       (a.at(1, 0), z.at(0, 1)),
+                       (a.at(0, 1), z.at(1, 0))] {
+            for (x, y) in [(x.x, y.x), (x.y, y.y), (x.z, y.z)] {
+                assert!(x.lo <= y.hi && y.lo <= x.hi);
+            }
+        }
+        transpose_surface(&mut cn)?;
+        assert_eq!(cn, original);
+        Ok(())
     }
 
     #[test]
