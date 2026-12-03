@@ -188,6 +188,32 @@ impl Model {
         }
     }
 
+    /// Releases intermediates rebuilt by late cache naming, without disturbing the bodies a
+    /// session held before a scratch evaluation or the results kept behind its history marker.
+    pub(super) fn release_new_intermediates(&self, kept_before: &HashSet<usize>) {
+        let shown = self.state();
+        let kept: HashSet<usize> = kept_before
+            .iter()
+            .copied()
+            .chain(
+                std::iter::once(&shown)
+                    .chain(self.rolled_results.values().map(|(_, _, r)| &r.state))
+                    .flat_map(|s| s.bodies.iter().map(|b| b.body.solid_id())),
+            )
+            .collect();
+        for state in self.all_states() {
+            for b in &state.bodies {
+                let mut current = Some(&b.body);
+                while let Some(body) = current {
+                    if !kept.contains(&body.solid_id()) {
+                        body.release_kernel_form();
+                    }
+                    current = body.rounds().map(|(earlier, _)| earlier);
+                }
+            }
+        }
+    }
+
     /// Lets go of the kernel forms ([`kernel::KernelForms::release`]) of the noted bodies this
     /// model no longer shows: its superseded intermediate states, earlier states, and states its
     /// copies evaluated, wherever the cache still keeps them. Only the active shown state and

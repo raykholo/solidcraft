@@ -8412,6 +8412,10 @@ impl Model {
         self.last_restored = restored;
         self.resolved_occurrences = stepper.map(|s| s.into_resolved_occurrences(&state)).unwrap_or_default();
         self.resolved_joints = resolved_joints;
+        // Settling checks stores deferred cache entries. Materialising their exact names can
+        // rebuild forms of ancestors already released in the feature loop, so release those
+        // intermediates again only after all cache finalisation in this pass.
+        self.release_new_intermediates(&kept_before);
     }
 
     /// Post-marker occurrence transforms from the last `evaluate` when `CapturePosition` or
@@ -28120,6 +28124,33 @@ mod cache_retention_tests {
         replay.evaluate(&doc);
         assert!(replay.results.iter().all(|r| r.error.is_none()));
         assert_eq!(crate::naming::face_names(&replay.state().bodies[0]), live_names);
+    }
+
+    #[test]
+    fn late_cache_forms_release_without_disturbing_preexisting_or_live_bodies() {
+        let doc = multi_feature_plate();
+        let mut model = Model::new();
+        model.evaluate(&doc);
+        assert_eq!(model.results.len(), 4);
+        assert!(model.results.iter().all(|r| r.error.is_none()), "{:?}", model.results);
+
+        // Reproduce late naming's effect explicitly, independent of when feature-check threads
+        // finish: a form requested after the feature loop's release is retained again.
+        for r in &model.results {
+            for b in &r.state.bodies {
+                b.body.smlib().unwrap();
+                assert!(b.body.holds_kernel_form());
+            }
+        }
+        let preexisting = model.results[0].state.bodies[0].body.solid_id();
+        model.release_new_intermediates(&std::collections::HashSet::from([preexisting]));
+        assert!(model.results[0].state.bodies[0].body.holds_kernel_form(), "scratch evaluation must preserve the session's bodies");
+        for r in &model.results[1..3] {
+            for b in &r.state.bodies {
+                assert!(!b.body.holds_kernel_form(), "late materialisation must not retain intermediate forms");
+            }
+        }
+        assert!(model.state().bodies[0].body.holds_kernel_form(), "live body retains its form");
     }
 
     #[test]
