@@ -6,6 +6,9 @@
 //! user only) must come with every request, so a pipe that other accounts could reach still takes
 //! nothing from them.
 //!
+//! Bare launches send an explicit activation request, answered `ok activate`; empty file lists
+//! remain silent liveness probes so listener discovery does not raise a window.
+//!
 //! Only file paths travel, and whether they open read-only (`solidcraft --read-only`): those go under
 //! `read_only_files` in place of `files` and are answered `ok read-only`. An instance from before the
 //! option reads only `files`, so it refuses such a request (`no files`) and opens nothing; the launch
@@ -46,10 +49,14 @@ const OK: &str = "ok";
 const OK_READ_ONLY: &str = "ok read-only";
 /// The reply to accepted Workshop links: an instance from before them never sends it.
 const OK_LINKS: &str = "ok links";
+/// Acknowledgement that the window was asked to come forward.
+const OK_ACTIVATE: &str = "ok activate";
 
 /// What a request hands over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handed {
+    /// Raise the existing window without opening a document.
+    Activate,
     /// Files to open, and whether they open read-only.
     Files(Vec<String>, bool),
     /// `solidcraft://` links for the window to look up and ask about.
@@ -59,6 +66,7 @@ pub enum Handed {
 impl Handed {
     fn reply(&self) -> &'static str {
         match self {
+            Handed::Activate => OK_ACTIVATE,
             Handed::Files(_, false) => OK,
             Handed::Files(_, true) => OK_READ_ONLY,
             Handed::Links(_) => OK_LINKS,
@@ -140,6 +148,12 @@ pub fn parse_request(line: &str, token: &str) -> Result<Handed, &'static str> {
     if !solidcraft_control::auth::tokens_match(given, token) {
         return Err("wrong token");
     }
+    if let Some(activate) = value.get("activate") {
+        if activate != &Value::Bool(true) || ["files", "read_only_files", "links"].iter().any(|key| value.get(key).is_some()) {
+            return Err("invalid activation");
+        }
+        return Ok(Handed::Activate);
+    }
     let (files, kind) = match (value.get("files"), value.get("read_only_files"), value.get("links")) {
         (Some(files), None, None) => (files, 0),
         (None, Some(files), None) => (files, 1),
@@ -169,9 +183,12 @@ pub fn absolute(path: &str) -> String {
     std::env::current_dir().map(|dir| dir.join(p).to_string_lossy().into_owned()).unwrap_or_else(|_| path.to_string())
 }
 
-/// Hand `files` to the instance listening at `endpoint`. `true`: it took them, and this launch
-/// should end. `false`: nobody answered in time, or it refused; start normally. No files only asks
-/// whether an instance is there.
+/// Ask the running instance to raise its window. Older instances refuse and this launch starts.
+pub fn activate(endpoint: &Endpoint) -> bool {
+    send(endpoint, Handed::Activate)
+}
+
+/// Hand files to the running instance; an empty list only probes whether it is there.
 pub fn forward(endpoint: &Endpoint, files: &[String]) -> bool {
     send(endpoint, Handed::Files(files.to_vec(), false))
 }
@@ -206,6 +223,7 @@ fn send(endpoint: &Endpoint, handed: Handed) -> bool {
 /// other way.
 fn request_line(token: &str, handed: &Handed) -> String {
     match handed {
+        Handed::Activate => json!({ "token": token, "activate": true }),
         Handed::Files(files, false) => json!({ "token": token, "files": files }),
         Handed::Files(files, true) => json!({ "token": token, "read_only_files": files }),
         Handed::Links(links) => json!({ "token": token, "links": links }),
@@ -309,6 +327,7 @@ fn serve(stream: Stream, token: &str, sink: &Sink, open: &AtomicBool) {
             Ok(handed) => {
                 let answer = handed.reply();
                 let handed = match handed {
+                    Handed::Activate => Handed::Activate,
                     Handed::Files(files, read_only) => Handed::Files(valid_files(&files), read_only),
                     Handed::Links(links) => Handed::Links(valid_links(&links)),
                 };
@@ -366,19 +385,25 @@ pub fn take_links() -> Vec<String> {
     std::mem::take(&mut *PENDING_LINKS.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// Start listening for files other launches hand over; the window comes forward and opens them.
-pub fn start(settings: Option<&Path>, ctx: &egui::Context) {
-    let Some(endpoint) = settings.and_then(Endpoint::in_settings) else { return };
+/// Queue requests and wake the window, including activation without a document.
+fn window_sink(ctx: &egui::Context) -> Sink {
     let ctx = ctx.clone();
-    let sink: Sink = Arc::new(move |handed: Handed| {
+    Arc::new(move |handed: Handed| {
         match handed {
+            Handed::Activate => {}
             Handed::Files(files, read_only) => hold(files, read_only),
             Handed::Links(links) => hold_links(links),
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         ctx.request_repaint();
-    });
+    })
+}
+
+/// Start listening for files and activation requests from other launches.
+pub fn start(settings: Option<&Path>, ctx: &egui::Context) {
+    let Some(endpoint) = settings.and_then(Endpoint::in_settings) else { return };
+    let sink = window_sink(ctx);
     let open = Arc::new(AtomicBool::new(true));
     if listen_while(&endpoint, sink, open.clone()) {
         let _ = LISTENING.set((endpoint, open));
@@ -432,6 +457,42 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         got.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn activation_raises_the_running_window_without_files() {
+        let dir = temp("activate");
+        let endpoint = Endpoint::in_settings(&dir).unwrap();
+        assert!(!activate(&endpoint), "no running instance must start normally");
+        let ctx = egui::Context::default();
+        assert!(listen(&endpoint, window_sink(&ctx)));
+        let output = ctx.run(egui::RawInput::default(), |_| {
+            assert!(forward(&endpoint, &[]), "listener discovery still works");
+            assert!(activate(&endpoint));
+        });
+        let commands: Vec<_> = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .unwrap()
+            .commands
+            .iter()
+            .filter(|command| !matches!(command, egui::ViewportCommand::SetTheme(_)))
+            .cloned()
+            .collect();
+        assert_eq!(commands, vec![egui::ViewportCommand::Minimized(false), egui::ViewportCommand::Focus]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn activation_requires_authentication_and_a_distinct_acknowledgement() {
+        let request = request_line("t", &Handed::Activate);
+        assert_eq!(parse_request(&request, "t"), Ok(Handed::Activate));
+        assert_eq!(parse_request(&request, "other"), Err("wrong token"));
+        assert_eq!(parse_request(r#"{"activate":true}"#, "t"), Err("no token"));
+        assert_eq!(parse_request(r#"{"token":"t","activate":false}"#, "t"), Err("invalid activation"));
+        assert_eq!(parse_request(r#"{"token":"t","activate":true,"files":[]}"#, "t"), Err("invalid activation"));
+        assert!(!accepted(OK, Handed::Activate.reply()), "a legacy probe acknowledgement cannot promise focus");
+        assert!(accepted(OK_ACTIVATE, Handed::Activate.reply()));
     }
 
     #[test]
@@ -708,6 +769,7 @@ mod tests {
         let sink: Sink = Arc::new(move |handed: Handed| match handed {
             Handed::Links(links) => sink_got.lock().unwrap().extend(links),
             Handed::Files(..) => panic!("a link arrived as a file"),
+            Handed::Activate => panic!("a link arrived as activation"),
         });
         assert!(listen(&endpoint, sink));
         let link = "solidcraft://workshop/model/bherbruck/wall-mount-shelf-bracket@1.2.0".to_string();

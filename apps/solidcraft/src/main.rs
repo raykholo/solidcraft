@@ -1907,29 +1907,36 @@ fn main() -> eframe::Result {
     if restart.is_some() {
         links.clear();
     }
-    // Files given while SolidCraft already runs open in that window, and this launch ends (#18055).
+    // A bare launch raises the running window; files and links open there (#18055).
+    // Crash restarts must restore their own session instead of handing off.
     // Not with a control port, the sample or safe mode, which want a window of their own; no answer
     // within a moment starts normally.
     // Workshop links go the same way; a window from before them refuses, and this launch opens them.
-    if (!files.is_empty() || !links.is_empty())
+    if restart.is_none()
         && !new_instance
         && !safe_mode
         && !sample
         && control_port.is_none()
         && let Some(endpoint) = settings.as_deref().and_then(single_instance::Endpoint::in_settings)
     {
-        if !links.is_empty() && single_instance::forward_links(&endpoint, &links) {
-            links.clear();
-        }
-        let absolute: Vec<String> = files.iter().map(|f| single_instance::absolute(f)).collect();
-        // A window from before `--read-only` refuses read-only files, and this launch opens them itself.
-        let handed = files.is_empty()
-            || if read_only { single_instance::forward_read_only(&endpoint, &absolute) } else { single_instance::forward(&endpoint, &absolute) };
-        if handed && links.is_empty() {
-            return Ok(());
-        }
-        if handed {
-            files.clear();
+        if files.is_empty() && links.is_empty() {
+            if single_instance::activate(&endpoint) {
+                return Ok(());
+            }
+        } else {
+            if !links.is_empty() && single_instance::forward_links(&endpoint, &links) {
+                links.clear();
+            }
+            let absolute: Vec<String> = files.iter().map(|f| single_instance::absolute(f)).collect();
+            // A window from before `--read-only` refuses read-only files, and this launch opens them itself.
+            let handed = files.is_empty()
+                || if read_only { single_instance::forward_read_only(&endpoint, &absolute) } else { single_instance::forward(&endpoint, &absolute) };
+            if handed && links.is_empty() {
+                return Ok(());
+            }
+            if handed {
+                files.clear();
+            }
         }
     }
     // The window looks the links up once it is ready.
