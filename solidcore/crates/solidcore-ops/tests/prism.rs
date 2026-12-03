@@ -3380,12 +3380,7 @@ fn a_flat_band_unites_with_a_longer_flange_at_tolerant_vertices() {
     all_fixes();
     let inset = 0.000018;
     let flange = Region2 {
-        outer: Loop2::polygon(&[
-            v(0.0, 5.0),
-            v(100.0, 5.0),
-            v(100.2, 25.0),
-            v(-0.2, 25.0),
-        ]),
+        outer: Loop2::polygon(&[v(0.0, 5.0), v(100.0, 5.0), v(100.2, 25.0), v(-0.2, 25.0)]),
         holes: vec![],
     };
     let band = rectangle(v(inset, 0.0), v(100.0 - inset, 5.0));

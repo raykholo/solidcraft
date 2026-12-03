@@ -1963,7 +1963,11 @@ impl Curve {
         if d.success
             && d.distance < tol
             && (!parallel_lines
-                || on_support(line_pt1_0, other.evaluate_point(k, d.parameter)?, line_pt2_1))
+                || on_support(
+                    line_pt1_0,
+                    other.evaluate_point(k, d.parameter)?,
+                    line_pt2_1,
+                ))
         {
             drops.push((interval.min(), d.parameter, d.distance));
         }
