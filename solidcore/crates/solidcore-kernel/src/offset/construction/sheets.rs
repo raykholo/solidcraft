@@ -1843,7 +1843,11 @@ pub fn certified_offset(k: &Kernel, s: &Nurb, d: f64, tol: f64) -> Result<Certif
     }
     let samples = ps
         .iter()
-        .map(|row| row.iter().map(OffsetSamples::of).collect::<Result<Vec<_>>>())
+        .map(|row| {
+            row.iter()
+                .map(OffsetSamples::of)
+                .collect::<Result<Vec<_>>>()
+        })
         .collect::<Result<Vec<_>>>()?;
     let mut extra_u: Vec<f64> = Vec::new();
     let mut extra_v: Vec<f64> = Vec::new();
@@ -3147,9 +3151,7 @@ mod tests {
                     let u = u0 + (u1 - u0) * f64::from(i) / 16.0;
                     let v = v0 + (v1 - v0) * f64::from(j) / 16.0;
                     let reference = point_and_normal(&ub, &vb, &ps, u, v).unwrap();
-                    let actual = prepared[span_of(&ub, u)][span_of(&vb, v)]
-                        .at(u, v)
-                        .unwrap();
+                    let actual = prepared[span_of(&ub, u)][span_of(&vb, v)].at(u, v).unwrap();
                     assert_eq!(bits(actual.0), bits(reference.0));
                     assert_eq!(bits(actual.1), bits(reference.1));
                     evaluations += 1;
@@ -3161,7 +3163,11 @@ mod tests {
 
     #[test]
     fn offset_samples_prepare_each_source_patch_once() {
-        for s in [parabola(false), parabola(true), elevated_quarter_cylinder(7, 3)] {
+        for s in [
+            parabola(false),
+            parabola(true),
+            elevated_quarter_cylinder(7, 3),
+        ] {
             check_prepared_samples(&s);
         }
     }
