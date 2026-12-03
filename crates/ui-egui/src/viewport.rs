@@ -4193,7 +4193,11 @@ fn selected_spline_handles(
         .iter()
         .filter_map(|item| match item {
             Sel::SketchCurve { id, .. } => sk.curve_index(id).and_then(|index| {
-                matches!(sk.curves.get(index).map(|curve| &curve.kind), Some(CurveKind::Spline { control: false, .. })).then(|| id.clone())
+                let curve = sk.curves.get(index)?;
+                if let Some(parent) = &curve.spline_handle_of {
+                    return Some(parent.clone());
+                }
+                matches!(curve.kind, CurveKind::Spline { control: false, .. }).then(|| id.clone())
             }),
             _ => None,
         })

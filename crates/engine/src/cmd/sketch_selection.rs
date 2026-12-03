@@ -24,10 +24,31 @@ pub fn constraint_params(command: &str, selection: &[Sel], sketch: Option<&Sketc
     params_with_axes(command, selection, sketch, &|_| None)
 }
 
+/// The parent spline keeps its handle visible; it is context, not a second operand.
+fn alignment_handle<'a>(command: &str, selection: &'a [Sel], sketch: &Sketch) -> Option<&'a Sel> {
+    if !matches!(command, "sketch.constraint.horizontal_vertical" | "sketch.constraint.horizontal" | "sketch.constraint.vertical") {
+        return None;
+    }
+    let [first, second] = selection else { return None };
+    for (handle, parent) in [(first, second), (second, first)] {
+        if let (Sel::SketchCurve { id, sketch: scope }, Sel::SketchCurve { id: parent, sketch: parent_scope }) = (handle, parent)
+            && scope == parent_scope
+            && let Some(curve) = sketch.curve_index(id).and_then(|i| sketch.curves.get(i))
+            && curve.spline_handle_of.as_deref() == Some(parent.as_str())
+        {
+            return Some(handle);
+        }
+    }
+    None
+}
+
 /// [`constraint_params`], where `axis_of` names the sketch's own `x` / `y` that a selected origin
 /// axis stands for ([`own_axis`]).
 fn params_with_axes(command: &str, selection: &[Sel], sketch: Option<&Sketch>, axis_of: &dyn Fn(&str) -> Option<&'static str>) -> Option<Value> {
     use Sel::{SketchCurve, SketchPoint};
+    if let Some(handle) = sketch.and_then(|sk| alignment_handle(command, selection, sk)) {
+        return params_with_axes(command, std::slice::from_ref(handle), sketch, axis_of);
+    }
     // Horizontal and Vertical on their own take what Horizontal/Vertical takes; the command, not
     // a `mode`, says which way.
     if matches!(command, "sketch.constraint.horizontal" | "sketch.constraint.vertical") {
@@ -173,6 +194,9 @@ fn kind(sketch: &Sketch, sel: &Sel) -> Option<Kind> {
 /// round curves, or a point with any curve; Horizontal/Vertical a
 /// single line. An origin axis counts as a line. Entities of no sketch never fit.
 pub fn kinds_fit(command: &str, selection: &[Sel], sketch: &Sketch) -> bool {
+    if let Some(handle) = alignment_handle(command, selection, sketch) {
+        return kinds_fit(command, std::slice::from_ref(handle), sketch);
+    }
     let Some(kinds) = selection.iter().map(|s| kind(sketch, s)).collect::<Option<Vec<Kind>>>() else { return false };
     let count = |k: Kind| kinds.iter().filter(|x| **x == k).count();
     let (n, p, l, r, e) = (kinds.len(), count(Kind::Point), count(Kind::Line), count(Kind::Round), count(Kind::Ellipse));

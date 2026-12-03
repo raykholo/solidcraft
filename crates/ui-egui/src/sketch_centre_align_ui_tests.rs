@@ -123,3 +123,51 @@ fn the_context_menu_aligns_the_centre_with_the_edge() {
     context_menu::run_item(&mut h.app, item, egui::Pos2::ZERO);
     assert!((point(&h, "c1.center").x - 100.0).abs() < 1e-6, "centre: {:?}", point(&h, "c1.center"));
 }
+
+#[test]
+fn horizontal_vertical_accepts_a_spline_tangent_handle() {
+    for command in ["sketch.constraint.horizontal_vertical", "sketch.constraint.horizontal", "sketch.constraint.vertical"] {
+        for preselect in [false, true] {
+            let mut h = Harness::new();
+            h.app.preferences.look_at_anim = false;
+            h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+            h.app.run("sketch.spline.fit_point", json!({"points": [[-30, 0], [-10, 2], [10, -2], [30, 0]]})).unwrap();
+            h.app.run("sketch.spline.handles", json!({"curve": "s1"})).unwrap();
+            h.app.run("sketch.options", json!({"snap": false, "show_dimensions": false, "show_constraints": false})).unwrap();
+            h.call("ui.view", json!({"view": "top"}));
+            h.app.cam.distance = 80.0;
+            let sid = h.app.session.active_sketch.unwrap();
+            let (line, at) = {
+                let state = h.app.session.world_state().unwrap();
+                let sk = &state.sketch(sid).unwrap().sketch;
+                let line = sk.curves.iter().find(|c| c.spline_handle_of.as_deref() == Some("s1")).unwrap().id.clone();
+                let guide = solidcraft_engine::view::spline_tangent_guides(sk, sk.curve_index("s1").unwrap())[0];
+                (line, guide.fit + (guide.mirror - guide.fit) * 0.5)
+            };
+            h.app.session.selection = vec![SketchCurve { id: "s1".into(), sketch: None }];
+            h.settle();
+            if preselect {
+                // Shift selection can retain the spline that revealed the handle.
+                h.app.session.selection.push(SketchCurve { id: line.clone(), sketch: None });
+            }
+            let before = h.app.session.doc.to_json();
+            h.app.start(command);
+            if !preselect {
+                h.step(&json!({"click": {"sketch": [at.x, at.y]}})).unwrap();
+            }
+            h.step(&json!({"expect": {"errors": 0}})).unwrap();
+            let sk = h.app.session.doc.sketch(sid).unwrap();
+            let solidcraft_engine::sketch::Shape::Line { a, b } = sk.shape(sk.curve_index(&line).unwrap()).unwrap() else {
+                panic!("a tangent handle is a line");
+            };
+            if command == "sketch.constraint.vertical" {
+                assert!((a.x - b.x).abs() < 1e-6, "{command}, preselect={preselect}");
+            } else {
+                assert!((a.y - b.y).abs() < 1e-6, "{command}, preselect={preselect}");
+            }
+            assert_ne!(h.app.session.doc.to_json(), before);
+            h.app.run("edit.undo", json!({})).unwrap();
+            assert_eq!(h.app.session.doc.to_json(), before);
+        }
+    }
+}

@@ -3792,7 +3792,21 @@ impl SolveApp {
                 t.preselected = true;
                 let _ = self.session.execute("select.clear", &json!({}));
             } else if tools::is_constraint_pick_tool(&t) && !self.session.selection.is_empty() {
-                let _ = self.session.execute("select.clear", &json!({}));
+                // Fit splines are context for picking their tangent handles, not operands.
+                let state = crate::open_meshing::session_world(&self.session);
+                let sketch = self.session.active_sketch.and_then(|sid| state.sketch(sid));
+                let keep_handles = t.kind == tools::Kind::HorizontalVertical
+                    && sketch.is_some_and(|ss| {
+                        self.session.selection.iter().all(|sel| {
+                            matches!(sel, solidcraft_engine::Sel::SketchCurve { id, sketch: scope }
+                                if scope.is_none_or(|sid| Some(sid) == self.session.active_sketch)
+                                    && ss.sketch.curve_index(id).and_then(|i| ss.sketch.curves.get(i)).is_some_and(|c|
+                                        matches!(c.kind, solidcraft_engine::sketch::CurveKind::Spline { control: false, .. })))
+                        })
+                    });
+                if !keep_handles {
+                    let _ = self.session.execute("select.clear", &json!({}));
+                }
             }
             if self.session.has_selection()
                 && (matches!(t.kind, tools::Kind::Draw(_) | tools::Kind::Brush3d) || crate::sketch_tools::is_drawing_tool(id))
