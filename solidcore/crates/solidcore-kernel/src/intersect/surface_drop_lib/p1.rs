@@ -710,7 +710,8 @@ impl DropPt {
         Ok(())
     }
 
-    /// When this drop point and `end` both lie on the same domain boundary (within
+    /// Leaves a span whose four Bezier controls are strictly interior unchanged.
+    /// Otherwise, when this drop point and `end` both lie on the same domain boundary (within
     /// `uv_tol_x` / `uv_tol_y`) and the step runs mostly along it, zeroes the UV
     /// tangent component across that boundary in both (`FixBoundaryTangents`).
     /// Within the tolerance band but off the boundary, a point whose tangent runs
@@ -725,6 +726,32 @@ impl DropPt {
         uv_tol_y: f64,
         _approx_tol_3d: f64,
     ) -> bool {
+        // A cubic lies in the convex hull of its four Bezier controls. If that
+        // hull is strictly interior, no boundary constraint is active. Flattening
+        // its tangents merely because its ends are near a border changes an
+        // otherwise valid Hermite fit before the accuracy test, forcing that test
+        // to refine the artificial error rather than the projected curve.
+        let h = (end.t - self.t) / 3.0;
+        let inside = |p: Point2| {
+            let lo = uv_domain.min();
+            let hi = uv_domain.max();
+            p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y
+        };
+        if h.is_finite()
+            && h > 0.0
+            && inside(self.uv_pd[0])
+            && inside(end.uv_pd[0])
+            && inside(Point2::new(
+                self.uv_pd[0].x + h * self.uv_pd[1].x,
+                self.uv_pd[0].y + h * self.uv_pd[1].y,
+            ))
+            && inside(Point2::new(
+                end.uv_pd[0].x - h * end.uv_pd[1].x,
+                end.uv_pd[0].y - h * end.uv_pd[1].y,
+            ))
+        {
+            return false;
+        }
         let mut changed = false;
         let start = self;
         let u_step = (end.uv_pd[0].x - start.uv_pd[0].x).abs();
@@ -1834,18 +1861,55 @@ mod tests {
     }
 
     #[test]
+    fn interior_border_band_does_not_modify_hermite_spans() {
+        let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
+        // A quadratic UV trace v = reach + 0.000007 * (2t - 1)^2.
+        // Its exact cubic Hermite controls are interior for every reach below.
+        // Count modifications, rather than wall time: none requires rebuilding
+        // or subdividing an already exact span to undo a boundary constraint.
+        for reach in [0.00006, 0.0001, 0.0002, 0.0004, 0.0007] {
+            let mut changed = 0;
+            for i in 0..20 {
+                let a = f64::from(i) / 20.0;
+                let b = f64::from(i + 1) / 20.0;
+                let point = |t: f64| {
+                    let mut p = DropPt::new(t, None);
+                    let q = 2.0 * t - 1.0;
+                    p.uv_pd = [
+                        Point2::new(0.1 + 0.8 * t, reach + 0.000007 * q * q),
+                        Vec2::new(0.8, 0.000028 * q),
+                    ];
+                    p
+                };
+                let mut start = point(a);
+                let mut end = point(b);
+                let before = [start.uv_pd, end.uv_pd];
+                changed += usize::from(start.fix_boundary_tangents(
+                    &domain,
+                    &mut end,
+                    0.001,
+                    0.001,
+                    1e-5,
+                ));
+                assert_eq!([start.uv_pd, end.uv_pd], before);
+            }
+            assert_eq!(changed, 0, "reach {reach}");
+        }
+    }
+
+    #[test]
     fn near_a_boundary_only_a_curve_running_along_it_is_flattened() {
         let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
 
-        // Within tolerance of the V minimum, tangents running along it are flattened
-        // as upstream does.
+        // This linear Hermite segment has all four controls strictly inside the
+        // domain: proximity to V minimum does not justify changing its tangent.
         let mut start = DropPt::new(0.0, None);
         let mut end = DropPt::new(1.0, None);
         start.uv_pd = [Point2::new(0.2, 0.004), Vec2::new(1.0, -0.002)];
         end.uv_pd = [Point2::new(0.8, 0.002), Vec2::new(1.0, -0.002)];
-        assert!(start.fix_boundary_tangents(&domain, &mut end, 0.01, 0.01, 1e-3));
-        assert_eq!(start.uv_pd[1].y, 0.0);
-        assert_eq!(end.uv_pd[1].y, 0.0);
+        assert!(!start.fix_boundary_tangents(&domain, &mut end, 0.01, 0.01, 1e-3));
+        assert_eq!(start.uv_pd[1].y, -0.002);
+        assert_eq!(end.uv_pd[1].y, -0.002);
 
         // An oblique tangent (across less than along) still flattens, as upstream.
         start.uv_pd = [Point2::new(0.2, 0.004), Vec2::new(1.0, -0.5)];
