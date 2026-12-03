@@ -432,6 +432,9 @@ pub struct Conic {
     /// The axis `A1`.
     pub a1: Vec3,
     a2: Vec3,
+    /// The cutting plane, retained to avoid apex-scale cancellation normal to it.
+    plane_point: Point3,
+    plane_normal: Vec3,
     /// A hyperbola's branch `s = +-1`.
     pub branch: f64,
 }
@@ -553,6 +556,8 @@ pub fn plane_section(point: Point3, normal: Vec3, q: &BlendQuadric) -> Result<Co
             a1: v * (radial / (2.0 * linear)),
             a2: u,
             branch: 1.0,
+            plane_point: point,
+            plane_normal: normal,
         });
     }
     let c = point + u * pu + v * (pv + coupling * pn / l1);
@@ -594,6 +599,8 @@ pub fn plane_section(point: Point3, normal: Vec3, q: &BlendQuadric) -> Result<Co
         a1,
         a2,
         branch: 1.0,
+        plane_point: point,
+        plane_normal: normal,
     })
 }
 
@@ -713,7 +720,12 @@ pub fn conic_segment(k: &Conic, t0: f64, t1: f64) -> Segment {
         // P(t0) + (t1 - t0)/2 P'(t0)
         ConicKind::Parabola => p0 + (k.a2 + k.a1 * (2.0 * t0)) * h,
     };
-    let ap = [p0, p1 * w, p2];
+    // All three Euclidean control points belong to the cutting plane. Forming them
+    // through the conic centre can cancel apex-sized coordinates on a shallow cone.
+    // Restore the plane equation before homogenising, rather than allowing that
+    // cancellation to become a geometric displacement of the rational spine.
+    let on_plane = |p: Point3| p - k.plane_normal * (p - k.plane_point).dot(k.plane_normal);
+    let ap = [on_plane(p0), on_plane(p1) * w, on_plane(p2)];
     Segment {
         m: VPoly {
             a: [
@@ -1560,19 +1572,18 @@ mod tests {
         );
     }
 
-    /// The 3-4-5 rotation has axes that are not floats, and the cone's apex is 19200 from
-    /// its section: the hyperbola's centre is then known to 4e-12 along the plane's normal,
-    /// and the exact check of the spine against the plane's offset (about 2e-13 here) refuses
-    /// it. The round is refused, never built off its faces.
+    /// The 3-4-5 rotation puts the distant apex's rounding along the plane normal.
+    /// Projecting the conic control points onto their defining plane removes that
+    /// component before the rational spine is built; the identity must now certify.
     #[test]
-    fn a_shallow_cone_round_in_a_rotation_of_inexact_axes_is_refused() {
+    fn a_shallow_cone_round_in_a_rotation_of_inexact_axes_is_certified() {
         shallow_cone_round_at(
             &Axis2Placement::new(
                 Point3::ZERO,
                 Vec3::new(3.0 / 5.0, 0.0, -4.0 / 5.0),
                 Vec3::new(0.0, 1.0, 0.0),
             ),
-            true,
+            false,
         );
     }
 
@@ -1589,11 +1600,24 @@ mod tests {
     }
 
     fn shallow_cone_round_at(placement: &Axis2Placement, refused: bool) {
+        shallow_cone_round_at_tilt(placement, refused, 0.0);
+    }
+
+    #[test]
+    fn a_shallow_cone_round_against_a_drafted_plane_keeps_its_certificate() {
+        shallow_cone_round_at_tilt(&Axis2Placement::default(), false, 0.5_f64.to_radians());
+    }
+
+    fn shallow_cone_round_at_tilt(placement: &Axis2Placement, refused: bool, tilt: f64) {
         use crate::surface::plane::Plane;
 
         let k = Kernel::default();
         let radius = 0.4;
-        let slope = 1.0_f64 / 320.0;
+        let slope = if tilt == 0.0 {
+            1.0 / 320.0
+        } else {
+            det::tan(1.5_f64.to_radians())
+        };
         let cone = Surface::from(
             Cone::create_canonical_with_semi_angle(
                 &k,
@@ -1632,7 +1656,7 @@ mod tests {
             Plane::create_canonical(&Axis2Placement::new(
                 placement.transform_point(Point3::ZERO),
                 placement.transform_vector(Vec3::new(0.0, 1.0, 0.0)),
-                placement.transform_vector(Vec3::new(0.0, 0.0, 1.0)),
+                placement.transform_vector(Vec3::new(-det::sin(tilt), 0.0, det::cos(tilt))),
             ))
             .unwrap(),
         );
