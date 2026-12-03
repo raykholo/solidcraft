@@ -450,7 +450,7 @@ fn password_field(ui: &mut egui::Ui, text: &mut String, handle: &str) -> (egui::
 }
 
 fn button(ui: &mut egui::Ui, id: &str, kind: ui_kit::Button, handle: &str) -> bool {
-    let response = ui_kit::button(ui, tr_by_id(id), kind);
+    let response = ui.push_id(handle, |ui| ui_kit::button(ui, tr_by_id(id), kind)).inner;
     crate::scenario::publish_target(handle, response.rect);
     response.clicked()
 }
@@ -523,11 +523,12 @@ fn window(account: &mut Account, credits: &mut crate::sc3000_credits::Credits, c
                     submit |= button(ui, "sc3000.account.sign_in", ui_kit::Button::Primary, "sc3000_account:submit");
                     close |= button(ui, "sc3000.account.not_now", ui_kit::Button::Normal, "sc3000_account:cancel");
                 });
-                let reset = ui.link(crate::tr!("sc3000.account.reset"));
-                crate::scenario::publish_target("sc3000_account:reset", reset.rect);
+                // This is an in-app action, with the same click-only hit area and stable
+                // identity as Submit. A selectable link also participates in text dragging.
+                let reset = button(ui, "sc3000.account.reset", ui_kit::Button::Normal, "sc3000_account:reset");
                 if submit {
                     account.sign_in();
-                } else if reset.clicked() {
+                } else if reset {
                     account.start_reset();
                 }
             }
