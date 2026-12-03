@@ -804,17 +804,10 @@ mod tests {
                     0.0,
                     360.0,
                 );
-                let surface = analytic_revolution(
-                    &k,
-                    &curve,
-                    Vec3::ZERO,
-                    Vec3::Z,
-                    360.0,
-                    1e-6,
-                    None,
-                )
-                .unwrap()
-                .expect("analytic torus even when the midpoint is a pole");
+                let surface =
+                    analytic_revolution(&k, &curve, Vec3::ZERO, Vec3::Z, 360.0, 1e-6, None)
+                        .unwrap()
+                        .expect("analytic torus even when the midpoint is a pole");
                 assert_eq!(kind(&surface), "torus");
             }
         }
