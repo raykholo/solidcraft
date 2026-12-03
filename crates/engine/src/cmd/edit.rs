@@ -4042,7 +4042,7 @@ fn redefine(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => bad(
             cmd,
             format!(
-                "a pattern of picked placements adds new placements once and is not kept in the timeline, so `{}` can't be changed into one: make it as a new pattern instead",
+                "a pattern of picked placements adds new placements once and is not kept in the timeline, so `{}` can't be changed into one: use `components` instead of `occurrences` for an editable component pattern, or make a new pattern to copy only the picked placements",
                 old.name
             ),
         ),

@@ -5664,6 +5664,7 @@ fn a_body_pattern_redefined_to_picked_placements_says_why_it_is_refused() {
         .to_string();
     assert!(err.contains("not kept in the timeline"), "{err}");
     assert!(!err.contains("did not make a feature"), "{err}");
+    assert!(err.contains("use `components` instead of `occurrences`"), "{err}");
     assert_eq!(s.doc, doc, "the refused edit leaves the design as it was");
     assert_eq!(s.doc.occurrences.len(), occurrences, "no placement is added");
 }
@@ -7030,4 +7031,37 @@ fn rectangular_pattern_sheet_fold_applies_copies_in_order() {
     assert_eq!(st2.surface_sheets.len(), 2);
     assert_eq!(st2.surface_sheets[0].sheet.panels.len(), 2, "source sheet keeps its single fold");
     assert_eq!(st2.surface_sheets[1].sheet.panels.len(), 2, "second sheet receives the translated fold");
+}
+
+/// Component definitions use managed timeline patterns; picked placements use one-time copies.
+#[test]
+fn rectangular_component_patterns_can_be_created_and_redefined_in_the_timeline() {
+    let mut s = Session::default();
+    run(&mut s, "component.create", json!({"name": "Part"}));
+    run(&mut s, "solid.box", json!({"length":10,"width":10,"height":10,"body_name":"PartBox"}));
+    run(&mut s, "component.activate", json!({"component": 0}));
+    run(&mut s, "solid.box", json!({"length":10,"width":10,"height":10,"corner":[30,0,0],"body_name":"Block"}));
+    let body_pattern = run(&mut s, "solid.pattern.rectangular", json!({"bodies":["Block"],"dir1":[0,0,1],"count1":3,"spacing1":20}));
+    let id = body_pattern["feature"].as_u64().unwrap();
+    let before = s.doc.features.len();
+    let params = json!({"components":["Part"],"dir1":[0,0,1],"count1":3,"spacing1":20});
+    run(&mut s, "timeline.redefine", json!({"feature":id,"command":"solid.pattern.rectangular","params":params}));
+    assert_eq!(s.doc.features.len(), before, "redefinition replaces the original slot");
+    assert!(s.doc.is_component_pattern(id));
+    assert!(!s.model.state().bodies.iter().any(|b| b.feature == id), "the former body copies are removed");
+    let copies = |s: &Session, id| match &s.doc.feature(id).unwrap().kind {
+        solidcraft_doc::FeatureKind::Pattern { occurrences, .. } => occurrences.len(),
+        _ => panic!("expected a Pattern"),
+    };
+    assert_eq!(copies(&s, id), 2);
+
+    let fresh = run(&mut s, "solid.pattern.rectangular", params);
+    let fresh_id = fresh["feature"].as_u64().unwrap();
+    assert_eq!(s.doc.features.len(), before + 1, "a new component pattern has a timeline entry");
+    assert!(s.doc.is_component_pattern(fresh_id));
+    run(&mut s, "timeline.redefine", json!({"feature":fresh_id,"command":"solid.pattern.rectangular","params":{
+        "components":["Part"],"dir1":[0,0,1],"count1":4,"spacing1":25}}));
+    assert_eq!(s.doc.features.len(), before + 1);
+    assert_eq!(copies(&s, fresh_id), 3, "the new pattern remains editable");
+    assert_eq!(copies(&s, id), 2, "editing the new pattern leaves the first pattern alone");
 }
