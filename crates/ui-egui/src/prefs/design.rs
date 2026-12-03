@@ -195,6 +195,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 let label = tr!(app, "ui.drawing_sheets.visibility").to_string();
                 ui_kit::row(ui, &label, |ui| crate::drawing_workspace::sheets_visibility_choice(app, ui));
                 setting::drawing_calibration(app, ui);
+                setting::drawing_projection_move_views(app, ui);
             });
             crate::drawing_sheet_page::calibration_bar(app, ui);
             ui_kit::text(ui, tr!(app, "ui.sheet_page.calibration_note"), ui_kit::Text::Hint("drawing_calibration"));
