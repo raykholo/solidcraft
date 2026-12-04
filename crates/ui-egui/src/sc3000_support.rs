@@ -166,8 +166,9 @@ pub fn chrome_bottom(ctx: &egui::Context) -> f32 {
 }
 
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    let busy = crate::sc3000_helper::busy(app, ctx);
     let chat = &mut app.help.sc3000_support;
-    if ctx.data_mut(|d| d.remove_temp::<bool>(request_id())).unwrap_or(false) {
+    if !busy && ctx.data_mut(|d| d.remove_temp::<bool>(request_id())).unwrap_or(false) {
         chat.open();
     }
     if !chat.open {
