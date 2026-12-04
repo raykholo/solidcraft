@@ -1,3 +1,4 @@
+#![cfg_attr(feature = "sc3000", allow(dead_code, unused_imports))]
 //! Agent chat: a side panel that talks to a coding agent the user already has (Claude Code,
 //! Codex, Antigravity, OpenCode, …) over the Agent Client Protocol, and gives that agent
 //! SolidCraft's MCP server, bridged to this window, as its way to read and change the open design
@@ -1376,7 +1377,7 @@ struct Question {
 
 /// The AI features are on (the master switch in Settings → AI) and this is the desktop app.
 pub fn shown(app: &SolveApp) -> bool {
-    app.preferences.ai_features && cfg!(not(target_arch = "wasm32"))
+    cfg!(feature = "sc3000") || (app.preferences.ai_features && cfg!(not(target_arch = "wasm32")))
 }
 
 /// The Assistant button in the application bar is shown (honours the existing preference).
@@ -1478,6 +1479,12 @@ fn working_dir() -> std::path::PathBuf {
 
 /// Start the agent: the chat's control endpoint for its MCP bridge if needed, the process.
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "sc3000")]
+pub fn connect(app: &mut SolveApp, ctx: &egui::Context) {
+    let _ = (app, ctx);
+}
+
+#[cfg(not(feature = "sc3000"))]
 pub fn connect(app: &mut SolveApp, ctx: &egui::Context) {
     disconnect(app);
     let entry = agents::current(app);
@@ -1492,6 +1499,23 @@ pub fn connect(app: &mut SolveApp, ctx: &egui::Context) {
 /// has disconnected the conversation first.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn connect_on(
+    chat: &mut AgentChat,
+    preferences: &mut crate::prefs::Prefs,
+    services: &crate::Services,
+    entry: Option<agents::Entry>,
+    starter: Option<&mut ControlStarter>,
+    ctx: &egui::Context,
+) {
+    #[cfg(feature = "sc3000")]
+    {
+        let _ = (chat, preferences, services, entry, starter, ctx);
+        return;
+    }
+    #[cfg(not(feature = "sc3000"))]
+    connect_on_real(chat, preferences, services, entry, starter, ctx);
+}
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "sc3000")))]
+fn connect_on_real(
     chat: &mut AgentChat,
     preferences: &mut crate::prefs::Prefs,
     services: &crate::Services,
@@ -2308,6 +2332,13 @@ fn place_pills(chat: &mut AgentChat, text: String) -> (String, Context) {
 
 /// Send what the user typed: now if the agent is ready, queued behind the running message if it
 /// is working, else once it is ready (starting it if needed).
+#[cfg(feature = "sc3000")]
+pub fn send(app: &mut SolveApp, ctx: &egui::Context, text: String) {
+    let _ = ctx;
+    app.help.sc3000_round5.send(text);
+}
+
+#[cfg(not(feature = "sc3000"))]
 pub fn send(app: &mut SolveApp, ctx: &egui::Context, text: String) {
     // A message waits for its files: the words go back in the box until they are read.
     if !app.agent_chat.loading.is_empty() {
@@ -3777,6 +3808,12 @@ fn poll_background_chats(app: &mut SolveApp, ctx: &egui::Context) {
     }
 }
 
+#[cfg(feature = "sc3000")]
+pub fn poll(app: &mut SolveApp, ctx: &egui::Context) {
+    let _ = (app, ctx);
+}
+
+#[cfg(not(feature = "sc3000"))]
 pub fn poll(app: &mut SolveApp, ctx: &egui::Context) {
     settings::poll_tests(&mut app.agent_chat);
     #[cfg(not(target_arch = "wasm32"))]

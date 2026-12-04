@@ -660,7 +660,13 @@ pub fn open_sample(app: &mut SolveApp, i: usize) {
         Some(s) => {
             let mut copy = s.scratch();
             copy.mark_saved();
-            crate::documents::adopt(app, copy);
+            let opened = crate::documents::adopt(app, copy);
+            #[cfg(feature = "sc3000")]
+            if opened {
+                app.help.sc3000_round5.request(crate::sc3000_round5::Page::Buy);
+            }
+            #[cfg(not(feature = "sc3000"))]
+            let _ = opened;
             app.home.open = false;
         }
         None if i < solidcraft_engine::sample::samples().len() => {
