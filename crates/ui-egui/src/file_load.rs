@@ -2387,6 +2387,10 @@ fn land_now(app: &mut SolveApp, mut running: Running) {
                         break 'open;
                     }
                     if request.kind == Kind::Open {
+                        #[cfg(feature = "sc3000")]
+                        if solidcraft_engine::io::is_design_path(&request.path) {
+                            app.help.sc3000_round5.request(crate::sc3000_round5::Page::Buy);
+                        }
                         app.home.add_recent(&request.path);
                     }
                 }

@@ -11,7 +11,7 @@ Phone number verification gag requested by: **oursland** (cadmpeg).
 
 Cloud Account requested by: **N3MI** and **brett19**.
 
-SolidCredits, Cumulo and the insistent updates requested by: **MisterMaker**.
+SolidCredits, Cumulo, the insistent updates, Free Edition, the opening paywall, the help loop and the loyal agent requested by: **MisterMaker**.
 
 ## Build
 
@@ -207,3 +207,19 @@ cargo test -p solidcraft-web --features sc3000
 cargo test -p solidcraft-ui-egui --features sc3000 --lib sc3000
 cargo clippy -p solidcraft-web --target wasm32-unknown-unknown --features sc3000 -- -D warnings
 ```
+
+## Free Edition
+
+The 3D viewport carries a faint Free Edition watermark. It passes clicks through and is absent from exported geometry and drawings.
+
+## Opening is Professional
+
+Existing designs open normally, then queue a fictional Professional notice. Buy only shows an acknowledgement; Continue, Escape and closing return to work. New designs do not trigger it.
+
+## The help loop
+
+Help (?) > Help Center leads to the Community Forum and back, counting visits for this session. Close or Escape ends the journey at any time.
+
+## A loyal agent
+
+Help (?) > SolidCraft 3000 Agent opens the local chat, including in the web app. Its only agent answers with rotating advice and never runs commands. Use your own agent offers a fictional subscription. The token meter falls from 1000 to 610, 250, 40 and zero; the next message opens a dismissible upgrade notice, whose dismissal refills it. Nothing is sent or charged. All four additions use English and German and keep their state only in memory.
