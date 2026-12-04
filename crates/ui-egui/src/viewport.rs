@@ -12950,6 +12950,10 @@ fn window_region(app: &SolveApp, rect: Rect) -> solidcraft_engine::panels::Panel
 /// The opt-in host paints its existing controls after resolving actual Area
 /// visibility. This does not render the scene or call navigation::handle again.
 pub(crate) fn show_host_controls(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
+    #[cfg(feature = "sc3000")]
+    if crate::navigation_bar_view::canvas_caps(app).orbit && !crate::render_workspace::active(app) {
+        crate::sc3000_round5::watermark(ui, rect);
+    }
     if crate::view_window_drag::unanchored(app, ui.ctx(), app.docs.views.active().id) {
         return;
     }
@@ -12965,6 +12969,10 @@ pub(crate) fn show_host_controls(app: &mut SolveApp, ui: &mut egui::Ui, rect: Re
 
 /// Controls inside a tiled card, acting on the view the app is standing in for.
 pub(crate) fn show_card_controls(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
+    #[cfg(feature = "sc3000")]
+    if crate::navigation_bar_view::canvas_caps(app).orbit && !crate::render_workspace::active(app) {
+        crate::sc3000_round5::watermark(ui, rect);
+    }
     refresh_layout(app, ui.ctx());
     if crate::navigation_bar_view::canvas_caps(app).orbit {
         axis_view(app, ui, rect, false);
