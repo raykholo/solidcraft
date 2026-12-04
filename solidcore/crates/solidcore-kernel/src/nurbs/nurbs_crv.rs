@@ -336,7 +336,8 @@ pub fn copy_nurb_curve(from: &Curve) -> Curve {
 
 /// Makes knots closer than the scaled zero of the end knots equal and spreads
 /// distinct knots closer than `tol2d` to `1.01 * tol2d` apart, about their midpoint
-/// (the end knots stay put) (`sm_FixupKnotVector`; upstream default
+/// where space permits; otherwise retains the pair. The end knots stay put
+/// and finite non-decreasing input stays non-decreasing (`sm_FixupKnotVector`; default
 /// `tol2d = SM_EFF_ZERO_PARAM`).
 pub fn fixup_knot_vector(knots: &mut [f64], tol2d: f64) {
     fixup_knot_vector_impl(knots, tol2d, false);
@@ -401,6 +402,10 @@ fn fixup_knot_vector_impl(knots: &mut [f64], tol2d: f64, collect_source: bool) -
         return unchanged;
     };
     let scaled_zero = scaled_zero2(&u0, &u1);
+    // Identifying the entire interval would move an endpoint.
+    if u1 - u0 < scaled_zero {
+        return unchanged;
+    }
 
     // Spread knots out by a little more than the given tolerance.
     let increment = tol2d * 1.01;
@@ -430,7 +435,8 @@ fn fixup_knot_vector_impl(knots: &mut [f64], tol2d: f64, collect_source: bool) -
         }
     }
     mults.push(mult);
-    kts.push(knots.last().copied().unwrap_or(u1));
+    // A near-duplicate run at the end is represented by the original endpoint.
+    kts.push(u1);
 
     // Run the algorithm on the distinct knots.
     let num_distinct = kts.len();
@@ -440,24 +446,47 @@ fn fixup_knot_vector_impl(knots: &mut [f64], tol2d: f64, collect_source: bool) -
         };
         let delta = b - a;
         if delta < tol2d {
-            // Not meant to be the same, but too close: spread away from the midpoint,
-            // keeping the start and end knots.
-            if i < 1 {
-                if let Some(slot) = kts.get_mut(i + 1) {
-                    *slot = a + increment;
-                }
-            } else if i >= num_distinct - 2 {
-                if let Some(slot) = kts.get_mut(i) {
-                    *slot = b - increment;
-                }
+            // Spread only inside the neighbouring knots. Sequential midpoint moves
+            // otherwise let a later endpoint adjustment cross an earlier knot.
+            let first = i == 0;
+            let last = i + 2 == num_distinct;
+            let mid = a + (b - a) / 2.0;
+            let left = if first {
+                a
+            } else if last {
+                b - increment
             } else {
-                let mid = (a + b) / 2.0;
-                if let Some(slot) = kts.get_mut(i) {
-                    *slot = mid - increment / 2.0;
-                }
-                if let Some(slot) = kts.get_mut(i + 1) {
-                    *slot = mid + increment / 2.0;
-                }
+                mid - increment / 2.0
+            };
+            let right = if last {
+                b
+            } else if first {
+                a + increment
+            } else {
+                mid + increment / 2.0
+            };
+            let lower = i
+                .checked_sub(1)
+                .and_then(|j| kts.get(j))
+                .copied()
+                .unwrap_or(u0);
+            let upper = kts.get(i + 2).copied().unwrap_or(u1);
+            let fits = (first || left > lower)
+                && (last || right < upper)
+                && left < right;
+            let (left, right) = if fits {
+                (left, right)
+            } else {
+                // No room: preserve the pair. Identifying distinct runs here can
+                // exceed the degree's multiplicity and empty basis functions on
+                // surfaces, whose control net this function cannot remove.
+                (a, b)
+            };
+            if let Some(slot) = kts.get_mut(i) {
+                *slot = left;
+            }
+            if let Some(slot) = kts.get_mut(i + 1) {
+                *slot = right;
             }
         }
     }
@@ -2867,6 +2896,54 @@ mod tests {
         assert_eq!(k[6], 1.0);
     }
 
+    #[test]
+    fn fixup_even15_tail_preserves_order() {
+        // Measured monotone skin V tail, before EFF_ZERO_PARAM fixup. The old
+        // endpoint adjustment crossed the preceding distinct knot.
+        let mut knots = vec![
+            1.476192422301671,
+            1.476212740269847,
+            1.4762327353124116,
+            1.4762540616642037,
+            1.4762626287601288,
+            1.4762853687383444,
+            1.4763364555123484,
+            1.4763922203180362,
+            1.499999988795285,
+            1.499999994361226,
+            1.499999994361226,
+            1.499999994361226,
+            1.499999997190875,
+            1.499999997190875,
+            1.499999997190875,
+            1.499999997190875,
+        ];
+        let endpoints = (knots[0], *knots.last().unwrap());
+        let distinct = knots.windows(2).filter(|w| w[0] != w[1]).count();
+        fixup_knot_vector(&mut knots, crate::math::EFF_ZERO_PARAM);
+        assert!(knots.windows(2).all(|w| w[0] <= w[1]), "{knots:?}");
+        assert_eq!((knots[0], *knots.last().unwrap()), endpoints);
+        assert_eq!(knots.windows(2).filter(|w| w[0] != w[1]).count(), distinct);
+    }
+
+    #[test]
+    fn fixup_preserves_order_and_endpoints_in_crowded_intervals() {
+        // A requested 1.01e-6 gap cannot fit between these fixed endpoints.
+        // Cover both endpoint pairs and interior pairs, including near-zero runs.
+        for input in [
+            vec![0.0, 0.0, 1e-7, 2e-7, 3e-7, 3e-7],
+            vec![0.0, 0.0, 1e-14, 1.0, 1.0 + 1e-14],
+            vec![0.0, 1e-14],
+            vec![0.0, 1e-7],
+        ] {
+            let mut knots = input.clone();
+            fixup_knot_vector(&mut knots, 1e-6);
+            assert!(knots.windows(2).all(|w| w[0] <= w[1]), "{knots:?}");
+            assert_eq!(knots.first(), input.first());
+            assert_eq!(knots.last(), input.last());
+        }
+    }
+
     /// A trim whose last span is shorter than the scaled zero of its end knots (a hole's
     /// trim on a plane of NIST `nist_ftc_09_asme1_rd.stp` #5384, solidcore#3387): the
     /// knot fix-up makes the span's end knots one with the knot 2 before it, which then
@@ -2912,11 +2989,12 @@ mod tests {
         let source = Curve::new(pw.clone(), 2, vec![e, e, e, 1.0, 1.0, 2.0, 2.0, d, d, d]).unwrap();
         let mut knots_only = source.knots().to_vec();
         fixup_knot_vector(&mut knots_only, EFF_ZERO);
-        assert_eq!(knots_only, [e, e, e, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0]);
+        // Endpoint preservation collapses the final run to d, not to 2.0.
+        assert_eq!(knots_only, [e, e, e, 1.0, 1.0, d, d, d, d, d]);
         let fixed_up = Curve::new(pw.clone(), 2, knots_only).unwrap();
         let mut c = fixed_up.clone();
         assert!(drop_empty_basis(&mut c));
-        assert_eq!(c.knots(), [e, e, e, 1.0, 1.0, 2.0, 2.0, 2.0]);
+        assert_eq!(c.knots(), [e, e, e, 1.0, 1.0, d, d, d]);
         assert_eq!(c.cpts(), &pw[..5]);
         for t in [0.25, 0.5, 1.0, 1.5, 1.999] {
             assert_eq!(
