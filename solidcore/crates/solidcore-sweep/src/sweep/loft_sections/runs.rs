@@ -44,7 +44,9 @@
 //! sizes) are the case where all knots are shared. A proposed sharing that increases the
 //! largest interior knot multiplicity is discarded: changing span widths must not turn a
 //! parametrically smooth curve into C0 pieces. Such a curve keeps its original knots in the
-//! union, with exact knot insertion into the other sections.
+//! union, with exact knot insertion into the other sections, when its distinct knots
+//! are separated from the shared breaks at the kernel's control-point and parameter
+//! resolution. Otherwise the shared parameterisation is chosen before insertion.
 //!
 //! **Tangent joints.** The skin is tangent across a joint between the sections only where every
 //! section has the same speed ratio there and the same `w'/w(+) − ratio · w'/w(−)`. Where two or
@@ -58,7 +60,8 @@
 //! Deviations: none. Sizes are bounded by [`MAX_DEGREE`] and [`MAX_SPANS`].
 
 use crate::error::{Result, SolidError};
-use crate::math::{det, Vec3};
+use crate::geom::tol::scaled_zero2;
+use crate::math::{det, Vec3, EFF_ZERO_PARAM};
 use crate::nurbs::crv_basic::Curve as NCurve;
 use crate::nurbs::math::{CPoint, NOW};
 
@@ -845,7 +848,17 @@ fn unify_column(chains: &[Chain]) -> Result<Vec<SectionCurve>> {
     for ((m, b), n) in moved.iter_mut().zip(&breaks).zip(&needed) {
         carry_unneeded(m, b, n);
     }
-    let mut curves: Vec<SectionCurve> = Vec::new();
+    // Distinct parameters below the surface wrapper's regularisation resolution
+    // must not enter the union: spreading them without changing controls can
+    // create the coincident polygons and small radii rejected by curve checks.
+    let gap = if shortest.is_finite() && shortest > 0.0 {
+        EFF_ZERO_PARAM.max(MIN_CONTROL_GAP * p as f64 / shortest)
+    } else {
+        EFF_ZERO_PARAM
+    };
+    let zero = scaled_zero2(&0.0, &1.0);
+    let mut candidates = Vec::new();
+    let mut keep_own = Vec::new();
     for ((c, b), original) in chains.iter().zip(&moved).zip(&breaks) {
         if b.iter().any(|u| !(*u > 0.0 && *u < 1.0))
             || b.iter().zip(b.iter().skip(1)).any(|(x, y)| !(y > x))
@@ -857,7 +870,8 @@ fn unify_column(chains: &[Chain]) -> Result<Vec<SectionCurve>> {
         // Moving a joint changes the two span speeds independently. The outline stays
         // put, but a C1/C2 knot can become C0 and the skin then splits it into faces.
         // Share knots only when doing so preserves the curve's parametric continuity;
-        // otherwise Boehm insertion below retains its original smooth basis exactly.
+        // otherwise Boehm insertion below retains its original smooth basis exactly
+        // when the own/shared parameters are resolvably distinct.
         let continuity = |curve: &SectionCurve| {
             interior(p, &curve.knots)
                 .iter()
@@ -865,12 +879,44 @@ fn unify_column(chains: &[Chain]) -> Result<Vec<SectionCurve>> {
                 .max()
                 .unwrap_or(0)
         };
-        curves.push(if continuity(&shared) > continuity(&own) {
-            own
-        } else {
-            shared
-        });
+        keep_own.push(continuity(&shared) > continuity(&own));
+        candidates.push((own, shared));
     }
+    // Compare the bases actually selected for the column, including own knots
+    // contributed by other sections. Hypothetical unselected knots do not enter
+    // the union and must not displace a smooth own basis.
+    // Each pass can only change own to shared, so at most one pass per section
+    // plus the final unchanged pass is needed.
+    for _ in 0..=candidates.len() {
+        let shared_knots: Vec<f64> = candidates
+            .iter()
+            .zip(&keep_own)
+            .flat_map(|((own, shared), keep)| {
+                interior(p, &if *keep { own } else { shared }.knots)
+            })
+            .map(|(u, _)| u)
+            .collect();
+        let mut changed = false;
+        for ((own, _), keep) in candidates.iter().zip(&mut keep_own) {
+            if *keep && interior(p, &own.knots).iter().any(|(u, _)| {
+                shared_knots.iter().any(|v| {
+                    let distance = (*u - *v).abs();
+                    distance >= zero && distance <= gap
+                })
+            }) {
+                *keep = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut curves: Vec<SectionCurve> = candidates
+        .into_iter()
+        .zip(keep_own)
+        .map(|((own, shared), keep)| if keep { own } else { shared })
+        .collect();
     // The union of the knots (the shared ones are the same numbers), each as often as the most
     // any curve has it, inserted into every curve.
     let mut union: Vec<(f64, usize)> = Vec::new();
