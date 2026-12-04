@@ -212,13 +212,17 @@ pub fn busy(app: &SolveApp, ctx: &egui::Context) -> bool {
 
 /// Pages requested while a helper or web popup is visible wait for its dismissal.
 pub fn foreground_busy(app: &SolveApp, ctx: &egui::Context) -> bool {
-    app.help.sc3000_helper.tip.is_some()
+    app.help.sc3000_round5.active.is_some()
+        || app.help.sc3000_support.open
+        || app.help.sc3000_helper.tip.is_some()
         || app.help.sc3000_updates.open
         || ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("sc3000_web_busy")).unwrap_or(false))
 }
 
 fn pages_busy(app: &SolveApp, ctx: &egui::Context) -> bool {
-    app.help.sc3000_account.screen.is_some()
+    app.help.sc3000_round5.active.is_some()
+        || app.help.sc3000_support.open
+        || app.help.sc3000_account.screen.is_some()
         || app.help.sc3000_account.recovery
         || app.help.sc3000_account.nag
         || app.help.sc3000_credits.note.is_some()
