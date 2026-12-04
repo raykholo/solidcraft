@@ -3,28 +3,30 @@ on:
   push:
     branches: ["build/cli-*"]
 jobs:
-  build:
+  perf:
     runs-on: ubuntu-22.04
     timeout-minutes: 150
-    strategy:
-      matrix:
-        include:
-          - which: branch
-            ref: c10f7ebe842fc2ecf2278529bd7d1bb8ebeed140
-          - which: base
-            ref: f4823c987af98460f235e388a2831c6c122dcf6e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: raykholo/solidcraft
-          ref: ${{ matrix.ref }}
+          ref: c10f7ebe842fc2ecf2278529bd7d1bb8ebeed140
       - uses: dtolnay/rust-toolchain@1.99.1
       - run: scripts/ci/build-jobs.sh
-      - run: cargo build --release --locked -p solidcraft-cli
-      - run: ./target/release/solidcraft-cli --version && echo "${{ matrix.ref }}" > target/release/SOURCE_COMMIT
+      - run: sudo apt-get update && sudo apt-get install -y linux-tools-common linux-tools-generic linux-tools-$(uname -r) || sudo apt-get install -y linux-tools-common linux-tools-generic
+      - run: RUSTFLAGS="-C force-frame-pointers=yes" CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --locked -p solidcraft-cli
+      - run: |
+          mkdir -p out in && cd in
+          curl -sL -o d.zip "https://github.com/user-attachments/files/34846285/Tableta.Bucatarie.Cluj.inclinata.cu.decupaje.v5.zip" && unzip -q d.zip
+          cd ..
+          sudo sysctl -w kernel.perf_event_paranoid=1
+          P=$(ls /usr/lib/linux-tools/*/perf | head -1)
+          $P record -F 499 --call-graph fp -o out/perf.data -- ./target/release/solidcraft-cli eval "in/Tableta Bucatarie Cluj inclinata cu decupaje v5.sc" --allow-errors --json-out out/eval.json > out/stdout.txt 2>&1 || true
+          $P report -i out/perf.data --no-children --stdio --percent-limit 0.5 -g none --sort symbol > out/self.txt 2>&1 || true
+          $P report -i out/perf.data --children --stdio --percent-limit 2 -g none --sort symbol > out/children.txt 2>&1 || true
+          $P report -i out/perf.data --no-children --stdio --percent-limit 2 -g caller,0.5,callee,function,percent --sort symbol > out/callers.txt 2>&1 || true; $P report -i out/perf.data --children --stdio --percent-limit 1 -g none --sort symbol > out/children1.txt 2>&1 || true; $P report -i out/perf.data --no-children --stdio --percent-limit 4 -G --sort symbol > out/inverted.txt 2>&1 || true
+          rm -f out/perf.data
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: solidcraft-pr26125-${{ matrix.which }}-linux
-          path: |
-            target/release/solidcraft-cli
-            target/release/SOURCE_COMMIT
+          name: perf2-16624
+          path: out/
