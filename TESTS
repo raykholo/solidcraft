@@ -1,0 +1,3 @@
+solidcore-kernel short_trim_on_long_spline_sweeps_one_transverse_span
+solidcore-kernel mass::enclosure::tests
+solidcore-step topology_tests
