@@ -681,7 +681,7 @@ pub fn read(s: &str) -> Result<Document> {
         let d: Document =
             stream::with_streaming_features(|| crate::json_budget::from_str_bounded_typed(s, crate::json_budget::MAX_VALUE_MEMORY_BYTES))
                 .map_err(|e| DocError::Invalid(format!("design file: {e}")))?;
-        return finish_decode(d, drawings, Vec::new(), &[]);
+        return finish_decode(d, drawings, Vec::new(), &[], &[]);
     }
     let mut v = crate::json_budget::from_str_bounded(s, crate::json_budget::MAX_VALUE_MEMORY_BYTES)
         .map_err(|e| DocError::Invalid(format!("not a SolidCraft design: {e}")))?;
@@ -887,9 +887,10 @@ pub(crate) fn decode(
     let legacy_wires = legacy_wire_spaces(&v, version);
     DESIGN.upgrade(&mut v, version, applied)?;
     let unit_words = solidcraft_format::take_names(&mut v, UNIT_WORD_PARAMS, "design")?.unwrap_or_default();
+    let recovered = solidcraft_format::take_names(&mut v, "recovered_unit_word_params", "design")?.unwrap_or_default();
     validate_design_value(&v)?;
     let d: Document = serde_json::from_value(v).map_err(|e| DocError::Invalid(format!("design file: {e}")))?;
-    finish_decode(d, drawings, legacy_wires, &unit_words)
+    finish_decode(d, drawings, legacy_wires, &unit_words, &recovered)
 }
 
 fn finish_decode(
@@ -897,8 +898,10 @@ fn finish_decode(
     drawings: Vec<crate::drawing::Drawing>,
     legacy_wires: Vec<(usize, usize)>,
     unit_words: &[String],
+    recovered: &[String],
 ) -> Result<Document> {
     check_typed_numbers(&d)?;
+    settle_links(&mut d);
     let mut legacy_by_feature = std::collections::BTreeMap::<usize, Vec<usize>>::new();
     for (feature, wire) in legacy_wires {
         legacy_by_feature.entry(feature).or_default().push(wire);
@@ -1000,12 +1003,44 @@ fn finish_decode(
         }
     }
     for study in &d.assembly.studies {
+        if study.configs.len() > 256 {
+            return Err(DocError::Invalid(format!("damaged design: motion study `{}` has too many configuration keys", study.name)));
+        }
+        if study.params.len() > 1024 {
+            return Err(DocError::Invalid(format!("damaged design: motion study `{}` has too many parameter keys", study.name)));
+        }
+        for cfg in &study.configs {
+            if cfg.config.trim().is_empty() || cfg.config.len() > 128 {
+                return Err(DocError::Invalid(format!("damaged design: motion study `{}` has an invalid configuration key", study.name)));
+            }
+        }
+        if study.configs.windows(2).any(|w| w[1].step < w[0].step) {
+            return Err(DocError::Invalid(format!("damaged design: motion study `{}` has out-of-order configuration keys", study.name)));
+        }
+        for param in &study.params {
+            if param.name.trim().is_empty() || param.name.len() > 128 || param.value.trim().is_empty() || param.value.len() > 4096 {
+                return Err(DocError::Invalid(format!("damaged design: motion study `{}` has an invalid parameter key", study.name)));
+            }
+        }
+        if study.params.windows(2).any(|w| w[1].step < w[0].step) {
+            return Err(DocError::Invalid(format!("damaged design: motion study `{}` has out-of-order parameter keys", study.name)));
+        }
         for key in &study.keys {
             if key.exprs.len() > key.points.len() {
                 return Err(DocError::Invalid(format!("damaged design: motion study `{}` has more expressions than points", study.name)));
             }
             if key.exprs.iter().flatten().any(|e| e.len() > 4096) {
                 return Err(DocError::Invalid(format!("damaged design: motion study `{}` has an overly long expression", study.name)));
+            }
+            let max_segments = key.points.len().saturating_sub(1);
+            if key.easings.len() > max_segments {
+                return Err(DocError::Invalid(format!("damaged design: motion study `{}` has more easings than segments", study.name)));
+            }
+            if key.curves.len() > max_segments {
+                return Err(DocError::Invalid(format!("damaged design: motion study `{}` has more curve formulas than segments", study.name)));
+            }
+            if key.curves.iter().flatten().any(|e| e.len() > 4096) {
+                return Err(DocError::Invalid(format!("damaged design: motion study `{}` has an overly long curve formula", study.name)));
             }
         }
     }
@@ -1025,6 +1060,14 @@ fn finish_decode(
         {
             sketch.prune_wire_constraints();
         }
+        // A group saved open for editing its contents (the design saved while its sketch was
+        // edited) opens closed, its members as the file lists them: no sketch is edited in a
+        // design just opened.
+        if let crate::FeatureKind::Sketch { sketch, .. } = &mut feature.kind
+            && sketch.validate_groups().is_ok()
+        {
+            sketch.close_open_groups_as_saved();
+        }
     }
     for feature in &mut d.features {
         if let crate::FeatureKind::Sketch { sketch, .. } = &mut feature.kind {
@@ -1040,6 +1083,7 @@ fn finish_decode(
             sketch.validate_wires().map_err(|e| DocError::Invalid(format!("damaged design: {e}")))?;
             sketch.validate_wire_constraints().map_err(|e| DocError::Invalid(format!("damaged design: {e}")))?;
             sketch.validate_patterns().map_err(|e| DocError::Invalid(format!("damaged design: {e}")))?;
+            sketch.validate_groups().map_err(|e| DocError::Invalid(format!("damaged design: {e}")))?;
             sketch.validate_periodic_splines().map_err(|e| DocError::Invalid(format!("damaged design: {e}")))?;
             sketch.validate_spline_knots().map_err(|e| DocError::Invalid(format!("damaged design: {e}")))?;
             sketch.validate_spline_handles().map_err(|e| DocError::Invalid(format!("damaged design: {e}")))?;
@@ -1108,10 +1152,21 @@ fn finish_decode(
     mint_plate_keys(&mut d)?;
     // Fill in what older designs (and hand-edited files) may lack; a no-op otherwise.
     normalise(&mut d, unit_words)?;
+    d.recover_unit_word_params(recovered)?;
     for drawing in &drawings {
         d.load_warnings.extend(drawing.load_warnings.iter().cloned());
     }
     d.drawings = crate::drawing::in_design(drawings).map_err(|e| DocError::Invalid(format!("damaged design: {e}")))?;
+    // A drawing's sketch with a group saved open opens with it closed, as the design's do.
+    for drawing in &mut d.drawings {
+        if drawing.sketches.iter().any(|r| r.sketch.open_group_now().is_some()) {
+            for r in &mut std::sync::Arc::make_mut(drawing).sketches {
+                if r.sketch.open_group_now().is_some() {
+                    std::sync::Arc::make_mut(r).sketch.close_open_groups_as_saved();
+                }
+            }
+        }
+    }
     d.format = format_string(FORMAT);
     d.format_pending = pending_names();
     Ok(d)
@@ -1154,6 +1209,79 @@ fn take_drawings(v: &mut Value, text: Option<&[&serde_json::value::RawValue]>) -
             crate::drawing::Drawing::read_value(drawing, text).map_err(|e| DocError::Invalid(format!("drawing {}: {e}", i + 1)))
         })
         .collect()
+}
+
+/// What a design file says its links keep, and the poses it has, made what this build would
+/// have written: a design file is not trusted, and every command reads these records as sound.
+///
+/// - A component a link keeps is inside the linked one and is no linked component itself; an
+///   occurrence it keeps is of such a component, in the linked one or in another such; each is
+///   kept by one link.
+/// - A flexible occurrence is an occurrence of the linked component, and a joint it has from
+///   the linked design is on it with both sides; an inner occurrence the design holds still is
+///   one the link keeps.
+/// - A pose is for a flexible occurrence and an occurrence its link keeps, or for two
+///   occurrences one link keeps (the linked design's own pose), under occurrences the same
+///   link keeps, and is a placement. The poses are in order, one for each copy.
+///
+/// A record that is none of that is dropped, not the design refused: Update Links writes what a
+/// link keeps again, and a pose is where joints last put something, which the next solve works
+/// out again.
+fn settle_links(d: &mut Document) {
+    use std::collections::{HashMap, HashSet};
+    if d.assembly.poses.is_empty() && d.links.values().all(|link| link.tree.is_none()) {
+        return;
+    }
+    let parents: HashMap<u64, u64> = d.components.iter().map(|c| (c.id, c.parent)).collect();
+    let linked: HashSet<u64> = d.links.keys().copied().collect();
+    let placed: HashMap<u64, (u64, u64)> = d.occurrences.iter().map(|o| (o.id, (o.component, o.parent))).collect();
+    let sides: HashMap<u64, (u64, u64)> = d.assembly.joints.iter().map(|j| (j.id, (j.a.occurrence, j.b.occurrence))).collect();
+    let within = |component: u64, top: u64| {
+        let mut at = component;
+        for _ in 0..=crate::MAX_PLACEMENT_DEPTH {
+            match parents.get(&at) {
+                Some(parent) if *parent == top => return true,
+                Some(parent) if *parent != 0 && *parent != at => at = *parent,
+                _ => return false,
+            }
+        }
+        false
+    };
+    // Each kept occurrence, with the linked component that keeps it; each flexible occurrence.
+    let mut keeper: HashMap<u64, u64> = HashMap::new();
+    let mut flexible: HashSet<u64> = HashSet::new();
+    let (mut components, mut joints): (HashSet<u64>, HashSet<u64>) = (HashSet::new(), HashSet::new());
+    for (top, link) in &mut d.links {
+        let Some(tree) = link.tree.as_mut() else { continue };
+        tree.components.retain(|_, c| *c != *top && !linked.contains(c) && within(*c, *top) && components.insert(*c));
+        let mine: HashSet<u64> = tree.components.values().copied().collect();
+        tree.occurrences.retain(|_, o| {
+            placed.get(o).is_some_and(|(component, parent)| mine.contains(component) && (parent == top || mine.contains(parent)))
+                && !keeper.contains_key(o)
+                && {
+                    keeper.insert(*o, *top);
+                    true
+                }
+        });
+        tree.fixed.retain(|o| keeper.get(o) == Some(top));
+        tree.nested.retain(|o| keeper.get(o) == Some(top));
+        tree.flexible.retain(|occurrence, _| placed.get(occurrence).is_some_and(|(component, _)| component == top));
+        for (occurrence, own) in &mut tree.flexible {
+            own.retain(|_, joint| sides.get(joint) == Some(&(*occurrence, *occurrence)) && joints.insert(*joint));
+            flexible.insert(*occurrence);
+        }
+    }
+    let of = |occurrence: u64| placed.get(&occurrence).map(|(component, _)| *component);
+    d.assembly.poses.retain(|p| {
+        let kept = keeper.get(&p.inner);
+        crate::is_placement(&p.transform)
+            && kept.is_some()
+            && p.through.len() <= crate::MAX_PLACEMENT_DEPTH
+            && p.through.iter().all(|under| keeper.get(under) == kept)
+            && ((flexible.contains(&p.occurrence) && of(p.occurrence) == kept.copied()) || keeper.get(&p.occurrence) == kept)
+    });
+    d.assembly.order_poses();
+    d.assembly.poses.truncate(crate::MAX_PLACEMENTS);
 }
 
 fn all_unique(ids: impl Iterator<Item = u64>) -> bool {
@@ -1409,6 +1537,7 @@ mod tests {
                     height: "10 mm".into(),
                     operation: crate::Operation::NewBody,
                     centred: false,
+                    turn: None,
                 },
                 Some("Box 1"),
             )
@@ -1435,6 +1564,7 @@ mod tests {
                     height: "10".into(),
                     operation: crate::Operation::NewBody,
                     centred: false,
+                    turn: None,
                 },
                 Some("Base"),
             )
@@ -1942,6 +2072,7 @@ mod tests {
             height: "twice".into(),
             operation: crate::Operation::NewBody,
             centred: false,
+            turn: None,
         };
         let id = doc.add_feature(kind, None).unwrap();
         let length = doc.feature(id).unwrap().param_names[0].clone();
@@ -1964,6 +2095,7 @@ mod tests {
             name: "r".into(),
             enabled: true,
             length_unit: None,
+            enforce_on_edit: false,
             condition: RuleCondition::Parameter { parameter: "qqg".into(), operator: RuleOperator::Gt, expression: "1".into() },
             effect: RuleEffect::DriveParameter { parameter: "qqlb".into(), expression: "qqg * 2 mm".into() },
         });
@@ -2076,6 +2208,38 @@ mod tests {
         let reopened = read(&new.to_json()).unwrap();
         assert_eq!(reopened, new);
         assert_eq!(reopened.param_values().0["load"], crate::expr::Value::mass(50.0));
+    }
+
+    /// A reader that saved an affected design with the units migration already stamped must
+    /// still recover its parameter. The existing `_param` name must not be overwritten.
+    #[test]
+    fn resaved_unit_word_parameters_remain_editable() {
+        let mut doc = Document::new("resaved legacy parameters");
+        doc.set_param("old_ml", "12 mm", None, None).unwrap();
+        doc.set_param("ml_param", "7 mm", None, None).unwrap();
+        doc.set_param("twice", "2 * ml", None, None).unwrap();
+        doc.set_param("capacity", "50 ml", None, None).unwrap();
+        // Format 70 already recognises these units but predates recovery. This fixture
+        // remains older than recovery after the pending change is folded.
+        let mut file: Value = serde_json::from_str(&doc.to_json().replace("old_ml", "ml")).unwrap();
+        file["format"] = Value::from("solidcraft/70");
+        file.as_object_mut().unwrap().remove("format_pending");
+        let mut opened = read(&file.to_string()).unwrap();
+        assert!(opened.param("ml").is_none());
+        assert_eq!(opened.param_values().0["ml_param"].v, 7.0);
+        assert_eq!(opened.param_values().0["ml_param2"].v, 12.0);
+        assert_eq!(opened.param_values().0["twice"], crate::expr::Value::of_kind(crate::expr::Kind::Volume, 2000.0));
+        assert_eq!(opened.param("capacity").unwrap().expr, "50 ml");
+        assert_eq!(opened.param_values().0["capacity"], doc.param_values().0["capacity"]);
+        opened.set_param("ml_param2", "20 mm", None, None).unwrap();
+        assert_eq!(opened.param_values().0["twice"], crate::expr::Value::of_kind(crate::expr::Kind::Volume, 2000.0));
+        opened.rename_param("ml_param2", "ml_len").unwrap();
+        opened.set_param("new_length", "ml_len", None, None).unwrap();
+        let (values, errors) = opened.param_values();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(values["new_length"].v, 20.0);
+        assert_eq!(values["twice"], crate::expr::Value::of_kind(crate::expr::Kind::Volume, 2000.0));
+        assert_eq!(read(&opened.to_json()).unwrap(), opened);
     }
 
     #[test]
@@ -2372,12 +2536,14 @@ mod tests {
                         to2: None,
                         to_offset2: None,
                         from_level: false,
+                        pick_clamped: false,
                         from_curved_level: false,
                         picked_placements: Vec::new(),
                         one_sided_direction: None,
                         to_ref: None,
                         from_ref: None,
                         extend_to_face: false,
+                        to_snapped_face: false,
                     },
                     operation: Operation::NewBody,
                     targets: vec![],
@@ -2394,6 +2560,7 @@ mod tests {
                     height: "6".into(),
                     operation: Operation::NewBody,
                     centred: false,
+                    turn: None,
                 },
                 None,
             )
@@ -2413,6 +2580,8 @@ mod tests {
         // The extent is kept, and its From Object keeps starting at the face's level (#17639).
         let mut old_kind = old_kind;
         old_kind["extent"]["from_level"] = Value::Bool(true);
+        // And its To and From picks keep moving clear of the face's edges (`extrude-exact-object-pick`).
+        old_kind["extent"]["pick_clamped"] = Value::Bool(true);
         old_kind["extent"]["from_curved_level"] = Value::Bool(true);
         for field in ["extent", "sketch", "operation", "profiles"] {
             assert_eq!(saved["features"][1][field], old_kind[field]);
@@ -2669,6 +2838,7 @@ mod tests {
                     height: "5".into(),
                     operation: crate::Operation::NewBody,
                     centred: false,
+                    turn: None,
                 },
                 None,
             )
@@ -2776,6 +2946,7 @@ mod tests {
                     height: "10".into(),
                     operation: crate::Operation::NewBody,
                     centred: false,
+                    turn: None,
                 },
                 Some("Box1"),
             )
@@ -2866,6 +3037,7 @@ mod tests {
                     height: "10".into(),
                     operation: crate::Operation::NewBody,
                     centred: false,
+                    turn: None,
                 },
                 Some(&format!("Box{i}")),
             )
@@ -2897,6 +3069,7 @@ mod tests {
                     height: "10".into(),
                     operation: crate::Operation::NewBody,
                     centred: false,
+                    turn: None,
                 },
                 None,
             )
@@ -2940,6 +3113,7 @@ mod tests {
             height: "10".into(),
             operation: crate::Operation::NewBody,
             centred: false,
+            turn: None,
         }
     }
 
@@ -3768,7 +3942,13 @@ mod tests {
     /// directly without DOM expansion and preserves all validation and legacy upgrade behavior.
     #[test]
     fn direct_streaming_path_reads_current_version_without_value_dom_and_keeps_validation() {
-        assert!(!DESIGN.needs_upgrade(FORMAT, Some(&pending_names())));
+        // The header the writer gives a current design: `format_pending` only while changes are
+        // pending (`to_json`), so right after a release folds them it is absent, not `[]`.
+        let pending = pending_names();
+        let applied = (!pending.is_empty()).then_some(pending.as_slice());
+        let pending_field =
+            if pending.is_empty() { String::new() } else { format!(r#","format_pending":{}"#, serde_json::to_string(&pending).unwrap()) };
+        assert!(!DESIGN.needs_upgrade(FORMAT, applied));
         assert!(DESIGN.needs_upgrade(1, None));
 
         let mut d = Document::new("Streaming");
@@ -3795,19 +3975,15 @@ mod tests {
 
         // Streaming depth & float range checks preserve exact error contracts.
         let deep = format!(
-            r#"{{"format":"{}","format_pending":{},"name":"Deep","params":[],"features":[],"x":{}1{}}}"#,
+            r#"{{"format":"{}"{},"name":"Deep","params":[],"features":[],"x":{}1{}}}"#,
             format_string(FORMAT),
-            serde_json::to_string(&pending_names()).unwrap(),
+            pending_field,
             "[".repeat(70),
             "]".repeat(70)
         );
         assert_eq!(read(&deep).unwrap_err().to_string(), "damaged design: nested too deeply");
 
-        let huge_float = format!(
-            r#"{{"format":"{}","format_pending":{},"name":"Huge","params":[],"features":[],"x":1e10}}"#,
-            format_string(FORMAT),
-            serde_json::to_string(&pending_names()).unwrap()
-        );
+        let huge_float = format!(r#"{{"format":"{}"{},"name":"Huge","params":[],"features":[],"x":1e10}}"#, format_string(FORMAT), pending_field);
         let why = read(&huge_float).unwrap_err().to_string();
         assert!(why.starts_with("damaged design: the number ") && why.ends_with(" is out of range"), "{why}");
 
@@ -3828,11 +4004,8 @@ mod tests {
         assert_eq!(upgraded.appearances.bodies.get("Body1").map(|l| l.color), Some([51, 102, 153]));
 
         // Over-cap inline `drawings` arrays are rejected while streaming without collecting all items.
-        let mut too_many = format!(
-            r#"{{"format":"{}","format_pending":{},"name":"TooManyDrawings","params":[],"features":[],"drawings":["#,
-            format_string(FORMAT),
-            serde_json::to_string(&pending_names()).unwrap()
-        );
+        let mut too_many =
+            format!(r#"{{"format":"{}"{},"name":"TooManyDrawings","params":[],"features":[],"drawings":["#, format_string(FORMAT), pending_field);
         for i in 0..=crate::drawing::MAX_DRAWINGS {
             if i > 0 {
                 too_many.push(',');
@@ -3886,5 +4059,85 @@ mod tests {
             "features": [],
         });
         assert!(read(&u64_max_legacy.to_string()).is_err());
+    }
+
+    #[test]
+    fn out_of_order_motion_study_configs_and_params_are_refused() {
+        let mut bad_cfg: Value = serde_json::from_str(&Document::new("bad-study-cfg").to_json()).unwrap();
+        bad_cfg["assembly"]["studies"] = serde_json::json!([{
+            "id": 1,
+            "name": "S",
+            "steps": 20,
+            "keys": [],
+            "configs": [{"step": 10, "config": "Open"}, {"step": 0, "config": "Closed"}],
+        }]);
+        let err_cfg = read(&bad_cfg.to_string()).unwrap_err().to_string();
+        assert!(err_cfg.contains("out-of-order configuration keys"), "{err_cfg}");
+
+        let mut bad_param: Value = serde_json::from_str(&Document::new("bad-study-param").to_json()).unwrap();
+        bad_param["assembly"]["studies"] = serde_json::json!([{
+            "id": 1,
+            "name": "S",
+            "steps": 20,
+            "keys": [],
+            "params": [{"step": 10, "name": "w", "value": "20 mm"}, {"step": 0, "name": "w", "value": "10 mm"}],
+        }]);
+        let err_param = read(&bad_param.to_string()).unwrap_err().to_string();
+        assert!(err_param.contains("out-of-order parameter keys"), "{err_param}");
+    }
+
+    /// Component `metadata` and `links.<id>.inherited_metadata` follow the same rules as top-level
+    /// design `metadata`: arbitrary other-tool numbers (including floats beyond `±MAX_REAL`) round-trip
+    /// through both current streaming reads and legacy upgrades, while every other field of a
+    /// component or link still rejects out-of-range floats and excessive nesting (#25543).
+    #[test]
+    fn component_and_link_metadata_keep_large_floats_while_other_fields_stay_bounded() {
+        let mut d = Document::new("large-meta");
+        let comp = d.add_component(Some("Linked"), 0).unwrap();
+        let meta = serde_json::json!({
+            "com.example.test": {
+                "figure": 3.1e11,
+                "negative": -2_147_483_647.0,
+                "huge": 1.0e22,
+            }
+        });
+        let parsed: crate::Metadata = serde_json::from_value(meta.clone()).unwrap();
+        d.components.iter_mut().find(|c| c.id == comp).unwrap().metadata = parsed.clone();
+        d.links.insert(comp, crate::DesignLink { path: "part.sc".into(), feature: 0, inherited_metadata: parsed.clone(), ..Default::default() });
+
+        // Current-format streaming path + check_typed_numbers.
+        let json = d.to_json();
+        let reopened = read(&json).expect("current format round-trip");
+        assert_eq!(reopened.components.iter().find(|c| c.id == comp).unwrap().metadata, parsed);
+        assert_eq!(reopened.links[&comp].inherited_metadata, parsed);
+
+        // Legacy-format upgrade path (decode -> validate_design_value -> check_typed_numbers).
+        let mut legacy: Value = serde_json::from_str(&json).unwrap();
+        legacy["format"] = Value::from(format_string(56));
+        legacy.as_object_mut().unwrap().remove("format_pending");
+        let upgraded = read(&legacy.to_string()).expect("legacy format round-trip");
+        assert_eq!(upgraded.components.iter().find(|c| c.id == comp).unwrap().metadata, parsed);
+        assert_eq!(upgraded.links[&comp].inherited_metadata, parsed);
+
+        // Non-metadata fields on components and links still reject out-of-range floats.
+        let mut bad_comp: Value = serde_json::from_str(&json).unwrap();
+        bad_comp["components"][0]["bad_extra"] = Value::from(1e10);
+        let err = read(&bad_comp.to_string()).unwrap_err().to_string();
+        assert!(err.contains("out of range"), "{err}");
+
+        let mut bad_link: Value = serde_json::from_str(&json).unwrap();
+        bad_link["links"][comp.to_string()]["bad_extra"] = Value::from(-2e9);
+        let err = read(&bad_link.to_string()).unwrap_err().to_string();
+        assert!(err.contains("out of range"), "{err}");
+
+        // Non-metadata fields on components and links still enforce depth limits.
+        let deep: Value = serde_json::from_str(&format!("{}1{}", "[".repeat(65), "]".repeat(65))).unwrap();
+        let mut deep_comp: Value = serde_json::from_str(&json).unwrap();
+        deep_comp["components"][0]["bad_nested"] = deep.clone();
+        assert_eq!(read(&deep_comp.to_string()).unwrap_err().to_string(), "damaged design: nested too deeply");
+
+        let mut deep_link: Value = serde_json::from_str(&json).unwrap();
+        deep_link["links"][comp.to_string()]["bad_nested"] = deep;
+        assert_eq!(read(&deep_link.to_string()).unwrap_err().to_string(), "damaged design: nested too deeply");
     }
 }
