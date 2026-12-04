@@ -35,6 +35,8 @@ use solidcraft_engine::licences::{LICENSE_APACHE, LICENSE_MIT, NOTICE, THIRD_PAR
 
 #[derive(Default)]
 pub struct HelpState {
+    #[cfg(feature = "sc3000")]
+    pub sc3000_round5: crate::sc3000_round5::Round5,
     pub menu: bool,
     pub about: bool,
     /// Connect AI assistants, while its window is open.
@@ -126,6 +128,10 @@ pub fn run(app: &mut SolveApp, ctx: &egui::Context, item: &str) {
         return;
     }
     match item {
+        #[cfg(feature = "sc3000")]
+        "round5_help" => app.help.sc3000_round5.request(crate::sc3000_round5::Page::Help),
+        #[cfg(feature = "sc3000")]
+        "round5_agent" => app.agent_chat.open = true,
         // SolidCraft 3000 parody: Documentation opens Community Support instead.
         #[cfg(feature = "sc3000")]
         "docs" => crate::sc3000_support::request(ctx),
@@ -302,6 +308,11 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
     if app.help.menu {
         use crate::ui_kit::{Item, Menu, MenuAnchor};
         let mut items = Vec::new();
+        #[cfg(feature = "sc3000")]
+        {
+            items.push(Item::action("round5_help", crate::tr!(app, "sc3000.round5.help_entry"), "help").alias("sc3000_helploop:open"));
+            items.push(Item::action("round5_agent", crate::tr!(app, "sc3000.round5.agent"), "help").alias("sc3000_agent:open"));
+        }
         for (id, label, icon) in [
             ("docs", "Documentation", "library"),
             ("about", "About SolidCraft", "help"),
@@ -355,6 +366,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
     crate::sc3000_credits::show(app, ctx);
     #[cfg(feature = "sc3000")]
     crate::sc3000_helper::show(app, ctx);
+    #[cfg(feature = "sc3000")]
+    crate::sc3000_round5::show(app, ctx);
 }
 
 fn about(app: &mut SolveApp, ctx: &egui::Context) {

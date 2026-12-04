@@ -3014,6 +3014,10 @@ fn land_now(app: &mut SolveApp, mut running: Running) {
                         }
                     }
                     if request.kind == Kind::Open {
+                        #[cfg(feature = "sc3000")]
+                        if solidcraft_engine::io::is_design_path(&request.path) {
+                            app.help.sc3000_round5.request(crate::sc3000_round5::Page::Buy);
+                        }
                         crate::documents::design_opened(app, &request.path);
                         // A drawing file opens the design it draws on the drawing.
                         if let Some(id) =
