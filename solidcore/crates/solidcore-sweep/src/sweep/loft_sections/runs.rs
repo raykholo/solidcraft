@@ -3486,4 +3486,38 @@ mod tests {
             }
         }
     }
+
+    /// Nearness alone cannot justify an exact union with a minimum knot gap.
+    /// These quadratic splines have a nonzero second-derivative jump at their
+    /// respective interior knots. Insertion cannot move that jump.
+    #[test]
+    fn nearby_essential_knots_cannot_be_merged_by_exact_removal() {
+        let a = 0.5;
+        let b = a + 1e-8;
+        let curve = |u| SectionCurve {
+            degree: 2,
+            knots: vec![0.0, 0.0, 0.0, u, 1.0, 1.0, 1.0],
+            points: vec![
+                [0.0, 0.0, 0.0, 1.0],
+                [0.25, 0.0, 0.0, 1.0],
+                [0.75, 1.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0, 1.0],
+            ],
+        };
+        for (own, other) in [(a, b), (b, a)] {
+            let c = curve(own);
+            let (knots, points) = insert(c.degree, &c.knots, &c.points, other).unwrap();
+            let refined = SectionCurve {
+                degree: c.degree,
+                knots,
+                points,
+            };
+            let reduced = simplified(&refined, &[own]).unwrap();
+            eprintln!("essential knot {own:.17}: {:?}", reduced.knots);
+            assert!(reduced.knots.contains(&own), "a genuine derivative jump must remain");
+            assert!(reduced.knots.contains(&other));
+            assert!(reduced.knots.windows(2).all(|w| w[0] <= w[1]));
+        }
+    }
+
 }

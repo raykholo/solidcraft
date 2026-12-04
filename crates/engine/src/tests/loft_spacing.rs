@@ -193,3 +193,48 @@ fn a_small_end_section_moved_off_centre_never_builds_a_body_past_its_sections() 
         assert!(rel(got, want) < 1e-2, "centre {first_centre}: {got} vs {want}");
     }
 }
+
+// Fit-point crowns must remain closed when the column combines original and shared bases.
+// The expected patch counts are one skin per drawn run plus two caps: airfoil 2+2,
+// original dome 6+2, generated stepped-foot domes 8+2.
+fn loft_sections_fixture(source: &str, expected_faces: usize) {
+    let mut s = Session::default();
+    s.run_script(&serde_json::from_str(source).unwrap()).unwrap();
+    assert_eq!(s.model.state().bodies.len(), 1);
+    let measured = run(&mut s, "inspect.measure", json!({}));
+    assert_eq!(measured["bodies"][0]["closed"], true, "{measured}");
+    assert_eq!(s.model.state().bodies[0].body.face_count(), expected_faces);
+}
+
+#[test]
+fn loft_sections_airfoil() {
+    loft_sections_fixture(include_str!("fixtures/loft-airfoil.json"), 4);
+}
+#[test]
+fn loft_sections_dome() {
+    loft_sections_fixture(include_str!("fixtures/loft-dome.json"), 8);
+}
+#[test]
+fn loft_sections_even15() {
+    loft_sections_fixture(include_str!("fixtures/loft-even15.json"), 10);
+}
+#[test]
+fn loft_sections_bell_crown() {
+    loft_sections_fixture(include_str!("fixtures/loft-bell_crown.json"), 10);
+}
+#[test]
+fn loft_sections_three_splines() {
+    loft_sections_fixture(include_str!("fixtures/loft-three_splines.json"), 8);
+}
+#[test]
+fn loft_sections_twentyfive_sections() {
+    loft_sections_fixture(include_str!("fixtures/loft-twentyfive_sections.json"), 10);
+}
+#[test]
+fn loft_sections_cos_spacing() {
+    loft_sections_fixture(include_str!("fixtures/loft-cos_spacing.json"), 10);
+}
+#[test]
+fn loft_sections_arc_spacing() {
+    loft_sections_fixture(include_str!("fixtures/loft-arc_spacing.json"), 10);
+}
