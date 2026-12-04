@@ -4000,15 +4000,10 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let form = result.rev.base();
-            assert!(
-                AnalyticSupport::proved_on(&k, &Surface::from(result.clone()), form).unwrap()
-            );
+            assert!(AnalyticSupport::proved_on(&k, &Surface::from(result.clone()), form).unwrap());
             for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 let d = form.natural_uv_domain();
-                let uv = Point2::new(
-                    d.u_min() + t * (d.u_max() - d.u_min()),
-                    d.v_min(),
-                );
+                let uv = Point2::new(d.u_min() + t * (d.u_max() - d.u_min()), d.v_min());
                 let old = source.convert_uv_from_nurbs_to_step(&k, uv).unwrap();
                 let new = result.convert_uv_from_nurbs_to_step(&k, uv).unwrap();
                 assert!((old - new).length() < 1e-12);
