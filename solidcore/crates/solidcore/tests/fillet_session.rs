@@ -827,6 +827,10 @@ fn a_session_run_step_by_step_reads_its_rounds_as_do_fillet_does() {
 
 /// The two uniform cubic control outlines from #23594, intersected as perpendicular
 /// extrusions. Keep the control geometry in the test rather than a saved design/cache.
+///
+/// Diagnostic only: this checks the input and any successful individual-edge rounds,
+/// but permits every round to be refused. It does not establish that the reported
+/// three-edge tangent chain accepts a 1 mm radius or that #23594 is fixed.
 #[test]
 fn wave_form_edge_one_mm_diagnosis() {
     use solidcore::boolean::api_brep::boolean_intersection;
