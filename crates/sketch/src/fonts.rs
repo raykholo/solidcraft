@@ -125,10 +125,11 @@ pub fn font_data_styled(name: Option<&str>, bold: bool, italic: bool) -> Result<
 
 fn font_data_styled_in(name: Option<&str>, bold: bool, italic: bool, dirs: impl Fn() -> Vec<PathBuf>) -> Result<(FontData, bool)> {
     let trimmed = name.map(str::trim).unwrap_or("");
-    // Bold text can use the installed default family, including when no family
-    // was named. Keep unstyled text on the embedded font.
+    // Only an explicitly named family may use its installed bold face. Unnamed
+    // text stays on the embedded font regardless of installed system fonts.
     if bold
-        && (trimmed.is_empty() || normalize(trimmed) == normalize(DEFAULT_FONT_FAMILY))
+        && !trimmed.is_empty()
+        && normalize(trimmed) == normalize(DEFAULT_FONT_FAMILY)
         && let Some((mut data, face_bold, face_italic)) = find_style_in(&dirs(), DEFAULT_FONT_FAMILY, bold, italic)?
     {
         if face_bold {
@@ -915,10 +916,18 @@ mod tests {
         assert!(ttf_parser::Face::parse(data.bytes(), data.index).unwrap().is_bold());
         assert!(font_data_styled_in(Some("Liberation Sans"), false, false, dirs).unwrap().0.path().is_none());
         for name in [None, Some(""), Some("  ")] {
-            let (data, slanted) = font_data_styled_in(name, true, false, dirs).unwrap();
-            assert_eq!(data.path(), Some(file.as_path()));
-            assert!(!slanted);
+            for italic in [false, true] {
+                let error = font_data_styled_in(name, true, italic, || panic!("unnamed text must not search installed fonts")).err().unwrap();
+                assert!(error.to_string().contains("no bold face"));
+            }
+            let (data, slanted) = font_data_styled_in(name, false, true, || panic!("unnamed text must not search installed fonts")).unwrap();
+            assert!(data.path().is_none());
+            assert!(slanted);
         }
+        let regular_file = regular_dir.join("LiberationSans-Regular.ttf");
+        let regular_name = regular_file.to_string_lossy();
+        let error = font_data_styled_in(Some(&regular_name), true, false, || panic!("a file must not search installed fonts")).err().unwrap();
+        assert!(error.to_string().contains("no bold face"));
         let missing = font_data_styled_in(Some("Liberation Sans"), true, false, || vec![regular_dir.clone()]).err().unwrap();
         assert!(missing.to_string().contains("Liberation Sans Bold"));
         std::fs::remove_dir_all(&root).unwrap();
@@ -938,13 +947,11 @@ mod tests {
         bytes[selection..selection + 2].copy_from_slice(&(flags | 1).to_be_bytes());
         let italic_file = root.join("Unrelated.ttf");
         std::fs::write(&italic_file, &bytes).unwrap();
-        for name in [None, Some("Liberation Sans")] {
-            let (data, slanted) = font_data_styled_in(name, true, true, || vec![root.clone()]).unwrap();
-            assert_eq!(data.path(), Some(italic_file.as_path()));
-            assert!(!slanted);
-            let face = ttf_parser::Face::parse(data.bytes(), data.index).unwrap();
-            assert!(face.is_bold() && face.is_italic());
-        }
+        let (data, slanted) = font_data_styled_in(Some("Liberation Sans"), true, true, || vec![root.clone()]).unwrap();
+        assert_eq!(data.path(), Some(italic_file.as_path()));
+        assert!(!slanted);
+        let face = ttf_parser::Face::parse(data.bytes(), data.index).unwrap();
+        assert!(face.is_bold() && face.is_italic());
         std::fs::remove_dir_all(root).unwrap();
     }
 
