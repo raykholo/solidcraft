@@ -1082,19 +1082,10 @@ fn get_display_size(resize_observer_entries: &js_sys::Array) -> Result<(u32, u32
     let entry: web_sys::ResizeObserverEntry = resize_observer_entries.at(0).dyn_into()?;
     let rect = entry.content_rect();
     let device_size = if JsValue::from_str("devicePixelContentBoxSize").js_in(entry.as_ref()) {
-        entry
-            .device_pixel_content_box_size()
-            .at(0)
-            .dyn_into::<web_sys::ResizeObserverSize>()
-            .ok()
-            .map(|size| (size.inline_size(), size.block_size()))
+        entry.device_pixel_content_box_size().at(0).dyn_into::<web_sys::ResizeObserverSize>().ok().map(|size| (size.inline_size(), size.block_size()))
     } else {
         None
     };
 
-    Ok(crate::web_canvas_size(
-        (rect.width(), rect.height()),
-        f64::from(native_pixels_per_point()),
-        device_size,
-    ))
+    Ok(crate::web_canvas_size((rect.width(), rect.height()), f64::from(native_pixels_per_point()), device_size))
 }

@@ -627,16 +627,10 @@ pub type Result<T = (), E = Error> = core::result::Result<T, E>;
 // (for example under Firefox privacy settings). egui and pointer input use that DPR,
 // so accepting the other scale would shrink the UI and misalign pointer positions.
 #[cfg(any(target_arch = "wasm32", test))]
-fn web_canvas_size(
-    css: (f64, f64),
-    dpr: f64,
-    device: Option<(f64, f64)>,
-) -> (u32, u32) {
+fn web_canvas_size(css: (f64, f64), dpr: f64, device: Option<(f64, f64)>) -> (u32, u32) {
     let expected = (css.0 * dpr, css.1 * dpr);
     // A physical content box can differ by one pixel due to pixel-grid alignment.
-    let size = device
-        .filter(|size| (size.0 - expected.0).abs() <= 1.0 && (size.1 - expected.1).abs() <= 1.0)
-        .unwrap_or(expected);
+    let size = device.filter(|size| (size.0 - expected.0).abs() <= 1.0 && (size.1 - expected.1).abs() <= 1.0).unwrap_or(expected);
     (size.0.round() as u32, size.1.round() as u32)
 }
 
@@ -646,25 +640,17 @@ mod web_canvas_tests {
     fn web_canvas_size_matches_reported_dpr() {
         // A physical box at 200% with a browser reporting 100% must still give
         // egui a 960 x 540 point viewport, not a 1920 x 1080 point viewport.
-        assert_eq!(
-            super::web_canvas_size((960.0, 540.0), 1.0, Some((1920.0, 1080.0))),
-            (960, 540)
-        );
+        assert_eq!(super::web_canvas_size((960.0, 540.0), 1.0, Some((1920.0, 1080.0))), (960, 540));
         // Normal high-DPI reports retain their physical pixel alignment.
-        assert_eq!(
-            super::web_canvas_size((960.0, 540.0), 2.0, Some((1920.0, 1080.0))),
-            (1920, 1080)
-        );
-        assert_eq!(
-            super::web_canvas_size((100.4, 80.4), 1.25, Some((126.0, 101.0))),
-            (126, 101)
-        );
+        assert_eq!(super::web_canvas_size((960.0, 540.0), 2.0, Some((1920.0, 1080.0))), (1920, 1080));
+        assert_eq!(super::web_canvas_size((100.4, 80.4), 1.25, Some((126.0, 101.0))), (126, 101));
         // Browsers without a physical box multiply before rounding.
         assert_eq!(super::web_canvas_size((100.4, 80.4), 1.25, None), (126, 101));
         // A lower physical size must not enlarge the UI either.
-        assert_eq!(
-            super::web_canvas_size((960.0, 540.0), 2.0, Some((960.0, 540.0))),
-            (1920, 1080)
-        );
+        assert_eq!(super::web_canvas_size((960.0, 540.0), 2.0, Some((960.0, 540.0))), (1920, 1080));
+        // Reject the whole physical box when only one axis disagrees: mixing
+        // coordinate systems would stretch the canvas along that axis.
+        assert_eq!(super::web_canvas_size((960.0, 540.0), 1.0, Some((1920.0, 540.0))), (960, 540));
+        assert_eq!(super::web_canvas_size((960.0, 540.0), 1.0, Some((960.0, 1080.0))), (960, 540));
     }
 }
