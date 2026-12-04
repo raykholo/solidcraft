@@ -3509,15 +3509,19 @@ mod tests {
     #[test]
     fn short_trim_on_long_spline_sweeps_one_transverse_span() -> Result<()> {
         let mut k = Kernel::default();
-        let mut b = crate::primitive::api_primitives::create_cylinder(
-            &mut k, Point3::ZERO, 2.0, 5.0,
-        )?;
+        let mut b =
+            crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 2.0, 5.0)?;
         let mut w = Work::new(&k, &mut b)?;
         let mut cn = Nurbs {
-            p: 1, q: 1, nu: 2, nv: 41,
+            p: 1,
+            q: 1,
+            nu: 2,
+            nv: 41,
             u: vec![0.0, 0.0, 1.0, 1.0],
-            v: std::iter::once(0.0).chain((0..=40).map(f64::from))
-                .chain(std::iter::once(40.0)).collect(),
+            v: std::iter::once(0.0)
+                .chain((0..=40).map(f64::from))
+                .chain(std::iter::once(40.0))
+                .collect(),
             pw: Vec::new(),
         };
         for u in [0.0, 1.0] {
@@ -3528,8 +3532,10 @@ mod tests {
         let original = cn.clone();
         let face = w.faces.len();
         w.faces.push(FaceGeo {
-            cn: cn.clone(), lines_u: vec![0.0, 1.0],
-            levels: (0..40).map(f64::from).collect(), sign: 1.0,
+            cn: cn.clone(),
+            lines_u: vec![0.0, 1.0],
+            levels: (0..40).map(f64::from).collect(),
+            sign: 1.0,
         });
         let before = w.counts.cells;
         w.add_piece(face, &segment([0.2, 39.1], [0.3, 39.2])?, 1.0)?;
@@ -3538,17 +3544,21 @@ mod tests {
         transpose_surface(&mut cn)?;
         let face = w.faces.len();
         w.faces.push(FaceGeo {
-            cn: cn.clone(), lines_u: (0..=40).map(f64::from).collect(),
-            levels: vec![0.0], sign: 1.0,
+            cn: cn.clone(),
+            lines_u: (0..=40).map(f64::from).collect(),
+            levels: vec![0.0],
+            sign: 1.0,
         });
         let before = w.counts.cells;
         w.add_piece(face, &segment([39.1, 0.2], [39.2, 0.3])?, 1.0)?;
         assert_eq!(w.counts.cells - before, 1);
         let a = partials_at(&original, Ivl::from(0.25), Ivl::from(39.15), 1)?;
         let z = partials_at(&cn, Ivl::from(39.15), Ivl::from(0.25), 1)?;
-        for (x, y) in [(a.at(0, 0), z.at(0, 0)),
-                       (a.at(1, 0), z.at(0, 1)),
-                       (a.at(0, 1), z.at(1, 0))] {
+        for (x, y) in [
+            (a.at(0, 0), z.at(0, 0)),
+            (a.at(1, 0), z.at(0, 1)),
+            (a.at(0, 1), z.at(1, 0)),
+        ] {
             for (x, y) in [(x.x, y.x), (x.y, y.y), (x.z, y.z)] {
                 assert!(x.lo <= y.hi && y.lo <= x.hi);
             }
