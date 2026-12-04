@@ -220,6 +220,42 @@ fn details_native_value_edits_run_real_commands_without_design_history() {
     }
 }
 
+/// #25933: with value stepping on, the wheel over the Section details' Offset (it holds the
+/// keyboard as the card opens) steps it as the arrow keys do, and the camera does not zoom. Off, it
+/// does nothing.
+#[test]
+fn section_details_offset_steps_with_the_wheel_when_value_stepping_is_on() {
+    let offset = |h: &Harness| match h.app.session.status_items()[0].setting {
+        solidcraft_engine::status_items::StatusSetting::Section { origin_mm, .. } => origin_mm[2],
+        _ => panic!("a section setting"),
+    };
+    for on in [true, false] {
+        let mut h = Harness::new();
+        h.app.preferences.step_values = on;
+        h.app.run("inspect.section", json!({"plane":"XY","at":4})).unwrap();
+        h.frames(3);
+        let owner = crate::viewport_status::identity(&h.app.session.status_items()[0]);
+        h.step(&json!({"click":{"handle":format!("viewport_status:{owner}:setting")}})).unwrap();
+        h.frames(3);
+        let rect = crate::scenario::rect_of("details:field:offset").unwrap();
+        let (x, y) = (rect.center().x, rect.center().y);
+        // The card opens with the Offset field holding the keyboard.
+        let cam = h.app.cam;
+        h.call("ui.scroll", json!({"x": x, "y": y, "delta": 40.0}));
+        h.frames(3);
+        if on {
+            assert!(offset(&h) > 4.0, "a notch up steps the focused Offset, got {}", offset(&h));
+            let up = offset(&h);
+            h.call("ui.scroll", json!({"x": x, "y": y, "delta": -80.0}));
+            h.frames(3);
+            assert!(offset(&h) < up, "notches down step it back");
+            assert_eq!(h.app.cam, cam, "the view did not zoom");
+        } else {
+            assert_eq!(offset(&h), 4.0, "stepping off leaves the Offset");
+        }
+    }
+}
+
 #[test]
 fn details_owned_dropdown_suspends_without_leaking_above_preferences_or_mode_changes() {
     let mut h = Harness::new();
@@ -784,6 +820,35 @@ fn status_toast_keeps_the_messages_handle_and_opens_the_message_history() {
             }
         }
     }
+}
+
+/// An export refused for a design of a few hundred mesh bodies shows its refusal in the toast
+/// (#25828): the refusal named every mesh, a message too tall for the toast, which then showed
+/// nothing, so the export seemed to end silently.
+#[test]
+fn a_refused_export_of_many_meshes_shows_its_refusal() {
+    let mut h = Harness::new();
+    let dir = std::env::temp_dir().join(format!("solidcraft-many-meshes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // 312 tetrahedra, an OBJ object (a mesh body) each, as a mesh model imported from 3DS.
+    let mut obj = String::new();
+    for k in 0..312 {
+        let (x, y, b) = ((k % 20) * 3, (k / 20) * 3, 4 * k);
+        obj += &format!("o Mesh{:03}\nv {x} {y} 0\nv {} {y} 0\nv {x} {} 0\nv {x} {y} 1\n", k + 1, x + 1, y + 1);
+        for [p, q, r] in [[1, 3, 2], [1, 2, 4], [2, 3, 4], [3, 1, 4]] {
+            obj += &format!("f {} {} {}\n", b + p, b + q, b + r);
+        }
+    }
+    let path = dir.join("many.obj");
+    std::fs::write(&path, obj).unwrap();
+    h.app.run("file.insert_mesh", json!({"path": path.to_string_lossy()})).unwrap();
+    let refused = h.app.run("file.export", json!({"path": dir.join("many.step").to_string_lossy()})).unwrap_err();
+    let _ = std::fs::remove_dir_all(&dir);
+    h.frames(2);
+    let (text, _, error) = h.app.status.clone().unwrap();
+    assert!(error && text.contains("Convert Mesh"), "{text}");
+    assert!(crate::scenario::rect_of("toast").is_some(), "the refusal shows in the toast: {text}");
+    assert!(refused.contains("the 312 bodies to export are all meshes") && refused.contains("and 309 more"), "{refused}");
 }
 
 #[test]
