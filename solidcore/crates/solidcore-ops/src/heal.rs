@@ -235,7 +235,8 @@ pub fn heal_tolerance_defects(
         // No edit means no candidate to validate. In particular, do not run Expect::of:
         // it proves outward validity (including curve/surface gaps) even for an import
         // whose defects this healer cannot change.
-        if healed.squeezed.is_empty() && healed.collapsed.is_empty() && healed.cut_pieces.is_empty() {
+        if healed.squeezed.is_empty() && healed.collapsed.is_empty() && healed.cut_pieces.is_empty()
+        {
             return Ok(Ok(Ok((None, healed, copies))));
         }
         // an entity the heal removed is gone from its arena: nothing to compare
