@@ -3777,6 +3777,11 @@ fn dimensions_follow_greek_mu_drawing_units_across_templates_undo_and_reopen() {
 /// newly placed aligned dimensions describe the model's 80, 40 and 30 mm edges.
 #[test]
 fn pictorial_aligned_dimensions_default_to_model_lengths() {
+    // Orthographic views retain projected readings when the caller omits the field.
+    let (mut front, view) = front_view();
+    let orthographic = add(&mut front, view, json!({"linear": {"a": [0, 0, 0], "b": [80, 0, 0]}}));
+    reads(&orthographic, 80.0, "80.00");
+    assert_eq!(orthographic["record"]["kind"]["linear"]["reading"], "projected");
     for named in [NamedView::IsoFrontRight, NamedView::IsoFrontLeft, NamedView::IsoBackRight, NamedView::IsoBackLeft] {
         let mut s = Session::default();
         run(&mut s, "solid.box", json!({"length": 80, "width": 40, "height": 30, "body_name": "Box"}));

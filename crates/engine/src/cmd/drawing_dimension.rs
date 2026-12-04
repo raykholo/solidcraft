@@ -152,9 +152,7 @@ fn added(s: &mut Session, request: AddParams) -> Result<Value> {
         &saved_view.kind,
         ViewKind::Pictorial { .. }
             | ViewKind::Base {
-                view: ViewDirection::Named(
-                    NamedView::IsoFrontRight | NamedView::IsoFrontLeft | NamedView::IsoBackRight | NamedView::IsoBackLeft
-                ),
+                view: ViewDirection::Named(NamedView::IsoFrontRight | NamedView::IsoFrontLeft | NamedView::IsoBackRight | NamedView::IsoBackLeft),
                 ..
             }
     );
