@@ -552,7 +552,8 @@ impl Converted {
     fn new(surface: &Surface, loops: &[Vec<EdgeUse<'_>>]) -> Result<Self> {
         let invalid = |e: solidcore_record::brep::Invalid| Error::Invalid(e.to_string());
         let mut budget = Budget::input();
-        check_surface(surface, &mut budget).map_err(invalid)?;
+        check_surface(surface, &mut budget)
+            .map_err(|e| Error::Invalid(format!("surface: {e}")))?;
         let mut out = Vec::new();
         // A seam edge used twice is checked once, as the kernel fits it once.
         let mut checked: Vec<u32> = Vec::new();
