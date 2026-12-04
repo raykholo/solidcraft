@@ -132,16 +132,16 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::curve::curve::p1::ApproximateCurveOptions;
 use crate::curve::curve::p2::{
-    CRV_ON_SURF_TYPE, Curve, CurveEvaluate, CurveKind, KnotsWithStatus, at, evaluate_continuity,
-    is_kind_of as curve_is_kind_of, knots_ignoring_status,
+    at, evaluate_continuity, is_kind_of as curve_is_kind_of, knots_ignoring_status, Curve,
+    CurveEvaluate, CurveKind, KnotsWithStatus, CRV_ON_SURF_TYPE,
 };
 use crate::curve::curve::p5::CurveMemoKey;
-use crate::curve::curve::p6::{CurveHandle, DroppedPoint, calculate_bounding_box_base};
+use crate::curve::curve::p6::{calculate_bounding_box_base, CurveHandle, DroppedPoint};
 use crate::curve::curve_cache::CurveCache;
 use crate::curve::line::Line;
 use crate::curve::tangent_field::{TangentFieldCurve, TangentFieldMembers};
 use crate::error::curve::{CurveEdit, CurveFailure};
-use crate::error::{Result, SolidError, ignored};
+use crate::error::{ignored, Result, SolidError};
 use crate::geom::axis2_placement::Axis2Placement;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
@@ -226,7 +226,11 @@ fn lift_third_derivative(c: [Vec3; 3], d1: [Vec3; 2], d2: [Vec3; 3], d3: [Vec3; 
 
 /// The span side of a `bFromLeft` flag.
 const fn side(from_left: bool) -> Side {
-    if from_left { Side::Left } else { Side::Right }
+    if from_left {
+        Side::Left
+    } else {
+        Side::Right
+    }
 }
 
 // ---- results ------------------------------------------------------------------------
@@ -3161,10 +3165,9 @@ mod tests {
         assert!(c.is_kind_of(CrvOnSurf::TYPE) && c.is_kind_of(crate::curve::curve::p2::TYPE));
         assert_eq!(c.type_string(), "SmCrvOnSurf_TYPE");
         assert_eq!(c.natural_interval().max(), 1.0);
-        assert!(
-            c.approx_eq(k, &c.copy(&Kernel::default()).unwrap())
-                .unwrap()
-        );
+        assert!(c
+            .approx_eq(k, &c.copy(&Kernel::default()).unwrap())
+            .unwrap());
         let l = CrvOnSurf::from_uv_line(
             &Kernel::default(),
             Point2::new(0.0, 0.0),
