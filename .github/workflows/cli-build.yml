@@ -10,9 +10,9 @@ jobs:
       matrix:
         include:
           - which: branch
-            ref: e686307d041b9519959ec59f9f9085109f6550d8
+            ref: c10f7ebe842fc2ecf2278529bd7d1bb8ebeed140
           - which: base
-            ref: 7257d7e62de19ab5e0444e5845f2b46faa55f291
+            ref: f4823c987af98460f235e388a2831c6c122dcf6e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -24,7 +24,7 @@ jobs:
       - run: ./target/release/solidcraft-cli --version && echo "${{ matrix.ref }}" > target/release/SOURCE_COMMIT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: solidcraft-pr25823-${{ matrix.which }}-linux
+          name: solidcraft-pr26125-${{ matrix.which }}-linux
           path: |
             target/release/solidcraft-cli
             target/release/SOURCE_COMMIT
