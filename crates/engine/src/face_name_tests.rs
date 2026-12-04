@@ -1082,10 +1082,15 @@ fn offset_face_on_saved_internal_thread_flanks() {
     let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
     assert!(errors.is_empty(), "{errors:?}");
     let before = volume(&mut s, "Body1");
-    run(&mut s, "solid.offset_face", json!({
-        "body": "Body1", "distance": "-.002 cm",
-        "faces": ["F5:face:20", "F5:face:19"]
-    }));
+    assert!(before.is_finite() && before > 0.0, "starting body volume: {before}");
+    run(
+        &mut s,
+        "solid.offset_face",
+        json!({
+            "body": "Body1", "distance": "-.002 cm",
+            "faces": ["F5:face:20", "F5:face:19"]
+        }),
+    );
     let id = s.doc.features.last().unwrap().id;
     let result = s.model.result(id).unwrap();
     assert!(!result.skipped && result.error.is_none(), "{:?}", result.error);
