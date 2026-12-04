@@ -382,6 +382,8 @@ pub mod sc3000_credits;
 #[cfg(feature = "sc3000")]
 pub mod sc3000_helper;
 #[cfg(feature = "sc3000")]
+pub mod sc3000_round5;
+#[cfg(feature = "sc3000")]
 pub mod sc3000_support;
 mod scale_bar;
 pub mod scenario;
