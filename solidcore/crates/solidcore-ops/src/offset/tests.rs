@@ -8823,3 +8823,75 @@ fn a_torus_grown_past_its_hole_is_trimmed_at_its_axis() {
     assert!(rel(area, a) < 1e-9, "A {area} vs {a}");
     assert!(x.check(crate::CheckLevel::All).unwrap().is_valid());
 }
+
+/// The reported slot-to-circle funnel, with its lower cap opened and a 2 mm wall.
+#[test]
+fn slot_to_circle_funnel_shell_has_two_mm_top_wall() {
+    use crate::sweep::{Curve, LoftSection, match_loft_sections};
+    use solidcore_record::{Loop2, Plane, Seg2, Vec2, Vec3};
+    session::set_thread_fixes(crate::test_corpus::solidcraft_fixes::solidcraft_fix_names())
+        .unwrap();
+    let v = Vec2::new;
+    let plane = |z| Plane {
+        origin: Vec3::new(0.0, 0.0, z),
+        x: Vec3::new(1.0, 0.0, 0.0),
+        y: Vec3::new(0.0, 1.0, 0.0),
+    };
+    let sections = [
+        LoftSection {
+            plane: plane(0.0),
+            segs: vec![
+                Seg2::Line {
+                    a: v(-20.0, -10.0),
+                    b: v(20.0, -10.0),
+                },
+                Seg2::Arc {
+                    center: v(20.0, 0.0),
+                    radius: 10.0,
+                    start: -PI / 2.0,
+                    sweep: PI,
+                },
+                Seg2::Line {
+                    a: v(20.0, 10.0),
+                    b: v(-20.0, 10.0),
+                },
+                Seg2::Arc {
+                    center: v(-20.0, 0.0),
+                    radius: 10.0,
+                    start: PI / 2.0,
+                    sweep: PI,
+                },
+            ],
+        },
+        LoftSection {
+            plane: plane(20.0),
+            segs: Loop2::circle(v(0.0, 0.0), 8.0).segs,
+        },
+    ];
+    let matched = match_loft_sections(&sections, 20000).unwrap().unwrap();
+    let curves: Vec<_> = matched
+        .iter()
+        .zip(&sections)
+        .map(|(m, s)| {
+            m.segs
+                .iter()
+                .map(|seg| Curve::from_seg2(seg, &s.plane).unwrap())
+                .collect()
+        })
+        .collect();
+    let b = crate::sweep::loft(&curves, 1, true).unwrap();
+    let o = order(&b);
+    let bottom = through(&b, &o, [0.0, 0.0, 0.0]);
+    shell(&b, &o, &[bottom], -2.0).unwrap();
+    let report = b.check(crate::CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{report}");
+    assert!(b.volume(1e-6).unwrap() > 0.0);
+    let o = order(&b);
+    let rows = b
+        .face_distances_within(&o, &[[0.0, 0.0, 18.0]], 1e-3)
+        .unwrap();
+    assert!(
+        rows.iter().any(|row| row[0].is_some_and(|d| d < 1e-6)),
+        "inner top must be 2 mm below z=20"
+    );
+}
