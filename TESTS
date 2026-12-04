@@ -1,0 +1,4 @@
+solidcraft-engine a_round_saved_on_a_whole_closed_edge_builds_again_where_a_seam_split_it
+solidcraft-engine naming_history_tests
+solidcraft-doc name_lookup::tests
+solidcraft-doc a_whole_edge_recovers_every_piece_of_an_open_chain
