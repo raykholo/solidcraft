@@ -1,3 +1,4 @@
+#![cfg_attr(feature = "sc3000", allow(dead_code, unused_imports))]
 //! Assistant content for the shared panel and the standalone desktop window.
 
 use crate::ui_kit::BackingTooltipExt as _;
@@ -422,6 +423,11 @@ const THUMB_MAX: (f32, f32) = (150.0, 56.0);
 const PREVIEW_MAX: (f32, f32) = (560.0, 380.0);
 
 /// Show or hide the panel (a folded panel unfolds first).
+#[cfg(feature = "sc3000")]
+pub fn toggle(app: &mut SolveApp) {
+    app.agent_chat.open = !app.agent_chat.open;
+}
+#[cfg(not(feature = "sc3000"))]
 pub fn toggle(app: &mut SolveApp) {
     toggle_or_reveal(app, false);
 }
@@ -515,6 +521,12 @@ fn update_hover(
 }
 
 /// Draw the Assistant's standalone desktop window.
+#[cfg(feature = "sc3000")]
+pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
+    crate::sc3000_round5::chat_window(app, ui.ctx());
+}
+
+#[cfg(not(feature = "sc3000"))]
 pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     poll(app, &ctx);
@@ -554,6 +566,11 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
 
 /// Prepare the shared docked presentation without polling its retained service.
 /// Read the previous visible rectangle before clearing this frame's geometry.
+#[cfg(feature = "sc3000")]
+pub(crate) fn prepare_shared(app: &mut SolveApp, ctx: &egui::Context) {
+    let _ = (app, ctx);
+}
+#[cfg(not(feature = "sc3000"))]
 pub(crate) fn prepare_shared(app: &mut SolveApp, ctx: &egui::Context) {
     // The pill or chip the pointer is on is found again when the content is drawn. What it lit
     // stays until then: the shared host draws the model before its panels, so the model shows
@@ -607,6 +624,13 @@ pub(crate) fn finish_shared(app: &mut SolveApp, ctx: &egui::Context) {
 }
 
 /// Existing Assistant controls and conversation, inside the shared host's body.
+#[cfg(feature = "sc3000")]
+pub(crate) fn shared_content(app: &mut SolveApp, ui: &mut egui::Ui, flow: Flow) {
+    let _ = flow;
+    crate::sc3000_round5::chat_content(&mut app.help.sc3000_round5, ui);
+}
+
+#[cfg(not(feature = "sc3000"))]
 pub(crate) fn shared_content(app: &mut SolveApp, ui: &mut egui::Ui, flow: Flow) {
     if !shown(app) || !app.agent_chat.open {
         return;

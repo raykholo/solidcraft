@@ -1344,6 +1344,8 @@ mod web {
                     // Neither the recovery copy nor the open design is changed until
                     // both the timeline and its draft have restored successfully.
                     if solidcraft_ui_egui::documents::adopt(&mut self.app, *session) {
+                        #[cfg(feature = "sc3000")]
+                        self.app.help.sc3000_round5.request(solidcraft_ui_egui::sc3000_round5::Page::Buy);
                         self.app.home.open = false;
                         match pending.after {
                             FormRestoreAfter::Kept { id, drop: true } => self.drop_kept(&id),
