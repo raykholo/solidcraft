@@ -1628,8 +1628,7 @@ impl PrimitiveCreation {
                 create_face_strict(k, brep, surface, domain)?;
             }
             if cap_ends {
-                let start_caps =
-                    planar_faces(k, brep, self.region(), &curves, brep.tolerance())?;
+                let start_caps = planar_faces(k, brep, self.region(), &curves, brep.tolerance())?;
                 let mut translation = Axis2Placement::IDENTITY;
                 translation.translate(sweep_dir * distance);
                 let mut end_curves = Vec::new();
@@ -1638,8 +1637,7 @@ impl PrimitiveCreation {
                     copy.transform(k, &translation, None)?;
                     end_curves.push(copy);
                 }
-                let end_caps =
-                    planar_faces(k, brep, self.region(), &end_curves, brep.tolerance())?;
+                let end_caps = planar_faces(k, brep, self.region(), &end_curves, brep.tolerance())?;
                 let outside = if brep.face_list().len() == 3 {
                     single_cylinder.and_then(|side| {
                         side_away_from(k, brep, (side, [0.25, 0.5]), (side, [0.75, 0.5]))
@@ -1654,9 +1652,12 @@ impl PrimitiveCreation {
                     // and holes. The side of a start cap away from the end plane is outside.
                     // An existing body may enclose the sweep, so it cannot use this proof.
                     let outside = if empty_sweep {
-                        start_caps.first().zip(end_caps.first()).and_then(|(&start, &end)| {
-                            side_away_from(k, brep, (start, [0.5, 0.5]), (end, [0.5, 0.5]))
-                        })
+                        start_caps
+                            .first()
+                            .zip(end_caps.first())
+                            .and_then(|(&start, &end)| {
+                                side_away_from(k, brep, (start, [0.5, 0.5]), (end, [0.5, 0.5]))
+                            })
                     } else {
                         None
                     };
@@ -1669,9 +1670,10 @@ impl PrimitiveCreation {
                         for edge in brep.edge_list().to_vec() {
                             let uses = brep.edge(edge)?.edgeuses.clone();
                             for eu in uses {
-                                let fetched = crate::topology::edgeuse::p3::get_or_create_uv_trim_curve(
-                                    k, brep, eu, false, false, true,
-                                )?;
+                                let fetched =
+                                    crate::topology::edgeuse::p3::get_or_create_uv_trim_curve(
+                                        k, brep, eu, false, false, true,
+                                    )?;
                                 ignore_status(fetched.status)?;
                             }
                         }
@@ -2144,15 +2146,16 @@ mod tests {
             let curves = points
                 .iter()
                 .zip(points.iter().cycle().skip(1))
-                .map(|(&a, &b)| {
-                    Curve::from(Line::create_line_segment(3, a, b, None).unwrap())
-                })
+                .map(|(&a, &b)| Curve::from(Line::create_line_segment(3, a, b, None).unwrap()))
                 .collect();
             PrimitiveCreation::new(None, 0, true)
                 .create_linear_sweep(&mut k, &mut b, curves, Vec3::Z, height, true)
                 .unwrap();
             assert_eq!(k.work_counters.infinite_region_searches(), 0);
-            assert_eq!(crate::topology::brep::p1::regions(&b, None).unwrap().len(), 2);
+            assert_eq!(
+                crate::topology::brep::p1::regions(&b, None).unwrap().len(),
+                2
+            );
             assert_eq!(b.face_list().len(), 8);
             for &edge in b.edge_list() {
                 for &eu in &b.edge(edge).unwrap().edgeuses {
