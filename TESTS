@@ -1,0 +1,2 @@
+solidcore-offset a_vanishing_edge_names_its_input_face_even_when_the_edge_is_known
+solidcore-kernel a_vanishing_edge_keeps_both_edge_and_face_context
