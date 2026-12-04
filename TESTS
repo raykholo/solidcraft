@@ -1,0 +1,5 @@
+solidcore-ops uneven_wing_fit_knots_preserve_a_closed_loft
+solidcore-sweep dome_fit_sections_preserve_smooth_knots_and_closed_skin
+solidcore-sweep nearby_fit_knots_keep_their_parameterisation
+solidcore-sweep loft_sections
+solidcore-ops loft
