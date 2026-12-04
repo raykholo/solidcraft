@@ -6872,6 +6872,23 @@ fn a_finer_read_holds_while_each_edge_gap_is_less_than_its_own_chord() {
     let mut brep = one_solid(&cube(BoxStyle::default())).brep;
     assert_eq!(shortest_edge(&brep), 10.0);
     assert!(fine_read_holds(&brep));
+    // Keep the original shortest-edge boundary covered: a 10 mm edge is unresolved
+    // once its own allowance reaches 10 mm, regardless of the longer edges nearby.
+    let shortest = brep
+        .edges
+        .iter()
+        .position(|edge| {
+            let [a, b] = edge.vertices;
+            let (p, q) = (brep.vertices[a as usize].point, brep.vertices[b as usize].point);
+            p[1] == q[1] && p[2] == q[2] && (p[0] - q[0]).abs() == 10.0
+        })
+        .unwrap();
+    let original = brep.edges[shortest].tolerance;
+    brep.edges[shortest].tolerance = 9.99;
+    assert!(fine_read_holds(&brep));
+    brep.edges[shortest].tolerance = 10.0;
+    assert!(!fine_read_holds(&brep));
+    brep.edges[shortest].tolerance = original;
     // Pick a y-directed edge of the 10 x 20 x 30 box: its chord is exactly 20 mm.
     // A 10 mm allowance on it does not swallow it, although another edge is only 10 mm.
     let i = brep
