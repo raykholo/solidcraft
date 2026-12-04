@@ -1,0 +1,6 @@
+solidcraft-ui-egui save_as_mesh_shows_the_intent_line_in_full
+solidcraft-ui-egui save_as_mesh_follows_the_views_intent_switch_after_the_dialog_opens
+solidcraft-ui-egui send_to_slicer_follows_the_views_intent_switch_after_the_dialog_opens
+solidcraft-ui-egui the_intent_item_panel_closes_when_a_dialog_opens
+solidcraft-ui-egui legacy_bridge
+solidcraft-ui-egui hole
