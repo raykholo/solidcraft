@@ -4,22 +4,27 @@ on:
     branches: ["build/cli-*"]
 jobs:
   build:
-    # Ubuntu 22.04 like release.yml, so the binaries need glibc >= 2.35 only.
     runs-on: ubuntu-22.04
     timeout-minutes: 150
+    strategy:
+      matrix:
+        include:
+          - which: branch
+            ref: e686307d041b9519959ec59f9f9085109f6550d8
+          - which: base
+            ref: 7257d7e62de19ab5e0444e5845f2b46faa55f291
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: raykholo/solidcraft
-          ref: 80c7965f3245df75fd202b3ee2a3a405704aa0e7
+          ref: ${{ matrix.ref }}
       - uses: dtolnay/rust-toolchain@1.99.1
       - run: scripts/ci/build-jobs.sh
-      - run: cargo build --release --locked -p solidcraft -p solidcraft-cli
-      - run: ./target/release/solidcraft-cli --version && objdump -T target/release/solidcraft target/release/solidcraft-cli | grep -o "GLIBC_[0-9.]*" | sort -uV | tail -1 && echo "80c7965f32" > target/release/SOURCE_COMMIT
+      - run: cargo build --release --locked -p solidcraft-cli
+      - run: ./target/release/solidcraft-cli --version && echo "${{ matrix.ref }}" > target/release/SOURCE_COMMIT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: solidcraft-pr25746-linux
+          name: solidcraft-pr25823-${{ matrix.which }}-linux
           path: |
-            target/release/solidcraft
             target/release/solidcraft-cli
             target/release/SOURCE_COMMIT
