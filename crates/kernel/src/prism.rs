@@ -624,6 +624,47 @@ mod planar_tests {
         }
         assert!(failed.is_empty(), "{}", failed.join("\n"));
     }
+    /// Original near-cusp cubic: the last handle reverses the incoming direction,
+    /// but y'(t) is positive throughout, so the outline cannot self-intersect.
+    #[test]
+    fn a_glyph_with_a_reversing_end_handle_extrudes() {
+        let v = |x, y| Vec2::new(x, y);
+        let region = Region2 {
+            outer: Loop2 {
+                segs: vec![
+                    Seg2::Cubic { p0: v(0.0, 0.0), p1: v(0.0, 10.0), p2: v(10.0, 10.0), p3: v(9.9, 10.001) },
+                    Seg2::Line { a: v(9.9, 10.001), b: v(0.0, 12.0) },
+                    Seg2::Line { a: v(0.0, 12.0), b: v(0.0, 0.0) },
+                ],
+            },
+            holes: vec![],
+        };
+        let straight = crate::extrude_whole_sides(&Plane::XY, std::slice::from_ref(&region), 0.0, 19.05, &|_, _| false).unwrap().remove(0);
+        assert!(straight.smlib_refusal().is_none(), "{:?}", straight.smlib_refusal());
+        assert_eq!(crate::validation::failing_check(&straight).unwrap(), None, "direct sweep");
+        let body = extrude_planar_regions(&Plane::XY, &[region], 0.0, 19.05).unwrap();
+        assert!(body.smlib_refusal().is_none(), "{:?}", body.smlib_refusal());
+        assert_eq!(crate::validation::failing_check(&body).unwrap(), None, "exact regions");
+    }
+    /// Original T-like case: a backward start handle and a stopped end,
+    /// extruded at the report's height, without using the report's outline.
+    #[test]
+    fn a_glyph_with_reversing_start_and_collapsed_end_extrudes() {
+        let v = |x, y| Vec2::new(x, y);
+        let region = Region2 {
+            outer: Loop2 {
+                segs: vec![
+                    Seg2::Cubic { p0: v(0.0, 0.0), p1: v(-6.0, 3.0), p2: v(10.0, 10.0), p3: v(10.0, 10.0) },
+                    Seg2::Line { a: v(10.0, 10.0), b: v(-10.0, 20.0) },
+                    Seg2::Line { a: v(-10.0, 20.0), b: v(-10.0, -5.0) },
+                    Seg2::Line { a: v(-10.0, -5.0), b: v(0.0, 0.0) },
+                ],
+            },
+            holes: vec![],
+        };
+        let body = extrude_planar_regions(&Plane::XY, &[region], 0.0, 19.05).unwrap();
+        assert_eq!(crate::validation::failing_check(&body).unwrap(), None);
+    }
     #[test]
     fn free_form_loops_that_are_not_finite_are_refused() {
         let plate = rectangle(Vec2::ZERO, Vec2::new(100.0, 60.0));
