@@ -450,3 +450,49 @@ fn revolved_shaft_shoulder_round_rolls_over_narrow_annulus_onto_torus() {
     // Analytic Pappus volume for r_small=2.095, h_small=10, r_big=4.49475, h_big=6, r1=1.8, r2=0.6.
     assert!((after - 527.490_965_506_658).abs() < 1e-6, "volume {after}");
 }
+
+/// #25684: preserve the reported inward draft and both tangent-chain picks.
+#[test]
+fn concave_round_over_convex_round_on_inward_draft_fold() {
+    let mut s = Session::default();
+    // Step 1.
+    run(&mut s, "sketch.create", json!({"plane":"YZ"}));
+    // Step 2.
+    run(&mut s, "sketch.line", json!({"points":[[0,0],[4,0],[4,20],[0,20]],"closed":true}));
+    // Step 3.
+    run(&mut s, "sketch.finish", json!({}));
+    // Step 4.
+    run(&mut s, "solid.extrude", json!({"distance":20,"direction":"positive","operation":"new_body","taper":"-2 deg"}));
+    // Step 5.
+    run(&mut s, "sketch.create", json!({"plane":"YZ"}));
+    // Step 6.
+    run(&mut s, "sketch.line", json!({"points":[[0,0],[4,0],[4,20],[0,20]],"closed":true}));
+    // Step 7.
+    run(&mut s, "sketch.finish", json!({}));
+    // Step 8.
+    run(&mut s, "solid.extrude", json!({"distance":20,"direction":"negative","operation":"join","taper":"-2 deg","targets":["Body1"]}));
+    // Step 9.
+    run(&mut s, "sketch.create", json!({"plane":"YZ"}));
+    // Step 10.
+    run(&mut s, "sketch.line", json!({"points":[[2,4],[10,4],[10,12],[2,12]],"closed":true}));
+    // Step 11.
+    run(&mut s, "sketch.finish", json!({}));
+    // Step 12.
+    run(&mut s, "solid.extrude", json!({"distance":10,"direction":"positive","operation":"join","taper":"-2 deg","targets":["Body1"]}));
+    // Step 13.
+    run(&mut s, "sketch.create", json!({"plane":"YZ"}));
+    // Step 14.
+    run(&mut s, "sketch.line", json!({"points":[[2,4],[10,4],[10,12],[2,12]],"closed":true}));
+    // Step 15.
+    run(&mut s, "sketch.finish", json!({}));
+    // Step 16.
+    run(&mut s, "solid.extrude", json!({"distance":0.5,"direction":"negative","operation":"join","taper":"-2 deg","targets":["Body1"]}));
+    // Step 17.
+    run(&mut s, "solid.fillet", json!({"body":"Body1","radius":0.5,"name":"ConvexFront","edges":[[-0.5,7,11.98254],[-0.5,9.98254,8]]}));
+    // Step 18.
+    run(&mut s, "solid.fillet", json!({"body":"Body1","radius":1,"name":"ConcaveJunction","edges":[[5,3.825396,11.825396],[-0.5,3.98254,7.5]]}));
+    assert!(valid_volume(&mut s, "Body1") > 0.0);
+    let measured = run(&mut s, "inspect.measure", json!({}));
+    assert_eq!(measured["body_count"], 1);
+    assert_eq!(measured["bodies"][0]["closed"], true);
+}
