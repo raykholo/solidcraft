@@ -57,6 +57,10 @@
 //! - **UB-290** (unconditional, the fork's tangency-labs/smlib@8d0fbff): [`is_topological`]
 //!   refuses an edge with one face on both sides whose primary edge use and its radial
 //!   are in two loop uses, which `SmBrep::DeleteEdge` would merge into itself.
+//! - **Seams of periodic surfaces** (not upstream, SolidCraft #26436). [`is_topological`]'s
+//!   seam test takes a direction as closed where `IsClosed` or `IsPeriodic` says so: the seam
+//!   classification finds a face's seam missing by `IsPeriodic`, so a seam it would put back
+//!   is never removed (the clean-up and the seam completion undid each other without end).
 //! - **A clear point first** (not upstream). [`find_radial_sector_between`] looks first for a
 //!   point of the edge where every candidate classifies from the faces' binormals at the
 //!   edge (`query::edge::radial_sector_classify_at_edge`), in upstream's order of points,
@@ -2295,6 +2299,12 @@ fn is_topological_with(
     }
 
     // Cheap test 4 - eliminate candidate edges running along seams
+    // Not upstream (#26436): a direction is closed here also where the surface is periodic
+    // across it (`IsPeriodic`), the test by which the seam classification
+    // (`HasSeamProblem`) finds a face's seam missing and `complete_merged_face_seam`
+    // inserts one. A spline closed only to within that test, not `IsClosed`'s, had its
+    // seam taken for a slit: the clean-up deleted it, the completion put a new seam back,
+    // and the clean-up deleted that, without end.
     let mut closed_u = [false; 2];
     let mut closed_v = [false; 2];
     for i in 0..2 {
@@ -2302,10 +2312,12 @@ fn is_topological_with(
             continue;
         };
         if let Some(c) = closed_u.get_mut(i) {
-            *c = s.is_closed(k, d, SurfParamType::U, None, false)?.0;
+            *c = s.is_closed(k, d, SurfParamType::U, None, false)?.0
+                || s.is_periodic(k, d, SurfParamType::U)?;
         }
         if let Some(c) = closed_v.get_mut(i) {
-            *c = s.is_closed(k, d, SurfParamType::V, None, false)?.0;
+            *c = s.is_closed(k, d, SurfParamType::V, None, false)?.0
+                || s.is_periodic(k, d, SurfParamType::V)?;
         }
     }
 

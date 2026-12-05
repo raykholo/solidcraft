@@ -13,6 +13,13 @@
 //! and the clean-up leaves the body as it was (UB-290). Without the fix `IsTopological`
 //! returns true here and `boolean_post_process` fails with `NotFound` partway through
 //! `DeleteEdge`.
+//!
+//! SolidCraft #26436: the seam of a wall closed only as far as `IsPeriodic` can tell (its
+//! spline's ends 0.1 µm apart, farther than `IsClosed`'s default allows) is no slit either.
+//! `IsTopological`'s seam test read the surface as open and called the seam removable; the
+//! clean-up deleted it, `complete_merged_face_seam` (which finds the seam missing by
+//! `IsPeriodic`) put a new one back, the clean-up took that one as a slit too, and a fillet
+//! next to such a wall never returned.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -30,6 +37,9 @@ use solidcore::geom::axis2_placement::Axis2Placement;
 use solidcore::geom::extent1d::Extent1d;
 use solidcore::geom::object::ObjectRef;
 use solidcore::math::{Point3, Vec3};
+use solidcore::nurbs::b_spline_curve::BSplineCurve;
+use solidcore::nurbs::b_spline_surface::SurfParamType;
+use solidcore::nurbs::math::CPoint;
 use solidcore::primitive::api_primitives::create_cylinder;
 use solidcore::sweep::api_brep::create_linear_sweep;
 use solidcore::topology::brep::p1;
@@ -233,4 +243,74 @@ fn issue_2273_slit_in_one_loopuse_is_still_removed() {
     boolean_post_process(&mut k, &mut b, &CleanupRelations::default(), true).unwrap();
     assert!(b.face(face).is_ok());
     assert!(b.edge(e).is_err(), "the slit is removed");
+}
+
+/// #26436's wall: a cubic spline loop in z = 0 (counter-clockwise, its end tangent along its
+/// start tangent) whose last control point lies `gap` off its first, swept 5 up and capped.
+fn wall_closed_within(k: &mut Kernel, gap: f64) -> Brep {
+    let c = |x: f64, y: f64| CPoint::new(x, y, 0.0, 1.0);
+    let pw = [
+        c(0.0, 0.0),
+        c(10.0, 0.0),
+        c(20.0, 15.0),
+        c(0.0, 25.0),
+        c(-20.0, 15.0),
+        c(-10.0, 0.0),
+        c(0.0, gap),
+    ];
+    let knots = [0.0, 0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0];
+    let outline = Curve::from(BSplineCurve::from_data(3, 6, 10, 3, &pw, &knots).unwrap());
+    create_linear_sweep(k, &[Some(&outline)], Vec3::new(0.0, 0.0, 1.0), 5.0, true).unwrap()
+}
+
+#[test]
+fn issue_26436_seam_of_a_wall_closed_within_the_periodic_test_is_kept() {
+    // Run apart, so that the endless clean-up this guards against fails the test instead of
+    // hanging it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut k = Kernel::default();
+        let mut b = wall_closed_within(&mut k, 1e-7);
+        let seams: Vec<EdgeId> = p1::edges(&b, None)
+            .unwrap()
+            .into_iter()
+            .filter(|&e| vertex::is_seam_edge(&b, e).unwrap())
+            .collect();
+        assert_eq!(seams.len(), 1, "the wall's one seam");
+        let seam = seams[0];
+        {
+            // what the case is: periodic one way, closed by `IsClosed`'s default neither way
+            let wall = edge::faces(&b, seam, None).unwrap()[0];
+            let surface = b.face(wall).unwrap().surface.as_ref().unwrap();
+            let domain = surface.natural_uv_domain_with_nurb(&k).unwrap();
+            let closed = |param| {
+                surface
+                    .is_closed(&k, &domain, param, None, false)
+                    .unwrap()
+                    .0
+            };
+            let periodic = |param| surface.is_periodic(&k, &domain, param).unwrap();
+            assert!(!closed(SurfParamType::U) && !closed(SurfParamType::V));
+            assert!(periodic(SurfParamType::U) != periodic(SurfParamType::V));
+        }
+        assert!(
+            !edge::is_topological_without_growth(&k, &mut b, seam)
+                .unwrap()
+                .is_topological,
+            "a seam is not removable"
+        );
+        let faces = p1::faces(&b, None).unwrap().len();
+        b.set_editing_enabled(true);
+        boolean_post_process(&mut k, &mut b, &CleanupRelations::default(), true).unwrap();
+        let _ = tx.send((
+            b.edge(seam).is_ok(),
+            p1::faces(&b, None).unwrap().len() == faces,
+        ));
+    });
+    let kept = match rx.recv_timeout(std::time::Duration::from_secs(120)) {
+        Ok(kept) => kept,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("the clean-up never returned"),
+        Err(e) => panic!("the case failed above: {e}"),
+    };
+    assert_eq!(kept, (true, true), "the seam and every face stay");
 }
