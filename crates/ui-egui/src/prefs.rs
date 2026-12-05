@@ -270,7 +270,7 @@ impl NavPreset {
 use NavButton::{Left, Middle, Right};
 use NavMode::{Orbit, Pan, Zoom};
 
-/// The mouse mappings. The first is the default.
+/// The mouse mappings. The first is the fallback for an unknown id.
 pub const NAV_PRESETS: &[NavPreset] = &[
     NavPreset {
         id: "fusion",
@@ -545,7 +545,7 @@ impl Prefs {
     }
 }
 
-/// The preset with this id (the default for an unknown one).
+/// The preset with this id (the first preset for an unknown one).
 pub fn nav_preset(id: &str) -> &'static NavPreset {
     NAV_PRESETS.iter().find(|p| p.id == id).unwrap_or(&NAV_PRESETS[0])
 }
@@ -801,11 +801,11 @@ pub enum NavigatorTexture {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HistorySketches {
-    /// Every sketch is a row of its own, in creation order (how it always was). Also what a
+    /// Every sketch is a row of its own, in creation order.
+    InOrder,
+    /// A sketch a feature is built from is listed one level in, under that feature. Also what a
     /// value this version doesn't know reads as (`lenient`).
     #[default]
-    InOrder,
-    /// A sketch a feature is built from is listed one level in, under that feature.
     UnderFeature,
 }
 
@@ -838,10 +838,11 @@ pub enum SectionHatch {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OriginPlaneNames {
-    /// XY, XZ and YZ. Also what a naming this version doesn't know reads as (`lenient`).
-    #[default]
+    /// XY, XZ and YZ.
     Xyz,
-    /// Top for XY, Front for XZ and Right for YZ (Z up), the engine's aliases for them.
+    /// Top for XY, Front for XZ and Right for YZ (Z up), the engine's aliases for them. Also what
+    /// a naming this version doesn't know reads as (`lenient`).
+    #[default]
     TopFrontRight,
 }
 
@@ -8017,7 +8018,7 @@ mod tests {
             ("viewport_section_status", json!(false), PAGE_GRAPHICS),
             ("viewport_status_details", json!(false), PAGE_GRAPHICS),
             ("viewport_status_summary", json!(false), PAGE_GRAPHICS),
-            ("sketch_tab_always", json!(true), PAGE_LAYOUT),
+            ("sketch_tab_always", json!(false), PAGE_LAYOUT),
             ("keep_work_on_tab_switch", json!(true), PAGE_LAYOUT),
             ("remember_toolbar_tab", json!(false), PAGE_LAYOUT),
             ("ribbon_reveal", json!(true), PAGE_LAYOUT),
@@ -8035,7 +8036,7 @@ mod tests {
             ("toast_place", json!("centre"), PAGE_LAYOUT),
             ("operations_panel", json!(false), PAGE_LAYOUT),
             ("file_operations_wait", json!(true), PAGE_LAYOUT),
-            ("ribbon_icon_grid", json!(true), PAGE_LAYOUT),
+            ("ribbon_icon_grid", json!(false), PAGE_LAYOUT),
             ("construct_menu_groups", json!(false), PAGE_LAYOUT),
             ("ribbon_menus_follow_hover", json!(true), PAGE_LAYOUT),
             ("ribbon_menus_skip_pinned", json!(true), PAGE_LAYOUT),
@@ -8055,7 +8056,7 @@ mod tests {
             ("viewport_background_bottom", json!([0, 0, 0]), PAGE_APPEARANCE),
             ("viewport_background_middle", json!([0, 0, 0]), PAGE_APPEARANCE),
             ("view_confirm_corner", json!(true), PAGE_LAYOUT),
-            ("status_bar", json!(true), PAGE_LAYOUT),
+            ("status_bar", json!(false), PAGE_LAYOUT),
             ("show_donate_button", json!(false), PAGE_GENERAL),
             ("show_discord_button", json!(false), PAGE_GENERAL),
             ("browser_eye_left", json!(true), PAGE_LAYOUT),
@@ -8066,7 +8067,7 @@ mod tests {
             ("browser_hide_sketches_folder", json!(true), PAGE_LAYOUT),
             ("browser_history_without_folder", json!(true), PAGE_LAYOUT),
             ("quick_measure", json!(true), PAGE_GRAPHICS),
-            ("origin_plane_names", json!("top_front_right"), PAGE_DESIGN),
+            ("origin_plane_names", json!("xyz"), PAGE_DESIGN),
             ("origin_plane_scale", json!(2.0), PAGE_DESIGN),
             ("direct_interaction", json!(true), PAGE_TOOLS),
             ("hole_snaps", json!(true), PAGE_TOOLS),
@@ -12057,6 +12058,7 @@ mod tests {
     #[test]
     fn unapplied_changes_are_not_saved_while_the_dialog_is_open() {
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        app.preferences.sketch_tab_always = false;
         assert_eq!(saved_prefs(&app)["preferences"]["theme"], "dark");
         assert_eq!(saved_prefs(&app)["preferences"]["sketch_tab_always"], false);
         // Open the dialog: the snapshot is taken as `show` and the control channel take it.
@@ -12110,6 +12112,7 @@ mod tests {
     #[test]
     fn control_channel_holds_unapplied_changes_out_of_the_saved_settings() {
         let mut h = crate::scenario::Harness::new();
+        h.app.preferences.sketch_tab_always = false;
         h.call("ui.prefs", json!({"open": "Layout"}));
         h.call("ui.prefs", json!({"sketch_tab_always": true}));
         let saved = saved_prefs(&h.app);
@@ -12434,13 +12437,14 @@ mod tests {
         crate::i18n::install();
         use OriginPlaneNames::{TopFrontRight, Xyz};
         let old: Prefs = serde_json::from_value(json!({"nav":"solidworks"})).unwrap();
-        assert_eq!(old.origin_plane_names, Xyz, "older preferences keep XY, XZ and YZ");
-        assert_eq!(lenient(&json!({"origin_plane_names":"hologram","zoom_reverse":true})).origin_plane_names, Xyz);
+        assert_eq!(old.origin_plane_names, TopFrontRight, "missing settings use the channel default");
+        assert_eq!(lenient(&json!({"origin_plane_names":"hologram","zoom_reverse":true})).origin_plane_names, TopFrontRight);
         assert_eq!(OriginPlaneNames::PLANES.map(|p| Xyz.label(p)), ["XY", "XZ", "YZ"]);
         assert_eq!(OriginPlaneNames::PLANES.map(|p| TopFrontRight.label(p)), ["Top", "Front", "Right"]);
         assert_eq!(TopFrontRight.label("Plane1"), "Plane1", "construction planes keep their own names");
 
         let mut h = crate::scenario::Harness::new();
+        h.call("ui.prefs", json!({"origin_plane_names":"xyz"}));
         let sketch = h.app.run("sketch.create", json!({"plane":"XY"})).unwrap()["sketch"].as_u64().unwrap();
         h.app.run("sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[20,10]})).unwrap();
         h.app.run("sketch.finish", json!({})).unwrap();
@@ -12489,9 +12493,9 @@ mod tests {
         assert_eq!(h.app.preferences.origin_plane_names, TopFrontRight, "Cancel takes it back");
         h.call("ui.prefs", json!({"open":"Design"}));
         h.call("ui.prefs", json!({"button":"defaults"}));
-        assert_eq!(h.app.preferences.origin_plane_names, Xyz, "Restore Defaults: XY, XZ and YZ");
+        assert_eq!(h.app.preferences.origin_plane_names, TopFrontRight, "Restore Defaults: Top, Front and Right");
         h.frames(2);
-        assert!(OriginPlaneNames::PLANES.iter().all(|p| rows().iter().any(|r| r == p)), "{:?}", rows());
+        assert!(OriginPlaneNames::PLANES.iter().all(|p| rows().iter().any(|r| r == TopFrontRight.label(p))), "{:?}", rows());
         h.call("ui.prefs", json!({"button":"cancel"}));
         assert_eq!(h.app.preferences.origin_plane_names, TopFrontRight);
     }
@@ -12567,6 +12571,7 @@ mod tests {
     fn panel_content_and_toolbar_choices_preserve_transactions_in_both_themes() {
         for theme in ["light", "dark"] {
             let mut h = crate::scenario::Harness::new();
+            h.app.preferences.history_in_browser = false;
             h.app.home.open = false;
             h.call("ui.resize", json!({"width":1200,"height":1100}));
             h.call("ui.prefs", json!({"theme":theme,"quick_measure":true,"invert_curved_roll_arrows":true}));
@@ -12596,7 +12601,7 @@ mod tests {
             assert!(!restored.preferences.live_panel_drag_preview);
             h.call("ui.prefs", json!({"button":"defaults"}));
             assert!(h.app.preferences.live_panel_drag_preview);
-            assert!(!h.app.preferences.history_in_browser);
+            assert!(h.app.preferences.history_in_browser);
             assert!(h.app.preferences.quick_measure && h.app.preferences.invert_curved_roll_arrows, "Layout reset retains Graphics and Navigation");
             h.call("ui.prefs", json!({"button":"cancel"}));
             assert!(h.app.preferences.history_in_browser, "Cancel after Apply returns to the applied state");
@@ -12610,6 +12615,7 @@ mod tests {
         let steps = steps.as_array().unwrap();
         let transition = steps.iter().position(|step| step["params"]["history_sketches"] == "under_feature").unwrap();
         let mut h = crate::scenario::Harness::new();
+        h.app.preferences.history_sketches = HistorySketches::InOrder;
         for step in steps.iter().take(transition) {
             h.step(step).unwrap();
         }
@@ -12645,10 +12651,10 @@ mod tests {
     }
 
     #[test]
-    fn history_sketches_defaults_in_order_and_follows_preferences_transactions() {
+    fn history_sketches_defaults_under_feature_and_follows_preferences_transactions() {
         let old: Prefs = serde_json::from_value(json!({"timeline_left": true})).unwrap();
-        assert_eq!(old.history_sketches, HistorySketches::InOrder, "designs and settings from before keep the creation order");
-        assert_eq!(lenient(&json!({"history_sketches": "sideways"})).history_sketches, HistorySketches::InOrder);
+        assert_eq!(old.history_sketches, HistorySketches::UnderFeature, "missing settings use the channel default");
+        assert_eq!(lenient(&json!({"history_sketches": "sideways"})).history_sketches, HistorySketches::UnderFeature);
         let mut h = crate::scenario::Harness::new();
         let design = h.app.session.doc.to_json();
         h.call("ui.prefs", json!({"open": "Layout"}));
@@ -12661,7 +12667,7 @@ mod tests {
         assert_eq!(h.app.preferences.history_sketches, HistorySketches::UnderFeature);
         assert_eq!(h.app.session.doc.to_json(), design, "the preference changes only the History");
         h.call("ui.prefs", json!({"button": "cancel"}));
-        assert_eq!(h.app.preferences.history_sketches, HistorySketches::InOrder);
+        assert_eq!(h.app.preferences.history_sketches, HistorySketches::UnderFeature);
 
         let reply = h.call("ui.prefs", json!({"history_sketches": "under_feature"}));
         assert_eq!(reply["result"]["history_sketches"], "under_feature");
@@ -12673,7 +12679,7 @@ mod tests {
         assert_eq!(h.app.preferences, before, "an unknown value changes nothing");
         h.call("ui.prefs", json!({"open": "Layout"}));
         h.call("ui.prefs", json!({"button": "defaults"}));
-        assert_eq!(h.app.preferences.history_sketches, HistorySketches::InOrder);
+        assert_eq!(h.app.preferences.history_sketches, HistorySketches::UnderFeature);
         h.call("ui.prefs", json!({"button": "cancel"}));
         assert_eq!(h.app.preferences.history_sketches, HistorySketches::UnderFeature);
     }
@@ -13040,11 +13046,12 @@ mod tests {
     }
 
     #[test]
-    fn radial_context_menu_defaults_off_and_follows_preferences_transactions() {
-        assert!(!Prefs::default().radial_context_menu);
+    fn radial_context_menu_defaults_on_and_follows_preferences_transactions() {
+        assert!(Prefs::default().radial_context_menu);
         let old: Prefs = serde_json::from_value(json!({"nav":"solidworks","zoom_reverse":true})).unwrap();
-        assert!(!old.radial_context_menu && old.zoom_reverse && old.nav == "solidworks");
+        assert!(old.radial_context_menu && old.zoom_reverse && old.nav == "solidworks");
         let mut h = crate::scenario::Harness::new();
+        h.app.preferences.radial_context_menu = false;
         h.call("ui.prefs", json!({"open":"Navigation"}));
         for _ in 0..16 {
             let page = crate::scenario::rect_of("dialog:page_body").expect("Navigation page body");
@@ -13060,11 +13067,11 @@ mod tests {
         restored.load_prefs(&h.app.prefs());
         assert!(!restored.preferences.radial_context_menu, "a change that was not applied is not saved (#9730)");
         h.call("ui.prefs", json!({"button":"cancel"}));
-        assert!(!h.app.preferences.radial_context_menu, "Cancel restores the default-off setting");
+        assert!(!h.app.preferences.radial_context_menu, "Cancel restores the explicit off setting");
         h.call("ui.prefs", json!({"open":"Navigation","radial_context_menu":true}));
         h.call("ui.prefs", json!({"button":"apply"}));
         h.call("ui.prefs", json!({"button":"defaults"}));
-        assert!(!h.app.preferences.radial_context_menu, "Navigation defaults disable the ring");
+        assert!(h.app.preferences.radial_context_menu, "Navigation defaults enable the ring");
         h.call("ui.prefs", json!({"button":"cancel"}));
         assert!(h.app.preferences.radial_context_menu, "Cancel restores the last Apply");
     }
@@ -13721,13 +13728,13 @@ mod tests {
         assert_eq!(app.preferences.nav, "touchpad");
         assert!(app.preferences.trackpad_pan, "choosing Touchpad must not overwrite the saved scroll preference");
         control(&mut app, &json!({"button":"cancel"})).unwrap();
-        assert_eq!(app.preferences.nav, "fusion");
+        assert_eq!(app.preferences.nav, "inventor");
         control(&mut app, &json!({"open":"Navigation", "nav":"touchpad", "button":"apply"})).unwrap();
         let mut other = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
         other.load_prefs(&app.prefs());
         assert_eq!(other.preferences.nav, "touchpad");
         control(&mut app, &json!({"button":"defaults"})).unwrap();
-        assert_eq!(app.preferences.nav, "fusion");
+        assert_eq!(app.preferences.nav, "inventor");
         control(&mut app, &json!({"button":"cancel"})).unwrap();
         assert_eq!(app.preferences.nav, "touchpad");
     }
@@ -13736,6 +13743,7 @@ mod tests {
     fn choosing_the_solidworks_preset_frees_the_right_button_and_fits_on_middle_double_click() {
         let none = Modifiers::default();
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        app.preferences.right_drag_orbits = true;
         app.preferences.middle_double_click = "off".into();
         set(&mut app, &json!({"nav": "solidworks"})).unwrap();
         assert!(app.preferences.right_drag_orbits, "a saved SolidWorks preset keeps its right-drag orbit");
@@ -13792,7 +13800,7 @@ mod tests {
     #[test]
     fn creo_preset_maps_navigation_and_persists() {
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
-        assert_eq!(app.preferences.nav, "fusion");
+        assert_eq!(app.preferences.nav, "inventor");
         choose_nav_preset(&mut app.preferences, nav_preset("creo"));
         assert_eq!(app.preferences.nav, "creo");
         assert!(!app.preferences.zoom_reverse);
@@ -13860,10 +13868,10 @@ mod tests {
         control(&mut app, &json!({"open":"Navigation", "nav":"creo"})).unwrap();
         assert_eq!(app.preferences.nav, "creo");
         control(&mut app, &json!({"button":"cancel"})).unwrap();
-        assert_eq!(app.preferences.nav, "fusion");
+        assert_eq!(app.preferences.nav, "inventor");
         control(&mut app, &json!({"open":"Navigation", "nav":"creo", "button":"apply"})).unwrap();
         control(&mut app, &json!({"button":"defaults"})).unwrap();
-        assert_eq!(app.preferences.nav, "fusion");
+        assert_eq!(app.preferences.nav, "inventor");
         control(&mut app, &json!({"button":"cancel"})).unwrap();
         assert_eq!(app.preferences.nav, "creo");
     }
@@ -14235,7 +14243,7 @@ mod tests {
 
         control(&mut app, &json!({"open": "Navigation"})).unwrap();
         control(&mut app, &json!({"button": "defaults"})).unwrap();
-        assert_eq!(app.preferences.nav, "fusion");
+        assert_eq!(app.preferences.nav, "inventor");
         assert!(app.preferences.look_at_anim);
         control(&mut app, &json!({"button": "ok"})).unwrap();
         assert!(!app.prefs_window.shell.open);

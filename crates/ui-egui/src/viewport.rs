@@ -20189,12 +20189,13 @@ mod tests {
         );
     }
 
-    /// #2130: the same for a rotation. With the default fusion navigation, Shift and two
+    /// #2130: the same for a rotation. With the fusion navigation, Shift and two
     /// fingers orbit the view, and that gesture does not go through the pan path at all: the
     /// camera turns under the pointer without the pointer moving.
     #[test]
     fn the_lit_face_does_not_change_while_the_view_is_rotated() {
         let mut h = crate::scenario::Harness::new();
+        h.app.preferences.nav = "fusion".into();
         h.app.preferences.orbit_around = crate::prefs::OrbitAround::Origin;
         h.call("engine.execute", json!({"command": "solid.box", "params": {"length": 400, "width": 400, "height": 200, "corner": [-200,-200,-100]}}));
         h.app.set_origin_shown(false);
