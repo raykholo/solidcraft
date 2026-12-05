@@ -1,0 +1,4 @@
+solidcraft-kernel a_glyph_whose_cubics_have_collapsed_handles_extrudes
+solidcraft-sketch text
+solidcore-kernel b_spline_curve::p3
+solidcore-kernel assert_valid
