@@ -268,11 +268,11 @@ fn header(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ParamsDialog, all: &[Ro
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(t.control_height, t.control_height), egui::Sense::hover());
                     ui_kit::icon_button_at(ui, rect, icon, label)
                 } else {
-                    ui_kit::icon_label_button(ui, label, icon, true, false)
+                    ui_kit::icon_label_button(ui, label, icon, true, false).backing_on_hover_text(label)
                 };
                 let key = if ext.is_empty() { "params:import".to_owned() } else { format!("params:export_{ext}") };
                 crate::scenario::publish_target(&key, response.rect);
-                if response.backing_on_hover_text(label).clicked() {
+                if response.clicked() {
                     if ext.is_empty() {
                         app.pick_open_command("parameters.import", json!({}), IMPORT_TYPES);
                     } else {

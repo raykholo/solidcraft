@@ -2118,6 +2118,55 @@ mod tests {
         assert!(h.app.params.as_ref().unwrap().redesign.ranges);
     }
 
+    /// #26709: in a narrow panel Import, Export CSV and Export JSON become icon buttons; hovering
+    /// one shows its name in one tooltip, not the same name twice.
+    #[test]
+    fn narrow_header_actions_show_one_tooltip_each() {
+        fn text_in(shape: &egui::Shape, within: egui::Rect, texts: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) if within.contains(text.pos) => texts.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        text_in(shape, within, texts);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        for (handle, key) in [
+            ("params:import", "parameters.redesign.import"),
+            ("params:export_csv", "parameters.redesign.export_csv"),
+            ("params:export_json", "parameters.redesign.export_json"),
+        ] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.home.open = false;
+            h.call("ui.resize", json!({"width":760,"height":1200}));
+            h.app.run("solid.box", json!({"length":10,"width":20,"height":30})).unwrap();
+            h.app.start("parameters.change");
+            h.frames(6);
+            let rect = crate::scenario::rect_of(handle).unwrap();
+            assert!((rect.width() - rect.height()).abs() < 1.0, "{handle} should be an icon-only button in a narrow panel: {rect:?}");
+            h.step(&json!({"move":[rect.center().x,rect.center().y]})).unwrap();
+            h.frames(90);
+            let tooltips: Vec<_> = h.ctx.memory(|m| {
+                m.areas()
+                    .visible_layer_ids()
+                    .into_iter()
+                    .filter(|layer| layer.order == egui::Order::Tooltip)
+                    .filter_map(|layer| m.area_rect(layer.id))
+                    .collect()
+            });
+            assert_eq!(tooltips.len(), 1, "{handle} must show exactly one tooltip: {tooltips:?}");
+            let mut texts = Vec::new();
+            for shape in &h.shapes {
+                text_in(&shape.shape, tooltips[0], &mut texts);
+            }
+            let label = solidcraft_ui_text::tr_by_id(key);
+            assert_eq!(texts.iter().filter(|t| **t == label).count(), 1, "{handle} tooltip text: {texts:?}");
+        }
+    }
+
     #[test]
     fn params_redesign_bulk_actions_are_inside_the_table_and_clear_selection() {
         let mut h = redesign_model();
