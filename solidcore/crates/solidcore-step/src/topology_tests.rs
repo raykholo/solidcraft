@@ -3123,6 +3123,26 @@ fn a_void_of_no_volume_is_left_out() {
     assert!(s.notes.iter().any(|n| n.starts_with("1 voids of no volume left out")), "{:?}", s.notes);
 }
 
+/// A 0.05 mm cavity has positive volume even though it is thin. Its six
+/// supporting planes cannot certify a zero-volume sheet. Closed form: 1000 - 0.05.
+#[test]
+fn a_thin_void_is_not_a_zero_volume_sheet() {
+    let mut w = W::default();
+    let faces = box_faces(&mut w, [0.0; 3], [10.0; 3], BoxStyle::default(), &mut |_, _| Vec::new());
+    let outer = closed_shell(&mut w, &faces);
+    let faces = box_faces(&mut w, [4.0, 4.0, 4.0], [5.0, 5.0, 4.05], BoxStyle::default(), &mut |_, _| Vec::new());
+    let inner = closed_shell(&mut w, &faces);
+    let void = w.add(format!("ORIENTED_CLOSED_SHELL('',*,#{inner},.T.)"));
+    let solid = w.add(format!("BREP_WITH_VOIDS('',#{outer},(#{void}))"));
+    let s = one_solid(&w.file(&[solid]));
+    assert_eq!(s.brep.shells.len(), 2);
+    assert_eq!(s.brep.faces.len(), 12);
+    assert!(!s.notes.iter().any(|n| n.contains("voids of no volume left out")));
+    let (body, _) = solidcore_ops::body::Body::from_record(&s.brep, false).unwrap();
+    let mass = body.mass_properties(1e-6).unwrap();
+    assert!((mass.volume - 999.95).abs() < 1e-6, "{}", mass.volume);
+}
+
 #[test]
 fn a_solid_with_a_void() {
     let mut w = W::default();

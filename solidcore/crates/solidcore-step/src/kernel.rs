@@ -17,9 +17,9 @@ pub(crate) type Error = String;
 /// An inconclusive enclosure preserves the shell; no import tolerance decides volume.
 pub(crate) fn planes_proved_identical(a: &Surface, b: &Surface) -> bool {
     type V = [Ivl; 3];
-    fn sub(a: V, b: V) -> V {
-        let [a, b, c] = a;
-        let [x, y, z] = b;
+    fn sub(lhs: V, rhs: V) -> V {
+        let [a, b, c] = lhs;
+        let [x, y, z] = rhs;
         [a.sub_ulp(x), b.sub_ulp(y), c.sub_ulp(z)]
     }
     fn cross([a, b, c]: V, [x, y, z]: V) -> V {

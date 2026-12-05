@@ -2626,19 +2626,6 @@ pub(crate) fn index(i: usize) -> R<u32> {
     u32::try_from(i).map_err(|_| "too many items".to_string())
 }
 
-/// A planar surface's origin and unit normal; `None` for any other surface or a degenerate plane.
-fn plane_frame(surface: &BSurface) -> Option<(Vec3, Vec3)> {
-    let (origin, n) = match surface {
-        BSurface::Plane { origin, u_axis, v_axis } => (v3(*origin), v3(*u_axis).cross(v3(*v_axis))),
-        BSurface::PlaneThrough { origin, u_point, v_point } => {
-            let o = v3(*origin);
-            (o, (v3(*u_point) - o).cross(v3(*v_point) - o))
-        }
-        _ => return None,
-    };
-    Some((origin, n.normalized()?))
-}
-
 pub(crate) fn v3(p: P3) -> Vec3 {
     Vec3::new(p[0], p[1], p[2])
 }
