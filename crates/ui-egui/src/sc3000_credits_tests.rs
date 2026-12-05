@@ -128,9 +128,12 @@ fn the_appearance_pack_swatches_carry_their_pro_tag() {
     let _language = solidcraft_ui_text::scope("en");
     let mut h = harness();
     plate(&mut h);
-    h.call("ui.start", json!({"command": "appearance.assign"}));
-    h.frames(3);
-    assert!(handle_at("appearance:search").is_some(), "the appearance dialog is open");
+    // Since 0.55 the appearance dialog is taller: give it the room upstream's own dialog tests use.
+    h.call("ui.resize", json!({"width":1600,"height":2000}));
+    h.app.session.selection = vec![solidcraft_engine::Sel::Body { name: "Plate".into() }];
+    h.app.start("appearance.assign");
+    h.frames(5);
+    assert!(handle_at("appearance:search").is_some(), "the appearance dialog is open; handles: {}", h.call("ui.handles", json!({"prefix": ""})));
     h.step(&json!({"click": {"handle": "appearance:search"}})).unwrap();
     h.frames(2);
     h.call("ui.text", json!({"text": "Brass"}));
