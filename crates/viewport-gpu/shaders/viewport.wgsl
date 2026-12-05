@@ -533,6 +533,7 @@ fn cap_depth(wp: vec3<f32>, z: f32) -> f32 {
 /// own hatch colour, a turned part's stripes a quarter turn round. With the hatch off (`u.cap.a`
 /// 0), plain in the body's own colour.
 fn cap_color(i: TOut) -> vec4<f32> {
+    if ((i.h & 255u) == 255u) { return out_color(vec4<f32>(i.c.rgb, 1.0)); }
     if (u.cap.a < 0.5) { return out_color(vec4<f32>(i.c.rgb, 1.0)); }
     var tint = u.cap.rgb;
     var s = u.plane_hatch[min(kept_span(i.wp).k, 5u)].xy;
@@ -584,7 +585,7 @@ fn solid(i: TOut, front: bool) -> vec4<f32> {
     let k = curvature(i);
     let ndv = dot(normalize(i.n), normalize(u.back.xyz));
     let fw = fwidth(ndv);
-    if (clipped(i.wp)) { discard; }
+    if ((i.h & 255u) == 255u || clipped(i.wp)) { discard; }
     return solid_shaded(i, front, k, ndv, fw);
 }
 
