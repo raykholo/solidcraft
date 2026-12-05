@@ -1601,40 +1601,15 @@ impl<'t> Assembly<'t> {
         Ok(dropped)
     }
 
-    /// Whether every face of `shell` is planar and every point of its edges and vertex loops lies
-    /// within the tolerance of the first face's plane. A planar face whose boundary lies in that
-    /// plane lies in it, so the shell encloses no volume.
+    /// A zero-volume certificate from the surfaces themselves. Near-coplanar boundaries
+    /// (or finitely many samples of a curved edge) do not prove zero volume.
     fn is_flat_shell(&self, shell: &[(u32, bool)]) -> R<bool> {
         let Some(&(first, _)) = shell.first() else { return Ok(false) };
-        let face = self.faces.get(first as usize).ok_or("face reference")?;
-        let Some((origin, normal)) = plane_frame(&face.surface) else { return Ok(false) };
-        let off = |p: Vec3| (p - origin).dot(normal).abs() > self.tol;
+        let first = &self.faces.get(first as usize).ok_or("face reference")?.surface;
         for &(f, _) in shell {
             let face = self.faces.get(f as usize).ok_or("face reference")?;
-            if plane_frame(&face.surface).is_none() {
+            if !crate::kernel::planes_proved_identical(first, &face.surface) {
                 return Ok(false);
-            }
-            for bound in &face.loops {
-                match bound {
-                    Bound::Vertex(v) => {
-                        if off(v3(self.point(*v)?)) {
-                            return Ok(false);
-                        }
-                    }
-                    Bound::Edges(es) => {
-                        for &(e, _) in es {
-                            let edge = self.edges.get(e as usize).ok_or("edge reference")?;
-                            let c = CurveEval::new(&edge.curve).map_err(|m| m.to_string())?;
-                            let [lo, hi] = edge.interval;
-                            for k in 0..=8 {
-                                let p = c.point(lo + (hi - lo) * f64::from(k) / 8.0).ok_or("edge point")?;
-                                if off(p) {
-                                    return Ok(false);
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
         Ok(true)

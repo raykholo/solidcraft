@@ -13,6 +13,37 @@ pub(crate) use solidcore::eval::uv::{Starts, unwrap};
 /// Why a record cannot be evaluated: it does not convert (too deep), or the kernel refuses it.
 pub(crate) type Error = String;
 
+/// Prove two complete supporting planes identical, with outward-rounded arithmetic.
+/// An inconclusive enclosure preserves the shell; no import tolerance decides volume.
+pub(crate) fn planes_proved_identical(a: &Surface, b: &Surface) -> bool {
+    type V = [Ivl; 3];
+    fn sub(a: V, b: V) -> V {
+        let [a, b, c] = a;
+        let [x, y, z] = b;
+        [a.sub_ulp(x), b.sub_ulp(y), c.sub_ulp(z)]
+    }
+    fn cross([a, b, c]: V, [x, y, z]: V) -> V {
+        [b.mul_ulp(z).sub_ulp(c.mul_ulp(y)), c.mul_ulp(x).sub_ulp(a.mul_ulp(z)), a.mul_ulp(y).sub_ulp(b.mul_ulp(x))]
+    }
+    fn dot([a, b, c]: V, [x, y, z]: V) -> Ivl {
+        a.mul_ulp(x).add_ulp(b.mul_ulp(y)).add_ulp(c.mul_ulp(z))
+    }
+    fn frame(s: &Surface) -> Option<(V, V, V)> {
+        match s {
+            Surface::Plane { origin, u_axis, v_axis } => Some((origin.map(Ivl::from), u_axis.map(Ivl::from), v_axis.map(Ivl::from))),
+            Surface::PlaneThrough { origin, u_point, v_point } => {
+                let o = origin.map(Ivl::from);
+                Some((o, sub(u_point.map(Ivl::from), o), sub(v_point.map(Ivl::from), o)))
+            }
+            _ => None,
+        }
+    }
+    let (Some((o, u, v)), Some((p, x, y))) = (frame(a), frame(b)) else { return false };
+    let n = cross(u, v);
+    let nonzero = n.iter().any(|c| c.is_finite() && (c.lo > 0.0 || c.hi < 0.0));
+    nonzero && [dot(n, sub(p, o)), dot(n, x), dot(n, y)].iter().all(|c| c.lo == 0.0 && c.hi == 0.0)
+}
+
 /// The kernel's geometric radial order of the faces leaving an edge. Record uses
 /// are returned as a permutation, with their side flags unchanged.
 pub(crate) fn radial_order(curve: &Curve, interval: [f64; 2], faces: &[(&Surface, &Curve2, bool)]) -> Result<Vec<usize>, Error> {

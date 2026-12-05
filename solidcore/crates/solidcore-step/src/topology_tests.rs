@@ -3073,6 +3073,18 @@ fn a_solid_with_a_void_and_a_face_left_out_keeps_its_cavity() {
     assert_eq!(s.brep.regions[1], Region { shells: vec![1], void: true });
 }
 
+#[test]
+fn flat_void_certificate_rejects_parallel_planes_at_any_nonzero_distance() {
+    use solidcore_record::brep::Surface;
+    let plane = |z| Surface::Plane { origin: [0.0, 0.0, z], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
+    assert!(crate::kernel::planes_proved_identical(&plane(0.0), &plane(0.0)));
+    for distance in [1e-4, 1e-12, f64::MIN_POSITIVE] {
+        assert!(!crate::kernel::planes_proved_identical(&plane(0.0), &plane(distance)));
+    }
+    let reversed = Surface::Plane { origin: [2.0, 3.0, 0.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, -1.0, 0.0] };
+    assert!(crate::kernel::planes_proved_identical(&plane(0.0), &reversed));
+}
+
 /// A solid with a void of no volume: a square at z = 5 written as two triangles on each side,
 /// all four faces round the diagonal they share, as FreeCAD writes a mesh's flat cavity
 /// (#15018's part has 242 of them). Two faces on one side of an edge in one plane have no radial
