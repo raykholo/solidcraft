@@ -1,0 +1,4 @@
+solidcore fillet_vertex_on_split_rim
+solidcore seam
+solidcore-blend fillet_geom
+solidcraft-engine fillet
