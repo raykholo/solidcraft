@@ -156,6 +156,8 @@ pub fn chat_content(s: &mut Round5, ui: &mut egui::Ui) {
     ui.label(text("agent"));
     let r = ui.label(text("tokens").replace("{n}", &s.tokens().to_string()));
     crate::scenario::publish_target("sc3000_agent:tokens", r.rect);
+    // How many messages went through, so a browser check can tell a send that landed from one a slow frame lost.
+    crate::scenario::publish_target(&format!("sc3000_agent:sent:{}", s.sent), r.rect);
     if button(ui, "own", "sc3000_agent:own") {
         s.request(Page::Own);
     }
