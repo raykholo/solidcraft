@@ -600,6 +600,28 @@ fn midplane_between_parallel_and_meeting_faces() {
     assert!(on_plane(&q, Vec3::new(40.0, 30.0, 0.0)) && on_plane(&q, Vec3::new(41.0, 31.0, 5.0)), "{q:?}");
 }
 
+/// A near-world-axis normal must keep its tilt and the kernel's halfway origin.
+#[test]
+fn midplane_keeps_a_near_axis_tilt() {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "construct.plane.midplane",
+        json!({
+            "a": {"plane": {"origin": [14, 0.04784, 9], "normal": [1, 0.00104, 0]}},
+            "b": {"plane": {"origin": [29, 0.05216, 9], "normal": [1, 0.00104, 0]}},
+            "name": "Mid"
+        }),
+    );
+    let m = plane(&s, "Mid");
+    // n = (1, 0.00104, 0) / |(1, 0.00104, 0)|;
+    // origin = a + n * ((b - a).dot(n) / 2).
+    let normal = Vec3::new(0.9999994592004388, 0.0010399994375684563, 0.0);
+    let origin = Vec3::new(21.499994134406357, 0.05563999389978261, 9.0);
+    assert!(m.normal().dist(normal) < 1e-12, "normal: {:?}", m.normal());
+    assert!(m.origin.dist(origin) < 1e-12, "origin: {:?}", m.origin);
+}
+
 #[test]
 fn plane_through_two_edges() {
     let mut s = part();

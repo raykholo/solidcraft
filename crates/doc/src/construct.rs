@@ -1750,11 +1750,14 @@ pub(crate) fn resolve_geo_plane(ctx: &Ctx, p: &PlaneRef) -> Result<Plane> {
             // Parallel planes parallel to a world plane give a midplane in that world plane's frame: its origin on the world axis
             // and not at the point the planes were picked, and its axes the world's. A sketch on it then keeps its world place (#18260).
             let na = pa.normal();
-            let frame = if na.z.abs() > 1.0 - 1e-6 {
+            // A dominant component differs from 1 only quadratically in the tilt and can
+            // even round to 1 for a tilted plane. Check the transverse components instead:
+            // only rounding-scale departures may take a world frame.
+            let frame = if na.x.abs() <= f64::EPSILON && na.y.abs() <= f64::EPSILON {
                 Some(Plane::XY)
-            } else if na.x.abs() > 1.0 - 1e-6 {
+            } else if na.y.abs() <= f64::EPSILON && na.z.abs() <= f64::EPSILON {
                 Some(Plane::YZ)
-            } else if na.y.abs() > 1.0 - 1e-6 {
+            } else if na.x.abs() <= f64::EPSILON && na.z.abs() <= f64::EPSILON {
                 Some(Plane::XZ)
             } else {
                 None
