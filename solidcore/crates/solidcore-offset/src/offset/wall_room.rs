@@ -161,7 +161,7 @@ pub enum WallRoom {
 
 /// Whether an inward offset of `wall` (> 0) from every face of the solid `b` but `open`
 /// leaves a cavity: a point inside `b` farther than `wall`, and a margin
-/// (`max(10 tol, 1e-3 wall)`, `tol` the body's), from every face that is offset. Samples: a
+/// (`tol`, the body's absolute length tolerance), from every face that is offset. Samples: a
 /// 5 × 5 grid over each offset face's domain, the points inside its trims, each with the
 /// inward unit normal there (a face with none: the same on 10 × 10, then 20 × 20, then
 /// 40 × 40 grids until one lands; at most 2048 in all); first the direct step of `wall + margin` inward
@@ -260,7 +260,9 @@ fn wall_room(
         return Ok(WallRoom::NoWalls);
     }
     let tol = b.tolerance();
-    let margin = (10.0 * tol).max(1e-3 * wall);
+    // The search needs only absolute model clearance. A fraction of the wall would
+    // erase resolvable cavities as the same part is scaled up.
+    let margin = tol;
     let need = wall + margin;
     let mut samples: Vec<(Point3, Vec3)> = Vec::new();
     for &f in &walls.faces {
@@ -340,7 +342,10 @@ fn wall_room(
     // by most of the ball's radius (staying inside the ball, so inside the body) while the
     // distance from the offset faces grows.
     for &(s, n) in &samples {
-        let (inside, mut c, mut r) = ball(s, n, margin.max(1e3 * tol))?;
+        // Preserve the climbing search's starting points for walls already supported;
+        // this seed is not the clearance required of the final witness.
+        let seed = (1e-3 * wall).max(1e3 * tol);
+        let (inside, mut c, mut r) = ball(s, n, seed)?;
         if !inside {
             continue;
         }

@@ -11430,3 +11430,19 @@ fn offset_chamfered_hole_near_corner_past_adjacent_walls_and_corner() {
         );
     }
 }
+
+/// #27213: a sealed cavity remains until the opposing offsets meet, independently of scale.
+#[test]
+fn sealed_shell_keeps_a_thin_cavity() {
+    all_fixes();
+    for (scale, wall) in [(1.0, 12.49), (100.0, 1249.0)] {
+        let b = make_box([0.0; 3], [60.0 * scale, 40.0 * scale, 25.0 * scale]).unwrap();
+        let o = order(&b);
+        shell(&b, &o, &[], -wall).unwrap();
+        // Outer volume minus (L - 2t)(W - 2t)(H - 2t): 59989.479992 at scale 1.
+        let expected = 59989.479_992 * scale * scale * scale;
+        assert!(rel(volume(&b), expected) < 1e-10, "scale {scale}: {} vs {expected}", volume(&b));
+        let report = b.check(crate::CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "scale {scale}: {}", report.text);
+    }
+}
