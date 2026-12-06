@@ -163,3 +163,80 @@ fn a_round_splitting_an_earlier_rounds_rim_places_its_vertex_on_their_faces_corn
     assert_valid_rounds(22.0, 21.0, 8.0, 0.8);
     assert_valid_rounds(22.0, 21.0, 8.0, 0.5);
 }
+
+/// Moving only the cone's seam cannot change a round's solid or volume.
+#[test]
+fn notched_cone_rim_round_is_independent_of_seam() {
+    use solidcore::primitive::api_primitives::create_cylinder;
+    use solidcore::topology::brep::mirror::transform_matrix;
+    use solidcore::Transform;
+
+    let build = |angle| {
+        let mut k = kernel();
+        let mut cone = create_cone(&mut k, Point3::ZERO, 2.0, 1.0, 3.0).unwrap();
+        let rotation =
+            Transform::rotation(Point3::ZERO, Point3::new(0.0, 0.0, 1.0), angle).unwrap();
+        transform_matrix(&mut k, &mut cone, &rotation.m, true).unwrap();
+        let cutter = create_cylinder(
+            &mut k,
+            Point3::new(0.9928062414111589, 0.11973206343769267, 2.0),
+            0.12,
+            1.0,
+        )
+        .unwrap();
+        let mut body = boolean_difference(&mut k, cone, cutter).unwrap();
+        eprintln!("angle={angle}: cut volume={}", volume(&k, &mut body));
+        let mut edges = vec![
+            pick(&k, &body, [0.0, -1.0, 3.0]),
+            pick(&k, &body, [0.8736694924418199, 0.10536421582516955, 3.0]),
+        ];
+        // solid.fillet expands a pick through tangent edges. In the rotated case the
+        // cone's seam splits the top rim, so both pieces must be rounded.
+        use solidcore::topology::{edge, vertex};
+        let mut next = 0;
+        while let Some(&e) = edges.get(next) {
+            next += 1;
+            for v in [
+                edge::start_vertex(&body, e).unwrap(),
+                edge::end_vertex(&body, e).unwrap(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                for f in vertex::edges(&body, v, None).unwrap() {
+                    if !edges.contains(&f)
+                        && vertex::are_edges_tangent(&k, &body, v, e, f, 0.5).unwrap()
+                    {
+                        edges.push(f);
+                    }
+                }
+            }
+        }
+        if let Some(kept) = solidcore::blend::seam_pieces::chain_off_short_seam_pieces(
+            &mut k,
+            &mut body,
+            &edges,
+            &[0.14],
+            &[],
+        )
+        .unwrap()
+        {
+            edges = kept.into_iter().map(|(_, edge)| edge).collect();
+        }
+        fillet_edges(&mut k, &mut body, &edges, 0.14, 1, 1, 1.0).unwrap();
+        assert!(is_manifold_solid(&body).unwrap());
+        let lines = check_brep(&mut k, &mut body, CheckLevel::Level2)
+            .unwrap()
+            .lines();
+        assert!(lines.is_empty(), "{}", lines.join("\n"));
+        let result = volume(&k, &mut body);
+        eprintln!("angle={angle}: rounded volume={result}");
+        result
+    };
+    let seam = build(0.0);
+    let turned = build(20.0 * PI / 180.0);
+    assert!(
+        (seam - turned).abs() <= 1e-9 * turned.abs(),
+        "{seam} vs {turned}"
+    );
+}

@@ -1620,13 +1620,18 @@ fn on_across_closed_seam(
     approx_tol: f64,
 ) -> Result<Option<SrfSrfCurves>> {
     let near = 100.0 * approx_tol;
-    if stop.distance(end) < near {
+    if stop.distance(end) <= approx_tol {
         return Ok(None);
     }
     let [(surf1, domain1), (surf2, domain2)] = surfaces;
     let Some(crossed) = crossed_seam(k, stop, surfaces, approx_tol)? else {
         return Ok(None);
     };
+    // A nearby endpoint on the same seam needs no crossing. An endpoint off the seam
+    // still needs the other piece, even inside the broad endpoint acceptance distance.
+    if stop.distance(end) < near && crossed_seam(k, end, surfaces, approx_tol)? == Some(crossed) {
+        return Ok(None);
+    }
     let ivl = traced.natural_interval();
     // a trace that stopped where it started has no piece to run on from
     let from_start = traced.evaluate_point(k, ivl.min())?.distance(stop) < near;
@@ -2241,16 +2246,6 @@ pub fn srf_srf_intersection_with_context(
                     let trim_ivl = curve_3d.natural_interval();
                     let p1 = curve_3d.evaluate_point(k, trim_ivl.min())?;
                     let p2 = curve_3d.evaluate_point(k, trim_ivl.max())?;
-                    if p1.distance(start_pnt) < 100.0 * approx_tol
-                        && p2.distance(end_pnt) < 100.0 * approx_tol
-                    {
-                        return Ok(SrfSrfCurves {
-                            curve_3d: Some(curve_3d),
-                            uv_curve1: uv1,
-                            uv_curve2: uv2,
-                        });
-                    }
-
                     // Not upstream (#21416): a trace from the start stops where it reaches the
                     // seam of a closed surface, its domain's side; the curve runs on across the
                     // seam, traced from the seam's other side to the end
@@ -2271,6 +2266,16 @@ pub fn srf_srf_intersection_with_context(
                         {
                             return Ok(across);
                         }
+                    }
+
+                    if p1.distance(start_pnt) < 100.0 * approx_tol
+                        && p2.distance(end_pnt) < 100.0 * approx_tol
+                    {
+                        return Ok(SrfSrfCurves {
+                            curve_3d: Some(curve_3d),
+                            uv_curve1: uv1,
+                            uv_curve2: uv2,
+                        });
                     }
 
                     // Got a result, but apparently not the whole curve
