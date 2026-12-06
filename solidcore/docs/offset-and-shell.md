@@ -278,7 +278,7 @@ passes the kernel's status. That mapping is open.
 ### 4.3 Room for an inward wall
 
 Before an inward shell or faces moved inward, ops asks `shell_wall_room` (`offset/wall_room.rs`)
-for a witness: a point inside the solid farther than the wall plus the body's absolute length tolerance from
+for a witness: a point inside the solid farther than the wall plus 10 tol (the body's absolute length tolerance) from
 every offset face, found from 5 × 5 samples per face and certified by lower bounds on the face
 distances (`face_distance_lower_bound`). No witness (`WallRoom::NotShown`) is `Error::NoRoom` in
 ops, so a body with room that no sample finds is refused.

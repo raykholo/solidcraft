@@ -161,7 +161,7 @@ pub enum WallRoom {
 
 /// Whether an inward offset of `wall` (> 0) from every face of the solid `b` but `open`
 /// leaves a cavity: a point inside `b` farther than `wall`, and a margin
-/// (`tol`, the body's absolute length tolerance), from every face that is offset. Samples: a
+/// (`10 tol`, `tol` the body's absolute length tolerance), from every face that is offset. Samples: a
 /// 5 × 5 grid over each offset face's domain, the points inside its trims, each with the
 /// inward unit normal there (a face with none: the same on 10 × 10, then 20 × 20, then
 /// 40 × 40 grids until one lands; at most 2048 in all); first the direct step of `wall + margin` inward
@@ -260,9 +260,9 @@ fn wall_room(
         return Ok(WallRoom::NoWalls);
     }
     let tol = b.tolerance();
-    // The search needs only absolute model clearance. A fraction of the wall would
+    // The margin is an absolute clearance (10 tol). A fraction of the wall would
     // erase resolvable cavities as the same part is scaled up.
-    let margin = tol;
+    let margin = 10.0 * tol;
     let need = wall + margin;
     let mut samples: Vec<(Point3, Vec3)> = Vec::new();
     for &f in &walls.faces {
