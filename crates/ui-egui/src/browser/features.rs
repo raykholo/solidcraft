@@ -2274,6 +2274,7 @@ mod tests {
     #[test]
     fn browser_history_mode_nests_a_sketch_under_its_feature_and_drags_the_marker() {
         let mut h = Harness::new();
+        h.app.preferences.history_sketches = crate::prefs::HistorySketches::InOrder;
         let sketch = h.app.run("sketch.create", json!({"plane":"XY","name":"Profile"})).unwrap()["sketch"].as_u64().unwrap();
         h.app.run("sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[20,15]})).unwrap();
         h.app.run("sketch.finish", json!({})).unwrap();

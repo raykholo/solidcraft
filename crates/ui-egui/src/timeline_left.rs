@@ -2295,15 +2295,15 @@ mod tests {
     }
 
     #[test]
-    fn sketches_keep_their_own_rows_in_creation_order_by_default() {
+    fn sketches_keep_their_own_rows_when_creation_order_is_selected() {
         let mut h = nested_history();
-        h.app.preferences.history_sketches = crate::prefs::HistorySketches::default();
+        h.app.preferences.history_sketches = crate::prefs::HistorySketches::InOrder;
         square(&mut h, "Profile", 0.0);
         extrude(&mut h, "Profile", "Block", "new");
         square(&mut h, "Pocket", 20.0);
         extrude(&mut h, "Pocket", "Second", "new");
         h.settle();
-        assert_eq!(crate::prefs::Prefs::default().history_sketches, crate::prefs::HistorySketches::InOrder);
+        assert_eq!(crate::prefs::Prefs::default().history_sketches, crate::prefs::HistorySketches::UnderFeature);
         let ys: Vec<f32> = ["timeline:Profile", "timeline:Block", "timeline:Pocket", "timeline:Second"].into_iter().map(row_y).collect();
         assert!(ys.windows(2).all(|pair| pair[0] < pair[1]), "creation order: {ys:?}");
         assert!(handle_at("timeline-sketches-fold:Block").is_none());

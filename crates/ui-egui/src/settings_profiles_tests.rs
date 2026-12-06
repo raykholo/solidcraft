@@ -139,6 +139,7 @@ fn profile_panel_layout_is_checked_separately_from_ordinary_preferences() {
 fn switching_profiles_applies_every_setting_at_once() {
     let mut h = Harness::new();
     h.app.preferences.ui_scale = 1.0;
+    h.app.preferences.radial_context_menu = false;
     h.app.preferences.nav = "fusion".into();
     assert_eq!(run(&mut h, "settings.profile.save", json!({"name": "Laptop"})), json!({"name": "Laptop"}));
 

@@ -5580,6 +5580,7 @@ mod dropdown_tests {
     #[test]
     fn the_icon_grid_shows_the_lists_commands_and_acts_like_it() {
         let mut h = crate::scenario::Harness::new();
+        h.app.preferences.ribbon_icon_grid = false;
         h.app.home.open = false;
         h.call("ui.resize", json!({"width":1600,"height":1000}));
         let open = |h: &mut crate::scenario::Harness| {

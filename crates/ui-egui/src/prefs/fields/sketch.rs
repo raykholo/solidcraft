@@ -125,7 +125,7 @@ macro_rules! sketch_preferences {
             /// A sketch started on a face of a body in another component than the active one activates
             /// that component first, so the sketch belongs to it (`sketch.create` `activate_part`,
             /// #10215). Off (the default): the sketch belongs to the active component, as before.
-            sketch_face_activates_part: bool = false, PAGE_SKETCH;
+            sketch_face_activates_part: bool = true, PAGE_SKETCH;
             /// Use the only straight construction line in the preselection as Mirror's reference.
             sketch_mirror_auto_line: bool = true, PAGE_SKETCH;
             /// Move/Copy Sketch Entities has only its X Distance arrow, and a drawn 3D point clicked gets

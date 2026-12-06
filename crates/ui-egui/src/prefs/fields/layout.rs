@@ -92,7 +92,7 @@ macro_rules! layout_preferences {
             history_group_joints: bool = false, PAGE_LAYOUT;
             /// Compact history: the browser lists each component's features in history order with the
             /// marker, and neither timeline is shown.
-            history_in_browser: bool = false, PAGE_LAYOUT;
+            history_in_browser: bool = true, PAGE_LAYOUT;
             /// With "History steps by component" on, Last (and Forward onto the last slot) stop just after
             /// the active component's last feature, as they did before #15974, leaving later features of
             /// other components rolled back. Off, the default: they go to the end of the design.
@@ -148,7 +148,7 @@ macro_rules! layout_preferences {
             ribbon_help: bool = true, PAGE_LAYOUT;
             /// Show the ribbon's panel drop-downs as a grid of large icons, their names in the tooltips,
             /// instead of the shared menu's rows (#4739, #25167).
-            ribbon_icon_grid: bool = false, PAGE_LAYOUT;
+            ribbon_icon_grid: bool = true, PAGE_LAYOUT;
             /// Show command names beneath ribbon icons, independently of workspace layout.
             ribbon_labels: bool = true, PAGE_LAYOUT;
             /// After a ribbon panel menu is open, hover another panel to switch to its menu.
@@ -178,10 +178,10 @@ macro_rules! layout_preferences {
             show_window_controls: bool = true, PAGE_LAYOUT;
             /// Keep the SKETCH tab in the ribbon, right after MODEL, while no sketch is open; its drawing
             /// tools then start a sketch first (#7904).
-            sketch_tab_always: bool = false, PAGE_LAYOUT;
+            sketch_tab_always: bool = true, PAGE_LAYOUT;
             /// A thin bar along the window's bottom edge: what is being edited, the open sketch's state
-            /// and the design's units (#7243). Off by default.
-            status_bar: bool = false, PAGE_LAYOUT;
+            /// and the design's units (#7243).
+            status_bar: bool = true, PAGE_LAYOUT;
             /// A double-click on a design tab renames the design in the tab, and one on a view's sub-tab
             /// renames the view; off, a double-click on a tab maximizes the window as the rest of the
             /// title bar does, and one on a sub-tab only shows the view, as before.
