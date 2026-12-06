@@ -624,6 +624,32 @@ mod planar_tests {
         }
         assert!(failed.is_empty(), "{}", failed.join("\n"));
     }
+    /// Synthetic cubic/line/cubic outline with exact shared endpoints (#26442).
+    #[test]
+    fn a_glyph_with_a_short_line_between_curved_cubics_extrudes() {
+        let v = Vec2::new;
+        for length in [0.001, 0.1, 1.0, 14.56829568355779] {
+            for bend in [1.0, 10.0, 40.0] {
+                let a = v(20.0, 20.0);
+                let b = v(20.0, 20.0 + length);
+                let region = Region2 {
+                    outer: Loop2 { segs: vec![
+                        Seg2::Cubic { p0: v(0.0, 0.0), p1: v(bend, 0.0), p2: v(20.0, 10.0), p3: a },
+                        Seg2::Line { a, b },
+                        Seg2::Cubic { p0: b, p1: v(20.0, 30.0 + length), p2: v(bend, 40.0 + length), p3: v(0.0, 40.0 + length) },
+                        Seg2::Line { a: v(0.0, 40.0 + length), b: v(0.0, 0.0) },
+                    ] },
+                    holes: vec![],
+                };
+                let bodies = crate::extrude_whole_sides(&Plane::XY, &[region], 0.0, 19.05, &|_, _| false)
+                    .unwrap_or_else(|e| panic!("length={length}, bend={bend}: {e}"));
+                for body in bodies {
+                    assert_eq!(crate::validation::failing_check(&body).unwrap(), None,
+                        "length={length}, bend={bend}");
+                }
+            }
+        }
+    }
     #[test]
     fn free_form_loops_that_are_not_finite_are_refused() {
         let plate = rectangle(Vec2::ZERO, Vec2::new(100.0, 60.0));
