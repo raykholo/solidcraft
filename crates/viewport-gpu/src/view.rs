@@ -1035,6 +1035,19 @@ impl GpuScene {
         Arc::make_mut(&mut self.palette).intern(rgba)
     }
 
+    /// A cap-only colour: closed triangles using it participate in the normal section
+    /// crossing/fill/depth passes, but never draw opaque surface faces. The low hatch
+    /// byte 255 is reserved for this purpose; the cap keeps this colour without tinting.
+    /// A full palette returns None, so callers can omit the cap without changing a surface.
+    pub fn cap_color(&mut self, rgba: [u8; 4]) -> Option<PaletteIndex> {
+        let palette = Arc::make_mut(&mut self.palette);
+        let entry = palette.own_entry(rgba)?;
+        let index = entry.0 as usize;
+        palette.hatches.resize(index + 1, 0);
+        palette.hatches[index] = 255;
+        Some(entry)
+    }
+
     /// The blocks' geometry moved into the scene's own lists, in drawing order (for tests that
     /// count what the scene holds).
     pub fn merged(mut self) -> GpuScene {
@@ -6800,6 +6813,24 @@ mod tests {
             assert_eq!(palette.intern_moved(rgba, slot).0, want);
         }
         assert_eq!(palette.entries(), entries.as_slice());
+    }
+
+    #[test]
+    fn cap_only_palette_entry_preserves_surface_colour_and_motion() {
+        use super::*;
+        let mut scene = GpuScene::default();
+        let green = [50, 170, 80, 90];
+        let surface = scene.color(green);
+        let cap = scene.cap_color(green).unwrap();
+        assert_ne!(surface, cap);
+        assert_eq!(scene.palette.texel(surface.0 as usize)[1] & 255, 0);
+        let texel = scene.palette.texel(cap.0 as usize);
+        assert_eq!(texel[0], u32::from_le_bytes(green));
+        assert_eq!(texel[1] & 255, 255, "cap-only marker reaches the shader");
+        assert_eq!(texel[1] >> 8, UNMOVED_SLOT);
+        assert_eq!(scene.color(green), surface, "ordinary surfaces keep their entry");
+        Arc::make_mut(&mut scene.palette).entries.resize(MAX_PALETTE, [0; 4]);
+        assert_eq!(scene.cap_color(green), None);
     }
 
     /// A palette at its cap gives no entry of its own: the colour is drawn with the entry it
