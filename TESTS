@@ -1,0 +1,4 @@
+solidcraft-doc config
+solidcraft-engine config
+solidcraft-engine drawing_scene
+solidcraft-engine component_relink
