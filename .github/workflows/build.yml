@@ -6,7 +6,8 @@ permissions:
   contents: read
 env:
   SOLIDCRAFT_VERSION: 0.56.0-test+4d3f3c906
-jobs:  linux:
+jobs:
+  linux:
     name: Linux AppImage
     runs-on: ubuntu-22.04
     timeout-minutes: 300
