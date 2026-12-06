@@ -1343,13 +1343,10 @@ fn weld_eps(b: &solidcraft_kernel::Body) -> f64 {
     weld_distance(b.size())
 }
 
-/// Unit-density [`MassProperties`] of a body from its welded display mesh at standard quality,
-/// the mesh URDF links take their inertia from; `None` when that mesh does not close (an open
-/// surface).
+/// Unit-density centroidal mass properties from the kernel's exact geometry.
+/// Mesh bodies integrate their own triangles; `None` for an open surface.
 pub fn mass_properties(b: &solidcraft_kernel::Body) -> Result<Option<MassProperties>> {
-    let m = display_mesh_at(b, MeshQuality::Standard)?;
-    let (positions, triangles) = weld(&m.positions, &m.triangles, weld_eps(b));
-    Ok(Mesh { positions, triangles, ..Mesh::default() }.mass_properties())
+    Ok(solidcraft_kernel::exact_mass_properties(b)?)
 }
 
 /// Binary STL of several meshes (one solid).

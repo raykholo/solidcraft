@@ -2403,3 +2403,24 @@ fn checker_a_dropped_ball_lands_on_each_collision_shape() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Closed-form SI moments: cylinder m(3r²+h²)/12, mr²/2; sphere 2mr²/5.
+#[test]
+fn urdf_round_body_inertia_is_exact() {
+    for (command, params, volume, spread) in [
+        ("solid.cylinder", json!({"radius": 10, "height": 20}), std::f64::consts::PI * 2000.0, [700.0 / 12.0, 700.0 / 12.0, 50.0]),
+        ("solid.sphere", json!({"radius": 10}), std::f64::consts::PI * 4000.0 / 3.0, [40.0; 3]),
+    ] {
+        let mut s = Session::default();
+        run(&mut s, command, params);
+        let p = package(&s);
+        let mass = volume * s.doc.density("Body1") * 1e-6;
+        let inertial = p.model.links.iter().find_map(|l| l.inertial).unwrap();
+        for (axis, spread) in spread.into_iter().enumerate() {
+            let want = mass * spread * 1e-6;
+            let got = inertial.inertia[axis][axis];
+            eprintln!("{command} axis {axis}: got {got:e}, exact {want:e}");
+            assert!((got - want).abs() < want * 1e-7, "{command}: {got:e} != {want:e}");
+        }
+    }
+}

@@ -402,7 +402,7 @@ fn measure(s: &Session, doc: &Document, selected: &[u64], descendants: bool, abo
     if watch.as_ref().is_some_and(|w| w.cancelled()) {
         return Err(bad(cmd, "cancelled"));
     }
-    // How each closed body's volume spreads about its centre of mass (#8095): one tessellation
+    // How each closed body's volume spreads about its centre of mass (#8095): one exact integration
     // however often it is placed, which each placement then turns.
     let components: BTreeSet<u64> = selected_placements.iter().map(|(component, _, _)| *component).collect();
     let spread_bodies: Vec<usize> =

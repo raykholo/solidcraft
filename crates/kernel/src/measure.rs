@@ -93,6 +93,26 @@ pub fn measure(b: &Body) -> Result<BodyMeasure> {
     })
 }
 
+/// Unit-density centroidal inertia integrated on the body's exact surfaces.
+/// Mesh bodies use their own indexed triangles; open bodies have no volume inertia.
+pub fn exact_mass_properties(b: &Body) -> Result<Option<solidcraft_geom::MassProperties>> {
+    if let Some(mesh) = &b.mesh {
+        return Ok(solidcraft_geom::Mesh { positions: mesh.positions.clone(), triangles: mesh.triangles.clone(), ..Default::default() }
+            .mass_properties());
+    }
+    let m = crate::guard("SMLib inertia", || {
+        b.smlib()?.mass_properties(ACCURACY).map_err(|e| crate::KernelError::smlib("SMLib inertia", e))
+    })?;
+    if m.volume <= 0.0 {
+        return Ok(None);
+    }
+    Ok(Some(solidcraft_geom::MassProperties {
+        volume: m.volume,
+        centroid: Vec3::from(m.centroid),
+        inertia: m.inertia_tensor(),
+    }))
+}
+
 /// Maximum worker threads used by [`measure_many`] and [`measure_mass_many`].
 const MEASURE_THREADS: usize = 16;
 
