@@ -219,7 +219,7 @@ fn sealed_shell_keeps_a_thin_cavity() {
         let o = order(&b);
         shell(&b, &o, &[], -wall).unwrap();
         // Outer volume minus (L - 2t)(W - 2t)(H - 2t): 59989.479992 at scale 1.
-        let expected = 59989.479_992 * scale * scale * scale;
+        let expected = 59_989.479_992 * scale * scale * scale;
         assert!(
             rel(volume(&b), expected) < 1e-10,
             "scale {scale}: {} vs {expected}",
