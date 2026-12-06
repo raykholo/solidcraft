@@ -182,3 +182,47 @@ fn lofts_that_stay_between_their_end_planes_keep_their_chord_length_shape() {
         "bulge {bulge}"
     );
 }
+
+#[test]
+fn circle_lofts_with_short_height_steps_stay_in_the_section_slab() {
+    for sections in [
+        vec![(0.0, 20.0), (1.0, 30.0), (2.0, 30.0), (4.0, 30.0)],
+        vec![(0.0, 20.0), (1.0, 30.0), (2.0, 31.0)],
+    ] {
+        let mut k = Kernel::default();
+        let cs: Vec<Curve> = sections.iter().map(|&(z, r)| circle(z, r)).collect();
+        let refs: Vec<Option<&Curve>> = cs.iter().map(Some).collect();
+        let mut b = create_skin_primitive(&mut k, &vec![1; cs.len()], &refs, 3, true)
+            .unwrap()
+            .brep;
+        let top = sections.last().unwrap().0;
+        let mut minimum = f64::INFINITY;
+        for &f in b.face_list() {
+            if let Some(s) = &b.face(f).unwrap().surface {
+                if let SurfaceKind::BSpline(bs) = s.kind() {
+                    for p in bs.control_points().unwrap().2 {
+                        let z = p.to_euclid().z;
+                        minimum = minimum.min(z);
+                        assert!(z >= -1e-9 && z <= top + 1e-9, "control height {z}");
+                    }
+                }
+            }
+        }
+        // The hull encloses the exact surface, including its first section at z = 0.
+        assert!(minimum.abs() <= 1e-9, "minimum height {minimum}");
+        let v = volume(&k, &mut b);
+        // Four sections: r(z) = 30 + 5/4 (z-1)(z-2)(z-4).
+        // Integral pi*r(z)^2 dz from 0 to 4 = 67840*pi/21 = 10148.8402676.
+        // Three sections: r(z) = 20 + 29/2*z - 9/2*z^2.
+        // Allow 0.1% for the cubic interpolating circles used by this fixture.
+        let expected = if sections.len() == 4 {
+            67840.0 * std::f64::consts::PI / 21.0
+        } else {
+            24724.0 * std::f64::consts::PI / 15.0
+        };
+        assert!(
+            (v - expected).abs() <= 0.001 * expected,
+            "volume {v}, expected {expected}"
+        );
+    }
+}

@@ -813,7 +813,28 @@ impl PrimitiveCreation {
                 chord = chord.max(planes.reach(s, (lo, hi))?);
             }
             for (s, _) in &again {
-                plane = plane.max(planes.reach(s, (lo, hi))?);
+                // A coarse cubic hull can reach much farther sideways than its surface.
+                // Tighten that enclosure before rejecting a slab-preserving skin. Knot
+                // insertion leaves both the surface and the section correspondence intact.
+                let mut enclosure = s.clone();
+                let mut reach = planes.reach(&enclosure, (lo, hi))?;
+                for _ in 0..4 {
+                    if reach < chord {
+                        break;
+                    }
+                    let (knots, _) = enclosure.knots(SurfParamType::U, None)?;
+                    let midpoints: Vec<f64> = knots
+                        .windows(2)
+                        .filter_map(|pair| {
+                            let &[a, b] = pair else { return None };
+                            let mid = a + (b - a) * 0.5;
+                            (a < mid && mid < b).then_some(mid)
+                        })
+                        .collect();
+                    enclosure.insert_knots(SurfParamType::U, &midpoints)?;
+                    reach = planes.reach(&enclosure, (lo, hi))?;
+                }
+                plane = plane.max(reach);
             }
             Ok((plane < chord).then(|| (again, planes.params().to_vec())))
         })();
