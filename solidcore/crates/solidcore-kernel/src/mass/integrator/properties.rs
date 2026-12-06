@@ -4163,7 +4163,10 @@ mod tests {
                     k.work_counters.mass_closure_evaluations() - closure_before
                 );
                 let m = result.unwrap();
-                eprintln!("base={base:?} volume={} centroid={:?}", m.volume, m.centroid);
+                eprintln!(
+                    "base={base:?} volume={} centroid={:?}",
+                    m.volume, m.centroid
+                );
                 volumes_match &= (m.volume / volume - 1.0).abs() <= 1e-9;
                 assert!((m.centroid - centre).length() <= 1e-9, "{m:?}");
             }
