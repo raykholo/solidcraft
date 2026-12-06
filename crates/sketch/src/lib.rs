@@ -58,6 +58,7 @@ mod wire_solve;
 
 pub use curves::MAX_SPLINE_POINTS;
 pub use curves::ToleranceFit;
+pub use curves::arc_middle;
 pub use curves::arc_nurbs;
 pub use curves::bezier_distance;
 pub use curves::bezier_distance3;
@@ -164,6 +165,7 @@ pub use model::MAX_CURVES;
 pub use model::MAX_POINTS;
 pub use model::PointExprs;
 pub use model::SPoint;
+pub use model::SharedVec;
 pub use model::Sketch;
 pub use model::SketchBatch;
 pub use model::SketchError;
