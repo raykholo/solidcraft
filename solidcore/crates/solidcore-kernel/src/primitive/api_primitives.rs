@@ -281,9 +281,23 @@ pub fn create_cylinder(k: &mut Kernel, origin: Point3, radius: f64, height: f64)
             "non-positive radius or height",
         ));
     }
-    let frame = xy_frame(origin);
+    create_cylinder_on(k, &xy_frame(origin), radius, height)
+}
+
+/// Build a cylinder near zero so its circular edges retain the given radius.
+fn cylinder_in_local_frame(
+    k: &mut Kernel,
+    frame: &Axis2Placement,
+    radius: f64,
+    height: f64,
+) -> Result<Brep> {
+    let mut local_frame = *frame;
+    local_frame.translate(-frame.origin());
     let (mut pc, mut brep) = new_primitive(k)?;
-    pc.create_cylinder(k, &mut brep, height, radius, &frame)?;
+    pc.create_cylinder(k, &mut brep, height, radius, &local_frame)?;
+    let mut placement = Axis2Placement::IDENTITY;
+    placement.translate(frame.origin());
+    crate::topology::brep::p5::transform(k, &mut brep, &placement, None, false)?;
     // (not upstream: the port's cached topology fields, true for the caller)
     brep.refresh_cached_topology();
     Ok(brep)
@@ -309,11 +323,7 @@ pub fn create_cylinder_on(
             "non-positive radius or height",
         ));
     }
-    let (mut pc, mut brep) = new_primitive(k)?;
-    pc.create_cylinder(k, &mut brep, height, radius, frame)?;
-    // (not upstream: the port's cached topology fields, true for the caller)
-    brep.refresh_cached_topology();
-    Ok(brep)
+    cylinder_in_local_frame(k, frame, radius, height)
 }
 
 /// The cylinder surface (no caps) of `radius` about the Z axis through `origin`,

@@ -863,6 +863,82 @@ fn closes_exactly(
     Ok(true)
 }
 
+/// Translation into the frame in which the mass integrands are evaluated.
+fn mass_translation(origin: Point3) -> crate::geom::axis2_placement::Axis2Placement {
+    let mut placement = crate::geom::axis2_placement::Axis2Placement::IDENTITY;
+    placement.translate(-origin);
+    placement
+}
+
+fn rebuild_mass_curve(k: &Kernel, curve: &mut Curve) -> Result<()> {
+    let interval = curve.natural_interval();
+    match curve.kind_mut() {
+        crate::curve::curve::CurveKind::Ellipse(e) => {
+            e.make_nurb(k)?;
+            e.edit_parameterization(k, &interval, true, None)
+        }
+        crate::curve::curve::CurveKind::Line(l) => {
+            l.make_nurb()?;
+            l.base_mut().edit_parameterization(&interval)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn rebuild_mass_generator(
+    k: &Kernel,
+    rev: &mut crate::surface::surf_of_revolution::SurfOfRevolution,
+) -> Result<()> {
+    if let Some(curve) = &mut rev.gen_curve {
+        rebuild_mass_curve(k, curve)?;
+    }
+    Ok(())
+}
+
+/// Rebuild analytic evaluation nets after translation, from their local definitions.
+/// Translating a net made in world coordinates cannot recover its rounded offsets.
+fn local_mass_surface(k: &Kernel, surface: &mut Surface, origin: Point3) -> Result<()> {
+    use crate::surface::surface::SurfaceKind;
+    let domain = surface.natural_uv_domain_with_nurb(k)?;
+    surface.transform(k, &mass_translation(origin), None)?;
+    let rebuilt = match surface.kind_mut() {
+        SurfaceKind::Cone(s) => {
+            let frame = s.rev.position;
+            let angle = s.semi_angle_deg * PI / 180.0;
+            let cosine = det::cos(angle);
+            let mut line = crate::curve::line::Line::bounded(
+                frame.origin() + s.base_radius * frame.x_axis(),
+                cosine * frame.z_axis() + det::sin(angle) * frame.x_axis(),
+                &s.rev.anal_uv_domain.v_interval(),
+                &crate::curve::line::BoundedLineOptions {
+                    scale: 1.0 / cosine,
+                    dim: 3,
+                    nurb: None,
+                    inside_out: s.inside_out,
+                },
+            );
+            line.make_nurb()?;
+            s.rev.gen_curve = Some(Curve::from(line));
+            s.make_nurb(k)
+        }
+        SurfaceKind::Sphere(s) => {
+            rebuild_mass_generator(k, &mut s.base)?;
+            s.make_nurb(k)
+        }
+        SurfaceKind::Torus(s) => {
+            rebuild_mass_generator(k, &mut s.base)?;
+            s.make_nurb(k)
+        }
+        SurfaceKind::SurfOfRevolution(s) => {
+            rebuild_mass_generator(k, s)?;
+            s.make_nurb(k)
+        }
+        _ => return Ok(()),
+    };
+    rebuilt?;
+    surface.reparameterize(k, &domain)
+}
+
 /// A 2D trim moved by a [`period_shift`].
 fn shifted(
     k: &Kernel,
@@ -1464,6 +1540,12 @@ pub fn boundary_properties(
     if trims.is_empty() {
         return Ok(PreciseProperties::default());
     }
+    // Move the definition before evaluating it. Subtracting the origin from an
+    // already rounded world point loses the small curved displacement (#27205).
+    let mut local_surface = surface.clone();
+    local_mass_surface(k, &mut local_surface, origin)?;
+    let surface = &local_surface;
+    let origin = Point3::ZERO;
     let iso = IsoLine {
         surface,
         origin,
@@ -2192,11 +2274,22 @@ fn gap_closure(
         }
         loops.push(closed);
     }
-    let surface = b
+    let mut surface = b
         .face(f)?
         .surface
         .clone()
         .ok_or_else(|| SolidError::mass(OP, MassFailure::FaceWithoutSurface))?;
+    let origin_distance = face_box(k, b, f)?.min_distance(&Extent3d::from_point(origin));
+    let placement = mass_translation(origin);
+    local_mass_surface(k, &mut surface, origin)?;
+    for side in loops.iter_mut().flatten() {
+        side.vertex -= origin;
+        if let Some((curve, _, _)) = &mut side.edge {
+            curve.transform(k, &placement, None)?;
+            rebuild_mass_curve(k, curve)?;
+        }
+    }
+    let origin = Point3::ZERO;
     // continued past its domain where the face's integration continues it, so the strips
     // start on the curves the face's Green integral runs along
     let _unclamped = Unclamped::where_trims_may_leave(k, &surface, &integrated.curves)?;
@@ -2234,8 +2327,7 @@ fn gap_closure(
     };
     let missing = || null_defect(SHORT_EVALUATION);
     // the face integration's error scales: a length per extra dimension
-    let length = (10.0 * estimated_area.sqrt())
-        .max(face_box(k, b, f)?.min_distance(&Extent3d::from_point(origin)));
+    let length = (10.0 * estimated_area.sqrt()).max(origin_distance);
     let area_scale = estimated_area / 10.0;
     let mut scale = [area_scale * length; 13];
     for (i, s) in scale.iter_mut().enumerate().skip(1) {
@@ -4042,6 +4134,41 @@ mod tests {
             key_of: &|_| ObjectKey(0),
         };
         brep_mass_properties_estimated(k, b, 1e-8, request, &attrs)
+    }
+
+    #[test]
+    fn tiny_curved_bodies_far_from_origin() {
+        use crate::primitive::api_primitives::{create_cylinder, create_sphere};
+        let mut k = Kernel::default();
+        let r = 0.0075;
+        let h = 0.015;
+        let mut volumes_match = true;
+        for base in [Point3::ZERO, Point3::new(100000.0, -200000.0, 50000.0)] {
+            let cylinder = create_cylinder(&mut k, base, r, h).unwrap();
+            let sphere = create_sphere(&mut k, base, r).unwrap();
+            for (mut b, volume, centre) in [
+                (
+                    cylinder,
+                    PI * r * r * h,
+                    base + Vec3::new(0.0, 0.0, h / 2.0),
+                ),
+                (sphere, 4.0 / 3.0 * PI * r * r * r, base),
+            ] {
+                let iso_before = k.work_counters.mass_iso_evaluations();
+                let closure_before = k.work_counters.mass_closure_evaluations();
+                let result = estimated(&k, &mut b, &MassPropertyRequest::centroidal());
+                eprintln!(
+                    "iso evaluations={} closure evaluations={}",
+                    k.work_counters.mass_iso_evaluations() - iso_before,
+                    k.work_counters.mass_closure_evaluations() - closure_before
+                );
+                let m = result.unwrap();
+                eprintln!("base={base:?} volume={} centroid={:?}", m.volume, m.centroid);
+                volumes_match &= (m.volume / volume - 1.0).abs() <= 1e-9;
+                assert!((m.centroid - centre).length() <= 1e-9, "{m:?}");
+            }
+        }
+        assert!(volumes_match, "volumes must match within 1e-9 relative");
     }
 
     fn near(a: f64, b: f64, tol: f64) -> bool {
