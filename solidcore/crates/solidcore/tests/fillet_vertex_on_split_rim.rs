@@ -169,6 +169,7 @@ fn a_round_splitting_an_earlier_rounds_rim_places_its_vertex_on_their_faces_corn
 fn notched_cone_rim_round_is_independent_of_seam() {
     use solidcore::primitive::api_primitives::create_cylinder;
     use solidcore::topology::brep::mirror::transform_matrix;
+    use solidcore::topology::{edge, vertex};
     use solidcore::Transform;
 
     let build = |angle| {
@@ -192,7 +193,6 @@ fn notched_cone_rim_round_is_independent_of_seam() {
         ];
         // solid.fillet expands a pick through tangent edges. In the rotated case the
         // cone's seam splits the top rim, so both pieces must be rounded.
-        use solidcore::topology::{edge, vertex};
         let mut next = 0;
         while let Some(&e) = edges.get(next) {
             next += 1;
