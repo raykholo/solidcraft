@@ -14463,8 +14463,9 @@ fn signed_axis_view(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focused_v
         }
         Some(crate::view_compass::ViewAction::Home) => app.animate_view("home"),
         Some(crate::view_compass::ViewAction::TurnAround) => {
-            let camera = app.cam_anim.as_ref().map_or(app.cam, |animation| animation.to);
-            let _ = app.run("view.navigate", json!({"camera":camera,"action":"turn_around","fit":app.preferences.navigator_fit}));
+            // With no model, retain the camera target; otherwise use the cube arrows' pivot.
+            let pivot = (!view_bounds(app).is_empty()).then(|| navigator_controls::custom_pivot(app)).flatten();
+            navigator_controls::navigate(app, Some("turn_around"), None, None, pivot);
         }
         None => {}
     }

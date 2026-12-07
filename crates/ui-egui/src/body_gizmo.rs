@@ -671,6 +671,68 @@ mod tests {
         assert!(after_face.distance(before) < 1.0, "face click drifted from {before:?} to {after_face:?}");
     }
 
+    /// Turn Around must use the arrows' model pivot, including the signed-axes fallback.
+    #[test]
+    fn turn_around_after_pan_keeps_the_arrows_model_pivot() {
+        for body in [true, false] {
+            let mut h = boxed();
+            h.app.ui.show_browser = true;
+            h.app.animate_view("home");
+            h.settle();
+            custom(&mut h);
+            if !body {
+                h.app.view_gizmo.load(None);
+                h.frames(2);
+            }
+            let rect = h.app.viewport.rect.unwrap();
+            let at = rect.center();
+            h.call("ui.drag", json!({"x0":at.x,"y0":at.y,"x1":at.x+30.0,"y1":at.y-15.0,"button":"middle","steps":6}));
+            h.settle();
+            let center = crate::viewport::view_bounds(&h.app).center();
+            let from = h.app.cam;
+            assert!(from.target.dist(center) > 1.0);
+            let screen = |h: &crate::scenario::Harness, camera| {
+                let mut projection = crate::viewport::projection(&h.app, rect);
+                projection.cam = camera;
+                projection.vp = camera.view_proj_bounds(
+                    f64::from(rect.width() / rect.height()),
+                    &solidcraft_engine::render::view_bounds(&projection.bounds.unwrap()),
+                );
+                projection.to_screen(center).unwrap()
+            };
+            let before = screen(&h, from);
+            h.app.preferences.look_at_anim = true;
+            let at = crate::scenario::handle_at("axis_view:turn_around").unwrap();
+            for pressed in [true, false] {
+                h.frame_with(crate::test_support::pointer(at, pressed));
+            }
+            let animation = h.app.cam_anim.unwrap();
+            let drift = screen(&h, animation.to).distance(before);
+            eprintln!("body={body}: target offset={}, endpoint drift={drift} px", from.target.dist(center));
+            assert!(drift < 1.0, "Turn Around must hold the arrows' model pivot: {drift} px");
+            assert!(animation.is_screen_up_turn());
+            for fraction in [0.25, 0.5, 0.75] {
+                let (camera, _) = animation.sample(animation.start + animation.duration * fraction);
+                let at = screen(&h, camera);
+                eprintln!("body={body}: t={fraction}, drift={} px", at.distance(before));
+                assert!(rect.contains(at), "the box remains visible during the turn");
+                assert!(camera.basis().1.dist(from.basis().1) < 1e-8);
+            }
+            if body {
+                // Compare the cube's quarter turn from exactly the same panned camera.
+                h.app.cam_anim = None;
+                h.app.cam = from;
+                h.app.preferences.look_at_anim = false;
+                h.frames(2);
+                let left = crate::scenario::handle_at("navigator:control:left").unwrap();
+                h.call("ui.click", json!({"x":left.x,"y":left.y}));
+                let arrow_drift = screen(&h, h.app.cam).distance(before);
+                eprintln!("quarter-turn endpoint drift={arrow_drift} px");
+                assert!(arrow_drift < 1.0, "the quarter turn holds the same model pivot");
+            }
+        }
+    }
+
     /// #26176: Dragging on the custom Navigator orbits around the model's center by default
     /// (and around the origin when `Orbit around` is `Origin`), keeping the pivot fixed on screen.
     #[test]
