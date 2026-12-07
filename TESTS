@@ -1,0 +1,6 @@
+solidcraft-engine print_face
+solidcraft-engine easyprint
+solidcraft-engine manufacturing_intent
+solidcraft-engine slicer
+solidcraft-doc manufacturing_intent
+solidcraft-feature-print-bridges
