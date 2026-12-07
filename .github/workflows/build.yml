@@ -1,0 +1,32 @@
+name: t27029-1 test builds
+on:
+  push:
+    branches: ["t27029-1"]
+permissions:
+  contents: read
+env:
+  SOLIDCRAFT_VERSION: 0.57.0-test+42517ed78
+jobs:
+  linux:
+    name: Linux AppImage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 42517ed78813cf77f79d9a792c046ceac7cf9151
+          persist-credentials: false
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends desktop-file-utils appstream zsync
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Build and package (AppImage)
+        run: packaging/linux/package.sh --formats appimage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: solidcraft-t27029-1-42517ed78-linux-appimage
+          path: dist/release/*.AppImage
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
