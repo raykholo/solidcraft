@@ -1,0 +1,6 @@
+solidcraft-engine update_links
+solidcraft-engine component_relink
+solidcraft-doc face_anchor
+solidcraft-doc rebind
+solidcraft-doc extrude_side
+solidcraft-engine sketch_on_side
