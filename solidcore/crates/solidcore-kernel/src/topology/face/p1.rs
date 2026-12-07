@@ -3019,6 +3019,7 @@ fn complete_face_seams_edit(
             f,
             super::p4::HasSeamProblemOptions::default(),
         )?;
+        let diag_classes = format!("class_u {:?} class_v {:?}", check.class_u, check.class_v);
         let mut faces = vec![f];
         let mut seams = Vec::new();
         let mut inserted = false;
@@ -3064,6 +3065,22 @@ fn complete_face_seams_edit(
             for eu in super::p4::upward_edgeuses(b, face, false, None)? {
                 let mut trim = get_or_create_uv_trim_curve(k, b, eu)?;
                 let Some(shift) = imported_trim_shift(k, b, face, &trim)? else {
+                    if std::env::var_os("SC_DIAG_SEAM").is_some() {
+                        let t = format!("{trim:?}");
+                        eprintln!(
+                            "SC_DIAG_SEAM2 untranslatable trim on face {face:?} eu {eu:?} (faces {faces:?}, seams {seams:?}, inserted {inserted}) problem {:?} {diag_classes}\n  trim: {}",
+                            check.problem,
+                            &t[..t.len().min(1500)]
+                        );
+                        for &g in &faces {
+                            for other in super::p4::upward_edgeuses(b, g, false, None)? {
+                                let tr = get_or_create_uv_trim_curve(k, b, other)?;
+                                let sh = imported_trim_shift(k, b, g, &tr)?;
+                                let t = format!("{tr:?}");
+                                eprintln!("  face {g:?} eu {other:?} shift {sh:?} trim {}", &t[..t.len().min(700)]);
+                            }
+                        }
+                    }
                     if untranslatable_is_none {
                         return Ok(None);
                     }
