@@ -1,0 +1,4 @@
+solidcraft-engine config
+solidcraft-engine drawing_scene
+solidcraft-engine schema::config_tests
+solidcraft-doc config
