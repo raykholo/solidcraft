@@ -1,0 +1,6 @@
+solidcore-kernel topology::face::p1
+solidcore-step seam
+solidcore-step periodic
+solidcore-step revolution
+solidcraft-engine step_import
+solidcraft-kernel-solidcore rational_bspline_revolution_halves_merge_as_one_surface
