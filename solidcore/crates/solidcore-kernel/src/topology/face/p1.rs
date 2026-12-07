@@ -3072,12 +3072,26 @@ fn complete_face_seams_edit(
                             check.problem,
                             &t[..t.len().min(1500)]
                         );
+                        if let Ok(surface) = surface_deref(b, face) {
+                            if let Ok(dom) = surface.natural_uv_domain_with_nurb(k) {
+                                let cu = surface.is_closed(k, &dom, SurfParamType::U, None, false).map(|c| c.0).ok();
+                                let cv = surface.is_closed(k, &dom, SurfParamType::V, None, false).map(|c| c.0).ok();
+                                eprintln!("  surface natural domain {dom:?} closed_u {cu:?} closed_v {cv:?}");
+                            }
+                        }
                         for &g in &faces {
                             for other in super::p4::upward_edgeuses(b, g, false, None)? {
                                 let tr = get_or_create_uv_trim_curve(k, b, other)?;
                                 let sh = imported_trim_shift(k, b, g, &tr)?;
-                                let t = format!("{tr:?}");
-                                eprintln!("  face {g:?} eu {other:?} shift {sh:?} trim {}", &t[..t.len().min(700)]);
+                                let iv = tr.natural_interval();
+                                let bx = tr.calculate_tight_bounding_box(k, &iv).ok();
+                                let pts: Vec<String> = (0..=8)
+                                    .filter_map(|i| {
+                                        let t = iv.min() + (iv.max() - iv.min()) * f64::from(i) / 8.0;
+                                        tr.evaluate_point(k, t).ok().map(|p| format!("({:.6},{:.6})", p.x, p.y))
+                                    })
+                                    .collect();
+                                eprintln!("  face {g:?} eu {other:?} shift {sh:?} interval {iv:?} bounds {bx:?} pts {}", pts.join(" "));
                             }
                         }
                     }
