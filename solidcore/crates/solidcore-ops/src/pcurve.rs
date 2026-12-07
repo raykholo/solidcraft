@@ -138,7 +138,19 @@ pub fn complete_periodic_seams_noted(
             .ok_or(PeriodicSeamError::InputFaceLost(i))?;
         let Some(pieces) =
             solidcore::topology::face::p1::complete_imported_face_seams(&mut kernel, &mut body, f)
-                .map_err(PeriodicSeamError::Topology)?
+                .map_err(|e| {
+                    if std::env::var_os("SC_DIAG_SEAM").is_some() {
+                        let face = record.faces.get(i);
+                        eprintln!(
+                            "SC_DIAG_SEAM face {i} of {}: {e:?}\n  domain: {:?}\n  surface: {:.600}\n  loops: {:.900}",
+                            record.faces.len(),
+                            face.map(|f| f.domain),
+                            format!("{:?}", face.map(|f| &f.surface)),
+                            format!("{:?}", face.map(|f| f.loops.iter().map(|l| match l { Loop::Edges { edges } => edges.len(), _ => 0 }).collect::<Vec<_>>())),
+                        );
+                    }
+                    PeriodicSeamError::Topology(e)
+                })?
         else {
             continue;
         };
