@@ -1803,6 +1803,18 @@ fn skin_and_certify(
         let skin = skin_of(k, &wires, opts)?;
         let (bounds, failing) = certify(k, &skin, &wires, rails, tolerance)?;
         reached = bounds.iter().copied().fold(0.0_f64, f64::max);
+        if std::env::var_os("SC_DIAG_LOFT").is_some() {
+            let degrees: Vec<String> = wires
+                .first()
+                .map(|w| w.curves.iter().map(|c| format!("{}r{}", c.points.len(), c.is_rational())).collect())
+                .unwrap_or_default();
+            eprintln!(
+                "SC_DIAG_LOFT wires={} failing={} tol={tolerance:e} bounds={bounds:?} first-wire deg/cpts={degrees:?} max_wires={}",
+                wires.len(),
+                failing.len(),
+                opts.max_wires
+            );
+        }
         if failing.is_empty() {
             return Ok(RailedLoft {
                 skin,
