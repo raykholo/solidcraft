@@ -5010,7 +5010,9 @@ fn pattern_direction(s: &Session, p: &Value, cmd: &str, k: &str, used: bool, ref
     if direction.count.is_none() {
         direction.count = Some(row.count.to_string().into());
     }
-    if direction.spacing.is_none() {
+    if distance == PatternDistance::CountTotal {
+        direction.spacing = None;
+    } else if direction.spacing.is_none() {
         direction.spacing = Some(format!("{} mm", row.step).into());
     }
     Ok(direction)

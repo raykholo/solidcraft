@@ -348,6 +348,19 @@ pub fn reach_past(b: &Body, end: solidcore_record::Vec3, toward: solidcore_recor
         .map_err(|e| crate::KernelError::Invalid(format!("how far the body runs past its end can't be measured: {e}")))
 }
 
+/// Exact occupied width of a selection in its placed frames.
+pub fn placed_bodies_width(seeds: &[(&Body, [[f64; 4]; 4])], direction: [f64; 3]) -> Result<f64> {
+    let bodies = seeds
+        .iter()
+        .map(|(body, _)| {
+            body.ops_body_result("occupied seed width", || crate::KernelError::Failed("occupied seed width requires an exact body".into()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let placed: Vec<_> = bodies.iter().zip(seeds).map(|(body, (_, frame))| (&body.0, *frame)).collect();
+    solidcore_ops::measure::placed_bodies_width(&placed, direction)
+        .map_err(|e| crate::KernelError::Invalid(format!("cannot measure occupied seed width: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

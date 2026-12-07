@@ -5043,50 +5043,58 @@ impl EvalKey {
         });
         // An import's key of what it reads holds whatever bodies come before it already
         // ([`ImportChange`]): it has no relative form of its own.
-        let relative = reads.as_ref().filter(|(_, read)| !read.import).map(|(_, read)| {
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            "relative".hash(&mut h);
-            own_inputs(doc, vals, f, local, shared, steps, &mut h);
-            // Its own component (and any component whose body or sketch it reads) with its
-            // ancestors, not every component of the design: a component deleted or added
-            // elsewhere, or a display-only change, changes nothing it reads.
-            components.reads_digest(doc, f, st, read).hash(&mut h);
-            read.extra.hash(&mut h);
-            // The bodies it reads by name, not by where they stand: bodies before them come and go.
-            let mut names = Vec::with_capacity(read.bodies.len());
-            for &i in &read.bodies {
-                let b = st.bodies.get(i);
-                b.map(|b| (&b.name, b.key, b.feature, b.component, b.transferred)).hash(&mut h);
-                if let Some(b) = b {
-                    let owner = doc.model_body_component(b);
-                    if owner != b.component {
-                        owner.hash(&mut h);
+        let relative = reads
+            .as_ref()
+            .filter(|(_, read)| {
+                !read.import
+                    && !matches!(&f.kind, FeatureKind::Pattern {
+                pattern: crate::PatternKind::Rectangular { distance1, distance2, .. }, ..
+            } if *distance1 == crate::PatternDistance::CountTotal || *distance2 == crate::PatternDistance::CountTotal)
+            })
+            .map(|(_, read)| {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                "relative".hash(&mut h);
+                own_inputs(doc, vals, f, local, shared, steps, &mut h);
+                // Its own component (and any component whose body or sketch it reads) with its
+                // ancestors, not every component of the design: a component deleted or added
+                // elsewhere, or a display-only change, changes nothing it reads.
+                components.reads_digest(doc, f, st, read).hash(&mut h);
+                read.extra.hash(&mut h);
+                // The bodies it reads by name, not by where they stand: bodies before them come and go.
+                let mut names = Vec::with_capacity(read.bodies.len());
+                for &i in &read.bodies {
+                    let b = st.bodies.get(i);
+                    b.map(|b| (&b.name, b.key, b.feature, b.component, b.transferred)).hash(&mut h);
+                    if let Some(b) = b {
+                        let owner = doc.model_body_component(b);
+                        if owner != b.component {
+                            owner.hash(&mut h);
+                        }
                     }
+                    names.extend(b.map(|b| b.name.as_str()));
                 }
-                names.extend(b.map(|b| b.name.as_str()));
-            }
-            for id in &read.sketches {
-                id.hash(&mut h);
-                sketch_key(id).hash(&mut h);
-            }
-            // A body takes the name the feature stores for it only while no other body has it.
-            for n in &f.body_names {
-                (n, has_body(n)).hash(&mut h);
-            }
-            // A cut drops the threads of bodies it removes.
-            let read_names_set: Option<std::collections::HashSet<&str>> =
-                (names.len() > 4 && !st.threads.is_empty()).then(|| names.iter().copied().collect());
-            let mut thread_count = 0usize;
-            for t in st.threads.iter().filter(|t| match &read_names_set {
-                Some(set) => set.contains(t.body.as_str()),
-                None => names.contains(&t.body.as_str()),
-            }) {
-                hash_thread_info(t, &mut h);
-                thread_count += 1;
-            }
-            thread_count.hash(&mut h);
-            h.finish()
-        });
+                for id in &read.sketches {
+                    id.hash(&mut h);
+                    sketch_key(id).hash(&mut h);
+                }
+                // A body takes the name the feature stores for it only while no other body has it.
+                for n in &f.body_names {
+                    (n, has_body(n)).hash(&mut h);
+                }
+                // A cut drops the threads of bodies it removes.
+                let read_names_set: Option<std::collections::HashSet<&str>> =
+                    (names.len() > 4 && !st.threads.is_empty()).then(|| names.iter().copied().collect());
+                let mut thread_count = 0usize;
+                for t in st.threads.iter().filter(|t| match &read_names_set {
+                    Some(set) => set.contains(t.body.as_str()),
+                    None => names.contains(&t.body.as_str()),
+                }) {
+                    hash_thread_info(t, &mut h);
+                    thread_count += 1;
+                }
+                thread_count.hash(&mut h);
+                h.finish()
+            });
         EvalKey { whole, reached, reads, relative }
     }
 }
@@ -20843,7 +20851,7 @@ impl PatternKind {
         else {
             return Ok(1);
         };
-        if reference2.is_some() || *distance2 == crate::PatternDistance::CountTotal {
+        if reference2.is_some() {
             return pattern_count(vals, count2.as_deref().ok_or_else(|| DocError::Invalid("the second reference needs a quantity".into()))?);
         }
         if (distance2.uses_count() && count2.is_none())
@@ -20852,6 +20860,9 @@ impl PatternKind {
             || (distance2.uses_list() && spacing_list2.is_empty())
         {
             return Ok(1);
+        }
+        if *distance2 == crate::PatternDistance::CountTotal {
+            return pattern_count(vals, count2.as_deref().ok_or_else(|| DocError::Invalid("the second direction needs a quantity".into()))?);
         }
         let values = PatternRowValues {
             distance: *distance2,
@@ -23056,7 +23067,8 @@ fn pattern_total_extent(
     else {
         return Ok(resolved);
     };
-    if *distance1 != D::CountTotal && *distance2 != D::CountTotal {
+    let active_second_total = *distance2 == D::CountTotal && dir2.is_some() && count2.is_some() && extent2.is_some();
+    if *distance1 != D::CountTotal && !active_second_total {
         return Ok(resolved);
     }
     let PatternSources { bodies, placements, features, seed } = sources;
@@ -23068,9 +23080,12 @@ fn pattern_total_extent(
     if !bodies.is_empty() {
         for (i, name) in bodies.iter().enumerate() {
             let path = placements.get(i).map(Vec::as_slice);
-            let mb = body_index_for_placement(doc, st, name, path)
-                .and_then(|i| st.bodies.get(i))
-                .ok_or_else(|| DocError::Unknown(format!("body `{name}`")))?;
+            let Some(mb) = body_index_for_placement(doc, st, name, path).and_then(|i| st.bodies.get(i)) else {
+                if doc.features.iter().any(|f| f.suppressed && f.body_names.iter().any(|n| n.trim() == name.trim())) {
+                    continue;
+                }
+                return Err(DocError::Unknown(format!("body `{name}`")));
+            };
             let frame = match mirrored_placement(doc, component, mb, path)? {
                 Some((_, _, source)) => source,
                 None => crate::mat_mul(&inverse, &body_world(doc, mb)),
@@ -23079,6 +23094,9 @@ fn pattern_total_extent(
         }
     } else {
         let sources = replayed_sources(doc, features);
+        if sources.iter().any(|src| !src.suppressed && !st.bodies.iter().any(|mb| mb.feature == src.id)) {
+            return Err(DocError::Invalid("total length does not yet support feature seeds that modify an existing body (holes or joined features); use a body seed or Quantity and Pitch".into()));
+        }
         for mb in &st.bodies {
             if sources.iter().any(|src| src.id == mb.feature) {
                 seeds.push((&mb.body, crate::mat_mul(&inverse, &body_world(doc, mb))));
@@ -23086,37 +23104,36 @@ fn pattern_total_extent(
         }
     }
     if seeds.is_empty() {
-        return Err(DocError::Invalid("total length requires a seed body".into()));
+        if !bodies.is_empty() || features.iter().all(|id| doc.feature(id.0).is_some_and(|f| f.suppressed)) {
+            if *distance1 == D::CountTotal {
+                *distance1 = D::CountSpacing;
+                *spacing1 = "0 mm".into();
+            }
+            if *distance2 == D::CountTotal && dir2.is_some() && count2.is_some() && extent2.is_some() {
+                *distance2 = D::CountSpacing;
+                *spacing2 = Some("0 mm".into());
+            }
+            return Ok(resolved);
+        }
+        return Err(DocError::Invalid("total length does not yet support feature seeds that modify an existing body (holes or joined features); use a body seed or Quantity and Pitch".into()));
     }
     // Resolving Direction 1 must not complete an otherwise incomplete Direction 2.
     let mut unused_spacing: crate::Expr = "0 mm".into();
-    let second_spacing = if *distance2 == D::CountTotal { spacing2.get_or_insert_with(|| "0 mm".into()) } else { &mut unused_spacing };
-    for (distance, extent, count, dir, spacing) in
+    let second_complete = dir2.is_some() && count2.is_some() && extent2.is_some();
+    let second_spacing =
+        if *distance2 == D::CountTotal && second_complete { spacing2.get_or_insert_with(|| "0 mm".into()) } else { &mut unused_spacing };
+    for (index, (distance, extent, count, dir, spacing)) in
         [(distance1, extent1, Some(count1.as_str()), Some(*dir1), spacing1), (distance2, extent2, count2.as_deref(), *dir2, second_spacing)]
+            .into_iter()
+            .enumerate()
     {
-        if *distance != D::CountTotal {
+        if *distance != D::CountTotal || (index == 1 && !second_complete) {
             continue;
         }
         let dir = dir.ok_or_else(|| DocError::Invalid("total length requires a direction".into()))?;
         let n = pattern_count(vals, count.ok_or_else(|| DocError::Invalid("pattern count is missing".into()))?)?;
         let total = val(vals, extent.as_deref().ok_or_else(|| DocError::Invalid("total length is missing".into()))?, Kind::Length)?;
-        let invalid = |e: kernel::api::affine::AffineRefused| DocError::Invalid(e.to_string());
-        let [x, y] = solidcraft_kernel::affine::orthonormal_axes(dir.0.into(), [0.0, 1.0, 0.0]).map_err(invalid)?;
-        let [z, _] = solidcraft_kernel::affine::frame_axes(y, x).map_err(invalid)?;
-        // Columns are the query axes: this expresses a body in the direction's frame.
-        let query = [[x[0], y[0], z[0], 0.0], [x[1], y[1], z[1], 0.0], [x[2], y[2], z[2], 0.0], [0.0, 0.0, 0.0, 1.0]];
-        let mut bounds: Option<solidcraft_geom::Aabb3> = None;
-        for (body, frame) in &seeds {
-            let moved = kernel::transform_matrix(body, crate::mat_mul(&query, frame))?;
-            let bb = moved.exact_bounds()?;
-            bounds = Some(match bounds {
-                None => bb,
-                Some(old) => bb.union(&old),
-            });
-        }
-        let bb = bounds.ok_or_else(|| DocError::Invalid("total length requires a seed body".into()))?;
-        let width = solidcraft_kernel::affine::extent_along(bb.min.into(), bb.max.into(), &crate::IDENTITY, [1.0, 0.0, 0.0])
-            .map_err(|e| DocError::Invalid(format!("invalid seed bounds: {e:?}")))?;
+        let width = kernel::placed_bodies_width(&seeds, dir.0.into())?;
         let travel = total - width;
         if !total.is_finite() || total <= 0.0 || total >= 1e9 || !travel.is_finite() || travel < 0.0 || (n == 1 && travel.abs() > 1e-9) {
             return Err(DocError::Invalid("total length must fit the seed width (and equal it for one instance)".into()));

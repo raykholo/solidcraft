@@ -5521,3 +5521,26 @@ fn fillet_dialog_accepts_a_curved_display_triangle_hit() {
     assert_eq!(params["body"], "Cylinder");
     h.app.run(command, params.clone()).unwrap();
 }
+
+#[test]
+fn rectangular_pattern_total_review_editors_keep_separate_focus_and_values() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"length":40,"width":30,"height":10})).unwrap();
+    h.app.start("solid.pattern.rectangular");
+    let d = h.app.dialog.as_mut().unwrap();
+    d.extra.insert("distance1".into(), json!("count_total"));
+    d.extra.insert("distance2".into(), json!("count_total"));
+    h.frames(4);
+    let mut focus_ids = Vec::new();
+    for (id, text) in [("ui.pattern_total_length", "60 mm"), ("total_length2", "80 mm"), ("ui.pattern_total_length", "70 mm")] {
+        h.step(&json!({"click":{"handle":format!("dialog:{id}")}})).unwrap();
+        focus_ids.push(h.ctx.memory(|m| m.focused()).expect("total length expression received focus"));
+        h.step(&json!({"key":"A","cmd":true})).unwrap();
+        h.step(&json!({"text":text})).unwrap();
+        h.frames(2);
+    }
+    assert_ne!(focus_ids[0], focus_ids[1]);
+    assert_eq!(focus_ids[0], focus_ids[2]);
+    let Kind::PatternRect { extent, extent2, .. } = &h.app.dialog.as_ref().unwrap().kind else { panic!("expected rectangular pattern") };
+    assert_eq!((extent.as_str(), extent2.as_str()), ("70 mm", "80 mm"));
+}

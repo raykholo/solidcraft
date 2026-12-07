@@ -480,7 +480,8 @@ fn pattern_direction_group(app: &SolveApp, d: &mut Dialog, host: &mut impl ToolB
             }
             if distance.uses_extent() {
                 let label = if distance == PatternDistance::CountTotal { "ui.pattern_total_length" } else { extent_label };
-                enter |= render(host, [Field::positive(label, label, extent, "")]);
+                let id = if distance == PatternDistance::CountTotal && index == 1 { "total_length2" } else { label };
+                enter |= render(host, [Field::positive(id, label, extent, "")]);
             }
             if distance.uses_list() {
                 enter |=

@@ -3611,6 +3611,48 @@ fn first_places<T: Copy + Eq + std::hash::Hash>(list: &[T]) -> std::collections:
     at
 }
 
+/// Exact occupied width of placed bodies along a direction. Each body is measured
+/// in the query frame; projecting its original box would overestimate curved bodies.
+///
+/// # Errors
+/// Refuses an empty selection, an invalid direction or a body the kernel cannot measure.
+pub fn placed_bodies_width(
+    seeds: &[(&Body, crate::affine::Matrix)],
+    direction: [f64; 3],
+) -> Result<f64> {
+    let [x, y] = crate::affine::orthonormal_axes(direction, [0.0, 1.0, 0.0])?;
+    let [z, _] = crate::affine::frame_axes(y, x)?;
+    let query = [
+        [x[0], y[0], z[0], 0.0],
+        [x[1], y[1], z[1], 0.0],
+        [x[2], y[2], z[2], 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let mut bounds = Extent3d::default();
+    for (body, frame) in seeds {
+        let moved = body.copy()?;
+        moved.transform(&crate::affine::then(frame, &query)?)?;
+        let (lo, hi) = moved.bounds()?;
+        bounds.add_point(Vec3::from_array(lo));
+        bounds.add_point(Vec3::from_array(hi));
+    }
+    if !bounds.is_defined() {
+        return Err(Error::Argument);
+    }
+    crate::affine::extent_along(
+        bounds.min().to_array(),
+        bounds.max().to_array(),
+        &[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        [1.0, 0.0, 0.0],
+    )
+    .map_err(|_| Error::Argument)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

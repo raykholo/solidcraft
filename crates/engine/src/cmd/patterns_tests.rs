@@ -8428,3 +8428,85 @@ fn rectangular_pattern_zero_direction_gives_clear_error() {
         .to_string();
     assert!(err2.contains("second pattern direction must be non-zero and finite"), "{err2}");
 }
+
+#[test]
+fn patterns_total_review_does_not_save_a_fabricated_pitch() {
+    let (_, s) = rectangular_offsets(json!({
+        "dir1": [1, 0, 0], "distance1": "count_total", "count1": 3, "extent1": "59.74 mm"
+    }));
+    let solidcraft_doc::FeatureKind::Pattern { pattern: solidcraft_doc::PatternKind::Rectangular { spacing1, .. }, .. } =
+        &s.doc.features.last().unwrap().kind
+    else {
+        panic!("no pattern")
+    };
+    // The required legacy field uses zero when no pitch was supplied. It must
+    // never retain total / (count - 1), which would span 69.74 mm on mode change.
+    assert_eq!(spacing1.as_str(), "0");
+}
+
+#[test]
+fn patterns_total_review_suppressed_body_keeps_other_copies() {
+    let mut s = Session::default();
+    let a = run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "A"}));
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "B"}));
+    run(
+        &mut s,
+        "solid.pattern.rectangular",
+        json!({"bodies": ["A", "B"], "dir1": [1, 0, 0], "distance1": "count_total", "count1": 3, "extent1": "60 mm"}),
+    );
+    let pattern = s.doc.features.last().unwrap().id;
+    run(&mut s, "timeline.suppress", json!({"feature": a["feature"], "suppressed": true}));
+    let result = s.model.result(pattern).unwrap();
+    assert!(result.error.is_none(), "{result:?}");
+    assert!(result.warning.as_deref().is_some_and(|w| w.contains("A")), "{result:?}");
+    assert_eq!(s.model.state().bodies.len(), 3);
+}
+
+#[test]
+fn patterns_total_review_incomplete_second_direction_is_omitted() {
+    for missing in 0..3 {
+        let (_, mut s) = rectangular_offsets(json!({"dir1": [1, 0, 0], "count1": 3, "spacing1": 25}));
+        let solidcraft_doc::FeatureKind::Pattern { pattern, .. } = &mut s.doc.features.last_mut().unwrap().kind else { panic!("no pattern") };
+        let solidcraft_doc::PatternKind::Rectangular { dir2, count2, distance2, extent2, .. } = pattern else { panic!("no rectangle") };
+        *distance2 = solidcraft_doc::PatternDistance::CountTotal;
+        *dir2 = (missing != 0).then_some(solidcraft_doc::Dir(cad_values::Vec3::Y));
+        *count2 = (missing != 1).then(|| "3".into());
+        *extent2 = (missing != 2).then(|| "60 mm".into());
+        let solidcraft_doc::FeatureKind::Pattern { pattern, .. } = &s.doc.features.last().unwrap().kind else { panic!("no pattern") };
+        assert_eq!(pattern.rectangular_columns(&s.doc.evaluation_values()).unwrap(), 1);
+        assert_eq!(solidcraft_doc::pattern_matrices(&s.doc, &s.model.state(), pattern).unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn patterns_total_review_seed_edit_invalidates_relative_copies() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":10,"width":10,"height":10,"body_name":"Cube"}));
+    let edit = run(&mut s, "solid.scale", json!({"bodies":["Cube"],"origin":[0,0,0],"factor":1}));
+    run(&mut s, "solid.pattern.rectangular", json!({"bodies":["Cube"],"dir1":[1,0,0],"distance1":"count_total","count1":3,"extent1":"60 mm"}));
+    run(&mut s, "timeline.edit", json!({"feature":edit["feature"],"set":{"factor":"2"}}));
+    let boxes = body_boxes(&mut s);
+    assert_eq!(boxes.len(), 3);
+    let high = boxes.iter().map(|b| b[1][0]).fold(f64::NEG_INFINITY, f64::max);
+    assert!((high - 60.0).abs() < 1e-6, "{boxes:?}");
+    let mut starts: Vec<_> = boxes.iter().map(|b| b[0][0]).collect();
+    starts.sort_by(f64::total_cmp);
+    for (got, expected) in starts.iter().zip([0.0, 20.0, 40.0]) {
+        assert!((got - expected).abs() < 1e-6, "{boxes:?}");
+    }
+    assert!(boxes.iter().all(|b| (b[1][0] - b[0][0] - 20.0).abs() < 1e-6), "{boxes:?}");
+}
+
+#[test]
+fn patterns_total_review_hole_seed_names_the_unsupported_case() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":40,"width":30,"height":10,"body_name":"Plate"}));
+    run(&mut s, "solid.hole", json!({"position":[10,15,10],"diameter":5,"depth":10,"name":"Hole1"}));
+    let result =
+        s.execute("solid.pattern.rectangular", &json!({"features":["Hole1"],"dir1":[1,0,0],"distance1":"count_total","count1":2,"extent1":"20 mm"}));
+    let message = match result {
+        Err(e) => e.to_string(),
+        Ok(_) => s.model.results.last().and_then(|r| r.error.clone()).unwrap_or_default(),
+    };
+    assert!(message.contains("holes or joined features"), "{message}");
+}

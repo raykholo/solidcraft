@@ -445,6 +445,7 @@ pub use measure::measure_many;
 pub use measure::measure_mass;
 pub use measure::measure_mass_many;
 pub use measure::past_plane_by_box_or_vertex;
+pub use measure::placed_bodies_width;
 pub use measure::reach_past;
 pub use measure::reaches_past_plane;
 pub use meshbody::MAX_TRIANGLES;
