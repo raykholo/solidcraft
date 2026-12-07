@@ -3236,10 +3236,13 @@ fn end_trim_on_seam(k: &Kernel, b: &mut Brep, face: FaceId, eu: EdgeuseId) -> Re
                     || rest.abs() <= round
                     || past.signum() == rest.signum()
                 {
-                    // the end on the line, the trim on one side of it, or not finite
+                    if std::env::var_os("SC_DIAG_SEAM").is_some() && past.abs() > round {
+                        eprintln!("SC_DIAG_END eu {eu:?} dir {dir:?} at {at} end_at {end_at} line {line} past {past:e} rest {rest} round {round:e}: skip (same side or on line)");
+                    }
                     continue;
                 }
                 if !surface.is_closed(k, &domain, dir, None, false)?.0 {
+                    if std::env::var_os("SC_DIAG_SEAM").is_some() { eprintln!("SC_DIAG_END eu {eu:?} dir {dir:?} past {past:e}: skip (not closed)"); }
                     continue;
                 }
                 // Bisect to the crossing; `far` stays on the rest's side of the line.
@@ -3257,12 +3260,14 @@ fn end_trim_on_seam(k: &Kernel, b: &mut Brep, face: FaceId, eu: EdgeuseId) -> Re
                 }
                 let cut = Extent1d::from_min_max(at.min(far), at.max(far));
                 let Some(hull) = crate::topology::brep::p1::uv_hull_over(&trim, &cut)? else {
+                    if std::env::var_os("SC_DIAG_SEAM").is_some() { eprintln!("SC_DIAG_END eu {eu:?} dir {dir:?} past {past:e} cut {cut:?}: skip (no hull)"); }
                     continue;
                 };
                 // how far the hull reaches onto the rest's side of the line
                 let beyond = hull.iter().fold(f64::NEG_INFINITY, |reach, (p, err)| {
                     reach.max(rest.signum() * (along(*p) - line) + err)
                 });
+                if std::env::var_os("SC_DIAG_SEAM").is_some() { eprintln!("SC_DIAG_END eu {eu:?} dir {dir:?} at {at} end_at {end_at} line {line} past {past:e} rest {rest} far {far} beyond {beyond:e} round {round:e} whole {whole:?}"); }
                 if beyond > round {
                     continue;
                 }
@@ -3282,6 +3287,7 @@ fn end_trim_on_seam(k: &Kernel, b: &mut Brep, face: FaceId, eu: EdgeuseId) -> Re
             (keep_min, keep_max.min(far))
         };
         if lo.partial_cmp(&hi) != Some(Ordering::Less) {
+            if std::env::var_os("SC_DIAG_SEAM").is_some() { eprintln!("SC_DIAG_END eu {eu:?} cut lo {lo} hi {hi}: skip (empty)"); }
             continue;
         }
         let mut cut = trim.copy(k)?;
@@ -3293,7 +3299,9 @@ fn end_trim_on_seam(k: &Kernel, b: &mut Brep, face: FaceId, eu: EdgeuseId) -> Re
             cut.trim(k, &mut piece, TrimMode::Notify)?;
         }
         cut.edit_parameterization(k, &whole)?;
-        if on_edge_within(k, b, face, eu, &cut, tolerance)? {
+        let ok = on_edge_within(k, b, face, eu, &cut, tolerance)?;
+        if std::env::var_os("SC_DIAG_SEAM").is_some() { eprintln!("SC_DIAG_END eu {eu:?} cut lo {lo} hi {hi} tolerance {tolerance:e} kind {} on_edge {ok}", if matches!(trim.kind(), CurveKind::BSpline(_)) {"bspline"} else {"other"}); }
+        if ok {
             (keep_min, keep_max) = (lo, hi);
             kept = Some(cut);
         }
