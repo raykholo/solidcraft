@@ -18,7 +18,7 @@ use crate::ui_kit;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Then {
     /// Update Links (`component.update_links`, off the window thread).
-    UpdateLinks,
+    UpdateLinks(Option<Vec<u64>>),
     /// Open Linked Design: open this file.
     OpenLinked(String),
     /// Reload from file: read this point cloud's file again (`pointcloud.reload`, off the window
@@ -55,14 +55,26 @@ pub(crate) fn blocked_hosts<'a>(links: impl IntoIterator<Item = &'a Value>) -> V
 
 /// Update Links from the toolbar: ask first when a link is on a server not allowed yet.
 pub(crate) fn update_links(app: &mut SolveApp) {
+    update_links_for(app, None);
+}
+
+/// Update only these components, or all links when no subset is given.
+pub(crate) fn update_links_for(app: &mut SolveApp, components: Option<Vec<u64>>) {
     let hosts = match app.session.execute("component.links", &serde_json::json!({})) {
-        Ok(links) => blocked_hosts(links["links"].as_array().into_iter().flatten()),
+        Ok(links) => blocked_hosts(
+            links["links"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|link| components.as_ref().is_none_or(|ids| link["component"].as_u64().is_some_and(|id| ids.contains(&id)))),
+        ),
         Err(_) => Vec::new(),
     };
+    let then = Then::UpdateLinks(components);
     if hosts.is_empty() {
-        run(app, Vec::new(), Then::UpdateLinks);
+        run(app, Vec::new(), then);
     } else {
-        app.network_prompt = Some(NetworkPrompt { hosts, then: Then::UpdateLinks });
+        app.network_prompt = Some(NetworkPrompt { hosts, then });
     }
 }
 
@@ -102,8 +114,11 @@ pub(crate) fn reload_cloud(app: &mut SolveApp, cloud: u64, source: &str) {
 /// Run the action with `hosts` allowed for it alone.
 fn run(app: &mut SolveApp, hosts: Vec<String>, then: Then) {
     match then {
-        Then::UpdateLinks => {
+        Then::UpdateLinks(components) => {
             let mut request = crate::file_load::Request::new("", crate::file_load::Kind::UpdateLinks);
+            if let Some(components) = components {
+                request.options.insert("components".into(), serde_json::json!(components));
+            }
             request.allow_hosts = hosts;
             let _ = crate::file_load::begin_request(app, request);
         }
