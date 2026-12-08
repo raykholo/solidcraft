@@ -136,6 +136,7 @@ pub(crate) fn derive(b: &ModelBody, o: &NamingOrigin, lineage: &Lineage) -> Opti
     let adjacent = adjacency(h);
     let legacy = lineage.pieces.as_ref().and_then(|_| former_pieces(&named, &adjacent, by_place(&o.feature, &centres)));
     let names = qualify_at(named, &adjacent, by_place(&o.feature, &centres));
+    let names = symmetric_thicken_former_names(names, o, h, &operands, &centres);
     let names = fold_cap_pieces(names, &parents, &lineage.cap_pieces);
     Some(match lineage.pieces.as_deref() {
         Some(pieces) => split_pieces(names, &parents, legacy.as_deref(), pieces, fid, &centres),
@@ -166,6 +167,7 @@ pub(crate) fn derive_exact_no_mesh(b: &ModelBody, o: &NamingOrigin, lineage: &Li
     let adjacent = adjacency(h);
     let legacy = lineage.pieces.as_ref().and_then(|_| former_pieces(&named, &adjacent, by_place(&o.feature, &centres)));
     let names = qualify_at(named, &adjacent, by_place(&o.feature, &centres));
+    let names = symmetric_thicken_former_names(names, o, h, &operands, &centres);
     if needed_centres.get() {
         return None;
     }
@@ -175,6 +177,43 @@ pub(crate) fn derive_exact_no_mesh(b: &ModelBody, o: &NamingOrigin, lineage: &Li
         None => names,
     };
     (!needed_centres.get()).then_some(names)
+}
+
+/// Before side-aware symmetric Thicken history, both skins were offsets, numbered
+/// together by the ordinary piece rule. Reconstruct that rule on the same exact
+/// face indices so saved references still select the same skin. Copies propagate
+/// synonyms together with their instance suffix in `OperandNames::face`.
+fn symmetric_thicken_former_names(
+    mut names: Names,
+    o: &NamingOrigin,
+    history: &History,
+    operands: &[OperandNames<'_>],
+    centres: &dyn Fn() -> Vec<Vec3>,
+) -> Names {
+    if !matches!(o.feature.kind, crate::FeatureKind::Thicken { symmetric: true, .. }) {
+        return names;
+    }
+    let former: Option<Vec<Named>> = history
+        .faces
+        .iter()
+        .map(|face| {
+            let mut face = face.clone();
+            for origin in &mut face.origins {
+                if let FaceOrigin::Face { operand, face } = *origin {
+                    *origin = FaceOrigin::Offset { operand, face };
+                }
+            }
+            from_origins(&face, operands, o.feature.id)
+        })
+        .collect();
+    let Some(former) = former else { return names };
+    let former = qualify_at(former, &adjacency(history), by_place(&o.feature, centres));
+    for ((current, info), old) in names.faces.iter().zip(&mut names.info).zip(former.faces.iter()) {
+        if old != current && !info.synonyms.contains(old) {
+            info.synonyms.push(old.clone());
+        }
+    }
+    names
 }
 
 /// What starts the role of a piece of a Split Face (`F7:split:in`): no face has it.

@@ -2356,3 +2356,44 @@ fn a_round_lists_every_edge_an_upstream_edit_removed() {
     run(&mut s, "timeline.redefine", json!({"feature": "Round", "command": "solid.fillet", "params": params}));
     assert_eq!(error(&s, "Round"), None);
 }
+
+/// Reopen a saved shell selecting both skins by their names before the side-aware
+/// symmetric Thicken history. Copying must carry these historical names too.
+#[test]
+fn saved_symmetric_thicken_skin_names_survive_a_copy_and_reopen() {
+    let mut s = Session::default();
+    for (command, params) in [
+        ("sketch.create", json!({"plane": "XY", "name": "Low"})),
+        ("sketch.line", json!({"points": [[20, 0], [-20, 0]]})),
+        ("sketch.finish", json!({})),
+        ("sketch.create", json!({"plane": {"origin": [0, 0, 50], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "High"})),
+        ("sketch.line", json!({"points": [[0, 20], [0, -20]]})),
+        ("sketch.finish", json!({})),
+        ("surface.loft", json!({"sections": [{"sketch": "Low", "curves": ["l1"]}, {"sketch": "High", "curves": ["l1"]}]})),
+        ("surface.thicken", json!({"bodies": ["Body1"], "thickness": "3 mm", "symmetric": true, "body_name": "Vane"})),
+        ("solid.move", json!({"bodies": ["Vane"], "angle": "90 deg", "origin": [0, 0, 25], "copy": true})),
+    ] {
+        run(&mut s, command, params);
+    }
+    let mut saved: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    saved["features"].as_array_mut().unwrap().push(json!({
+        "id": 6, "name": "SavedShell", "type": "shell", "suppressed": false,
+        "body": "Vane (2)", "thickness": "3 mm",
+        "faces": [[0, 0, 25], [0, 0, 25]],
+        "face_names": ["F4:inner(F3:side:l1)#1@F5.1", "F4:inner(F3:side:l1)#2@F5.1"]
+    }));
+    saved["next_id"] = json!(7);
+    let mut cold = Session::new(solidcraft_doc::Document::from_json(&saved.to_string()).unwrap());
+    run(&mut cold, "model.faces", json!({"body": "Vane (2)"}));
+    assert_eq!(error(&cold, "SavedShell"), None);
+    let state = cold.model.state();
+    let body = state.body("Vane (2)").unwrap();
+    assert!(solidcraft_kernel::measure(&body.body).unwrap().volume > 0.0);
+    run(&mut cold, "solid.shell", json!({
+        "body": "Vane", "faces": ["F4:inner(F3:side:l1)#2", "F4:inner(F3:side:l1)#1"], "thickness": "3 mm"
+    }));
+    // The Boolean regression separately asserts the join. Observe its result here to
+    // distinguish a remaining geometry failure from lost saved references.
+    let join = cold.execute("solid.combine", &json!({"target": "Vane", "tools": ["Vane (2)"], "operation": "join"}));
+    eprintln!("vane join after restoring saved skin names: {join:?}");
+}
