@@ -1793,3 +1793,14 @@ fn a_needle_folded_onto_its_neighbours_side_is_refused_as_facets() {
         assert_volume(&mut k, &mut { result.body }, 1000., 1e-6);
     }
 }
+
+/// The geometry gate counts triangle field reads as well as coordinate operations.
+/// Keep the fitting-budget choice and the facet-axis calculation in their layers.
+#[test]
+fn reconstruction_delegates_triangle_axes_to_solidcore() {
+    let source = include_str!("mod.rs");
+    let body = source.split("pub(crate) fn reconstruct_with_diagnostics(").nth(1).unwrap().split("fn check_edge_uses(").next().unwrap();
+    assert!(body.contains("cad_geom::vector::triangle_axis("));
+    assert!(!body.contains(".cross("));
+    assert_eq!(body.matches("mesh.triangles").count(), 1);
+}

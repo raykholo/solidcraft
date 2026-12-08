@@ -85,7 +85,11 @@ pub const EFF_ZERO_SQ: f64 = 1.0e-24;
 #[must_use]
 #[inline]
 pub fn non_negative_sqrt(x: f64) -> f64 {
-    if x <= 0.0 { 0.0 } else { crate::det::sqrt(x) }
+    if x <= 0.0 {
+        0.0
+    } else {
+        crate::det::sqrt(x)
+    }
 }
 
 /// `v` divided by `sqrt(len_sq)`, its squared length; `v` itself when that is already 1 to within
@@ -298,4 +302,35 @@ pub fn with_sense_of(v: [f64; 3], like: [f64; 3], zero_sq: f64) -> Option<[f64; 
     let scale = |v: [f64; 3]| scaled(v, 1.0 / v[0].abs().max(v[1].abs()).max(v[2].abs()));
     let anti = parallel_sense(scale(v), scale(like), 0.0, zero_sq).1?;
     Some(if anti { [-v[0], -v[1], -v[2]] } else { v })
+}
+
+/// An unoriented triangle axis, its rounded grouping key, and twice its area.
+pub struct TriangleAxis {
+    /// Canonical unit normal, independent of winding.
+    pub direction: [f64; 3],
+    /// Direction rounded at a scale of ten million for grouping.
+    pub key: (i64, i64, i64),
+    /// Cross-product length (twice the triangle area).
+    pub weight: f64,
+}
+
+/// The canonical normal used to group source facets by plane direction.
+/// Returns `None` when the cross-product length is not finite or at most `1e-9`.
+#[must_use]
+pub fn triangle_axis([a, b, c]: [[f64; 3]; 3]) -> Option<TriangleAxis> {
+    let v = cross(sub(b, a), sub(c, a));
+    let length = crate::det::sqrt(length_squared(v));
+    if !(length > 1e-9 && length.is_finite()) {
+        return None;
+    }
+    let mut n = v.map(|x| x / length);
+    if n[0] < -1e-8 || (n[0].abs() <= 1e-8 && (n[1] < -1e-8 || (n[1].abs() <= 1e-8 && n[2] < 0.))) {
+        n = n.map(|x| -x);
+    }
+    let [x, y, z] = n.map(|x| (x * 1e7).round() as i64);
+    Some(TriangleAxis {
+        direction: n,
+        key: (x, y, z),
+        weight: length,
+    })
 }

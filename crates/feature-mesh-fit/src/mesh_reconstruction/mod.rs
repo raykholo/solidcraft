@@ -130,13 +130,13 @@ pub(crate) fn reconstruct_with_diagnostics(
     let mesh = weld(positions, triangles, tolerance)?;
     let mut edges: BTreeMap<(u32, u32), (usize, i32)> = BTreeMap::new();
     let mut axes: BTreeMap<(i64, i64, i64), (Vec3, f64)> = BTreeMap::new();
-    for &[a, b, c] in &mesh.triangles {
+    let triangles = &mesh.triangles;
+    for &[a, b, c] in triangles {
         let (Some(pa), Some(pb), Some(pc)) = (mesh.positions.get(a as usize), mesh.positions.get(b as usize), mesh.positions.get(c as usize)) else {
             return Err(invalid("triangle refers to a missing vertex").into());
         };
-        let cross = (*pb - *pa).cross(*pc - *pa);
         // Welding dropped the triangles of no area.
-        let Some(mut n) = normalize(cross) else {
+        let Some(axis) = cad_geom::vector::triangle_axis([pa.to_array(), pb.to_array(), pc.to_array()]) else {
             return Err(invalid("degenerate triangle").into());
         };
         for (a, b) in [(a, b), (b, c), (c, a)] {
@@ -144,15 +144,12 @@ pub(crate) fn reconstruct_with_diagnostics(
             entry.0 += 1;
             entry.1 += if a < b { 1 } else { -1 };
         }
-        if n.x < -1e-8 || (n.x.abs() <= 1e-8 && (n.y < -1e-8 || (n.y.abs() <= 1e-8 && n.z < 0.))) {
-            n = -n;
-        }
-        let key = ((n.x * 1e7).round() as i64, (n.y * 1e7).round() as i64, (n.z * 1e7).round() as i64);
-        let entry = axes.entry(key).or_insert((n, 0.));
-        entry.1 += cross.length();
+        let [x, y, z] = axis.direction;
+        let entry = axes.entry(axis.key).or_insert((Vec3::new(x, y, z), 0.));
+        entry.1 += axis.weight;
     }
     check_edge_uses(&mesh, &edges)?;
-    if mesh.triangles.len() > MAX_ANALYTIC_TRIANGLES {
+    if triangles.len() > MAX_ANALYTIC_TRIANGLES {
         return Ok(MeshReconstruction { body: faceted::build(k, &mesh)?, kind: ReconstructionKind::Faceted });
     }
     let mut axes: Vec<_> = axes.into_values().collect();

@@ -11,6 +11,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+cad-geom = { workspace = true }
 spade = { workspace = true }
 solidcore = { workspace = true, optional = true }
 solidcore-convert = { workspace = true, optional = true }

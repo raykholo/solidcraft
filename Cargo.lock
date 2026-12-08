@@ -6649,6 +6649,7 @@ dependencies = [
 name = "solidcraft-feature-mesh-fit"
 version = "0.58.3"
 dependencies = [
+ "cad-geom",
  "cad-values",
  "rayon",
  "serde",
