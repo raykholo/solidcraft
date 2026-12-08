@@ -8488,7 +8488,9 @@ fn patterns_total_review_suppressed_body_keeps_other_copies() {
 fn patterns_total_review_incomplete_second_direction_is_omitted() {
     for missing in 0..3 {
         let (_, mut s) = rectangular_offsets(json!({"dir1": [1, 0, 0], "count1": 3, "spacing1": 25}));
-        let solidcraft_doc::FeatureKind::Pattern { pattern, .. } = &mut Arc::make_mut(&mut s.doc).features.last_mut().unwrap().kind else { panic!("no pattern") };
+        let solidcraft_doc::FeatureKind::Pattern { pattern, .. } = &mut Arc::make_mut(&mut s.doc).features.last_mut().unwrap().kind else {
+            panic!("no pattern")
+        };
         let solidcraft_doc::PatternKind::Rectangular { dir2, count2, distance2, extent2, .. } = pattern else { panic!("no rectangle") };
         *distance2 = solidcraft_doc::PatternDistance::CountTotal;
         *dir2 = (missing != 0).then_some(solidcraft_doc::Dir(cad_values::Vec3::Y));
