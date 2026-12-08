@@ -2777,12 +2777,12 @@ pub(crate) fn mass_units() -> Vec<&'static str> {
 
 /// The window system choices (`Prefs::window_system`, #3083).
 pub const WINDOW_SYSTEMS: &[&str] = &["auto", "wayland", "x11"];
-/// winit's issue for dropping files onto a window on native Wayland, which the note links to.
-pub const WAYLAND_DROP_ISSUE: &str = "https://github.com/rust-windowing/winit/issues/1881";
 
 /// Linux: Graphics › Window system (#3083). It applies at the next start; the note under it says
 /// which one is running now, and when native Wayland is in use or chosen, that some features are
-/// limited there, linking to [`WAYLAND_DROP_ISSUE`].
+/// limited there and names them: our winit has no file drop on Wayland (`vendor/winit` only
+/// sends `DroppedFile` from its X11, macOS and Windows backends), and an app can't move the
+/// pointer there (`Needs::CursorWarp`).
 #[cfg(target_os = "linux")]
 fn window_system_row(app: &mut SolveApp, ui: &mut egui::Ui, label_width: f32) {
     let t = Tokens::get();
@@ -2821,10 +2821,7 @@ fn window_system_row(app: &mut SolveApp, ui: &mut egui::Ui, label_width: f32) {
     });
     let choice = app.preferences.window_system.as_str();
     if choice == "wayland" || (choice == "auto" && app.services.window_system == Some("wayland")) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(tr!(app, "settings.window_system_wayland_limited")).size(t.font_small).color(t.warning));
-            ui.hyperlink_to(egui::RichText::new(tr!(app, "settings.window_system_details")).size(t.font_small), WAYLAND_DROP_ISSUE);
-        });
+        ui.label(egui::RichText::new(tr!(app, "settings.window_system_wayland_limited_list")).size(t.font_small).color(t.warning));
     }
 }
 

@@ -1,0 +1,26 @@
+{
+  "en": {
+    "settings.window_system_wayland_limited_list": "Not available on native Wayland: dropping files onto the window, and the pointer wrapping at the screen edge during an orbit drag. Choose X11 to use them."
+  },
+  "de": {
+    "settings.window_system_wayland_limited_list": "Unter nativem Wayland nicht verfügbar: Dateien auf das Fenster ziehen und das Umspringen des Mauszeigers am Bildschirmrand beim Orbit-Ziehen. Wählen Sie X11, um sie zu nutzen."
+  },
+  "ja": {
+    "settings.window_system_wayland_limited_list": "ネイティブ Wayland では利用できません: ウィンドウへのファイルのドロップと、オービットのドラッグ中に画面の端でポインターが反対側へ移動する動作。使うには X11 を選んでください。"
+  },
+  "ko": {
+    "settings.window_system_wayland_limited_list": "네이티브 Wayland에서는 사용할 수 없습니다: 창에 파일 끌어다 놓기, 궤도 회전 드래그 중 화면 가장자리에서 포인터가 반대편으로 이동하는 동작. 사용하려면 X11을 선택하세요."
+  },
+  "zh": {
+    "settings.window_system_wayland_limited_list": "原生 Wayland 下不可用：将文件拖放到窗口，以及环绕拖动时指针在屏幕边缘回绕。选择 X11 即可使用。"
+  },
+  "vi": {
+    "settings.window_system_wayland_limited_list": "Không có trên Wayland gốc: thả tệp vào cửa sổ và con trỏ quay vòng ở mép màn hình khi kéo xoay quanh. Chọn X11 để dùng."
+  },
+  "ar": {
+    "settings.window_system_wayland_limited_list": "غير متاح على Wayland الأصلي: إسقاط الملفات على النافذة، وانتقال المؤشر إلى الحافة المقابلة للشاشة أثناء سحب التدوير. اختر X11 لاستخدامها."
+  },
+  "he": {
+    "settings.window_system_wayland_limited_list": "לא זמין ב־Wayland מקורי: גרירת קבצים אל החלון, וקפיצת המצביע לקצה השני של המסך בזמן גרירת סיבוב. בחרו X11 כדי להשתמש בהם."
+  }
+}
