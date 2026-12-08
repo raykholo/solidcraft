@@ -2,7 +2,7 @@
   "id": "pointer-dot",
   "name": "Pointer dot",
   "version": "1.0.0",
-  "description": "A dot follows the pointer and changes colour when clicked.",
+  "description": "A dot follows the pointer; resting at its corner spot, it changes colour when clicked.",
   "capabilities": [
     "shaders@0.3"
   ],
