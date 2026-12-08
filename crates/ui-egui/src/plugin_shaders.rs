@@ -231,7 +231,12 @@ pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, Strin
     let read = |file: &str, max: usize| read_file(&dir.join(file), max);
     let source = read(&shader.source, solidcraft_engine::plugin::shader::MAX_SOURCE_BYTES)?;
     let source = String::from_utf8(source).map_err(|_| format!("{} is not UTF-8 text", shader.source))?;
-    let compiled = solidcraft_engine::plugin::shader::compile(shader, &source).map_err(|e| e.to_string())?;
+    let compiled = if manifest.capabilities.iter().any(|cap| cap == "shaders@0.3") {
+        solidcraft_engine::plugin::shader::compile_with_frame(shader, &source)
+    } else {
+        solidcraft_engine::plugin::shader::compile(shader, &source)
+    }
+    .map_err(|e| e.to_string())?;
     let side = limit.min(solidcraft_engine::plugin::shader::MAX_TEXTURE_SIDE);
     let max = solidcraft_engine::plugin::shader::MAX_TEXTURE_BYTES;
     let mut notes = Vec::new();
@@ -397,13 +402,29 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         }
         None => (0.0, [0.0, 0.0], false),
     };
-    let uniforms = host_uniforms(size, time, ppp, &app.cam, tokens, (step, grid), settings);
+    let legacy = host_uniforms(size, time, ppp, &app.cam, tokens, (step, grid), settings);
+    let frame = frame_values(&ctx, Some(rect));
+    let Ok(uniforms) = frame.uniforms(&legacy, active.shader.kind) else { return };
     let key = (ctx.viewport_id(), app.viewport.scene_slot());
     let state = &mut app.plugin_shaders;
     let Some(active) = state.active.as_mut() else { return };
     free(&rs, active.targets.take_stale(now, TARGET_KEEP_SECS));
     let Some(id) = draw(&rs, active, key, now, size, &uniforms, stepping) else { return };
     painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+}
+
+/// Read pointer input only for an enabled view effect. Other shader kinds pass no view.
+pub(crate) fn frame_values(ctx: &egui::Context, view: Option<egui::Rect>) -> solidcraft_engine::plugin::shader::FrameValues {
+    let pointer = view.map_or([-1.0; 2], |rect| {
+        let ppp = ctx.pixels_per_point();
+        ctx.input(|i| {
+            i.pointer.hover_pos().filter(|p| i.focused && rect.contains(*p)).map_or([-1.0; 2], |p| {
+                let position = (p - rect.min) * ppp;
+                [position.x, position.y]
+            })
+        })
+    });
+    solidcraft_engine::plugin::shader::FrameValues { pointer, clicks: 0, reduced_motion: solidcraft_theme::panel_motion_duration(ctx, false) == 0.0 }
 }
 
 /// A plugin turned off after its background was drawn, or while it loads, drops it, saying so once.
@@ -644,7 +665,7 @@ fn build(rs: &egui_wgpu::RenderState, key: &str, loaded: Loaded) -> Result<Activ
     let step = loaded.state.map(|_| make_pipeline(device, &module, &pipeline_layout, "sc_state_fragment", FORMAT_STATE));
     let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("sc_plugin_background"),
-        size: solidcraft_engine::plugin::shader::HOST_UNIFORM_BYTES as u64,
+        size: solidcraft_engine::plugin::shader::FRAME_HOST_UNIFORM_BYTES as u64,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -1001,6 +1022,55 @@ mod tests {
         assert!(h.app.plugin_shaders.loading.is_some(), "another plugin's removal leaves it");
         super::forget(&mut h.app, "dusk");
         assert!(h.app.plugin_shaders.loading.is_none());
+    }
+
+    #[test]
+    fn frame_inputs_are_available_to_loaded_backgrounds() {
+        let h = crate::scenario::Harness::new();
+        let dir = own_plugin(&h, true);
+        let path = dir.join("plugin.json");
+        let manifest = std::fs::read_to_string(&path).unwrap().replace("shaders@0.2", "shaders@0.3");
+        std::fs::write(path, manifest).unwrap();
+        std::fs::write(dir.join("own.wgsl"), "fn background(px: ScPixel) -> vec4<f32> { return vec4<f32>(sc.pointer, sc.reduced_motion, 1.0); }")
+            .unwrap();
+        let loaded = super::load(dir.to_string_lossy().into_owned(), "own/own".into(), Default::default(), 512).unwrap();
+        assert!(loaded.wgsl.contains("reduced_motion"));
+    }
+
+    #[test]
+    fn frame_inputs_follow_view_pixels_focus_and_motion_setting() {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(2.0);
+        let view = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 100.0));
+        let mut output = ctx.run_pass(
+            egui::RawInput { focused: true, events: vec![egui::Event::PointerMoved(egui::pos2(30.0, 50.0))], ..Default::default() },
+            |ctx| {
+                let frame = super::frame_values(ctx, Some(view));
+                assert_eq!(frame.pointer, [40.0, 60.0]);
+                assert_eq!(super::frame_values(ctx, None).pointer, [-1.0; 2]);
+            },
+        );
+        output.textures_delta.clear();
+        let mut output = ctx.run_pass(egui::RawInput { focused: false, ..Default::default() }, |ctx| {
+            assert_eq!(super::frame_values(ctx, Some(view)).pointer, [-1.0; 2]);
+        });
+        output.textures_delta.clear();
+        let mut output = ctx.run_pass(
+            egui::RawInput { focused: true, events: vec![egui::Event::PointerMoved(egui::pos2(500.0, 500.0))], ..Default::default() },
+            |ctx| {
+                assert_eq!(super::frame_values(ctx, Some(view)).pointer, [-1.0; 2]);
+                ctx.global_style_mut(|s| s.animation_time = 0.0);
+                let frame = super::frame_values(ctx, None);
+                use solidcraft_engine::plugin::shader::{HOST_UNIFORM_BYTES, ShaderKind};
+                for kind in [ShaderKind::Background, ShaderKind::Overlay, ShaderKind::Panel, ShaderKind::Tint, ShaderKind::Screen] {
+                    let bytes = frame.uniforms(&[0; HOST_UNIFORM_BYTES], kind).unwrap();
+                    assert_eq!(&bytes[172..176], &1.0_f32.to_le_bytes());
+                }
+                ctx.global_style_mut(|s| s.animation_time = 0.15);
+                assert!(!super::frame_values(ctx, None).reduced_motion);
+            },
+        );
+        output.textures_delta.clear();
     }
 
     const PICTURE_SHADER: &str = "fn background(px: ScPixel) -> vec4<f32> {\n    return textureSampleLevel(picture, sc_clamp, px.uv, 0.0);\n}\n";

@@ -104,6 +104,7 @@ impl Ready {
         time: f64,
         rate: u32,
         settings: &std::collections::BTreeMap<String, f32>,
+        reduced_motion: bool,
     ) -> Option<Picture> {
         let picture = self.collect(rs);
         if self.in_flight {
@@ -112,7 +113,9 @@ impl Ready {
         const NONE: &[u8] = &[0, 0, 0, 0];
         let (version, frame_size, rgba) = frame.unwrap_or((0, [1, 1], NONE));
         let values = self.shader.setting_values(|id| settings.get(&format!("{}/{id}", self.key)).copied());
-        let uniforms = uniforms(self.size, (time % 3600.0) as f32, values);
+        let legacy = uniforms(self.size, (time % 3600.0) as f32, values);
+        let frame = solidcraft_engine::plugin::shader::FrameValues { pointer: [-1.0; 2], clicks: 0, reduced_motion };
+        let Ok(uniforms) = frame.uniforms(&legacy, ShaderKind::Screen) else { return picture };
         if !self.due(version, &uniforms, time, rate) {
             return picture;
         }
@@ -300,7 +303,7 @@ fn build(rs: &egui_wgpu::RenderState, key: &str, loaded: crate::plugin_shaders::
     let pipeline = crate::plugin_shaders::make_pipeline(device, &module, &pipeline_layout, "sc_fragment", FORMAT);
     let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("sc_plugin_screen"),
-        size: HOST_UNIFORM_BYTES as u64,
+        size: solidcraft_engine::plugin::shader::FRAME_HOST_UNIFORM_BYTES as u64,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });

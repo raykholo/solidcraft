@@ -180,7 +180,8 @@ pub(crate) fn end(app: &mut SolveApp, ctx: &egui::Context) {
         return;
     }
     let time = if active.animated { (ctx.input(|i| i.time) % 3600.0) as f32 } else { 0.0 };
-    let uniforms = host_uniforms(ctx, time, &t, settings);
+    let legacy = host_uniforms(ctx, time, &t, settings);
+    let Ok(uniforms) = crate::plugin_shaders::frame_values(ctx, None).uniforms(&legacy, shader::ShaderKind::Tint) else { return };
     let regions: Vec<u8> = asked.iter().take(shader::MAX_TINT_REGIONS).flat_map(|a| a.bytes()).collect();
     if active.last.as_ref().is_some_and(|(r, u)| *r == regions && *u == uniforms) {
         return;
@@ -364,7 +365,7 @@ pub(crate) fn build(adapter: &wgpu::Adapter, device: &wgpu::Device, queue: &wgpu
     });
     let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("sc_plugin_tint"),
-        size: shader::HOST_UNIFORM_BYTES as u64,
+        size: shader::FRAME_HOST_UNIFORM_BYTES as u64,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -467,7 +468,7 @@ pub(crate) fn evaluate(
     let settings = loaded.shader.setting_values(|_| None);
     let (mut pipeline, _) = build(adapter, device, queue, loaded)?;
     let regions: Vec<u8> = asked.iter().flat_map(|a| a.bytes()).collect();
-    let mut uniforms = vec![0u8; shader::HOST_UNIFORM_BYTES];
+    let mut uniforms = vec![0u8; shader::FRAME_HOST_UNIFORM_BYTES];
     uniforms[0..4].copy_from_slice(&1600f32.to_le_bytes());
     uniforms[4..8].copy_from_slice(&900f32.to_le_bytes());
     uniforms[8..12].copy_from_slice(&time.to_le_bytes());
