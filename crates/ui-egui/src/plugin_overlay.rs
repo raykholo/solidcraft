@@ -164,10 +164,15 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
             },
         ));
     }
-    entries.push(entry(10, shared, wgpu::BindingType::Texture {
-        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
-    }));
+    entries.push(entry(
+        10,
+        shared,
+        wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+    ));
     if loaded.state.is_some() {
         for binding in [STATE_BINDING, STATE_BINDING + 1] {
             entries.push(entry(
@@ -315,7 +320,7 @@ fn pipeline(
 /// `ScSpriteDraw` for a box in view points: the box at 0, the sprite's number at 16.
 fn sprite_draw(rect: [f32; 4], index: u32) -> [u8; SPRITE_BYTES] {
     let mut out = [0; SPRITE_BYTES];
-    for (slot, value) in out.chunks_exact_mut(4).zip(rect.iter().map(|v| v.to_le_bytes()).chain([index.to_le_bytes()])) {
+    for (slot, value) in out.as_chunks_mut::<4>().0.iter_mut().zip(rect.iter().map(|v| v.to_le_bytes()).chain([index.to_le_bytes()])) {
         slot.copy_from_slice(&value);
     }
     out
@@ -324,7 +329,9 @@ fn sprite_draw(rect: [f32; 4], index: u32) -> [u8; SPRITE_BYTES] {
 /// The sprites in a placement readback, as `ScSprite` lays them out (nonzero flags are true).
 fn sprites_from(bytes: &[u8]) -> Vec<Sprite> {
     bytes
-        .chunks_exact(SPRITE_BYTES)
+        .as_chunks::<SPRITE_BYTES>()
+        .0
+        .iter()
         .map(|c| {
             let word = |i: usize| c.get(i * 4..i * 4 + 4).and_then(|w| <[u8; 4]>::try_from(w).ok()).unwrap_or_default();
             let f = |i: usize| f32::from_le_bytes(word(i));
@@ -391,7 +398,7 @@ fn frame(
         sim.current = next;
         group = next;
     }
-    let Some(bind) = gpu.groups.get(group) else { return None };
+    let bind = gpu.groups.get(group)?;
     if place {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("sc_plugin_overlay_place"), timestamp_writes: None });
         pass.set_pipeline(&gpu.place);
@@ -494,7 +501,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     if app.plugin_shaders.overlay.active.is_none() {
         if app.plugin_shaders.overlay.loading.as_ref().is_none_or(|(k, _)| *k != shader) {
             let Some(folder) = crate::plugin_shaders::folder_of(app, &shader) else {
-                fail(app, &shader, &tr!("prefs.background_shader_missing"));
+                fail(app, &shader, tr!("prefs.background_shader_missing"));
                 return;
             };
             let pending: Pending = Arc::default();
