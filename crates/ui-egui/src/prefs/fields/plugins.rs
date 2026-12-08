@@ -15,6 +15,8 @@ macro_rules! plugins_preferences {
             background_shader_pictures: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(), PAGE_PLUGINS;
             /// Plugin ids turned off (Preferences › Plugins). An installed plugin whose id is absent is on.
             disabled_plugins: std::collections::BTreeSet<String> = std::collections::BTreeSet::new(), PAGE_PLUGINS;
+            /// A plugin's view overlay, plugin-id/shader-id; empty for none.
+            overlay_shader: String = String::new(), PAGE_PLUGINS;
             /// A plugin's shader for see-through panels' backgrounds, `plugin-id/shader-id` (`shaders@0.2`);
             /// empty for none.
             panel_shader: String = String::new(), PAGE_PLUGINS;

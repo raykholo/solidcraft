@@ -554,6 +554,7 @@ mod tests {
             ]))
             .unwrap(),
             shaders: Vec::new(),
+            overlays: Vec::new(),
             tints: Vec::new(),
             panels: Vec::new(),
             shader_settings: Default::default(),
@@ -604,6 +605,7 @@ mod tests {
             ]))
             .unwrap(),
             shaders: Vec::new(),
+            overlays: Vec::new(),
             tints: Vec::new(),
             panels: Vec::new(),
             shader_settings: Default::default(),
