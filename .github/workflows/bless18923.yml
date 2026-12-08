@@ -1,0 +1,93 @@
+name: bless18923
+on:
+  push:
+    branches: ["bless18923/**"]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ctl
+      - run: echo "SHA=$(cat ctl/SHA)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          repository: raykholo/solidcraft
+          ref: ${{ env.SHA }}
+          fetch-depth: 1
+          path: src
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Build goldens (goldens profile, lib tests too)
+        working-directory: src/solidcore
+        run: |
+          cargo build --profile goldens -p goldens
+          mkdir -p ../../dist
+          cp bin/goldens/goldens ../../dist/goldens || cp target/goldens/goldens ../../dist/goldens
+          ls expected 2>/dev/null; ls crates/goldens/expected | sed -n 's/\.jsonl$//p' > ../../dist/units.txt
+          wc -l ../../dist/units.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: dist/
+  bless:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ctl
+      - run: echo "SHA=$(cat ctl/SHA)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          repository: raykholo/solidcraft
+          ref: ${{ env.SHA }}
+          fetch-depth: 1
+          path: src
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: dist
+      - name: Upstream sources (TestFiles)
+        working-directory: src/solidcore
+        run: |
+          while IFS='=' read -r k v; do
+            case "$k" in
+              UPSTREAM_REPO|UPSTREAM_VERSION|UPSTREAM_COMMIT) export "$k=$v" ;;
+            esac
+          done < scripts/upstream-pin.env
+          git init upstream
+          git -C upstream remote add origin "$UPSTREAM_REPO"
+          git -C upstream fetch --depth 1 origin "$UPSTREAM_COMMIT" || git -C upstream fetch origin
+          git -C upstream checkout --detach "$UPSTREAM_COMMIT"
+      - name: Bless this shard
+        working-directory: src/solidcore/crates/goldens
+        run: |
+          chmod +x "$GITHUB_WORKSPACE/dist/goldens"
+          args=()
+          i=0
+          while read -r u; do
+            if [ $((i % 8)) -eq ${{ matrix.shard }} ]; then args+=(--unit "$u"); fi
+            i=$((i+1))
+          done < "$GITHUB_WORKSPACE/dist/units.txt"
+          echo "${#args[@]} args"
+          set +e
+          "$GITHUB_WORKSPACE/dist/goldens" "${args[@]}" --bless --jobs 0 --no-report > "$GITHUB_WORKSPACE/bless.log" 2>&1
+          echo "exit $?" >> "$GITHUB_WORKSPACE/bless.log"
+          set -e
+          grep -E "^(FAIL|BLESSED|BROKEN)|^goldens:|^exit" "$GITHUB_WORKSPACE/bless.log" || true
+          cd "$GITHUB_WORKSPACE/src" && git diff > "$GITHUB_WORKSPACE/bless.patch"; git diff --stat | tail -3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shard-${{ matrix.shard }}
+          path: |
+            bless.log
+            bless.patch
