@@ -41,6 +41,8 @@ pub const LOOP_BUDGET: u32 = 1024;
 pub enum ShaderKind {
     /// Behind the model in the 3D view, over the theme's background.
     Background,
+    /// Small sprites over the view (`shaders@0.3`).
+    Overlay,
     /// A colour for each ribbon icon, button block and panel the host asks about (`shaders@0.2`).
     Tint,
     /// Each see-through panel's background, from what is behind the panel (`shaders@0.2`).
@@ -55,6 +57,7 @@ impl ShaderKind {
     fn function(self) -> &'static str {
         match self {
             ShaderKind::Background => "background",
+            ShaderKind::Overlay => "overlay",
             ShaderKind::Tint => "tint",
             ShaderKind::Panel => "panel",
             ShaderKind::Screen => "screen",
@@ -63,6 +66,7 @@ impl ShaderKind {
 
     fn signature(self) -> &'static str {
         match self {
+            ShaderKind::Overlay => "needs fn overlay(px: ScSpritePixel) -> vec4<f32> and fn place(i: u32) -> ScSprite",
             ShaderKind::Background => "needs fn background(px: ScPixel) -> vec4<f32>",
             ShaderKind::Tint => "needs fn tint(r: ScRegion) -> vec4<f32>",
             ShaderKind::Panel => "needs fn panel(px: ScPanel) -> vec4<f32>",
@@ -121,6 +125,9 @@ pub struct Shader {
     /// A panel shader's blur radius in pixels (1 to 60), for `sc_blurred`; default 12.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blur: Option<f32>,
+    /// Number of overlay sprites, 1 to 4; absent for other kinds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprites: Option<u32>,
 }
 
 /// A panel shader's blur radius when its manifest names none.
@@ -194,8 +201,13 @@ pub fn validate(shaders: &[Shader]) -> Result<()> {
         if !plain_file(&shader.source, &["wgsl"]) {
             return Err(invalid(format!("{field}.source"), "must be one lowercase .wgsl file name in the plugin's folder"));
         }
+        if (shader.kind == ShaderKind::Overlay && !shader.sprites.is_some_and(|n| (1..=4).contains(&n)))
+            || (shader.kind != ShaderKind::Overlay && shader.sprites.is_some())
+        {
+            return Err(invalid(format!("{field}.sprites"), "overlays require 1 to 4 sprites; other kinds have none"));
+        }
         if let Some(state) = shader.state {
-            if shader.kind != ShaderKind::Background {
+            if !matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) {
                 return Err(invalid(format!("{field}.state"), "only a background keeps a state grid"));
             }
             if !shader.animated {
@@ -608,7 +620,7 @@ fn bindings(module: &naga::Module) -> Vec<(u32, Resource)> {
 /// so a pixel that spent it all still gets its colour encoded for the screen.
 fn host_functions(kind: ShaderKind) -> &'static [&'static str] {
     match kind {
-        ShaderKind::Background | ShaderKind::Tint => &["sc_encode"],
+        ShaderKind::Background | ShaderKind::Overlay | ShaderKind::Tint => &["sc_encode"],
         ShaderKind::Panel => &["sc_linear", "sc_gamma", "sc_backdrop", "sc_blurred"],
         ShaderKind::Screen => &["sc_frame", "sc_frame_texel"],
     }
@@ -624,6 +636,16 @@ fn refuse(shader: &Shader, reason: impl Into<String>) -> HostError {
 /// Refuses entry points, resource bindings or overrides of the plugin's own, and a missing
 /// `background` or `tint` function (by the shader's kind).
 pub fn compile(shader: &Shader, source: &str) -> Result<Compiled> {
+    compile_inner(shader, source, shader.kind == ShaderKind::Overlay)
+}
+
+/// Compile with the appended 0.3 frame uniforms. Old `compile` callers keep their 160-byte ABI.
+pub fn compile_with_frame(shader: &Shader, source: &str) -> Result<Compiled> {
+    compile_inner(shader, source, true)
+}
+
+fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled> {
+    validate(std::slice::from_ref(shader))?;
     if source.len() > MAX_SOURCE_BYTES {
         return Err(refuse(shader, format!("larger than {} KiB", MAX_SOURCE_BYTES / 1024)));
     }
@@ -637,10 +659,28 @@ pub fn compile(shader: &Shader, source: &str) -> Result<Compiled> {
     let lines = source.lines().count();
     let prelude = match shader.kind {
         ShaderKind::Background => PRELUDE,
+        ShaderKind::Overlay => PRELUDE,
         ShaderKind::Tint => TINT_PRELUDE,
         ShaderKind::Panel => PANEL_PRELUDE,
         ShaderKind::Screen => SCREEN_PRELUDE,
     };
+    let mut prelude = prelude.to_string();
+    if shader.kind == ShaderKind::Overlay {
+        prelude = prelude.replace(
+            "let colour = clamp(background(ScPixel(v.uv, v.uv * sc.size, normalize(v.ray))),",
+            "let colour = clamp(overlay(ScSpritePixel(v.uv, v.uv * sc.size, 0u)),",
+        );
+        prelude = prelude.replace("out.clip = vec4<f32>(ndc, 0.0, 1.0);", "let local = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);\n    let pixel = (sc_sprite.rect.xy + local * sc_sprite.rect.zw) * sc.scale;\n    out.clip = vec4<f32>(pixel / sc.size * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);");
+        prelude = prelude.replace("ScSpritePixel(v.uv, v.uv * sc.size, 0u)", "ScSpritePixel(v.uv, v.clip.xy, sc_sprite.index)");
+        // The background triangle extends past its box. Overlay sprites use six vertices.
+        prelude = prelude.replace("let ndc = vec2<f32>(f32((index << 1u) & 2u) * 2.0 - 1.0, f32(index & 2u) * 2.0 - 1.0);", "let corners = array<vec2<f32>, 6>(vec2<f32>(-1.0,-1.0), vec2<f32>(1.0,-1.0), vec2<f32>(-1.0,1.0), vec2<f32>(-1.0,1.0), vec2<f32>(1.0,-1.0), vec2<f32>(1.0,1.0));\n    let ndc = corners[index % 6u];");
+        prelude.push_str(OVERLAY_PRELUDE);
+    }
+    if frame {
+        let pointer = if matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) { "pointer" } else { "sc_pointer_unused" };
+        prelude = prelude
+            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,"));
+    }
     let (function, needs) = (shader.kind.function(), shader.kind.signature());
     let full = format!(
         "{source}
@@ -669,6 +709,9 @@ pub fn compile(shader: &Shader, source: &str) -> Result<Compiled> {
         return Err(refuse(shader, needs));
     }
     let mut host: BTreeSet<&str> = ["sc", "sc_clamp", "sc_repeat"].into_iter().chain(shader.textures.iter().map(|t| t.name.as_str())).collect();
+    if shader.kind == ShaderKind::Overlay {
+        host.extend(["sc_sprites", "sc_sprite"]);
+    }
     if shader.kind == ShaderKind::Tint {
         host.extend(["sc_regions", "sc_tints"]);
     }
@@ -681,7 +724,7 @@ pub fn compile(shader: &Shader, source: &str) -> Result<Compiled> {
     if shader.state.is_some() && !module.functions.iter().any(|(_, f)| f.name.as_deref() == Some("state")) {
         return Err(refuse(shader, NEEDS_STATE));
     }
-    let mut entries = vec!["sc_vertex", "sc_fragment", "sc_tint_main"];
+    let mut entries = vec!["sc_vertex", "sc_fragment", "sc_tint_main", "sc_place_main"];
     if shader.state.is_some() {
         host.extend(["sc_state", "sc_state_prev"]);
         entries.push("sc_state_fragment");
@@ -717,8 +760,12 @@ pub fn compile(shader: &Shader, source: &str) -> Result<Compiled> {
     }
     // The region list and the answers are the entry point's: a plugin function reading or writing
     // them would see or change other regions.
-    let entry_only: Vec<_> =
-        module.global_variables.iter().filter(|(_, g)| matches!(g.name.as_deref(), Some("sc_regions" | "sc_tints"))).map(|(h, _)| h).collect();
+    let entry_only: Vec<_> = module
+        .global_variables
+        .iter()
+        .filter(|(_, g)| matches!(g.name.as_deref(), Some("sc_regions" | "sc_tints" | "sc_sprites")))
+        .map(|(h, _)| h)
+        .collect();
     for (_, function) in module.functions.iter() {
         let used = function.expressions.iter().find(|(_, e)| matches!(e, naga::Expression::GlobalVariable(g) if entry_only.contains(g)));
         if let Some((handle, naga::Expression::GlobalVariable(global))) = used {
@@ -837,3 +884,69 @@ fn spend(expressions: &mut naga::Arena<naga::Expression>, counter: naga::Handle<
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
+
+/// Appended frame data follows the legacy 160 bytes: pointer (two floats), clicks (u32),
+/// reduced_motion (f32). Use (-1,-1) outside/unfocused. Never upload pointer for other kinds.
+pub const FRAME_HOST_UNIFORM_BYTES: usize = 176;
+
+/// Placement readback from the GPU, in points (left, top, width, height).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sprite {
+    pub rect: [f32; 4],
+    pub show: bool,
+    pub clicks: bool,
+}
+
+/// Validate a complete placement readback before drawing or routing clicks.
+pub fn validate_sprites(sprites: &[Sprite]) -> Result<()> {
+    if sprites.len() > 4 || sprites.iter().filter(|s| s.clicks).count() > 1 {
+        return Err(invalid("sprites", "at most four sprites and one click target"));
+    }
+    for s in sprites {
+        if !s.rect.iter().all(|v| v.is_finite()) || !(0.0..=256.0).contains(&s.rect[2]) || !(0.0..=256.0).contains(&s.rect[3]) {
+            return Err(invalid("sprites", "finite boxes with width and height 0 to 256 points"));
+        }
+    }
+    Ok(())
+}
+
+const OVERLAY_PRELUDE: &str = r"
+struct ScSpriteDraw { rect: vec4<f32>, index: u32, }
+@group(0) @binding(9) var<uniform> sc_sprite: ScSpriteDraw;
+struct ScSprite { rect: vec4<f32>, show: u32, clicks: u32, }
+struct ScSpritePixel { uv: vec2<f32>, position: vec2<f32>, index: u32, }
+@group(1) @binding(0) var<storage, read_write> sc_sprites: array<ScSprite>;
+@compute @workgroup_size(1)
+fn sc_place_main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if id.x < min(arrayLength(&sc_sprites), 4u) { sc_sprites[id.x] = place(id.x); }
+}
+";
+
+/// Frame values appended by `compile_with_frame` (or an overlay's `compile`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameValues {
+    pub pointer: [f32; 2],
+    pub clicks: u32,
+    pub reduced_motion: bool,
+}
+
+impl FrameValues {
+    /// Extend the existing host buffer without changing any legacy offsets.
+    pub fn uniforms(self, legacy: &[u8], kind: ShaderKind) -> Result<Vec<u8>> {
+        if legacy.len() != HOST_UNIFORM_BYTES {
+            return Err(invalid("shader uniforms", "requires 160 legacy bytes"));
+        }
+        let mut out = legacy.to_vec();
+        let pointer = if matches!(kind, ShaderKind::Background | ShaderKind::Overlay) && self.pointer.iter().all(|v| v.is_finite()) {
+            self.pointer
+        } else {
+            [-1.0; 2]
+        };
+        for value in pointer {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&if kind == ShaderKind::Overlay { self.clicks } else { 0 }.to_le_bytes());
+        out.extend_from_slice(&(if self.reduced_motion { 1.0_f32 } else { 0.0_f32 }).to_le_bytes());
+        Ok(out)
+    }
+}

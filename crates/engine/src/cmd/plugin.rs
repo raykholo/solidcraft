@@ -251,6 +251,7 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
         shaders: keys(craft_plugin::shader::ShaderKind::Background),
         tints: keys(craft_plugin::shader::ShaderKind::Tint),
         panel_shaders: keys(craft_plugin::shader::ShaderKind::Panel),
+        overlay_shaders: keys(craft_plugin::shader::ShaderKind::Overlay),
         themes: manifest.themes.clone(),
         replaces,
         installed,

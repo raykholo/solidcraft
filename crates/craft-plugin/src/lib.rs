@@ -227,7 +227,7 @@ pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
     ("forms", (0, 1)),
     ("host", (0, 1)),
     ("screen", (0, 1)),
-    ("shaders", (0, 2)),
+    ("shaders", (0, 3)),
     ("storage", (0, 1)),
     ("themes", (0, 1)),
     ("ui", (0, 1)),
@@ -235,7 +235,8 @@ pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
 ];
 /// Older versions of [`CAPABILITIES`] the host still serves: plugins built against
 /// `craft:plugin@0.1.0` ([`WIT_0_1`]) run unchanged.
-pub const OLDER_CAPABILITIES: &[(&str, (u32, u32))] = &[("commands", (0, 1)), ("evaluate", (0, 1)), ("formats", (0, 1)), ("shaders", (0, 1))];
+pub const OLDER_CAPABILITIES: &[(&str, (u32, u32))] =
+    &[("commands", (0, 1)), ("evaluate", (0, 1)), ("formats", (0, 1)), ("shaders", (0, 1)), ("shaders", (0, 2))];
 /// The WIT versions a host runs, newest first: [`API`]'s and the frozen 0.1 one.
 pub const WIT_VERSIONS: &[&str] = &["0.2.0", "0.1.0"];
 /// `craft:plugin@0.1.0`, unchanged, for plugins built before 0.2.
@@ -1665,10 +1666,13 @@ pub fn parse_manifest_with_layouts(
             ));
         }
         // Tints, settings and chosen pictures came with 0.2: a 0.1 plugin keeps exactly what 0.1 offered.
+        if manifest.shaders.iter().any(|s| s.kind == shader::ShaderKind::Overlay) && !manifest.capabilities.iter().any(|c| c == "shaders@0.3") {
+            return Err(invalid("capabilities", "overlays need \"shaders@0.3\"; update SolidCraft or the plugin"));
+        }
         let newer = manifest.shaders.iter().any(|s| {
             s.kind != shader::ShaderKind::Background || !s.settings.is_empty() || s.textures.iter().any(|t| t.choose.is_some()) || s.state.is_some()
         });
-        if newer && !manifest.capabilities.iter().any(|capability| capability == "shaders@0.2") {
+        if newer && !manifest.capabilities.iter().any(|capability| matches!(capability.as_str(), "shaders@0.2" | "shaders@0.3")) {
             return Err(invalid(
                 "capabilities",
                 "tints, shader settings, chosen pictures and state grids need \"shaders@0.2\"; update SolidCraft or the plugin",

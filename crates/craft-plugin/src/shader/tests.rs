@@ -11,6 +11,7 @@ fn background(textures: &[&str]) -> Shader {
         animated: false,
         settings: Vec::new(),
         blur: None,
+        sprites: None,
         state: None,
     }
 }
@@ -225,7 +226,7 @@ fn a_manifest_with_shaders_needs_the_capability_and_may_have_no_runtime() {
     assert!(plugin.shaders[0].animated);
     let missing = manifest(json!({"id": "sky", "name": "Sky", "version": "1.0.0", "shaders": shaders})).unwrap_err();
     assert!(missing.to_string().contains("shaders@0.1"), "{missing}");
-    let newer = manifest(json!({"id": "sky", "name": "Sky", "version": "1.0.0", "capabilities": ["shaders@0.3"], "shaders": shaders})).unwrap_err();
+    let newer = manifest(json!({"id": "sky", "name": "Sky", "version": "1.0.0", "capabilities": ["shaders@0.4"], "shaders": shaders})).unwrap_err();
     assert!(matches!(newer, HostError::UnsupportedCapability { .. }), "{newer:?}");
     let unknown_kind = json!([{"id": "dusk", "name": "Dusk", "kind": "panel", "source": "dusk.wgsl"}]);
     assert!(manifest(json!({"id": "sky", "name": "Sky", "version": "1", "capabilities": ["shaders@0.1"], "shaders": unknown_kind})).is_err());
@@ -598,4 +599,60 @@ fn a_screen_shader_may_draw_without_a_frame() {
 }
 ";
     assert!(compile(&screen_shader(), source).is_ok());
+}
+
+#[test]
+fn overlay_manifest_requires_0_3() {
+    let shaders = json!([{"id":"dot","name":"Dot","kind":"overlay","source":"dot.wgsl","sprites":2}]);
+    for cap in ["shaders@0.1", "shaders@0.2"] {
+        assert!(manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":[cap],"shaders":shaders})).is_err());
+    }
+    manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],"shaders":shaders})).unwrap();
+}
+
+#[test]
+fn overlay_placement_and_frame_contract() {
+    let shader = Shader { kind: ShaderKind::Overlay, sprites: Some(2), ..background(&[]) };
+    let source = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(sc.pointer, 20.0, 20.0), 1u, i); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(sc.reduced_motion + f32(sc.clicks)); }";
+    let compiled = compile(&shader, source).unwrap();
+    assert!(compiled.wgsl.contains("sc_place_main"));
+    assert!(compiled.bindings.contains(&(0, Resource::Uniform(176))));
+    assert!(compile(&Shader { sprites: Some(5), ..shader }, source).is_err());
+    let sprite = Sprite { rect: [0.0, 0.0, 256.0, 256.0], show: true, clicks: true };
+    validate_sprites(&[sprite]).unwrap();
+    assert!(validate_sprites(&[sprite; 2]).is_err());
+    assert!(validate_sprites(&[Sprite { clicks: false, ..sprite }; 5]).is_err());
+    assert!(validate_sprites(&[Sprite { rect: [0.0, 0.0, 257.0, 1.0], ..sprite }]).is_err());
+    assert!(validate_sprites(&[Sprite { rect: [f32::NAN; 4], ..sprite }]).is_err());
+    assert!(compile_with_frame(&tint_shader(), "fn tint(r: ScRegion) -> vec4<f32> { return vec4<f32>(sc.pointer,0.0,1.0); }").is_err());
+    compile_with_frame(&tint_shader(), "fn tint(r: ScRegion) -> vec4<f32> { return vec4<f32>(sc.reduced_motion); }").unwrap();
+}
+
+#[test]
+fn frame_uniforms_are_additive_and_kind_limited() {
+    for (shader, source) in [
+        (background(&[]), GRADIENT),
+        (tint_shader(), AMBER),
+        (panel(&[]), FROST),
+        (screen_shader(), "fn screen(px: ScScreen) -> vec4<f32> { return vec4<f32>(1.0); }"),
+    ] {
+        let source = source.replace("return ", "let motion = sc.reduced_motion; return ");
+        let compiled = compile_with_frame(&shader, &source).unwrap();
+        assert!(compiled.bindings.contains(&(0, Resource::Uniform(FRAME_HOST_UNIFORM_BYTES as u64))));
+        let data = FrameValues { pointer: [10.0, 20.0], clicks: 3, reduced_motion: true }.uniforms(&[0; HOST_UNIFORM_BYTES], shader.kind).unwrap();
+        assert_eq!(data.len(), FRAME_HOST_UNIFORM_BYTES);
+        assert_eq!(&data[..160], &[0; 160]);
+        assert_eq!(&data[172..176], &1.0_f32.to_le_bytes());
+    }
+    assert!(compile(&background(&[]), GRADIENT).unwrap().bindings.contains(&(0, Resource::Uniform(160))));
+}
+
+#[test]
+fn overlay_place_is_budgeted_and_can_read_state() {
+    let shader = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..stateful(8, 1) };
+    let source = "fn state(px: ScStatePixel) -> vec4<f32> { return vec4<f32>(sc.pointer, f32(sc.clicks), sc.reduced_motion); } fn place(i: u32) -> ScSprite { var x = 0.0; loop { x += 1.0; } return ScSprite(vec4<f32>(textureLoad(sc_state, vec2<i32>(0), 0).xy, x, 10.0), 1u, 1u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(px.uv,0.0,1.0); }";
+    let compiled = compile(&shader, source).unwrap();
+    assert!(compiled.wgsl.contains("fn sc_state_fragment"));
+    let place = compiled.wgsl.split("fn place(").nth(1).unwrap().split("fn overlay(").next().unwrap();
+    assert!(place.matches("sc_loop_budget").count() >= 4, "{place}");
 }

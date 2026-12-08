@@ -8082,3 +8082,13 @@ fn a_plugin_screen_face_follows_edits_reports_when_gone_and_clears() {
     assert!(s.execute("plugin.screen_run", &json!({"plugin":"arcade","action":"rewind"})).is_err());
     assert!(s.execute("plugin.screen_run", &json!({"plugin":"Arcade!","action":"stop"})).is_err());
 }
+
+#[test]
+fn plugin_overlay_capability_contract() {
+    for cap in ["shaders@0.2", "shaders@0.3"] {
+        let manifest = json!({"id":"dot","name":"Dot","version":"1","capabilities":[cap],
+            "shaders":[{"id":"dot","name":"Dot","kind":"overlay","source":"dot.wgsl","sprites":1}]});
+        let result = craft_plugin::parse_manifest(manifest.to_string().as_bytes(), "dot");
+        assert_eq!(result.is_ok(), cap == "shaders@0.3");
+    }
+}
