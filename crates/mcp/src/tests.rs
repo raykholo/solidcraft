@@ -2923,6 +2923,64 @@ fn tool_calls_stay_inside_the_agents_folders() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// One folder list, one verdict (#28320): the same design file, reached through `open`,
+/// `doc.open`, a batch step, `component.insert_design` and `component.relink`, is accepted in an
+/// allowed folder and refused outside it by all of them, and a new file is saved as with
+/// `save` and `file.save_as` only inside it.
+#[test]
+fn every_path_command_gives_the_same_verdict_for_one_folder_list() {
+    use solidcraft_engine::io::vfs::PathScope;
+    let base = solidcraft_engine::io::vfs::temp_dir().join(format!("solidcraft-mcp-verdict-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, out) = (base.join("root"), base.join("out"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    let at = |d: &std::path::Path, f: &str| d.join(f).to_string_lossy().to_string();
+    // The same small design in both folders, written without any limit.
+    let mut maker = Server::new(Box::new(Headless::default()));
+    tool(&mut maker, "execute", json!({"command": "solid.box", "params": {"length": 10, "width": 10, "height": 10}}));
+    for d in [&root, &out] {
+        tool(&mut maker, "save", json!({"path": at(d, "part.sc")}));
+    }
+    // The assembly the agent works in lives inside the allowed folder.
+    let mut s = Server::new(Box::new(Headless::default())).with_path_scope(Some(PathScope::new([root.clone()])));
+    tool(&mut s, "save", json!({"path": at(&root, "asm.sc")}));
+    let linked = tool(&mut s, "execute", json!({"command": "component.insert_design", "params": {"path": at(&root, "part.sc")}}));
+    let component = linked["component"].clone();
+    assert!(component.is_number(), "{linked}");
+    let verdict = |s: &mut Server, d: &std::path::Path| -> Vec<(&'static str, bool)> {
+        let p = at(d, "part.sc");
+        let new = at(d, "copy.sc");
+        let runs: Vec<(&'static str, &str, Value)> = vec![
+            ("open", "open", json!({"path": p})),
+            ("doc.open", "execute", json!({"command": "doc.open", "params": {"path": p}})),
+            ("batch doc.open", "batch", json!({"commands": [{"command": "doc.open", "params": {"path": p}}]})),
+            ("component.insert_design", "execute", json!({"command": "component.insert_design", "params": {"path": p}})),
+            ("component.relink", "execute", json!({"command": "component.relink", "params": {"component": component, "path": p}})),
+            ("save", "save", json!({"path": new})),
+            ("file.save_as", "execute", json!({"command": "file.save_as", "params": {"path": new}})),
+        ];
+        runs.into_iter()
+            .map(|(label, tool_name, args)| {
+                let r = raw_tool(s, tool_name, args);
+                let refused = r["result"]["isError"] == json!(true);
+                if refused {
+                    assert!(r.to_string().contains("outside the folders this agent may use"), "{label} in {}: {r}", d.display());
+                }
+                (label, refused)
+            })
+            .collect()
+    };
+    let outside = verdict(&mut s, &out);
+    assert!(outside.iter().all(|(_, refused)| *refused), "outside the folders every command refuses: {outside:?}");
+    assert!(!out.join("copy.sc").exists(), "nothing written outside");
+    // Back in the assembly, which stays the open design, inside the folder all of them accept.
+    tool(&mut s, "open", json!({"path": at(&root, "asm.sc")}));
+    let inside = verdict(&mut s, &root);
+    assert!(inside.iter().all(|(_, refused)| !*refused), "inside the allowed folder every command accepts: {inside:?}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The short (8.3) spelling of an existing `path` as `cmd` gives it (`NAME~1.XYZ`), or `None`
 /// when it has no short name (the volume makes none).
 #[cfg(windows)]
