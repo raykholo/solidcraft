@@ -139,9 +139,61 @@ struct Target {
     id: egui::TextureId,
 }
 
+/// Input state belongs to the effect, never to the pointer press. Navigation therefore sees
+/// the entire drag even when it begins inside a sprite.
+#[derive(Default)]
+pub(crate) struct OverlayInput {
+    pub(crate) key: String,
+    pub(crate) sprites: Vec<solidcraft_engine::plugin::shader::Sprite>,
+    pub(crate) clicks: u32,
+}
+
+impl OverlayInput {
+    fn click(&mut self, position: egui::Pos2, plain_click: bool, idle: bool) -> bool {
+        if !plain_click || !idle {
+            return false;
+        }
+        if solidcraft_engine::plugin::shader::validate_sprites(&self.sprites).is_err() {
+            self.sprites.clear();
+            return false;
+        }
+        let hit = self.sprites.iter().any(|sprite| {
+            let [x, y, w, h] = sprite.rect;
+            sprite.show && sprite.clicks && w > 0.0 && h > 0.0 && position.x >= x && position.x < x + w && position.y >= y && position.y < y + h
+        });
+        if hit {
+            self.clicks = self.clicks.wrapping_add(1);
+        }
+        hit
+    }
+}
+
+/// Called at the shared click decision, after navigation has handled motion. The empty
+/// preference returns before inspecting pointer input or resolving a plugin folder.
+pub(crate) fn overlay_click(app: &mut SolveApp, ui: &egui::Ui, response: &egui::Response, view: egui::Rect) -> bool {
+    let key = &app.preferences.overlay_shader;
+    if key.is_empty() {
+        app.plugin_shaders.overlay_input = OverlayInput::default();
+        return false;
+    }
+    if app.plugin_shaders.overlay_input.key != *key || folder_of(app, key).is_none() {
+        app.plugin_shaders.overlay_input = OverlayInput::default();
+        return false;
+    }
+    let plain = response.clicked_by(egui::PointerButton::Primary) && ui.input(|i| i.modifiers.is_none());
+    let Some(position) = response.interact_pointer_pos().filter(|p| view.contains(*p)) else { return false };
+    app.plugin_shaders.overlay_input.click(
+        egui::pos2(position.x - view.min.x, position.y - view.min.y),
+        plain,
+        app.tool.is_none() && app.dialog.is_none(),
+    )
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     render: Option<egui_wgpu::RenderState>,
+    /// Last validated overlay placement; empty until the placement pipeline publishes a frame.
+    pub(crate) overlay_input: OverlayInput,
     loading: Option<(String, Pending)>,
     active: Option<Active>,
     /// The key that failed, so it is not tried again every frame; a new choice clears it.
@@ -896,6 +948,27 @@ fn draw(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn overlay_click_routing() {
+        use solidcraft_engine::plugin::shader::Sprite;
+        let mut input = super::OverlayInput {
+            key: "demo/dot".into(),
+            sprites: vec![Sprite { rect: [10.0, 20.0, 30.0, 40.0], show: true, clicks: true }],
+            clicks: 0,
+        };
+        let inside = egui::pos2(15.0, 25.0);
+        assert!(!input.click(inside, false, true), "drags, modifiers and other buttons pass through");
+        assert!(!input.click(inside, true, false), "tools retain their clicks");
+        assert!(!input.click(egui::pos2(40.0, 25.0), true, true), "outside picks pass through");
+        assert_eq!(input.clicks, 0);
+        assert!(input.click(inside, true, true));
+        assert_eq!(input.clicks, 1);
+        input.sprites[0].rect[0] = f32::NAN;
+        assert!(!input.click(inside, true, true));
+        assert!(input.sprites.is_empty(), "invalid placement cannot leave a stale target");
+        assert_eq!(input.clicks, 1);
+    }
+
     #[test]
     fn a_picture_gets_every_mip_level_down_to_one_pixel_and_fits_the_limit() {
         let mut png = std::io::Cursor::new(Vec::new());

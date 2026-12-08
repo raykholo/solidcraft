@@ -11602,7 +11602,12 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         // A side button pressed under the held middle one is CATIA's turn or zoom (#14589): its
         // release picks nothing, accepts no dimension and opens no menu.
         let (left_chord, right_chord) = side_chord_presses(app, ui);
-        let reference_pick = (resp.clicked() || resp.double_clicked())
+        #[cfg(not(target_arch = "wasm32"))]
+        let overlay_click = !left_chord && !held && crate::plugin_shaders::overlay_click(app, ui, &resp, rect);
+        #[cfg(target_arch = "wasm32")]
+        let overlay_click = false;
+        let reference_pick = !overlay_click
+            && (resp.clicked() || resp.double_clicked())
             && !left_chord
             && !midpoint_geometry
             && !held
@@ -11618,7 +11623,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         {
             dialog.restore_value_focus = true;
         }
-        let dim_accept = resp.clicked_by(egui::PointerButton::Primary)
+        let dim_accept = !overlay_click
+            && resp.clicked_by(egui::PointerButton::Primary)
             && !left_chord
             && !held
             && !reference_pick
@@ -11626,6 +11632,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             && !app.viewport.draw_drag_handled
             && crate::dim_view::accept_outside_click(app);
         if resp.clicked()
+            && !overlay_click
             && !left_chord
             && !finish_tap
             && !ink_color_pick
