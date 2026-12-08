@@ -7,7 +7,7 @@
 //! (`expr.evaluate`) with a live model preview; Enter or leaving the field applies them.
 //! With "Apply each change as you leave its field" off (a remembered preference, #9279), they
 //! wait instead, without a preview, until Apply or OK sets them in one `parameters.change`.
-//! Escape closes the window and discards pending edits and their preview; Cancel and Escape also
+//! Escape first closes an open expanded text editor; the next one closes the window and discards pending edits and their preview; Cancel and Escape also
 //! put back the expressions applied live since the dialog opened, in one undo step (#15377).
 //! Import and export go through `parameters.import` / `parameters.export`.
 //!
@@ -470,6 +470,12 @@ pub(crate) fn cancel_on_escape(app: &mut SolveApp, ctx: &egui::Context) -> bool 
             ui_kit::Grid::forget(ctx, grid_state(d, salt));
         }
         ctx.input_mut(|i| i.raw.events.retain(|e| !matches!(e, egui::Event::Key { key: egui::Key::Escape, .. })));
+        app.esc_handled = true;
+        return true;
+    }
+    // An expanded text editor is the innermost layer: its Escape closes it (the grid ends the
+    // edit) and leaves the dialog open; the next Escape takes the normal path below.
+    if !app.home.open && app.params.is_some() && ui_kit::expanded_editor_open(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         app.esc_handled = true;
         return true;
     }
@@ -4532,13 +4538,17 @@ mod tests {
     }
 
     #[test]
-    fn expanded_comment_escape_discards_draft_and_closes_parameters() {
+    fn expanded_comment_escape_closes_the_editor_first_then_the_dialog() {
         let mut h = escape_dialog();
         let before = escape_state(&h);
         h.step(&json!({"click":{"handle":"param:comment:width:expand"}})).unwrap();
         h.frames(3);
         h.run(&json!([{"key":"A","cmd":true}, {"text":"Expanded pending comment"}])).unwrap();
-        assert_eq!(h.app.params.as_ref().unwrap().comments.get("width").map(String::as_str), Some("Expanded pending comment"));
+        assert!(crate::scenario::rect_of("param:comment:width:popup").is_some());
+        h.run(&json!([{"key":"Escape"}])).unwrap();
+        h.frames(3);
+        assert!(h.app.params.is_some(), "the first Escape leaves Parameters open");
+        assert!(crate::scenario::rect_of("param:comment:width:popup").is_none(), "the first Escape closes the expanded editor");
         escape_closed(&mut h, &before, "10 mm");
         h.frames(3);
         assert!(crate::scenario::rect_of("param:comment:width:popup").is_none(), "reopening Parameters starts with the compact editor");

@@ -156,6 +156,7 @@ pub use disclosure::*;
 pub use drag::*;
 pub use fields::Expressions;
 pub use fields::cell_editor;
+pub use fields::expanded_editor_open;
 pub use fields::install_expressions;
 pub use fields::wide_cell_editor;
 pub use fields::*;

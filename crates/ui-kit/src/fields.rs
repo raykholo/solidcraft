@@ -2028,6 +2028,23 @@ fn cell_editor_frame(
     response
 }
 
+fn expanded_editor_key() -> egui::Id {
+    egui::Id::new("sc_ui_kit_expanded_cell_editor")
+}
+
+fn mark_expanded_editor(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(expanded_editor_key(), pass));
+}
+
+/// Whether a table cell's expanded text editor ([`wide_cell_editor`] or
+/// [`expandable_cell_editor`]) was open last frame or this one. A host reads it before drawing
+/// so that Esc closes only that editor instead of the window around it.
+pub fn expanded_editor_open(ctx: &egui::Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(expanded_editor_key())).is_some_and(|at| at + 2 >= pass)
+}
+
 /// Table cell editor that opens wide while it has the focus and its text no longer fits
 /// (#9358): over the cells to its right up to `right`, wrapping onto as many lines as the text
 /// needs, with `note` (the live value, or an error when its flag is set) under it. Otherwise,
@@ -2046,6 +2063,7 @@ pub fn wide_cell_editor(ui: &mut Ui, id: egui::Id, value: &mut String, hint: &st
     if !focused || fits || right <= cell.right() || !ui.is_rect_visible(cell) {
         return cell_editor(ui, id, value, hint, invalid);
     }
+    mark_expanded_editor(ui.ctx());
     // The cell keeps its place in the row; the editor itself floats over it.
     let (rect, _) = ui.allocate_exact_size(cell.size(), egui::Sense::hover());
     ui.painter().rect_filled(rect, t.control_radius, if invalid { t.form_error_fill } else { t.input_fill() });
@@ -2218,6 +2236,7 @@ pub fn expandable_cell_editor(ui: &mut Ui, id: egui::Id, value: &mut String, hin
         let width = (text_width + 2.0 * t.form_inset).max(width);
         let height = (ui.fonts_mut(|f| f.row_height(&font)) + ui.spacing().extra_text_line_spacing) * 5.0 + t.space_8;
         let ctx = ui.ctx().clone();
+        mark_expanded_editor(&ctx);
         let shown = Container::new(&ctx, Surface::Popup)
             .area(id.with("expanded_popup"))
             .fixed_pos(response.rect.min)
