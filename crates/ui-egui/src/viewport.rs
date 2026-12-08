@@ -11329,6 +11329,10 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                 painter.add(egui_wgpu::Callback::new_paint_callback(rect, ViewportCallback(frame)));
             }
         }
+        // A plugin's view overlay (`shaders@0.3`): over the 3D view (model, grid, selection
+        // tint), under every piece of host UI painted after this.
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::plugin_overlay::paint(app, &painter, rect, &t);
 
         // The graphics card had no memory for the view's frame (#7296): say once why it looks
         // coarser.

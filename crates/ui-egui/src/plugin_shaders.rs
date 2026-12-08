@@ -46,17 +46,17 @@ struct Active {
 }
 
 /// The window (egui viewport) and the view in it (`Viewport::scene_slot`) a picture is drawn for.
-type TargetKey = (egui::ViewportId, Option<u64>);
+pub(crate) type TargetKey = (egui::ViewportId, Option<u64>);
 
 /// How long a view's picture is kept after it was last drawn: a closed window or a view gone.
-const TARGET_KEEP_SECS: f64 = 5.0;
+pub(crate) const TARGET_KEEP_SECS: f64 = 5.0;
 
 /// The least time between two state steps: views and windows drawing in the same frame step
 /// the state once, not once each.
 const STEP_GAP_SECS: f64 = 0.012;
 
 /// Values by key with the time each was last used, so the ones no longer used can be dropped.
-struct Slots<K, T> {
+pub(crate) struct Slots<K, T> {
     map: HashMap<K, (T, f64)>,
 }
 
@@ -68,24 +68,24 @@ impl<K, T> Default for Slots<K, T> {
 
 impl<K: Eq + std::hash::Hash, T> Slots<K, T> {
     /// `key`'s value, marked used at `now`.
-    fn use_at(&mut self, key: &K, now: f64) -> Option<&mut T> {
+    pub(crate) fn use_at(&mut self, key: &K, now: f64) -> Option<&mut T> {
         self.map.get_mut(key).map(|(value, used)| {
             *used = now;
             value
         })
     }
 
-    fn insert(&mut self, key: K, value: T, now: f64) {
+    pub(crate) fn insert(&mut self, key: K, value: T, now: f64) {
         self.map.insert(key, (value, now));
     }
 
-    fn remove(&mut self, key: &K) -> Option<T> {
+    pub(crate) fn remove(&mut self, key: &K) -> Option<T> {
         self.map.remove(key).map(|(value, _)| value)
     }
 
     /// Takes out the values not used for `keep` seconds before `now` (or used "later", from
     /// another clock), so their GPU pictures can be freed.
-    fn take_stale(&mut self, now: f64, keep: f64) -> Vec<T> {
+    pub(crate) fn take_stale(&mut self, now: f64, keep: f64) -> Vec<T> {
         let mut stale = Vec::new();
         for (key, (value, used)) in std::mem::take(&mut self.map) {
             if now - used > keep || used > now + keep {
@@ -97,14 +97,14 @@ impl<K: Eq + std::hash::Hash, T> Slots<K, T> {
         stale
     }
 
-    fn take_all(&mut self) -> Vec<T> {
+    pub(crate) fn take_all(&mut self) -> Vec<T> {
         self.map.drain().map(|(_, (value, _))| value).collect()
     }
 }
 
 /// Whether the state steps for a draw at `now`, after its last step at `last`: at most once per
 /// `STEP_GAP_SECS`, however many views and windows draw it (or when the clock runs back).
-fn steps_now(last: Option<f64>, now: f64) -> bool {
+pub(crate) fn steps_now(last: Option<f64>, now: f64) -> bool {
     last.is_none_or(|last| now - last >= STEP_GAP_SECS || now < last)
 }
 
@@ -126,7 +126,7 @@ struct Sim {
 const FRAME_WRAP: u32 = 1_000_000;
 
 /// The next step's number: counting up, and back to 1 (never 0, which is the reset) after `FRAME_WRAP`.
-fn next_step(frame: u32) -> u32 {
+pub(crate) fn next_step(frame: u32) -> u32 {
     if frame >= FRAME_WRAP { 1 } else { frame + 1 }
 }
 
@@ -194,6 +194,8 @@ pub(crate) struct State {
     render: Option<egui_wgpu::RenderState>,
     /// Last validated overlay placement; empty until the placement pipeline publishes a frame.
     pub(crate) overlay_input: OverlayInput,
+    /// The chosen view overlay, loading or drawn (`crate::plugin_overlay`).
+    pub(crate) overlay: crate::plugin_overlay::State,
     loading: Option<(String, Pending)>,
     active: Option<Active>,
     /// The key that failed, so it is not tried again every frame; a new choice clears it.
@@ -260,7 +262,7 @@ fn current_key(app: &SolveApp) -> String {
 }
 
 /// The key as the status line names it: its shader, without the pictures.
-fn shown(key: &str) -> &str {
+pub(crate) fn shown(key: &str) -> &str {
     key.split('\n').next().unwrap_or(key)
 }
 
@@ -569,6 +571,7 @@ pub(crate) fn forget(app: &mut SolveApp, plugin: &str) {
     if state.loading.as_ref().is_some_and(|(key, _)| owns(key)) {
         state.loading = None;
     }
+    crate::plugin_overlay::forget(app, plugin);
 }
 
 /// The chosen background's plugin is missing or off: say so once, not every frame.
@@ -643,10 +646,10 @@ pub(crate) fn host_uniforms(
 
 /// Plain, not sRGB: the view shows a native texel as a screen value and blends there, so the
 /// fragment stage stores the colour sRGB-encoded and premultiplied.
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Half floats, so a state keeps its precision between frames.
-const FORMAT_STATE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const FORMAT_STATE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// The pipeline and bindings for `loaded`, made under error scopes: a module this graphics card
 /// refuses is an error here, never a crash.
@@ -794,7 +797,7 @@ pub(crate) fn make_pipeline(
 }
 
 /// One of a state shader's grids, zeroed by the GPU.
-fn grid(device: &wgpu::Device, size: [u32; 2]) -> wgpu::TextureView {
+pub(crate) fn grid(device: &wgpu::Device, size: [u32; 2]) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("sc_plugin_background_state"),
         size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
