@@ -204,7 +204,11 @@ fn check_shaders(manifest: &Manifest, files: &[safe_zip::File]) -> Result<(), In
                 reason: format!("{} is not UTF-8 text", shader.source),
             })
         })?;
-        craft_plugin::shader::compile(shader, text).map_err(InstallError::Manifest)?;
+        if manifest.capabilities.iter().any(|cap| cap == "shaders@0.3") {
+            craft_plugin::shader::compile_with_frame(shader, text).map_err(InstallError::Manifest)?;
+        } else {
+            craft_plugin::shader::compile(shader, text).map_err(InstallError::Manifest)?;
+        }
         for texture in &shader.textures {
             // A texture the person chooses may ship no file at all.
             let Some(name) = &texture.file else { continue };
