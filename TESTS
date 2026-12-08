@@ -1,0 +1,6 @@
+solidcraft-ui-egui plugin_overlay
+craft-plugin shader
+solidcraft-ui-egui plugin_shaders
+solidcraft-ui-egui plugin_tint
+solidcraft-engine the_documented_shader_examples_compile
+solidcraft-ui-egui plugin_panels
