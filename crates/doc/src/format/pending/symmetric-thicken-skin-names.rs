@@ -8,7 +8,7 @@ pub fn step(v: &mut Value) -> crate::Result<()> {
     // The rename shipped without a format bump. Gate on retired reference shapes,
     // including rigid-copy suffixes, rather than guessing a release version.
     fn old_skin(s: &str) -> bool {
-        let base = s.split('@').next().unwrap_or(s);
+        let (base, _) = crate::history_names::instance_suffix(s);
         base.starts_with('F') && base.contains(":inner(") && (base.ends_with(")#1") || base.ends_with(")#2"))
     }
     fn contains(v: &Value) -> bool {
@@ -52,7 +52,7 @@ pub fn step(v: &mut Value) -> crate::Result<()> {
         fn rewrite(v: &mut Value, map: &BTreeMap<String, String>, available: &std::collections::BTreeSet<String>) {
             match v {
                 Value::String(s) => {
-                    let (base, suffix) = s.split_once('@').map_or((s.as_str(), String::new()), |(b, rest)| (b, format!("@{rest}")));
+                    let (base, suffix) = crate::history_names::instance_suffix(s);
                     if let Some(new) = map.get(base) {
                         let new = format!("{new}{suffix}");
                         if available.contains(&new) {
