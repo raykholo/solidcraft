@@ -656,3 +656,40 @@ fn overlay_place_is_budgeted_and_can_read_state() {
     let place = compiled.wgsl.split("fn place(").nth(1).unwrap().split("fn overlay(").next().unwrap();
     assert!(place.matches("sc_loop_budget").count() >= 4, "{place}");
 }
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn overlay_prelude_requires_each_patch_once() {
+    let shader = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..background(&[]) };
+    overlay_prelude(&shader, PRELUDE).unwrap();
+    for &(name, anchor, _) in OVERLAY_PATCHES {
+        let broken = PRELUDE.replace(anchor, "");
+        let error = overlay_prelude(&shader, &broken).unwrap_err().to_string();
+        assert!(error.contains(name), "{name}: {error}");
+        let duplicate = format!("{PRELUDE}\n{anchor}");
+        assert!(overlay_prelude(&shader, &duplicate).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn reduced_motion_background_and_tint_keep_versioned_layouts() {
+    for (shader, source) in [
+        (background(&[]), "fn background(px: ScPixel) -> vec4<f32> { return vec4<f32>(sc.reduced_motion); }"),
+        (tint_shader(), "fn tint(r: ScRegion) -> vec4<f32> { return vec4<f32>(sc.reduced_motion); }"),
+    ] {
+        let compiled = compile_with_frame(&shader, source).unwrap();
+        assert!(compiled.bindings.contains(&(0, Resource::Uniform(176))));
+        naga::front::wgsl::parse_str(&compiled.wgsl).unwrap();
+        for motion in [false, true] {
+            let bytes =
+                FrameValues { pointer: [-1.0; 2], clicks: 0, reduced_motion: motion }.uniforms(&[0; HOST_UNIFORM_BYTES], shader.kind).unwrap();
+            assert_eq!(&bytes[172..176], &f32::from(u8::from(motion)).to_le_bytes());
+        }
+        assert!(compile(&shader, source).is_err());
+    }
+    for (shader, source) in [(background(&[]), GRADIENT), (tint_shader(), AMBER)] {
+        let legacy = compile(&shader, source).unwrap();
+        assert!(legacy.bindings.contains(&(0, Resource::Uniform(160))));
+        assert!(!legacy.wgsl.contains("reduced_motion"));
+    }
+}
