@@ -152,6 +152,15 @@ pub(crate) fn count(f: impl FnOnce(&mut Counts)) {
 }
 
 thread_local! {
+    static NAME_LOOKUPS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A blend's stored edge name looked up on a body on this thread.
+pub(super) fn count_name_lookup() {
+    NAME_LOOKUPS.with(|c| c.set(c.get() + 1));
+}
+
+thread_local! {
     static WRITTEN: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -15263,4 +15272,40 @@ mod plan_mesh_once_tests {
         assert_eq!(plans_after, 0);
         assert_eq!(after * 2, before);
     }
+}
+
+/// A chamfer whose stored edge names all find nothing looks each name up once, and each of the
+/// others' names once more when it searches for the edge that took the lost one's place: the
+/// searches share those lookups, so the lookups grow with the picks, not with their square.
+/// (#27928: a 62-edge chamfer took 7.7 s to fail.)
+#[test]
+fn a_chamfer_whose_edge_names_find_nothing_looks_each_name_up_once() {
+    let mut doc = Document::new("lost edge names");
+    block(&mut doc, "Part", Vec3::ZERO, [40.0, 40.0, 40.0]);
+    let mut edges = Vec::new();
+    for k in 1..=12 {
+        edges.push(Position(Vec3::new(k as f64 * 3.0, 0.0, 40.0)));
+    }
+    let kind = FeatureKind::Chamfer {
+        edges: edges.clone(),
+        distance: "1".into(),
+        distance2: None,
+        angle: None,
+        flip: false,
+        body: Some("Part".into()),
+        tangent_chain: false,
+    };
+    let id = doc.add_feature(kind, None).unwrap();
+    {
+        let f = doc.feature_mut(id).unwrap();
+        f.edge_names = (0..edges.len()).map(|k| format!("F90{k}:+x|F91{k}:+y")).collect();
+    }
+    let mut model = Model::new();
+    NAME_LOOKUPS.with(|c| c.set(0));
+    model.evaluate(&doc);
+    let lookups = NAME_LOOKUPS.with(Cell::get);
+    let error = model.result(id).and_then(|r| r.error.clone()).unwrap_or_default();
+    assert!(!error.is_empty(), "the lost names must fail the chamfer");
+    assert!(lookups > 0, "the names were never looked up");
+    assert!(lookups <= 2 * edges.len(), "{lookups} lookups for {} picks", edges.len());
 }
