@@ -170,6 +170,7 @@ mod imp {
     /// edge) as to a sharp edge, such as one at the vertex where a cylinder's seam meets its rim,
     /// takes the sharp edge.
     pub(super) fn resolve(body: &Body, picks: &[Vec3]) -> Result<Picked> {
+        let _diag_span = solidcraft_profile::span("kernel", "diag_resolve");
         if picks.iter().any(|p| !p.is_finite()) {
             return Err(KernelError::Invalid("edge picks must be finite points".into()));
         }
@@ -361,6 +362,7 @@ mod imp {
         picked: &Picked,
         mut op: impl FnMut(&Body, &[usize], &[Vec3]) -> Result<(Body, Vec<bool>)>,
     ) -> Result<Option<(Body, Vec<bool>)>> {
+        let _diag_span = solidcraft_profile::span("kernel", "diag_in_turns");
         let Some(groups) = crate::blend::closing_groups(body, &picked.edges)? else { return Ok(None) };
         let mut out = body.clone();
         let mut history: Option<History> = None;
@@ -654,6 +656,7 @@ mod imp {
         corners: &[Vec3],
         op: impl FnOnce(&Brep, Option<&[usize]>) -> solidcraft_smlib::Result<(Brep, T)>,
     ) -> Result<(Body, T, Option<solidcraft_smlib::history::Order>)> {
+        let _diag_span = solidcraft_profile::span("kernel", "diag_run_with");
         guard(what, || {
             let (sb, order) = smlib_body_ordered(body)?;
             let edge_ids = smlib_edges_for_blend(edges, order.as_ref());

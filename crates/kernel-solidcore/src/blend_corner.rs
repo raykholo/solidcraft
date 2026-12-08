@@ -150,6 +150,7 @@ fn compose_rounds(outer: &History, inner: &History) -> Option<History> {
 /// The history of `body` over the body `levels` rounds back ([`Rounds::before`] taken that many
 /// times), composed; `None` when a step has no record or history, or for no levels.
 fn down(body: &Body, levels: usize) -> Option<History> {
+    let _diag_span = solidcraft_profile::span("kernel", "diag_corner_down");
     let mut at = body.clone();
     let mut composed: Option<History> = None;
     for _ in 0..levels {
@@ -201,6 +202,7 @@ fn between_rounds(h: &History, rounds: &[bool], edge: usize) -> bool {
 /// down to that corner. A picked seam between earlier rounds is refused unless a new edge of
 /// the same radius meets it: it has no round of its own.
 pub(crate) fn later_corners(body: &Body, picked: &[usize], sizes: &[f64], turn: crate::FilletTurn) -> Result<Option<(Later, Vec<(usize, f64)>)>> {
+    let _diag_span = solidcraft_profile::span("kernel", "diag_later_corners");
     // The rounds on record, latest first: each one's body before it and the body over that.
     let mut levels: Vec<(Rounds, History)> = Vec::new();
     while let Some(h) = down(body, levels.len() + 1) {

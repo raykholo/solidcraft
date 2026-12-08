@@ -49,6 +49,7 @@ pub(crate) struct Faces {
 
 impl Faces {
     pub(crate) fn of(body: &Body) -> Result<Faces> {
+        let _diag_span = solidcraft_profile::span("kernel", "diag_faces_of");
         let rec = crate::native::shared_brep_record(body)?;
         let mut forward = vec![None; rec.faces.len()];
         for sh in &rec.shells {
@@ -243,6 +244,7 @@ pub(crate) fn or_carried_on(plain: Result<Body>, body: &Body, edges: &[Vec3], re
 /// refused. Faces of `input` that crossed already and that the fillet carried over unchanged
 /// (a sliver an earlier boolean left far from the rounds, #1488) are not the fillet's doing.
 fn closed(input: &Body, b: Body) -> Result<Body> {
+    let _diag_span = solidcraft_profile::span("kernel", "diag_closed");
     let after = b.crossed_faces()?;
     if after.is_empty() {
         return Ok(b);
@@ -1589,6 +1591,7 @@ fn smooth_join(rec: &Faces, e: usize) -> Result<bool> {
 /// within [`solidcraft_geom::TANGENT_CHAIN`], an edge is smooth within [`TANGENT`], and a chain
 /// stops where the crease of two curved faces closes.
 fn chain_of(rec: &Faces, seeds: &[usize], hidden: &[bool]) -> Result<Vec<usize>> {
+    let _diag_span = solidcraft_profile::span("kernel", "diag_chain_of");
     let passed_over: Vec<usize> = hidden.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| i).collect();
     let angles = solidcore_ops::ChainAngles { join: solidcraft_geom::TANGENT_CHAIN, smooth: TANGENT, stop_where_creases_close: true };
     let form = rec.body.ops_body_result("tangent chain", || KernelError::Invalid("a mesh body has no tangent chain".into()))?;
@@ -1742,6 +1745,7 @@ pub(crate) fn split_crease_flips(body: &Body, operands: &[&Body]) -> Result<Opti
 /// runs are given groups so that no two runs that meet where they close share one. `None` where
 /// no two picks meet so: one blend takes them all.
 pub(crate) fn closing_groups(body: &Body, edges: &[usize]) -> Result<Option<Vec<Vec<usize>>>> {
+    let _diag_span = solidcraft_profile::span("kernel", "diag_closing_groups");
     let rec = Faces::of(body)?;
     let ends = |e: usize| rec.rec.edges.get(e).map(|x| x.vertices);
     let shared = |a: usize, b: usize| -> Vec<u32> {
