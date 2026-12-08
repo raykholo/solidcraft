@@ -617,7 +617,7 @@ fn overlay_placement_and_frame_contract() {
     let source = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(sc.pointer, 20.0, 20.0), 1u, i); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(sc.reduced_motion + f32(sc.clicks)); }";
     let compiled = compile(&shader, source).unwrap();
     assert!(compiled.wgsl.contains("sc_place_main"));
-    assert!(compiled.bindings.contains(&(0, Resource::Uniform(176))));
+    assert!(compiled.bindings.contains(&(0, Resource::Uniform(FRAME_HOST_UNIFORM_BYTES as u64))));
     assert!(compile(&Shader { sprites: Some(5), ..shader }, source).is_err());
     let sprite = Sprite { rect: [0.0, 0.0, 256.0, 256.0], show: true, clicks: true };
     validate_sprites(&[sprite]).unwrap();
@@ -640,7 +640,9 @@ fn frame_uniforms_are_additive_and_kind_limited() {
         let source = source.replace("return ", "let motion = sc.reduced_motion; return ");
         let compiled = compile_with_frame(&shader, &source).unwrap();
         assert!(compiled.bindings.contains(&(0, Resource::Uniform(FRAME_HOST_UNIFORM_BYTES as u64))));
-        let data = FrameValues { pointer: [10.0, 20.0], clicks: 3, reduced_motion: true }.uniforms(&[0; HOST_UNIFORM_BYTES], shader.kind).unwrap();
+        let data = FrameValues { pointer: [10.0, 20.0], clicks: 3, reduced_motion: true, ..Default::default() }
+            .uniforms(&[0; HOST_UNIFORM_BYTES], shader.kind)
+            .unwrap();
         assert_eq!(data.len(), FRAME_HOST_UNIFORM_BYTES);
         assert_eq!(&data[..160], &[0; 160]);
         assert_eq!(&data[172..176], &1.0_f32.to_le_bytes());
@@ -679,11 +681,12 @@ fn reduced_motion_background_and_tint_keep_versioned_layouts() {
         (tint_shader(), "fn tint(r: ScRegion) -> vec4<f32> { return vec4<f32>(sc.reduced_motion); }"),
     ] {
         let compiled = compile_with_frame(&shader, source).unwrap();
-        assert!(compiled.bindings.contains(&(0, Resource::Uniform(176))));
+        assert!(compiled.bindings.contains(&(0, Resource::Uniform(FRAME_HOST_UNIFORM_BYTES as u64))));
         naga::front::wgsl::parse_str(&compiled.wgsl).unwrap();
         for motion in [false, true] {
-            let bytes =
-                FrameValues { pointer: [-1.0; 2], clicks: 0, reduced_motion: motion }.uniforms(&[0; HOST_UNIFORM_BYTES], shader.kind).unwrap();
+            let bytes = FrameValues { pointer: [-1.0; 2], clicks: 0, reduced_motion: motion, ..Default::default() }
+                .uniforms(&[0; HOST_UNIFORM_BYTES], shader.kind)
+                .unwrap();
             assert_eq!(&bytes[172..176], &f32::from(u8::from(motion)).to_le_bytes());
         }
         assert!(compile(&shader, source).is_err());
@@ -727,4 +730,27 @@ fn overlay_atlas_pixels_and_limits() {
         let shader = serde_json::from_value(json!({"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1,"atlas":path})).unwrap();
         assert!(validate(&[shader]).is_err(), "{path}");
     }
+}
+
+#[test]
+fn shader_activity_and_occupied_inputs() {
+    let source = "fn background(px: ScPixel) -> vec4<f32> { return sc.occupied[min(sc.occupied_count, 7u)] + vec4<f32>(f32(sc.activity)); }";
+    let compiled = compile_with_frame(&background(&[]), source).unwrap();
+    assert!(compiled.bindings.contains(&(0, Resource::Uniform(320))));
+    assert!(compile(&background(&[]), source).is_err());
+}
+
+#[test]
+fn shader_activity_and_occupied_uniform_offsets() {
+    let frame = FrameValues { activity: 15, occupied: [[1.0, 2.0, 30.0, 40.0]; 8], occupied_count: 1, ..Default::default() };
+    let bytes = frame.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
+    assert_eq!(bytes.len(), 320);
+    assert_eq!(&bytes[176..180], &15_u32.to_le_bytes());
+    assert_eq!(&bytes[180..184], &1_u32.to_le_bytes());
+    assert_eq!(&bytes[184..192], &[0; 8]);
+    assert_eq!(&bytes[192..196], &1.0_f32.to_le_bytes());
+    assert_eq!(&bytes[204..208], &40.0_f32.to_le_bytes());
+    assert!(bytes[208..].iter().all(|b| *b == 0));
+    let tint = frame.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Tint).unwrap();
+    assert!(tint[176..].iter().all(|b| *b == 0));
 }

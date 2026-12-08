@@ -11080,6 +11080,11 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         || app.viewport.axis_drag.is_some()
         || app.viewport.spin
         || app.cam_anim.is_some();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.plugin_shaders.navigating = (!app.preferences.overlay_shader.is_empty() || !app.preferences.background_shader.is_empty())
+            && (mode.is_some() || pan != egui::Vec2::ZERO || app.viewport.trackpad_gesture || app.viewport.spin || app.viewport.key_hold.is_some());
+    }
     let joint_handle_pointer = hover.is_some_and(|p| inside && crate::joint_handles::owns_pointer(app, &proj, p));
     // Nor while a component's triad drags it as a layer, unless the preference asks for the
     // highlight (`drag_layer::holds_pointer`). A part dragged along its joint owns the pointer

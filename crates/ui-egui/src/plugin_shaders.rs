@@ -169,6 +169,14 @@ impl OverlayInput {
     }
 }
 
+fn command_running(app: &SolveApp) -> bool {
+    app.tool.is_some() || app.dialog.is_some() || app.control_waits() || crate::plugins::busy(app)
+}
+
+fn overlay_can_click(app: &SolveApp) -> bool {
+    !command_running(app) && app.viewport.hover.is_none()
+}
+
 /// Called at the shared click decision, after navigation has handled motion. The empty
 /// preference returns before inspecting pointer input or resolving a plugin folder.
 pub(crate) fn overlay_click(app: &mut SolveApp, ui: &egui::Ui, response: &egui::Response, view: egui::Rect) -> bool {
@@ -183,15 +191,14 @@ pub(crate) fn overlay_click(app: &mut SolveApp, ui: &egui::Ui, response: &egui::
     }
     let plain = response.clicked_by(egui::PointerButton::Primary) && ui.input(|i| i.modifiers.is_none());
     let Some(position) = response.interact_pointer_pos().filter(|p| view.contains(*p)) else { return false };
-    app.plugin_shaders.overlay_input.click(
-        egui::pos2(position.x - view.min.x, position.y - view.min.y),
-        plain,
-        app.tool.is_none() && app.dialog.is_none(),
-    )
+    let idle = overlay_can_click(app);
+    app.plugin_shaders.overlay_input.click(egui::pos2(position.x - view.min.x, position.y - view.min.y), plain, idle)
 }
 
 #[derive(Default)]
 pub(crate) struct State {
+    /// Shared navigation decision for this view frame; never reads another input stream.
+    pub(crate) navigating: bool,
     render: Option<egui_wgpu::RenderState>,
     /// Last validated overlay placement; empty until the placement pipeline publishes a frame.
     pub(crate) overlay_input: OverlayInput,
@@ -433,6 +440,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
             }
         }
     }
+    let frame = view_frame_values(app, &ctx, rect);
     let state = &mut app.plugin_shaders;
     let (Some(rs), Some(active)) = (state.render.clone(), state.active.as_mut()) else { return };
     if solidcraft_viewport_egui::window_device(&rs).lost.is_lost() {
@@ -476,7 +484,6 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         None => (0.0, [0.0, 0.0], false),
     };
     let legacy = host_uniforms(size, time, ppp, &app.cam, tokens, (step, grid), settings);
-    let frame = frame_values(&ctx, Some(rect));
     let Ok(uniforms) = frame.uniforms(&legacy, active.shader.kind) else { return };
     let key = (ctx.viewport_id(), app.viewport.scene_slot());
     let state = &mut app.plugin_shaders;
@@ -484,6 +491,46 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     free(&rs, active.targets.take_stale(now, TARGET_KEEP_SECS));
     let Some(id) = draw(&rs, active, key, now, size, &uniforms, stepping) else { return };
     painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+}
+
+/// Read the host's measured occlusion and existing pick; never initiate a pick here.
+pub(crate) fn view_frame_values(app: &SolveApp, ctx: &egui::Context, view: egui::Rect) -> solidcraft_engine::plugin::shader::FrameValues {
+    if app.preferences.overlay_shader.is_empty() && app.preferences.background_shader.is_empty() {
+        return frame_values(ctx, None);
+    }
+    let mut frame = frame_values(ctx, Some(view));
+    let mut rects = crate::shell::covered_rects(app);
+    rects.extend(app.viewport.host_windows.iter().flatten().copied());
+    rects.extend(app.shell.history);
+    if let Some(layout) = &app.viewport.layout {
+        rects.extend([layout.navigation, layout.axis_view]);
+    }
+    let over_ui = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| crate::shell::covered(app, p) || rects.iter().any(|r| r.contains(p)));
+    rects = rects.into_iter().map(|r| r.intersect(view)).filter(|r| r.is_finite() && r.is_positive()).collect();
+    rects.sort_by(|a, b| {
+        b.area()
+            .total_cmp(&a.area())
+            .then_with(|| a.min.x.total_cmp(&b.min.x))
+            .then_with(|| a.min.y.total_cmp(&b.min.y))
+            .then_with(|| a.max.x.total_cmp(&b.max.x))
+            .then_with(|| a.max.y.total_cmp(&b.max.y))
+    });
+    rects.dedup();
+    let pointer_active = ctx.input(|i| i.pointer.any_down())
+        || ctx.dragged_id().is_some()
+        || app.plugin_shaders.navigating
+        || app.viewport.orbit_from.is_some()
+        || app.viewport.axis_drag.is_some()
+        || app.viewport.device_pivot.is_some();
+    frame.activity = u32::from(pointer_active)
+        | (u32::from(command_running(app)) << 1)
+        | (u32::from(over_ui) << 2)
+        | (u32::from(!over_ui && frame.pointer[0] >= 0.0 && app.viewport.hover.is_some()) << 3);
+    for (slot, rect) in frame.occupied.iter_mut().zip(rects.iter()) {
+        *slot = [rect.min.x - view.min.x, rect.min.y - view.min.y, rect.width(), rect.height()];
+        frame.occupied_count += 1;
+    }
+    frame
 }
 
 /// Read pointer input only for an enabled view effect. Other shader kinds pass no view.
@@ -497,7 +544,12 @@ pub(crate) fn frame_values(ctx: &egui::Context, view: Option<egui::Rect>) -> sol
             })
         })
     });
-    solidcraft_engine::plugin::shader::FrameValues { pointer, clicks: 0, reduced_motion: solidcraft_theme::panel_motion_duration(ctx, false) == 0.0 }
+    solidcraft_engine::plugin::shader::FrameValues {
+        pointer,
+        clicks: 0,
+        reduced_motion: solidcraft_theme::panel_motion_duration(ctx, false) == 0.0,
+        ..Default::default()
+    }
 }
 
 /// A plugin turned off after its background was drawn, or while it loads, drops it, saying so once.
@@ -970,6 +1022,99 @@ fn draw(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn overlay_inputs_activity_and_occupied_host_geometry() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.run("solid.box", serde_json::json!({"length": 20, "width": 20, "height": 20, "center": [0, 0, 0]})).unwrap();
+        h.frames(3);
+        h.app.cam_anim = None;
+        let view = h.app.viewport.rect.expect("the model view is laid out");
+        let model_at = crate::viewport::projection(&h.app, view).to_screen(cad_values::Vec3::ZERO).unwrap();
+        h.frame_with(vec![egui::Event::PointerMoved(model_at)]);
+        assert!(h.app.viewport.hover.is_some(), "the host hovers the box");
+        let off = super::view_frame_values(&h.app, &h.ctx, view);
+        assert_eq!(off.pointer, [-1.0; 2]);
+        assert_eq!(off.activity, 0);
+        assert_eq!(off.occupied_count, 0);
+
+        h.app.preferences.overlay_shader = "demo/dot".into();
+        let camera = h.app.cam;
+        h.app.viewport.nav = Some(crate::viewport::NavMode::Orbit);
+        h.frame_with(vec![egui::Event::PointerButton {
+            pos: model_at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert_ne!(super::view_frame_values(&h.app, &h.ctx, view).activity & 1, 0, "a held button is active");
+        let dragged = model_at + egui::vec2(30.0, 0.0);
+        h.frame_with(vec![egui::Event::PointerMoved(dragged)]);
+        assert_ne!(h.app.cam, camera, "the shared navigation path orbits the model");
+        assert!(h.app.plugin_shaders.navigating);
+        assert_ne!(super::view_frame_values(&h.app, &h.ctx, view).activity & 1, 0);
+        h.frame_with(vec![egui::Event::PointerButton {
+            pos: dragged,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        h.app.viewport.nav = None;
+        h.frame();
+        assert!(!h.app.plugin_shaders.navigating);
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).activity & 1, 0);
+
+        let frame = super::view_frame_values(&h.app, &h.ctx, view);
+        let history = h.app.shell.history.expect("History is laid out").intersect(view);
+        assert!(history.is_positive());
+        assert!(frame.occupied.contains(&[history.min.x - view.min.x, history.min.y - view.min.y, history.width(), history.height()]));
+        let toolbar = h.app.viewport.layout.as_ref().expect("view controls are laid out").navigation.intersect(view);
+        assert!(toolbar.is_positive());
+        assert!(frame.occupied.contains(&[toolbar.min.x - view.min.x, toolbar.min.y - view.min.y, toolbar.width(), toolbar.height()]));
+        for pair in frame.occupied[..frame.occupied_count as usize].windows(2) {
+            assert!(pair[0][2] * pair[0][3] >= pair[1][2] * pair[1][3]);
+        }
+        h.frame_with(vec![egui::Event::PointerMoved(history.center())]);
+        assert_ne!(super::view_frame_values(&h.app, &h.ctx, view).activity & 4, 0);
+        let model_at = crate::viewport::projection(&h.app, view).to_screen(cad_values::Vec3::ZERO).unwrap();
+        h.frame_with(vec![egui::Event::PointerMoved(model_at)]);
+        assert!(h.app.viewport.hover.is_some(), "the host hovers the model after orbit");
+        let frame = super::view_frame_values(&h.app, &h.ctx, view);
+        assert_ne!(frame.activity & 8, 0);
+        assert_eq!(frame.activity & 4, 0);
+        h.app.tool = crate::tools::Tool::for_command("sketch.line");
+        assert!(h.app.tool.is_some());
+        assert_ne!(super::view_frame_values(&h.app, &h.ctx, view).activity & 2, 0);
+        assert!(!super::overlay_can_click(&h.app));
+        h.app.tool = None;
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).activity & 2, 0);
+
+        let mut click_box = super::OverlayInput {
+            sprites: vec![solidcraft_engine::plugin::shader::Sprite {
+                rect: [model_at.x - view.min.x - 10.0, model_at.y - view.min.y - 10.0, 20.0, 20.0],
+                show: true,
+                clicks: true,
+            }],
+            ..Default::default()
+        };
+        let click_at = egui::pos2(model_at.x - view.min.x, model_at.y - view.min.y);
+        assert!(!click_box.click(click_at, true, super::overlay_can_click(&h.app)), "the model keeps a click inside the overlay box");
+        assert_eq!(click_box.clicks, 0);
+        h.frame_with(vec![egui::Event::PointerGone]);
+        assert!(h.app.viewport.hover.is_none());
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).activity & 8, 0);
+        assert!(click_box.click(click_at, true, super::overlay_can_click(&h.app)));
+        h.frame_with(vec![egui::Event::PointerMoved(model_at)]);
+        assert!(super::view_frame_values(&h.app, &h.ctx, view).pointer[0] >= 0.0);
+        h.app.plugin_shaders.navigating = true;
+        h.app.preferences.overlay_shader.clear();
+        let off = super::view_frame_values(&h.app, &h.ctx, view);
+        assert_eq!(off.pointer, [-1.0; 2]);
+        assert_eq!(off.activity, 0);
+        assert_eq!(off.occupied_count, 0);
+        assert_eq!(off.occupied, [[0.0; 4]; 8]);
+    }
+
     #[test]
     fn overlay_click_routing() {
         use solidcraft_engine::plugin::shader::Sprite;
