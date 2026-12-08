@@ -383,13 +383,18 @@ Version 0.3 adds these host values:
 | `sc.clicks` | `u32`, the overlay's click count, initially 0; wraps at the integer limit. Other kinds receive 0. |
 | `sc.reduced_motion` | `f32`, 1 when the app's existing motion signal requests no motion, else 0. Available to every 0.3 kind. The host keeps running the shader; the shader must honour it. This is not a separate OS query. |
 
+`sc.activity: u32` is a read-only bit set for overlays and backgrounds: 1 means a mouse button is held or a drag/orbit/pan is in progress; 2 means a tool or command is running; 4 means the pointer is over host UI rather than the bare view; 8 means the pointer is over the model, using the host's existing hover pick. No other input is passed.
+
+`sc.occupied: array<vec4<f32>, 8>` and `sc.occupied_count: u32` are read-only host UI rectangles `(x, y, width, height)` in points relative to the view, at most eight, largest first. They come from measured host layout, including the floating view toolbar, view cube, History bar, overlapping panels and bars, and dialogs. They have no labels. Unused entries are zero. Collection is skipped when both view effects are off.
+
 At most one sprite may have `clicks` set, including hidden sprites. A plain left
-click in its visible box, while no tool or command dialog runs, adds 1 to
+click in its visible box, while no tool or command dialog runs and the pointer is not over the model, adds 1 to
 `sc.clicks` and picks nothing. The entire rectangle takes the click, including
 transparent pixels. Drags, other buttons, modified clicks and clicks during a tool
 pass through as before. Hidden or empty boxes take no clicks. A click target under
 the pointer takes the plain clicks meant for the model; switch clicks off while the
-sprite follows the pointer.
+sprite follows the pointer. `sc.activity` bit 8 (the pointer is over the model)
+is how an overlay keeps its click target off the model: switch clicks off while that bit is set.
 
 Placement is read back a frame late, like tint answers; it may take longer while
 the GPU readback is pending. Drawing and click routing use the last checked boxes.
@@ -451,7 +456,7 @@ fn place(i: u32) -> ScSprite {
     }
     // A click target under the pointer would take every click meant for the model:
     // the dot takes clicks only while it rests at its fixed spot.
-    return ScSprite(vec4<f32>(centre - vec2<f32>(12.0), 24.0, 24.0), 1u, select(1u, 0u, following));
+    return ScSprite(vec4<f32>(centre - vec2<f32>(12.0), 24.0, 24.0), 1u, select(1u, 0u, following || (sc.activity & 8u) != 0u));
 }
 
 fn overlay(px: ScSpritePixel) -> vec4<f32> {
@@ -469,7 +474,7 @@ No animation clock or state grid is needed: active overlays refresh for pointer 
 
 ## Versions
 
-`shaders@0.3` adds view overlays, pointer and click inputs, and reduced motion for every kind.
+`shaders@0.3` adds view overlays and their click counts. Overlays and backgrounds receive pointer, activity and occupied-region inputs; every kind receives reduced motion.
 Earlier 0.1 and 0.2 packages keep their existing uniform layout and behaviour. Hosts without
 0.3 refuse these packages with the existing unsupported-capability message.
 

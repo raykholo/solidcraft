@@ -575,6 +575,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let clicks = app.plugin_shaders.overlay_input.clicks;
     let sprites = app.plugin_shaders.overlay_input.sprites.clone();
     let key = (ctx.viewport_id(), app.viewport.scene_slot());
+    let mut frame_values = crate::plugin_shaders::view_frame_values(app, &ctx, rect);
     let Some(active) = app.plugin_shaders.overlay.active.as_mut() else { return };
     // An overlay follows the pointer: it is drawn again while one is on, slower behind another window.
     ctx.request_repaint_after(std::time::Duration::from_millis(if focused { 33 } else { 100 }));
@@ -582,7 +583,6 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let settings = crate::plugin_shaders::settings(&app.preferences.shader_settings, &active.key, &active.shader);
     let (step, stepping) = active.gpu.step_values(now);
     let legacy = crate::plugin_shaders::host_uniforms(size, time, ppp, &app.cam, tokens, step, settings);
-    let mut frame_values = crate::plugin_shaders::frame_values(&ctx, Some(rect));
     frame_values.clicks = clicks;
     let Ok(uniforms) = frame_values.uniforms(&legacy, ShaderKind::Overlay) else { return };
     for stale in active.targets.take_stale(now, TARGET_KEEP_SECS) {
@@ -737,7 +737,9 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
             (0.0, [0.0, 0.0]),
             [0.0; shader::MAX_SETTINGS],
         );
-        shader::FrameValues { pointer: [-1.0; 2], clicks: 0, reduced_motion: false }.uniforms(&legacy, ShaderKind::Overlay).unwrap()
+        shader::FrameValues { pointer: [-1.0; 2], clicks: 0, reduced_motion: false, ..Default::default() }
+            .uniforms(&legacy, ShaderKind::Overlay)
+            .unwrap()
     }
 
     /// The placement's readback, once it lands. The tests share one device, so another test's
@@ -1003,22 +1005,43 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         h.frames(2);
     }
 
-    /// With nothing running, a plain click on the sprite goes to the overlay and picks nothing.
+    /// In empty view with nothing running, a plain sprite click goes to the overlay and picks nothing.
     #[test]
-    fn a_click_on_the_sprite_goes_to_the_overlay_when_nothing_runs() {
-        let (mut h, at) = dot_over_a_box();
+    fn overlay_inputs_click_in_empty_view_goes_to_overlay() {
+        let (mut h, _) = dot_over_a_box();
+        let [x, y] = h.at(&serde_json::json!({"world": [-30.0, 10.0, 10.0]})).expect("empty view on screen");
+        let at = egui::pos2(x as f32, y as f32);
+        let view = h.app.viewport.rect.expect("the view is shown");
+        let corner = at - view.min - egui::vec2(15.0, 15.0);
+        h.app.plugin_shaders.overlay_input.sprites[0].rect = [corner.x, corner.y, 30.0, 30.0];
+        h.frame_with(vec![egui::Event::PointerMoved(at)]);
+        assert!(h.app.viewport.hover.is_none(), "the click target is over empty view");
         click(&mut h, at);
         assert_eq!(h.app.plugin_shaders.overlay_input.clicks, 1, "the overlay counted the click");
         assert!(h.app.session.selection.is_empty(), "the model under it was not picked: {:?}", h.app.session.selection);
     }
 
+    /// A checked click target over the model never takes the model's plain click.
+    #[test]
+    fn overlay_inputs_click_over_model_stays_with_model() {
+        let (mut h, at) = dot_over_a_box();
+        assert!(crate::plugin_shaders::folder_of(&h.app, "dot/dot").is_some());
+        h.frame_with(vec![egui::Event::PointerMoved(at)]);
+        assert!(h.app.viewport.hover.is_some(), "the host already picked the model");
+        click(&mut h, at);
+        assert_eq!(h.app.plugin_shaders.overlay_input.clicks, 0, "the overlay took no model click");
+        assert!(!h.app.session.selection.is_empty(), "the model received its click");
+    }
+
     /// While a tool runs, a click on the sprite goes to the tool: sprites take no clicks then.
     #[test]
-    fn a_click_on_the_sprite_goes_to_a_running_tool() {
+    fn overlay_inputs_click_goes_to_running_tool() {
         let (mut h, at) = dot_over_a_box();
         h.app.start("solid.move");
         h.frames(2);
         let before = h.app.dialog.as_ref().expect("the Move dialog is open").inputs[0].items.clone();
+        let view = h.app.viewport.rect.expect("the view is shown");
+        assert_ne!(crate::plugin_shaders::view_frame_values(&h.app, &h.ctx, view).activity & 2, 0);
         click(&mut h, at);
         assert_eq!(h.app.plugin_shaders.overlay_input.clicks, 0, "the overlay took no click");
         let after = &h.app.dialog.as_ref().expect("the Move dialog is still open").inputs[0].items;

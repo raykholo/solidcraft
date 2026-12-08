@@ -81,6 +81,12 @@ For a small pointer-aware sprite, use `shaders@0.3` and kind `overlay`. Read
 premultiplied colour, click routing, reduced motion and the pointer-dot example.
 The person enables one overlay in Preferences > Plugins; a plugin cannot enable itself.
 
+### Read-only view inputs
+
+`sc.activity: u32` is a read-only bit set for overlays and backgrounds: 1 means a mouse button is held or a drag/orbit/pan is in progress; 2 means a tool or command is running; 4 means the pointer is over host UI rather than the bare view; 8 means the pointer is over the model, using the host's existing hover pick. No other input is passed.
+
+`sc.occupied: array<vec4<f32>, 8>` and `sc.occupied_count: u32` are read-only host UI rectangles `(x, y, width, height)` in points relative to the view, at most eight, largest first. They come from measured host layout, including the floating view toolbar, view cube, History bar, overlapping panels and bars, and dialogs. They have no labels. Unused entries are zero. Collection is skipped when both view effects are off.
+
 ### Overlay sprite atlases
 
 With `shaders@0.3`, only an overlay shader may declare `"atlas": "cat-atlas.png"`.

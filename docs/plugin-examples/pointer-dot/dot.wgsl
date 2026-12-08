@@ -7,7 +7,7 @@ fn place(i: u32) -> ScSprite {
     }
     // A click target under the pointer would take every click meant for the model:
     // the dot takes clicks only while it rests at its fixed spot.
-    return ScSprite(vec4<f32>(centre - vec2<f32>(12.0), 24.0, 24.0), 1u, select(1u, 0u, following));
+    return ScSprite(vec4<f32>(centre - vec2<f32>(12.0), 24.0, 24.0), 1u, select(1u, 0u, following || (sc.activity & 8u) != 0u));
 }
 
 fn overlay(px: ScSpritePixel) -> vec4<f32> {
