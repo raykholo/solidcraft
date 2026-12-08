@@ -211,9 +211,8 @@ fn check_shaders(manifest: &Manifest, files: &[safe_zip::File]) -> Result<(), In
         }
         if let Some(name) = &shader.atlas {
             let picture = file(name).ok_or_else(|| InstallError::MissingModule(name.clone()))?;
-            craft_plugin::shader::decode_atlas(&picture.bytes).map_err(|reason| InstallError::Manifest(HostError::InvalidManifest {
-                field: format!("shaders.{}.atlas", shader.id), reason,
-            }))?;
+            craft_plugin::shader::decode_atlas(&picture.bytes)
+                .map_err(|reason| InstallError::Manifest(HostError::InvalidManifest { field: format!("shaders.{}.atlas", shader.id), reason }))?;
         }
         for texture in &shader.textures {
             // A texture the person chooses may ship no file at all.
