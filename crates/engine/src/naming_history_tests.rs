@@ -2389,9 +2389,13 @@ fn saved_symmetric_thicken_skin_names_survive_a_copy_and_reopen() {
     let state = cold.model.state();
     let body = state.body("Vane (2)").unwrap();
     assert!(solidcraft_kernel::measure(&body.body).unwrap().volume > 0.0);
-    run(&mut cold, "solid.shell", json!({
-        "body": "Vane", "faces": ["F4:inner(F3:side:l1)#2", "F4:inner(F3:side:l1)#1"], "thickness": "3 mm"
-    }));
+    run(
+        &mut cold,
+        "solid.shell",
+        json!({
+            "body": "Vane", "faces": ["F4:inner(F3:side:l1)#2", "F4:inner(F3:side:l1)#1"], "thickness": "3 mm"
+        }),
+    );
     // The Boolean regression separately asserts the join. Observe its result here to
     // distinguish a remaining geometry failure from lost saved references.
     let join = cold.execute("solid.combine", &json!({"target": "Vane", "tools": ["Vane (2)"], "operation": "join"}));
