@@ -723,7 +723,13 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
     if frame {
         let pointer = if matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) { "pointer" } else { "sc_pointer_unused" };
         prelude = prelude
-            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,"));
+            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,\n    activity: u32,\n    occupied_count: u32,\n    sc_padding: vec2<u32>,\n    occupied: array<vec4<f32>, 8>,"));
+    }
+    if frame && !matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) {
+        prelude = prelude
+            .replace("    activity:", "    sc_activity_unused:")
+            .replace("    occupied:", "    sc_occupied_unused:")
+            .replace("    occupied_count:", "    sc_occupied_count_unused:");
     }
     let (function, needs) = (shader.kind.function(), shader.kind.signature());
     let full = format!(
@@ -930,8 +936,9 @@ fn spend(expressions: &mut naga::Arena<naga::Expression>, counter: naga::Handle<
 mod tests;
 
 /// Appended frame data follows the legacy 160 bytes: pointer (two floats), clicks (u32),
-/// reduced_motion (f32). Use (-1,-1) outside/unfocused. Never upload pointer for other kinds.
-pub const FRAME_HOST_UNIFORM_BYTES: usize = 176;
+/// reduced_motion (f32), activity/count (u32), then eight padding bytes and eight point rectangles
+/// aligned at byte 192. Use (-1,-1) outside/unfocused. Never upload view inputs for other kinds.
+pub const FRAME_HOST_UNIFORM_BYTES: usize = 320;
 
 /// Placement readback from the GPU, in points (left, top, width, height).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -974,11 +981,14 @@ fn sc_place_main(@builtin(global_invocation_id) id: vec3<u32>) {
 ";
 
 /// Frame values appended by `compile_with_frame` (or an overlay's `compile`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameValues {
     pub pointer: [f32; 2],
     pub clicks: u32,
     pub reduced_motion: bool,
+    pub activity: u32,
+    pub occupied: [[f32; 4]; 8],
+    pub occupied_count: u32,
 }
 
 impl FrameValues {
@@ -998,6 +1008,16 @@ impl FrameValues {
         }
         out.extend_from_slice(&if kind == ShaderKind::Overlay { self.clicks } else { 0 }.to_le_bytes());
         out.extend_from_slice(&(if self.reduced_motion { 1.0_f32 } else { 0.0_f32 }).to_le_bytes());
+        let view = matches!(kind, ShaderKind::Background | ShaderKind::Overlay);
+        out.extend_from_slice(&(if view { self.activity & 15 } else { 0 }).to_le_bytes());
+        out.extend_from_slice(&(if view { self.occupied_count.min(8) } else { 0 }).to_le_bytes());
+        out.extend_from_slice(&[0; 8]);
+        for (index, rect) in self.occupied.into_iter().enumerate() {
+            let rect = if view && index < self.occupied_count.min(8) as usize && rect.iter().all(|v| v.is_finite()) { rect } else { [0.0; 4] };
+            for value in rect {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        }
         Ok(out)
     }
 }

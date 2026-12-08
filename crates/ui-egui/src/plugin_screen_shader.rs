@@ -114,7 +114,7 @@ impl Ready {
         let (version, frame_size, rgba) = frame.unwrap_or((0, [1, 1], NONE));
         let values = self.shader.setting_values(|id| settings.get(&format!("{}/{id}", self.key)).copied());
         let legacy = uniforms(self.size, (time % 3600.0) as f32, values);
-        let frame = solidcraft_engine::plugin::shader::FrameValues { pointer: [-1.0; 2], clicks: 0, reduced_motion };
+        let frame = solidcraft_engine::plugin::shader::FrameValues { pointer: [-1.0; 2], clicks: 0, reduced_motion, ..Default::default() };
         let Ok(uniforms) = frame.uniforms(&legacy, ShaderKind::Screen) else { return picture };
         if !self.due(version, &uniforms, time, rate) {
             return picture;
