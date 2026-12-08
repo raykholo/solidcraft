@@ -1448,6 +1448,7 @@ struct UnionItem {
 }
 
 fn union_two_breps_serial(k: &mut Kernel, mut a: Brep, mut b: Brep) -> Result<Brep> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_union_two_breps_serial");
     use crate::boolean::apart::{union_if_apart_or_edge_contact, Apart};
     crate::boolean::operand_tolerances::matched_tolerances(k, &mut a, &mut b)?;
     let mut brep = match union_if_apart_or_edge_contact(k, a, b)? {

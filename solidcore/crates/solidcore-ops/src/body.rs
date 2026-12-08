@@ -216,6 +216,7 @@ impl Outward {
 /// # Errors
 /// The kernel's, from the validity check and the volume's sign.
 fn prove(k: &mut Kernel, b: &mut Brep) -> solidcore::Result<Option<Outward>> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_prove");
     Ok(prove_naming(k, b)?.ok())
 }
 
@@ -229,6 +230,7 @@ fn prove_naming(
     k: &mut Kernel,
     b: &mut Brep,
 ) -> solidcore::Result<std::result::Result<Outward, SolidTest>> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_prove_naming");
     give_missing_trims(k, b)?;
     match valid_and_outward_failure(k, b)? {
         None => Ok(Ok(Outward {
@@ -1168,6 +1170,7 @@ pub(crate) fn finish_proved(
     mut b: Brep,
     expect: Expect,
 ) -> solidcore::Result<Result<(Brep, Option<Outward>)>> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_finish_proved");
     if b.face_list().is_empty() {
         return Ok(Err(Error::Empty));
     }

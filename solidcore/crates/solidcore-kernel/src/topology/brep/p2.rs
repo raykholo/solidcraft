@@ -191,6 +191,7 @@ pub fn shell_vertices(b: &Brep, attribute: Option<&AttributeFilter<'_>>) -> Resu
 ///
 /// [`SolidError::NotFound`] for a dangling id.
 pub fn is_manifold_solid(b: &Brep) -> Result<bool> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_is_manifold_solid");
     is_closed_where(b, edge::is_manifold)
 }
 

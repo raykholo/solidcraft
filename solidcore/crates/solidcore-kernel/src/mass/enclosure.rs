@@ -513,6 +513,7 @@ pub struct MassEnclosure {
 /// Those of [`enclose_quantity`]; [`SolidError::InvalidInput`] for a `rel` that is not
 /// positive, or a volume not proved positive.
 pub fn enclose_mass_properties(k: &Kernel, b: &mut Brep, rel: f64) -> Result<MassEnclosure> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_enclose_mass_properties");
     if rel.partial_cmp(&0.0) != Some(core::cmp::Ordering::Greater) {
         return Err(SolidError::invalid_input(OP, "rel not positive"));
     }
@@ -631,6 +632,7 @@ fn set2(m: &mut [[Ivl; 3]; 3], i: usize, j: usize, x: Ivl) {
 ///
 /// Those of [`enclose_volume`].
 pub fn volume_sign(k: &Kernel, b: &mut Brep) -> Result<VolumeSign> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_volume_sign");
     // each decision a call of this scope (feature `profile`; nothing without it)
     crate::profile::profile_scope!(k, "mass::enclosure::volume_sign");
     k.work_counters.add_volume_sign_decision();

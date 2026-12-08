@@ -6171,6 +6171,7 @@ dependencies = [
  "cad-geom",
  "cad-nurbs",
  "serde",
+ "solidcraft-profile",
  "solidcore-failure",
  "spade",
  "thiserror 2.0.21",
@@ -6191,6 +6192,7 @@ version = "0.1.0"
 dependencies = [
  "cad-geom",
  "serde",
+ "solidcraft-profile",
  "solidcore",
  "solidcore-convert",
  "solidcore-record",

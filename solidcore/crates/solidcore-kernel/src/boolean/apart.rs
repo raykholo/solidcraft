@@ -77,6 +77,7 @@ pub enum Apart {
 /// A cancellation; those of the gluing, the merge and the tail. A failure of the proof itself
 /// gives [`Apart::NotProved`].
 pub fn union_if_apart(k: &mut Kernel, mut a: Brep, mut b: Brep) -> Result<Apart> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_union_if_apart");
     k.check_cancelled(OP)?;
     crate::boolean::api_brep::glue_self_touching_edges(k, &mut a)?;
     crate::boolean::api_brep::glue_self_touching_edges(k, &mut b)?;
@@ -91,6 +92,7 @@ pub fn union_if_apart(k: &mut Kernel, mut a: Brep, mut b: Brep) -> Result<Apart>
 /// Union shortcut for disjoint solids and certified edge/point contacts. Face contacts
 /// still need a boolean to remove the shared face. An unavailable proof is not a refusal.
 pub fn union_if_apart_or_edge_contact(k: &mut Kernel, a: Brep, b: Brep) -> Result<Apart> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_union_if_apart_or_edge_contact");
     match union_if_apart(k, a, b)? {
         Apart::United(r) => Ok(Apart::United(r)),
         Apart::NotProved(mut a, b) => {
@@ -113,6 +115,7 @@ pub fn union_if_apart_or_edge_contact(k: &mut Kernel, a: Brep, b: Brep) -> Resul
 /// # Errors
 /// A cancellation.
 fn proved_apart(k: &Kernel, a: &Brep, b: &Brep) -> Result<bool> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_proved_apart");
     let manifold = |x: &Brep| probe(crate::topology::brep::p2::is_manifold_solid(x));
     if a.tolerance().partial_cmp(&b.tolerance()) != Some(core::cmp::Ordering::Equal)
         || manifold(a)? != Some(true)
@@ -147,6 +150,7 @@ fn proved_apart(k: &Kernel, a: &Brep, b: &Brep) -> Result<bool> {
 /// # Errors
 /// A cancellation, polled once per box of the sweep.
 fn all_apart(k: &Kernel, ours: &[Extent3d], theirs: &[Extent3d], margin: f64) -> Result<bool> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_all_apart");
     // each box with its side (`theirs` or not), by least x
     let mut order: Vec<(bool, &Extent3d)> = ours
         .iter()
@@ -178,6 +182,7 @@ fn all_apart(k: &Kernel, ours: &[Extent3d], theirs: &[Extent3d], margin: f64) ->
 /// # Errors
 /// A cancellation.
 fn solid_shell_faces(k: &Kernel, b: &Brep) -> Result<Option<Vec<Vec<FaceId>>>> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_solid_shell_faces");
     let infinite = b.infinite_region();
     let mut shells = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -224,6 +229,7 @@ fn solid_shell_faces(k: &Kernel, b: &Brep) -> Result<Option<Vec<Vec<FaceId>>>> {
 /// # Errors
 /// A cancellation.
 fn vertex_boxes(b: &Brep, shells: &[Vec<FaceId>]) -> Result<Option<Vec<Extent3d>>> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_vertex_boxes");
     let mut boxes = Vec::new();
     for faces in shells {
         let mut held = Extent3d::new();
@@ -258,6 +264,7 @@ fn vertex_boxes(b: &Brep, shells: &[Vec<FaceId>]) -> Result<Option<Vec<Extent3d>
 /// # Errors
 /// A cancellation.
 fn shell_boxes(k: &Kernel, b: &Brep, shells: &[Vec<FaceId>]) -> Result<Option<Vec<Extent3d>>> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_shell_boxes");
     let mut scratch = None;
     let mut boxes = Vec::new();
     for faces in shells {
@@ -290,6 +297,7 @@ fn face_box(
     f: FaceId,
     scratch: &mut Option<Brep>,
 ) -> Result<Option<Extent3d>> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_face_box");
     let Some(Some(surface)) = probe(fp2::surface(b, f))? else {
         return Ok(None);
     };
@@ -384,6 +392,7 @@ pub(crate) fn certified_union_box(k: &mut Kernel, b: &mut Brep) -> Result<Option
 /// # Errors
 /// Those of the merge and the tail.
 fn side_by_side(k: &mut Kernel, a: &mut Brep, b: &Brep) -> Result<()> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_side_by_side");
     crate::boolean::merge::p3::combine_brep(k, a, b, None, None, true)?;
     finish_side_by_side_tail(k, a)
 }

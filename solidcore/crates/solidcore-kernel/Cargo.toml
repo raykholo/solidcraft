@@ -16,6 +16,8 @@ test-support = []
 profile = []
 
 [dependencies]
+# Temporary join-path diagnostics; remove with the diag spans.
+solidcraft-profile = { path = "../../../crates/profile", features = ["enabled"] }
 # The plain data of a failure (its kinds and responses), shared with the crates above the kernel.
 solidcore-failure = { version = "0.1.0", path = "../solidcore-failure" }
 # Placement maths on plain numbers (affine maps, points), shared with applications that run no kernel.

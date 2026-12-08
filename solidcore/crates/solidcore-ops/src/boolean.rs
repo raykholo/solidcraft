@@ -68,6 +68,7 @@ impl crate::session::Answer for Done {
 /// an edge or at a vertex allowed; under [`Contract::Proved`] the result keeps the proof its
 /// solid test made, for the next operation that takes it as an operand.
 fn finished(k: &mut Kernel, r: Brep, expect: Expect, contract: Contract) -> KernelResult<Done> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_finished");
     Ok(match finish_under(k, r, expect.touching(), contract)? {
         Ok((b, outward)) => Done::Body(Box::new(b), outward),
         Err(Error::Empty) => Done::Empty,
@@ -88,6 +89,7 @@ fn finished(k: &mut Kernel, r: Brep, expect: Expect, contract: Contract) -> Kern
 /// sound result for a sub-micron gap. Either can itself fail with the kernel's error, which
 /// then comes back in place of the [`Error::NotSolidBecause`] the check would have given.
 fn after_boolean(k: &mut Kernel, r: &mut Brep) -> KernelResult<()> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_after_boolean");
     shrink_folded_faces(k, r)?;
     update_tolerances_after_boolean(k, r).map(|_| ())
 }
@@ -100,6 +102,7 @@ fn expect_of(
     operands: &mut [(Brep, Proof)],
     contract: Contract,
 ) -> KernelResult<Expect> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_expect_of");
     if contract == Contract::Proved && operands.len() >= 2 {
         let taken: Vec<(Brep, Proof)> = operands
             .iter_mut()
@@ -496,6 +499,7 @@ pub fn union_all_with(bodies: Vec<Body>, contract: Contract) -> Result<Body> {
 /// any other pair is `SmApiBoolean`'s union. Either result gets [`after_boolean`]'s update, so
 /// both routes leave the same tolerances for the next level.
 fn union_step(k: &mut Kernel, mut a: Brep, mut b: Brep) -> KernelResult<Brep> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_union_step");
     sized_tolerances(k, &mut a, &mut b)?;
     matched_tolerances(k, &mut a, &mut b)?;
     let mut r = match union_if_apart_or_edge_contact(k, a, b)? {

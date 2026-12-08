@@ -129,6 +129,7 @@ impl Ord for Pair {
 
 /// The box of body `b`'s faces, `(lo, hi)`.
 fn body_box(k: &Kernel, b: &Brep) -> Result<(Point3, Point3)> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_body_box");
     let mut lo = Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut hi = Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for &f in b.face_list() {
@@ -292,6 +293,7 @@ impl Prepared {
     /// `InvalidInput` for a body without faces or a face without a surface; those of the
     /// pieces ([`crate::query::distance_bound`]) and the trim curves' boxes.
     pub fn new(k: &Kernel, b: &Brep, origin: Point3) -> Result<Self> {
+        let _diag_span = solidcraft_profile::span("solidcore", "diag_new");
         let mut faces = Vec::new();
         for &f in b.face_list() {
             let face = b.face(f)?;
@@ -997,6 +999,7 @@ fn candidate_separating_planes(
     b: &Brep,
     scale: f64,
 ) -> Result<Vec<(Point3, Vec3)>> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_candidate_separating_planes");
     let dedup_eps = (1e-11 * scale).min(1e-7);
     let mut planes: Vec<(Point3, Vec3)> = Vec::new();
     for brep in [a, b] {
@@ -1053,6 +1056,7 @@ fn face_nurbs_max_along(
     p0: Point3,
     n: Vec3,
 ) -> Result<Option<f64>> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_face_nurbs_max_along");
     let u = [n.x, n.y, n.z];
     let shift = (prepared_origin - p0).dot(n);
     if !shift.is_finite() {
@@ -1070,6 +1074,7 @@ fn face_nurbs_max_along(
 /// Checks that every boundary edge of `f` lies in `(x - p0) · n <= limit` using exact line
 /// endpoints and closed-form ellipse support bounds.
 fn face_edges_max_along(brep: &Brep, f: FaceId, p0: Point3, n: Vec3, limit: f64) -> Result<bool> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_face_edges_max_along");
     let Some(fu) = brep.face(f)?.faceuse else {
         return Ok(false);
     };
@@ -1148,6 +1153,7 @@ fn face_on_plane_side(
     n: Vec3,
     plane_eps: f64,
 ) -> Result<bool> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_face_on_plane_side");
     if face_nurbs_max_along(prepared_origin, fp, p0, n)?.is_some_and(|hi| hi <= plane_eps) {
         return Ok(true);
     }
@@ -1249,6 +1255,7 @@ fn body_on_plane_side(
     n: Vec3,
     plane_eps: f64,
 ) -> Result<bool> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_body_on_plane_side");
     for fp in &prepared.faces {
         k.check_cancelled(OP)?;
         if !face_on_plane_side(k, brep, prepared.origin, fp, p0, n, plane_eps)? {
@@ -1296,6 +1303,7 @@ fn analytic_separating_plane_certifies_disjoint(
 /// Unlike the contact query, this proof admits no positive slab tolerance: a thin
 /// shared face or volume must still go through the boolean.
 pub(crate) fn at_most_edge_contact(k: &Kernel, a: &Brep, b: &Brep) -> Result<bool> {
+    let _diag_span = solidcraft_profile::span("solidcore", "diag_at_most_edge_contact");
     if !is_manifold_solid(a)? || !is_manifold_solid(b)? {
         return Ok(false);
     }
@@ -1307,6 +1315,7 @@ pub(crate) fn at_most_edge_contact(k: &Kernel, a: &Brep, b: &Brep) -> Result<boo
     let pb = Prepared::new(k, b, origin)?;
     let mut first: Option<Vec3> = None;
     for (p0, n) in candidate_separating_planes(k, a, b, scale)? {
+        let _diag_candidate = solidcraft_profile::span("solidcore", "diag_candidate_plane_test");
         k.check_cancelled(OP)?;
         let separates = (body_on_plane_side(k, a, &pa, p0, n, 0.0)?
             && body_on_plane_side(k, b, &pb, p0, -n, 0.0)?)

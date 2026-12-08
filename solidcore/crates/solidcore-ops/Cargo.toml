@@ -51,6 +51,8 @@ path = "tests/round_between_crossing_cylinders.rs"
 
 # Layers §3: ops sits on the kernel, the record and the conversion only.
 [dependencies]
+# Temporary join-path diagnostics; remove with the diag spans.
+solidcraft-profile = { path = "../../../crates/profile", features = ["enabled"] }
 solidcore = { path = "../solidcore" }
 solidcore-record = { path = "../solidcore-record" }
 solidcore-convert = { path = "../solidcore-convert" }
