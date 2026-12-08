@@ -365,6 +365,8 @@ fn must<T>(r: Result<T, SolidError>) -> Result<T, Fail> {
 /// The B-rep after the op: the `topology.brep_p3` runner's counts and graph, then the
 /// geometry in walk order.
 fn put_brep(k: &Kernel, o: &mut Vec<f64>, b: &Brep) -> Result<(), Fail> {
+    #[cfg(test)]
+    crate::certify::built(b);
     put_counts(o, b)?;
     let g = walk(b)?;
     for i in 0..g.len(9) {

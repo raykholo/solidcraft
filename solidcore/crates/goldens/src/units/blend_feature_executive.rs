@@ -177,6 +177,8 @@ fn merge(out: &mut Output, prefix: &str, o: Output) {
 
 /// The Rust counterpart of [`native_brep`].
 fn rust_brep(k: &Kernel, b: &Brep) -> Result<Output, HarnessError> {
+    #[cfg(test)]
+    crate::certify::built(b);
     let geom = geometry(k, b, false).map_err(herr)?;
     if !graph_exportable(b).map_err(herr)? {
         return Ok(Output::new().values("record", geom));

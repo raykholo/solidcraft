@@ -42,6 +42,8 @@ mod kept_trim_rows;
 #[cfg(test)]
 mod merged_vertex_rows;
 #[cfg(test)]
+mod natural_trim_rows;
+#[cfg(test)]
 mod operand_trim_rows;
 pub mod output;
 pub(crate) mod own_builder;

@@ -470,6 +470,42 @@ pub(crate) fn take_written() -> Vec<solidcore::topology::Brep> {
 }
 
 #[cfg(test)]
+thread_local! {
+    static BUILT: std::cell::RefCell<Option<Vec<solidcore::topology::Brep>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Starts keeping a copy of every input B-rep a runner builds itself and hands to [`built`]
+/// on this thread, for [`take_built`] (`natural_trim_rows`). A channel apart from
+/// [`written`], so the bodies other certificates index by their place in [`take_written`]
+/// keep their places.
+#[cfg(test)]
+pub(crate) fn watch_built() {
+    BUILT.with(|w| *w.borrow_mut() = Some(Vec::new()));
+}
+
+/// A B-rep a runner built as its case's input (`own_builder::finish`): copied while
+/// [`watch_built`] is on, ignored otherwise.
+///
+/// # Panics
+///
+/// When the B-rep cannot be copied.
+#[cfg(test)]
+pub(crate) fn built(b: &solidcore::topology::Brep) {
+    BUILT.with(|w| {
+        if let Some(kept) = w.borrow_mut().as_mut() {
+            kept.push(b.clone_standing_for_self().expect("a copy of the B-rep"));
+        }
+    });
+}
+
+/// Stops [`watch_built`] and returns the copies kept since.
+#[cfg(test)]
+pub(crate) fn take_built() -> Vec<solidcore::topology::Brep> {
+    BUILT.with(|w| w.borrow_mut().take().unwrap_or_default())
+}
+
+#[cfg(test)]
 pub(crate) mod trim_tolerance;
 
 /// One edge's tolerance and what it must cover: the largest certified upper end of its

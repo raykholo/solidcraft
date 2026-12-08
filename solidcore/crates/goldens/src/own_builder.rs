@@ -478,6 +478,8 @@ pub(crate) fn finish(
     // degenerate curve, rewires only the uses)
     raw.refresh_cached_topology();
     let mut b = renumber_with(&raw, conv)?;
+    #[cfg(test)]
+    crate::certify::built(&b);
     if init_gaps {
         if let Err(e) = init_gap_walk(k, &mut b, conv.vertex_edge_gaps) {
             return Ok(Built::Failed(e));

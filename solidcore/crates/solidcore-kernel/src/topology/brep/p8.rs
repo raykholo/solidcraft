@@ -1789,7 +1789,10 @@ mod tests {
         use crate::geom::axis2_placement::Axis2Placement;
         use crate::nurbs::b_spline_curve::NurbCircleParam;
         use crate::nurbs::b_spline_surface::BSplineSurface;
-        use crate::query::curve_surface_gap::trim_image_gap_bound;
+        use crate::curve::curve::CurveKind;
+        use crate::query::curve_surface_gap::{
+            line_evaluation_slack, trim_image_gap_bound, uv_line_slack_on_surface,
+        };
         use crate::topology::edge;
         let twisted = BSplineSurface::create_bilinear_surface(
             Point3::new(0.0, 0.0, 0.0),
@@ -1810,10 +1813,8 @@ mod tests {
         .unwrap();
         for (name, net) in [("twisted", twisted), ("cone", cone)] {
             let natural = net.natural_uv_domain();
-            let domain = Extent2d::from_points(
-                natural.evaluate(0.25, 0.125),
-                natural.evaluate(0.75, 0.875),
-            );
+            let domain =
+                Extent2d::from_points(natural.evaluate(0.25, 0.125), natural.evaluate(0.75, 0.875));
             let (edges, _) = with_brep(|k, b, fenv| {
                 let m = create_face_in_region_from_surface(
                     k,
@@ -1825,7 +1826,12 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(b.face(m.face).unwrap().rectangular_trim, 1);
-                let surface = face2::surface(b, m.face).unwrap().unwrap();
+                let mut surface = face2::surface(b, m.face)
+                    .unwrap()
+                    .unwrap()
+                    .clone_for_evaluation()
+                    .unwrap();
+                let _ = surface.set_owner(None);
                 let mut edges = 0;
                 for (e, rec) in b.edges().iter() {
                     let curve = rec.curve.as_ref().expect("the edge's iso curve");
@@ -1835,10 +1841,26 @@ mod tests {
                         let Some(uv) = b.edgeuse(eu).unwrap().uv_trim_curve.as_ref() else {
                             continue;
                         };
-                        let bound =
-                            trim_image_gap_bound(k, surface, curve, uv, [iv.min(), iv.max()], 0.0)
-                                .unwrap()
-                                .expect("an enclosed bound");
+                        // a UV line is enclosed as its NURB plus the proved distance of the
+                        // line's own evaluation from that NURB, carried to the surface
+                        let (trim, slack) = match uv.kind() {
+                            CurveKind::Line(l) => {
+                                let nurb = l.base_with_nurb().unwrap().into_owned();
+                                let ends = nurb.control_points().unwrap().to_vec();
+                                let d =
+                                    line_evaluation_slack(l, true).expect("the line's slack");
+                                let slack = uv_line_slack_on_surface(k, &surface, &ends, d)
+                                    .unwrap()
+                                    .expect("the slack on the surface");
+                                (Curve::from(nurb), slack)
+                            }
+                            _ => (uv.clone(), 0.0),
+                        };
+                        let range = [iv.min(), iv.max()];
+                        let bound = trim_image_gap_bound(k, &surface, curve, &trim, range, 0.0)
+                            .unwrap()
+                            .expect("an enclosed bound");
+                        let bound = bound + slack;
                         assert!(
                             bound <= rec.tolerance,
                             "{name} edge {}: bound {bound:e} over {:e}",

@@ -377,6 +377,8 @@ impl Ids {
 /// The B-rep after the op (as the shim's `put_digest`): the counts, each vertex's point
 /// and tolerance, then `heal.stitch_p1`'s topology digest.
 fn digest(k: &mut Kernel, b: &Brep, o: &mut Vec<f64>) -> solidcore::Result<()> {
+    #[cfg(test)]
+    crate::certify::built(b);
     let fs = bp1::faces(b, None)?;
     let es = bp1::edges(b, None)?;
     let vs = bp1::vertices(b, None)?;
