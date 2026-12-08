@@ -202,15 +202,25 @@ fn between_rounds(h: &History, rounds: &[bool], edge: usize) -> bool {
 /// the same radius meets it: it has no round of its own.
 pub(crate) fn later_corners(body: &Body, picked: &[usize], sizes: &[f64], turn: crate::FilletTurn) -> Result<Option<(Later, Vec<(usize, f64)>)>> {
     // The rounds on record, latest first: each one's body before it and the body over that.
+    // Each level's history is the one above it composed with one more step, as `down` composes
+    // them; built in one walk, so a body of n rounds costs n compositions, not n²/2.
     let mut levels: Vec<(Rounds, History)> = Vec::new();
-    while let Some(h) = down(body, levels.len() + 1) {
-        let Some(r) = (match levels.last() {
-            None => body.rounds.as_deref().cloned(),
-            Some((r, _)) => r.before.rounds.as_deref().cloned(),
-        }) else {
-            break;
+    let mut at = body.clone();
+    let mut composed: Option<History> = None;
+    loop {
+        let Some(rounds) = at.rounds.clone() else { break };
+        let Some(step) = at.history().filter(|h| h.operands == 1).cloned() else { break };
+        let h = match composed {
+            None => step,
+            Some(h) => match compose_rounds(&h, &step) {
+                Some(h) => h,
+                None => break,
+            },
         };
-        levels.push((r, h));
+        let r = Rounds::clone(&rounds);
+        at = rounds.before.clone();
+        levels.push((r, h.clone()));
+        composed = Some(h);
     }
     let Some((_, deepest)) = levels.last() else { return Ok(None) };
     let rounds = rounds_of(deepest);
