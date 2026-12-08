@@ -97,14 +97,16 @@ jobs:
         working-directory: src/solidcore
         run: |
           set +e
-          cargo test --profile goldens -p goldens --lib ${LEDGER_FILTER} -- --test-threads 4 > "$GITHUB_WORKSPACE/ledgers.log" 2>&1
+          NATURAL_TRIM_REPORT="$GITHUB_WORKSPACE/natural.tsv" cargo test --profile goldens -p goldens --lib $(cat "$GITHUB_WORKSPACE/ctl/LEDGER_FILTER" 2>/dev/null) -- --test-threads 4 > "$GITHUB_WORKSPACE/ledgers.log" 2>&1
           echo "exit $?" >> "$GITHUB_WORKSPACE/ledgers.log"
           grep -E "^test .*FAILED|^test result|^exit" "$GITHUB_WORKSPACE/ledgers.log" | tail -60
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ledgers
-          path: ledgers.log
+          path: |
+            ledgers.log
+            natural.tsv
   bless:
     needs: build
     runs-on: ubuntu-24.04
@@ -154,7 +156,7 @@ jobs:
           [ ${#args[@]} -eq 0 ] && { echo "no units"; touch "$GITHUB_WORKSPACE/bless.log" "$GITHUB_WORKSPACE/bless.patch"; exit 0; }
           echo "${#args[@]} args"
           set +e
-          "$GITHUB_WORKSPACE/dist/goldens" "${args[@]}" ${MODE:---bless} --jobs 0 --no-report > "$GITHUB_WORKSPACE/bless.log" 2>&1
+          "$GITHUB_WORKSPACE/dist/goldens" "${args[@]}" $(cat "$GITHUB_WORKSPACE/ctl/MODE" 2>/dev/null || echo --bless) --jobs 0 --no-report > "$GITHUB_WORKSPACE/bless.log" 2>&1
           echo "exit $?" >> "$GITHUB_WORKSPACE/bless.log"
           set -e
           grep -E "^(FAIL|BLESSED|BROKEN)|^goldens:|^exit" "$GITHUB_WORKSPACE/bless.log" || true
