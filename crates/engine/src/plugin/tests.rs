@@ -6618,6 +6618,44 @@ mod install_zip {
 ";
 
     #[test]
+    fn overlay_atlas_missing_and_invalid_files_are_refused_at_install() {
+        use image::ImageEncoder;
+        let png = |width: u32| {
+            let mut bytes = Vec::new();
+            image::codecs::png::PngEncoder::new(&mut bytes)
+                .write_image(&vec![255; width as usize * 4], width, 1, image::ExtendedColorType::Rgba8)
+                .unwrap();
+            bytes
+        };
+        for (label, image, reason) in [
+            ("missing", None, Some("cat.png")),
+            ("invalid", Some(b"not PNG".to_vec()), Some("PNG")),
+            ("wide", Some(png(2049)), Some("2048")),
+            ("large", Some(vec![0; 4 * 1024 * 1024 + 1]), Some("4 MiB")),
+            ("accepted", Some(png(1)), None),
+        ] {
+            let (mut s, root) = session(label);
+            let manifest = json!({"id":"cat","name":"Cat","version":"1.0.0","capabilities":["shaders@0.3"],
+                "shaders":[{"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1,"atlas":"cat.png"}]});
+            let text = serde_json::to_vec(&manifest).unwrap();
+            let source = b"fn place(i:u32)->ScSprite { return ScSprite(vec4<f32>(0.0,0.0,10.0,10.0),1u,0u); } fn overlay(px:ScSpritePixel)->vec4<f32> { return sc_atlas_sample(vec4<f32>(0.0,0.0,1.0,1.0),px.uv); }";
+            let mut files = vec![("plugin.json", text.as_slice()), ("cat.wgsl", source.as_slice())];
+            if let Some(bytes) = &image {
+                files.push(("cat.png", bytes.as_slice()));
+            }
+            let path = put(&root, "cat.zip", &zip(&files));
+            let result = s.execute("plugin.install", &json!({"path":path}));
+            if let Some(reason) = reason {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains(reason), "{label}: {error}");
+            } else {
+                result.unwrap();
+            }
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
     fn a_shader_plugin_installs_without_a_runtime() {
         let (mut s, root) = session("shaders");
         let path = put(&root, "sky.zip", &sky(DUSK, &[("stars.png", b"png")]));

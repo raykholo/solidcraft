@@ -80,3 +80,12 @@ For a small pointer-aware sprite, use `shaders@0.3` and kind `overlay`. Read
 [View overlays](../../docs/plugin-shaders.md#view-overlays-shaders03) for placement,
 premultiplied colour, click routing, reduced motion and the pointer-dot example.
 The person enables one overlay in Preferences > Plugins; a plugin cannot enable itself.
+
+### Overlay sprite atlases
+
+With `shaders@0.3`, only an overlay shader may declare `"atlas": "cat-atlas.png"`.
+Ship that plain filename inside the package: PNG, at most 4 MiB and 2048 × 2048
+pixels, checked at installation. Use `sc_atlas_sample(cell, uv)`, with
+`cell = vec4<f32>(x, y, width, height)` in atlas pixels, for premultiplied
+colour. Choose frames by state and position them with `place` in points.
+The host binds a transparent pixel when no atlas is declared.

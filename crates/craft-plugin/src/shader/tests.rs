@@ -12,6 +12,7 @@ fn background(textures: &[&str]) -> Shader {
         settings: Vec::new(),
         blur: None,
         sprites: None,
+        atlas: None,
         state: None,
     }
 }
@@ -691,5 +692,39 @@ fn reduced_motion_background_and_tint_keep_versioned_layouts() {
         let legacy = compile(&shader, source).unwrap();
         assert!(legacy.bindings.contains(&(0, Resource::Uniform(160))));
         assert!(!legacy.wgsl.contains("reduced_motion"));
+    }
+}
+
+#[test]
+fn overlay_atlas_contract() {
+    let value = json!({"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1,"atlas":"cat.png"});
+    let shader: Shader = serde_json::from_value(value).unwrap();
+    assert_eq!(serde_json::to_value(&shader).unwrap()["atlas"], "cat.png");
+    assert!(validate(std::slice::from_ref(&shader)).is_ok());
+    let source = "fn place(i:u32)->ScSprite { return ScSprite(vec4<f32>(0.0,0.0,10.0,10.0),1u,0u); } fn overlay(px:ScSpritePixel)->vec4<f32> { return sc_atlas_sample(vec4<f32>(0.0,0.0,1.0,1.0),px.uv); }";
+    assert!(compile(&shader, source).is_ok());
+    for kind in ["background", "tint", "panel", "screen"] {
+        let mut value = serde_json::to_value(&shader).unwrap();
+        value["kind"] = json!(kind);
+        value.as_object_mut().unwrap().remove("sprites");
+        let other = serde_json::from_value(value).unwrap();
+        assert!(validate(&[other]).is_err(), "{kind}");
+    }
+}
+
+#[test]
+fn overlay_atlas_pixels_and_limits() {
+    use image::ImageEncoder;
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png).write_image(&[255, 0, 0, 128], 1, 1, image::ExtendedColorType::Rgba8).unwrap();
+    assert_eq!(decode_atlas(&png).unwrap(), ([1, 1], vec![255, 0, 0, 128]));
+    assert!(decode_atlas(b"not PNG").unwrap_err().contains("PNG"));
+    assert!(decode_atlas(&vec![0; 4 * 1024 * 1024 + 1]).unwrap_err().contains("4 MiB"));
+    let mut large = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut large).write_image(&vec![0; 2049 * 4], 2049, 1, image::ExtendedColorType::Rgba8).unwrap();
+    assert!(decode_atlas(&large).unwrap_err().contains("2048"));
+    for path in ["../cat.png", "/cat.png", "cat.jpg", "a/cat.png"] {
+        let shader = serde_json::from_value(json!({"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1,"atlas":path})).unwrap();
+        assert!(validate(&[shader]).is_err(), "{path}");
     }
 }

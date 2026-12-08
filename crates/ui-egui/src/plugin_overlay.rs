@@ -127,6 +127,12 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
     if loaded.kind != ShaderKind::Overlay {
         return Err("not an overlay".into());
     }
+    // Include the atlas (the last picture), ordinary pictures and both state grids.
+    let picture_bytes: u64 = loaded.textures.iter().flatten().map(|(_, bytes)| bytes.len() as u64).sum();
+    let state_bytes = loaded.state.map_or(0, |[w, h]| u64::from(w) * u64::from(h) * 16);
+    if picture_bytes + state_bytes > 256 * 1024 * 1024 {
+        return Err("overlay pictures and state exceed the 256 MiB GPU budget".into());
+    }
     let sprites = loaded.shader.sprites.unwrap_or(1).clamp(1, MAX_SPRITES as u32) as usize;
     let scopes = [wgpu::ErrorFilter::Validation, wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Internal].map(|f| device.push_error_scope(f));
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -147,7 +153,7 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
             wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: box_size },
         ),
     ];
-    for i in 0..loaded.textures.len() {
+    for i in 0..loaded.shader.textures.len() {
         entries.push(entry(
             shader::FIRST_TEXTURE_BINDING + i as u32,
             shared,
@@ -158,6 +164,10 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
             },
         ));
     }
+    entries.push(entry(10, shared, wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+    }));
     if loaded.state.is_some() {
         for binding in [STATE_BINDING, STATE_BINDING + 1] {
             entries.push(entry(
@@ -233,6 +243,8 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
     };
     let (clamp, repeat) = (sampler(wgpu::AddressMode::ClampToEdge), sampler(wgpu::AddressMode::Repeat));
     let views: Vec<wgpu::TextureView> = loaded.textures.iter().map(|levels| crate::plugin_shaders::upload(device, queue, levels)).collect();
+    let fallback = crate::plugin_shaders::upload(device, queue, &[([1, 1], vec![0; 4])]);
+    let atlas = views.get(loaded.shader.textures.len()).unwrap_or(&fallback);
     let grids: Vec<wgpu::TextureView> =
         loaded.state.map_or_else(Vec::new, |size| (0..2).map(|_| crate::plugin_shaders::grid(device, size)).collect());
     let group = |grid: Option<&wgpu::TextureView>| {
@@ -245,7 +257,8 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &boxes, offset: 0, size: box_size }),
             },
         ];
-        for (i, view) in views.iter().enumerate() {
+        bindings.push(wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(atlas) });
+        for (i, view) in views.iter().take(loaded.shader.textures.len()).enumerate() {
             bindings
                 .push(wgpu::BindGroupEntry { binding: shader::FIRST_TEXTURE_BINDING + i as u32, resource: wgpu::BindingResource::TextureView(view) });
         }
@@ -469,6 +482,11 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         return;
     }
     let Some(rs) = app.plugin_shaders.render_state().cloned() else { return };
+    if solidcraft_viewport_egui::window_device(&rs).lost.is_lost() {
+        // Keep the choice, but release every binding to the lost device. A new device reloads it.
+        retire(app);
+        return;
+    }
     let ctx = painter.ctx().clone();
     if app.plugin_shaders.overlay.active.as_ref().is_some_and(|a| a.key != shader) {
         retire(app);
@@ -520,14 +538,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
             }
         }
     }
-    if solidcraft_viewport_egui::window_device(&rs).lost.is_lost() {
-        // The shader may be why the driver gave up: turn it off before the app restarts.
-        log::warn!("graphics device lost while the overlay {shader} was drawn; it is turned off");
-        app.preferences.overlay_shader.clear();
-        app.plugin_shaders.overlay.failed = Some(shader);
-        retire(app);
-        return;
-    }
+
     // Last frame's placement, read back: checked as a whole before it is drawn or clicked.
     let collected = app.plugin_shaders.overlay.active.as_mut().and_then(|active| {
         let flight = active.in_flight.as_ref()?;
@@ -757,6 +768,24 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         assert_eq!(at(5, 5), vec![0, 0, 0, 0], "outside it");
         assert_eq!(at(40, 30), vec![0, 0, 0, 0], "just right of it");
         assert_eq!(at(20, 60), vec![0, 0, 0, 0], "just below it");
+    }
+
+    #[test]
+    #[allow(clippy::print_stderr)]
+    fn overlay_atlas_samples_inside_its_box() {
+        let Some((_, device, queue)) = crate::gpu::offscreen_device() else { return };
+        let source = DOT.replace("vec4<f32>(1.0, 0.0, 0.0, 1.0)", "sc_atlas_sample(vec4<f32>(0.0, 0.0, 1.0, 1.0), px.uv)");
+        let mut loaded = loaded(&source);
+        loaded.textures.push(vec![([1, 1], vec![255, 0, 0, 128])]);
+        let mut gpu = build(&device, &queue, &loaded).unwrap();
+        let texture = target(&device);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let placed = vec![Sprite { rect: [10.0, 20.0, 30.0, 40.0], show: true, clicks: true }];
+        frame(&device, &queue, &mut gpu, &view, &uniforms(), &placed, [64.0, 64.0], false, false);
+        let bytes = pixels(&device, &queue, &texture);
+        assert_eq!(&bytes[30 * 256 + 20 * 4..30 * 256 + 20 * 4 + 4], &[128, 0, 0, 128]);
+        assert_eq!(&bytes[5 * 256 + 5 * 4..5 * 256 + 5 * 4 + 4], &[0; 4]);
+        eprintln!("overlay atlas GPU readback verified");
     }
 
     /// A box past the limits is refused as a whole, so it is neither drawn nor clicked.
