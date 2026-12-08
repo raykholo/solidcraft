@@ -1,0 +1,36 @@
+# Fork-only: build the Windows MSI of tangency-labs/solidcraft#23344's head for a tester. Never upstream.
+name: Fork MSI
+on:
+  push:
+    branches: ["fork-msi/**"]
+permissions:
+  contents: read
+jobs:
+  msi:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      SOLIDCRAFT_VERSION: 0.58.0-test+9cda92f
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: WiX v5
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
+      - name: Build and package
+        shell: pwsh
+        run: ./packaging/windows/package.ps1 -Arch x64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: solidcraft-9cda92f-windows-x64-msi
+          path: dist/release/*.msi
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
