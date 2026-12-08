@@ -398,13 +398,36 @@ checked together, including hidden ones. Nonfinite coordinates, negative or
 oversized dimensions, or two click targets turn the whole overlay off with a status
 line and clear its old click target. Boxes are refused, not clamped.
 
+An overlay may name one shipped image with `"atlas": "cat-atlas.png"`.
+Only overlays accept this field. Installation decodes the PNG and refuses missing,
+invalid or oversized files: at most 4 MiB encoded and 2048 × 2048 pixels. The file
+must be a plain package filename; paths and links outside the package are refused.
+
+`sc_atlas: texture_2d<f32>` uses the linear `sc_clamp` sampler.
+`sc_atlas_sample(cell, uv)` takes a cell `(x, y, width, height)` in atlas
+pixels and UV coordinates inside that cell, returning premultiplied linear colour.
+Samples clamp to cell texel centres to avoid neighbouring frames bleeding in.
+Without an atlas the same binding holds a transparent 1 × 1 image.
+
+```wgsl
+fn overlay(px: ScSpritePixel) -> vec4<f32> {
+    return sc_atlas_sample(vec4<f32>(0.0, 0.0, 64.0, 64.0), px.uv);
+}
+```
+
+The shader chooses cells by state and positions sprites with `place`. Sprite boxes
+remain in points: a 64-pixel cell can fill a 32-point box and stay crisp at 200 %.
+The atlas counts alongside pictures and state grids towards the overlay's 256 MiB
+GPU resource budget. Turning the plugin off or removing it frees the bindings;
+after device loss the selected overlay reloads its package image.
+
 The `state` grid works here too. It requires `animated: true` and `fn state`, as
 for backgrounds. The host steps the grid, then places and draws from the new grid.
 Both grids start zeroed. A view resize keeps them; choosing the shader again or
 turning it off and on resets them. `place`, `overlay` and `state` have the same
 1024 loop/call budget as backgrounds. The usual source, texture and graphics-card
 checks apply. A failed load, build or readback stops the overlay with a status line.
-Device loss turns it off before restart.
+Device loss releases its resources; the overlay reloads on the replacement device.
 
 Install the zip, then use the overlay switch on its card in **Preferences > Plugins**.
 Only one overlay is on at a time. The `overlay_shader` preference is

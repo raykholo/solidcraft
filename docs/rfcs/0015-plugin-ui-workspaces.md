@@ -812,11 +812,13 @@ fn overlay(px: ScSpritePixel) -> vec4<f32>   // its colour, inside that box only
 | Fallback and limits | The same checks, per-pixel budget, device-loss handling and status line as amendment 1. `place` is budgeted the same way. All boxes are checked together, including hidden ones: nonfinite coordinates, negative width or height, either dimension above 256 points, or more than one click flag refuse the whole placement, clear the stale click target and stop the overlay with a status line. Boxes are not clamped. |
 | Not in 0.3 | Text, sprites that take keys, more than one click target, the pointer outside the view, sound, and the web build (plugins are desktop only today). |
 
-Why a shader again, and not data: a cat that walks, naps and turns is pixels by nature, as a
-background is. The guards are the same as amendment 1's, plus three of its own. It draws only
-inside four small boxes and under all host UI, so it can't pass as host UI or hide a dialog. It
-takes at most one plain click and gives everything else back. And it learns only where the
-pointer is in the view, never keys, text or design data.
+Why a shader again, and not data: characters come from an image the plugin ships.
+The shader places them and picks frames from that sprite atlas according to state.
+An overlay may name one `atlas` PNG (at most 2048 × 2048 pixels and 4 MiB),
+decoded and checked at installation. `sc_atlas_sample(cell, uv)` samples a cell
+in atlas pixels with linear filtering and returns premultiplied colour. Without
+an atlas the binding is a transparent pixel. Boxes stay in points, atlas memory
+counts towards the GPU budget, disabling frees it and device loss reloads it.
 
 `ScSpritePixel` supplies local `uv` (0 to 1), `position` in physical view pixels and
 `index` (the sprite number). `overlay` returns linear, premultiplied colour. Pointer

@@ -128,6 +128,9 @@ pub struct Shader {
     /// Number of overlay sprites, 1 to 4; absent for other kinds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprites: Option<u32>,
+    /// One package PNG used by overlay sprites.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atlas: Option<String>,
 }
 
 /// A panel shader's blur radius when its manifest names none.
@@ -216,6 +219,11 @@ pub fn validate(shaders: &[Shader]) -> Result<()> {
             if !(1..=MAX_STATE_SIDE).contains(&state.width) || !(1..=MAX_STATE_SIDE).contains(&state.height) {
                 return Err(invalid(format!("{field}.state"), format!("width and height 1 to {MAX_STATE_SIDE} texels")));
             }
+        }
+        if let Some(atlas) = &shader.atlas
+            && (shader.kind != ShaderKind::Overlay || !plain_file(atlas, &["png"]))
+        {
+            return Err(invalid(format!("{field}.atlas"), "only overlays may name one lowercase .png file"));
         }
         if shader.textures.len() > MAX_TEXTURES {
             return Err(invalid(format!("{field}.textures"), format!("at most {MAX_TEXTURES} textures")));
@@ -620,7 +628,8 @@ fn bindings(module: &naga::Module) -> Vec<(u32, Resource)> {
 /// so a pixel that spent it all still gets its colour encoded for the screen.
 fn host_functions(kind: ShaderKind) -> &'static [&'static str] {
     match kind {
-        ShaderKind::Background | ShaderKind::Overlay | ShaderKind::Tint => &["sc_encode"],
+        ShaderKind::Background | ShaderKind::Tint => &["sc_encode"],
+        ShaderKind::Overlay => &["sc_encode", "sc_atlas_sample"],
         ShaderKind::Panel => &["sc_linear", "sc_gamma", "sc_backdrop", "sc_blurred"],
         ShaderKind::Screen => &["sc_frame", "sc_frame_texel"],
     }
@@ -646,6 +655,11 @@ pub fn compile_with_frame(shader: &Shader, source: &str) -> Result<Compiled> {
 
 #[cfg(not(target_arch = "wasm32"))]
 const OVERLAY_PATCHES: &[(&str, &str, &str)] = &[
+    (
+        "premultiplied colour",
+        "return vec4<f32>(sc_encode(colour.rgb) * colour.a, colour.a);",
+        "return vec4<f32>(sc_encode(colour.rgb / max(colour.a, 0.000001)) * colour.a, colour.a);",
+    ),
     (
         "fragment entry",
         "let colour = clamp(background(ScPixel(v.uv, v.uv * sc.size, normalize(v.ray))),",
@@ -740,7 +754,7 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
     }
     let mut host: BTreeSet<&str> = ["sc", "sc_clamp", "sc_repeat"].into_iter().chain(shader.textures.iter().map(|t| t.name.as_str())).collect();
     if shader.kind == ShaderKind::Overlay {
-        host.extend(["sc_sprites", "sc_sprite"]);
+        host.extend(["sc_sprites", "sc_sprite", "sc_atlas"]);
     }
     if shader.kind == ShaderKind::Tint {
         host.extend(["sc_regions", "sc_tints"]);
@@ -942,6 +956,12 @@ pub fn validate_sprites(sprites: &[Sprite]) -> Result<()> {
 
 #[cfg(not(target_arch = "wasm32"))]
 const OVERLAY_PRELUDE: &str = r"
+@group(0) @binding(10) var sc_atlas: texture_2d<f32>;
+fn sc_atlas_sample(cell: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let pixel = cell.xy + clamp(uv * cell.zw, vec2<f32>(0.5), max(vec2<f32>(0.5), cell.zw - vec2<f32>(0.5)));
+    let colour = textureSampleLevel(sc_atlas, sc_clamp, pixel / vec2<f32>(textureDimensions(sc_atlas)), 0.0);
+    return vec4<f32>(colour.rgb * colour.a, colour.a);
+}
 struct ScSpriteDraw { rect: vec4<f32>, index: u32, }
 @group(0) @binding(9) var<uniform> sc_sprite: ScSpriteDraw;
 struct ScSprite { rect: vec4<f32>, show: u32, clicks: u32, }
@@ -980,4 +1000,19 @@ impl FrameValues {
         out.extend_from_slice(&(if self.reduced_motion { 1.0_f32 } else { 0.0_f32 }).to_le_bytes());
         Ok(out)
     }
+}
+
+/// Decode an atlas with strict encoded and decoded bounds before allocating pixels.
+pub fn decode_atlas(bytes: &[u8]) -> std::result::Result<([u32; 2], Vec<u8>), String> {
+    use image::ImageDecoder;
+    if bytes.len() > 4 * 1024 * 1024 {
+        return Err("atlas exceeds 4 MiB".into());
+    }
+    let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| format!("atlas is not a valid PNG: {e}"))?;
+    let (w, h) = decoder.dimensions();
+    if w == 0 || h == 0 || w > 2048 || h > 2048 {
+        return Err("atlas must be at most 2048 × 2048 pixels".into());
+    }
+    let rgba = image::DynamicImage::from_decoder(decoder).map_err(|e| format!("atlas PNG: {e}"))?.into_rgba8();
+    Ok(([w, h], rgba.into_raw()))
 }
