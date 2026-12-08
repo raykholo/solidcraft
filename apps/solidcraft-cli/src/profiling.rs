@@ -68,6 +68,10 @@ impl Profiling {
         ASKED.store(false, std::sync::atomic::Ordering::Relaxed);
         // Every line of the table ends in a line break, and `note!` adds the last one back.
         solidcraft_engine::note!("{}", profile::report().table(TOP).trim_end_matches('\n'));
+        // Counts must remain visible even when their zero durations fall below TOP.
+        for row in profile::report().rows.iter().filter(|r| r.category == "union_contact" || r.category == "union_contact_support") {
+            solidcraft_engine::note!("{} {} {}", row.category, row.name, row.count);
+        }
         if let Some(path) = self.trace {
             let mut bytes = Vec::new();
             profile::write_chrome_trace(&mut bytes).map_err(|e| format!("{path}: {e}"))?;

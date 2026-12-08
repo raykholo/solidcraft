@@ -93,16 +93,30 @@ pub fn union_if_apart(k: &mut Kernel, mut a: Brep, mut b: Brep) -> Result<Apart>
 /// still need a boolean to remove the shared face. An unavailable proof is not a refusal.
 pub fn union_if_apart_or_edge_contact(k: &mut Kernel, a: Brep, b: Brep) -> Result<Apart> {
     let _diag_span = solidcraft_profile::span("solidcore", "diag_union_if_apart_or_edge_contact");
+    // Zero-duration profile events are counts, with no geometry or dynamic names.
+    let count =
+        |name| solidcraft_profile::record("union_contact", name, core::time::Duration::ZERO);
+    let _contact_step = solidcraft_profile::span("union_contact", "steps");
     match union_if_apart(k, a, b)? {
-        Apart::United(r) => Ok(Apart::United(r)),
+        Apart::United(r) => {
+            count("apart");
+            Ok(Apart::United(r))
+        }
         Apart::NotProved(mut a, b) => {
-            if a.tolerance().partial_cmp(&b.tolerance()) == Some(core::cmp::Ordering::Equal)
-                && probe(crate::query::contact::at_most_edge_contact(k, &a, &b))? == Some(true)
-            {
+            if a.tolerance().partial_cmp(&b.tolerance()) != Some(core::cmp::Ordering::Equal) {
+                count("tolerance_mismatch");
+                count("full_union");
+                return Ok(Apart::NotProved(a, b));
+            }
+            count("tried");
+            let proof = probe(crate::query::contact::at_most_edge_contact(k, &a, &b))?;
+            count(proof.map_or("proof_error", |outcome| outcome.name()));
+            if proof == Some(crate::query::contact::EdgeContactProof::EdgePoint) {
                 side_by_side(k, &mut a, &b)?;
                 k.work_counters.add_apart_union();
                 Ok(Apart::United(a))
             } else {
+                count("full_union");
                 Ok(Apart::NotProved(a, b))
             }
         }

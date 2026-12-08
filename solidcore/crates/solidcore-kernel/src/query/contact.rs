@@ -52,6 +52,7 @@ use crate::query::api_queries::{
 };
 use crate::query::brep::BrepClassifier;
 use crate::query::distance_bound::{pieces_about, Piece};
+use crate::query::face::p1::probe;
 use crate::query::planar_disjoint::planar_interiors_disjoint;
 use crate::surface::implicit::AnalyticSupport;
 use crate::surface::surface::{Surface, SurfaceKind};
@@ -1005,6 +1006,11 @@ fn candidate_separating_planes(
     for brep in [a, b] {
         for &f in brep.face_list() {
             if planes.len() >= MAX_SEPARATING_NORMALS {
+                solidcraft_profile::record(
+                    "union_contact_support",
+                    "candidate_cap",
+                    core::time::Duration::ZERO,
+                );
                 return Ok(planes);
             }
             let Some(SurfaceKind::Plane(plane)) = brep.face(f)?.surface.as_ref().map(Surface::kind)
@@ -1076,16 +1082,31 @@ fn face_nurbs_max_along(
 fn face_edges_max_along(brep: &Brep, f: FaceId, p0: Point3, n: Vec3, limit: f64) -> Result<bool> {
     let _diag_span = solidcraft_profile::span("solidcore", "diag_face_edges_max_along");
     let Some(fu) = brep.face(f)?.faceuse else {
+        solidcraft_profile::record(
+            "union_contact_support",
+            "boundary_not_certified",
+            core::time::Duration::ZERO,
+        );
         return Ok(false);
     };
     let mut edge_count = 0_usize;
     for lu in eu1::faceuse_loopuses(brep, fu, false, None)? {
         for eu in loopuse::edgeuses(brep, lu, None, None)? {
             let Some(e_id) = brep.edgeuse(eu)?.edge else {
+                solidcraft_profile::record(
+                    "union_contact_support",
+                    "boundary_not_certified",
+                    core::time::Duration::ZERO,
+                );
                 return Ok(false);
             };
             let ed = brep.edge(e_id)?;
             let Some(curve) = ed.curve.as_ref() else {
+                solidcraft_profile::record(
+                    "union_contact_support",
+                    "boundary_not_certified",
+                    core::time::Duration::ZERO,
+                );
                 return Ok(false);
             };
             edge_count += 1;
@@ -1095,16 +1116,36 @@ fn face_edges_max_along(brep: &Brep, f: FaceId, p0: Point3, n: Vec3, limit: f64)
                         edge::start_vertex(brep, e_id)?,
                         edge::end_vertex(brep, e_id)?,
                     ) else {
+                        solidcraft_profile::record(
+                            "union_contact_support",
+                            "boundary_not_certified",
+                            core::time::Duration::ZERO,
+                        );
                         return Ok(false);
                     };
                     let pa = brep.vertex(sv)?.point;
                     let pb = brep.vertex(ev)?.point;
                     for pt in [pa, pb] {
                         if !(pt.x.is_finite() && pt.y.is_finite() && pt.z.is_finite()) {
+                            solidcraft_profile::record(
+                                "union_contact_support",
+                                "boundary_not_certified",
+                                core::time::Duration::ZERO,
+                            );
                             return Ok(false);
                         }
                         let d = (pt - p0).dot(n);
                         if !(d.is_finite() && d <= limit) {
+                            solidcraft_profile::record(
+                                "union_contact_support",
+                                "line_outside_or_rounding",
+                                core::time::Duration::ZERO,
+                            );
+                            solidcraft_profile::record(
+                                "union_contact_support",
+                                "boundary_not_certified",
+                                core::time::Duration::ZERO,
+                            );
                             return Ok(false);
                         }
                     }
@@ -1128,15 +1169,37 @@ fn face_edges_max_along(brep: &Brep, f: FaceId, p0: Point3, n: Vec3, limit: f64)
                         && ya.y.is_finite()
                         && ya.z.is_finite())
                     {
+                        solidcraft_profile::record(
+                            "union_contact_support",
+                            "boundary_not_certified",
+                            core::time::Duration::ZERO,
+                        );
                         return Ok(false);
                     }
                     let amp = det::hypot(rx * xa.dot(n), ry * ya.dot(n));
                     let d_max = (c - p0).dot(n) + amp + gamma(8) * (rx + ry + (c - p0).length());
                     if !(d_max.is_finite() && d_max <= limit) {
+                        solidcraft_profile::record(
+                            "union_contact_support",
+                            "boundary_not_certified",
+                            core::time::Duration::ZERO,
+                        );
                         return Ok(false);
                     }
                 }
-                _ => return Ok(false),
+                _ => {
+                    solidcraft_profile::record(
+                        "union_contact_support",
+                        "unsupported_curve",
+                        core::time::Duration::ZERO,
+                    );
+                    solidcraft_profile::record(
+                        "union_contact_support",
+                        "boundary_not_certified",
+                        core::time::Duration::ZERO,
+                    );
+                    return Ok(false);
+                }
             }
         }
     }
@@ -1298,41 +1361,96 @@ fn analytic_separating_plane_certifies_disjoint(
     Ok(false)
 }
 
+/// Outcome of the conservative two-plane certificate, not a contact classification.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EdgeContactProof {
+    EdgePoint,
+    NotManifold,
+    BoundsUnavailable,
+    ManifoldError,
+    BoundsError,
+    PrepareError,
+    CandidateError,
+    NoCandidatePlanes,
+    SupportError,
+    OnlyOnePlaneDirection,
+    NoSeparatingPlane,
+}
+
+impl EdgeContactProof {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::EdgePoint => "edge_point",
+            Self::NotManifold => "not_manifold",
+            Self::BoundsUnavailable => "bounds_unavailable",
+            Self::ManifoldError => "manifold_error",
+            Self::BoundsError => "bounds_error",
+            Self::PrepareError => "prepare_error",
+            Self::CandidateError => "candidate_error",
+            Self::NoCandidatePlanes => "no_candidate_planes",
+            Self::SupportError => "support_error",
+            Self::OnlyOnePlaneDirection => "only_one_plane_direction",
+            Self::NoSeparatingPlane => "no_separating_plane",
+        }
+    }
+}
+
 /// Certifies that two manifold solids can intersect only along a line or at a point.
 /// Two nonparallel separating planes confine their common set to their intersection.
 /// Unlike the contact query, this proof admits no positive slab tolerance: a thin
 /// shared face or volume must still go through the boolean.
-pub(crate) fn at_most_edge_contact(k: &Kernel, a: &Brep, b: &Brep) -> Result<bool> {
+pub(crate) fn at_most_edge_contact(k: &Kernel, a: &Brep, b: &Brep) -> Result<EdgeContactProof> {
     let _diag_span = solidcraft_profile::span("solidcore", "diag_at_most_edge_contact");
-    if !is_manifold_solid(a)? || !is_manifold_solid(b)? {
-        return Ok(false);
+    macro_rules! available {
+        ($value:expr, $reason:ident) => {
+            match probe($value)? {
+                Some(value) => value,
+                None => return Ok(EdgeContactProof::$reason),
+            }
+        };
     }
-    let Some(scale) = box_union_scale(body_box(k, a)?, body_box(k, b)?) else {
-        return Ok(false);
+    if !available!(is_manifold_solid(a), ManifoldError)
+        || !available!(is_manifold_solid(b), ManifoldError)
+    {
+        return Ok(EdgeContactProof::NotManifold);
+    }
+    let Some(scale) = box_union_scale(
+        available!(body_box(k, a), BoundsError),
+        available!(body_box(k, b), BoundsError),
+    ) else {
+        return Ok(EdgeContactProof::BoundsUnavailable);
     };
     let origin = Point3::new(0.0, 0.0, 0.0);
-    let pa = Prepared::new(k, a, origin)?;
-    let pb = Prepared::new(k, b, origin)?;
+    let pa = available!(Prepared::new(k, a, origin), PrepareError);
+    let pb = available!(Prepared::new(k, b, origin), PrepareError);
     let mut first: Option<Vec3> = None;
-    for (p0, n) in candidate_separating_planes(k, a, b, scale)? {
+    let planes = available!(candidate_separating_planes(k, a, b, scale), CandidateError);
+    if planes.is_empty() {
+        return Ok(EdgeContactProof::NoCandidatePlanes);
+    }
+    for (p0, n) in planes {
         let _diag_candidate = solidcraft_profile::span("solidcore", "diag_candidate_plane_test");
         k.check_cancelled(OP)?;
-        let separates = (body_on_plane_side(k, a, &pa, p0, n, 0.0)?
-            && body_on_plane_side(k, b, &pb, p0, -n, 0.0)?)
-            || (body_on_plane_side(k, a, &pa, p0, -n, 0.0)?
-                && body_on_plane_side(k, b, &pb, p0, n, 0.0)?);
+        let separates = (available!(body_on_plane_side(k, a, &pa, p0, n, 0.0), SupportError)
+            && available!(body_on_plane_side(k, b, &pb, p0, -n, 0.0), SupportError))
+            || (available!(body_on_plane_side(k, a, &pa, p0, -n, 0.0), SupportError)
+                && available!(body_on_plane_side(k, b, &pb, p0, n, 0.0), SupportError));
         if separates {
             if let Some(previous) = first {
                 // A well-conditioned independent pair; near-parallel planes prove nothing.
                 if previous.cross(n).length() > 0.5 {
-                    return Ok(true);
+                    return Ok(EdgeContactProof::EdgePoint);
                 }
             } else {
                 first = Some(n);
             }
         }
     }
-    Ok(false)
+    Ok(if first.is_some() {
+        EdgeContactProof::OnlyOnePlaneDirection
+    } else {
+        EdgeContactProof::NoSeparatingPlane
+    })
 }
 
 /// Candidate separating cylinder `(origin, unit_axis, radius)` with an orthonormal cross-section

@@ -1427,13 +1427,19 @@ pub fn union_all_breps_with<F>(
 where
     F: FnMut(&mut Kernel, Vec<(Brep, Brep)>) -> Result<Vec<Brep>>,
 {
+    let _contact_call = solidcraft_profile::span("union_contact", "calls");
     if breps.len() <= 1 {
         return Ok(breps.into_iter().next());
     }
     let mut items = Vec::new();
     for (index, mut brep) in breps.into_iter().enumerate() {
         let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-        items.push(UnionItem { index, brep, bbox });
+        items.push(UnionItem {
+            index,
+            brep,
+            bbox,
+            original: true,
+        });
     }
     let Some(merged) = reduce_union_items(k, items, &mut run_pairs)? else {
         return Ok(None);
@@ -1442,6 +1448,8 @@ where
 }
 
 struct UnionItem {
+    // Diagnostic provenance only; never used to choose a union path.
+    original: bool,
     index: usize,
     brep: Brep,
     bbox: Option<crate::geom::extent3d::Extent3d>,
@@ -1457,6 +1465,15 @@ fn union_two_breps_serial(k: &mut Kernel, mut a: Brep, mut b: Brep) -> Result<Br
     };
     let _ = crate::topology::brep::validation::update_tolerances_after_boolean(k, &mut brep)?;
     Ok(brep)
+}
+
+fn count_union_pair(a: &UnionItem, b: &UnionItem) {
+    let name = if a.original && b.original {
+        "input_pair"
+    } else {
+        "accumulated_pair"
+    };
+    solidcraft_profile::record("union_contact", name, core::time::Duration::ZERO);
 }
 
 fn boxes_disjoint_same_tol(a: &UnionItem, b: &UnionItem) -> bool {
@@ -1641,10 +1658,21 @@ where
     F: FnMut(&mut Kernel, Vec<(Brep, Brep)>) -> Result<Vec<Brep>>,
 {
     let index = a.index.min(b.index);
+    count_union_pair(&a, &b);
     if boxes_disjoint_same_tol(&a, &b) {
+        solidcraft_profile::record(
+            "union_contact",
+            "disjoint_batch",
+            core::time::Duration::ZERO,
+        );
         let mut brep = combine_disjoint_breps(k, vec![a.brep, b.brep])?;
         let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-        return Ok(UnionItem { index, brep, bbox });
+        return Ok(UnionItem {
+            index,
+            brep,
+            bbox,
+            original: false,
+        });
     }
     let mut results = run_pairs(k, vec![(a.brep, b.brep)])?;
     let mut brep = results.pop().ok_or_else(|| {
@@ -1654,7 +1682,12 @@ where
         )
     })?;
     let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-    Ok(UnionItem { index, brep, bbox })
+    Ok(UnionItem {
+        index,
+        brep,
+        bbox,
+        original: false,
+    })
 }
 
 fn reduce_union_items<F>(
@@ -1706,9 +1739,19 @@ where
         if group.len() >= 2 {
             let index = group.iter().map(|x| x.index).min().unwrap_or(0);
             let breps: Vec<Brep> = group.into_iter().map(|item| item.brep).collect();
+            solidcraft_profile::record(
+                "union_contact",
+                "disjoint_batch",
+                core::time::Duration::ZERO,
+            );
             let mut brep = combine_disjoint_breps(k, breps)?;
             let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-            merged_groups.push(UnionItem { index, brep, bbox });
+            merged_groups.push(UnionItem {
+                index,
+                brep,
+                bbox,
+                original: false,
+            });
         } else if let Some(single) = group.into_iter().next() {
             merged_groups.push(single);
         }
@@ -1800,11 +1843,22 @@ where
         while let Some(a) = it.next() {
             match it.next() {
                 Some(b) => {
+                    count_union_pair(&a, &b);
                     if boxes_disjoint_same_tol(&a, &b) {
                         let index = a.index.min(b.index);
+                        solidcraft_profile::record(
+                            "union_contact",
+                            "disjoint_batch",
+                            core::time::Duration::ZERO,
+                        );
                         let mut brep = combine_disjoint_breps(k, vec![a.brep, b.brep])?;
                         let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-                        next.push(UnionItem { index, brep, bbox });
+                        next.push(UnionItem {
+                            index,
+                            brep,
+                            bbox,
+                            original: false,
+                        });
                     } else {
                         bool_indices.push(a.index.min(b.index));
                         bool_pairs.push((a.brep, b.brep));
@@ -1823,7 +1877,12 @@ where
             }
             for (index, mut brep) in bool_indices.into_iter().zip(results) {
                 let bbox = crate::boolean::apart::certified_union_box(k, &mut brep)?;
-                next.push(UnionItem { index, brep, bbox });
+                next.push(UnionItem {
+                    index,
+                    brep,
+                    bbox,
+                    original: false,
+                });
             }
         }
         next.sort_by_key(|it| it.index);

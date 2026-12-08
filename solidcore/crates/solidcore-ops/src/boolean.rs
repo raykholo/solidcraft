@@ -951,6 +951,50 @@ mod tests {
         v
     }
 
+    /// Edge and point contacts have certificates; volume overlap does not.
+    #[test]
+    fn union_contact_profile_counts_certificates_and_fallbacks() {
+        all_fixes();
+        solidcraft_profile::reset();
+        solidcraft_profile::set_enabled(true);
+        solidcraft_profile::record(
+            "test",
+            "union_contact_test_thread",
+            core::time::Duration::ZERO,
+        );
+        union_all(vec![cube([0.0; 3]), cube([1.0, 1.0, 0.0])]).unwrap();
+        // Point contacts share no complete edge for operand preparation to glue.
+        union_all(vec![cube([0.0; 3]), cube([1.0; 3]), cube([2.0; 3])]).unwrap();
+        union_all(vec![cube([0.0; 3]), cube([0.5, 0.5, 0.0])]).unwrap();
+        solidcraft_profile::set_enabled(false);
+
+        // Each reduction level has one pair, so run_parallel executes on this thread.
+        // Filter the trace by its marker's thread: other tests may union concurrently.
+        let mut bytes = Vec::new();
+        solidcraft_profile::write_chrome_trace(&mut bytes).unwrap();
+        let trace: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let events = trace["traceEvents"].as_array().unwrap();
+        let tid = &events
+            .iter()
+            .find(|e| e["name"] == "union_contact_test_thread")
+            .unwrap()["tid"];
+        let count = |name| {
+            events
+                .iter()
+                .filter(|e| e["tid"] == *tid && e["cat"] == "union_contact" && e["name"] == name)
+                .count()
+        };
+        // One edge pair plus two point pairs succeed; the overlapping pair falls through.
+        assert_eq!(count("edge_point"), 3);
+        assert_eq!(count("tried"), 4);
+        assert_eq!(count("input_pair"), 3);
+        assert_eq!(count("accumulated_pair"), 1);
+        assert_eq!(count("full_union"), 1);
+        assert_eq!(count("no_separating_plane"), 1);
+        assert_eq!(count("steps"), 4);
+        assert_eq!(count("calls"), 3);
+    }
+
     /// Solids apart united side by side and by a boolean give the same body, its entities in
     /// another order: the boolean copies the second operand's faces one by one, the side by
     /// side union copies its topology as it stands. The same faces, edges and vertices, the
