@@ -8430,18 +8430,34 @@ fn rectangular_pattern_zero_direction_gives_clear_error() {
 }
 
 #[test]
-fn patterns_total_review_does_not_save_a_fabricated_pitch() {
-    let (_, s) = rectangular_offsets(json!({
-        "dir1": [1, 0, 0], "distance1": "count_total", "count1": 3, "extent1": "59.74 mm"
-    }));
-    let solidcraft_doc::FeatureKind::Pattern { pattern: solidcraft_doc::PatternKind::Rectangular { spacing1, .. }, .. } =
-        &s.doc.features.last().unwrap().kind
-    else {
-        panic!("no pattern")
-    };
-    // The required legacy field uses zero when no pitch was supplied. It must
-    // never retain total / (count - 1), which would span 69.74 mm on mode change.
-    assert_eq!(spacing1.as_str(), "0");
+fn patterns_total_review_stores_resolved_pitch_in_both_directions() {
+    for second in [false, true] {
+        let params = if second {
+            json!({"dir1":[1,0,0],"count1":1,"spacing1":1,"dir2":[0,1,0],"distance2":"count_total","count2":3,"extent2":"59.74 mm"})
+        } else {
+            json!({"dir1":[1,0,0],"distance1":"count_total","count1":3,"extent1":"59.74 mm"})
+        };
+        let (offsets, mut s) = rectangular_offsets(params);
+        let expected = if second { vec![[0.0, 24.87], [0.0, 49.74]] } else { vec![[24.87, 0.0], [49.74, 0.0]] };
+        assert_offsets(&offsets, &expected);
+        let feature = s.doc.features.last().unwrap();
+        let id = feature.id;
+        let solidcraft_doc::FeatureKind::Pattern { pattern: solidcraft_doc::PatternKind::Rectangular { spacing1, spacing2, .. }, .. } = &feature.kind
+        else {
+            panic!("no pattern")
+        };
+        let pitch = if second { spacing2.as_ref().unwrap() } else { spacing1 };
+        let mm: f64 = pitch.as_str().strip_suffix(" mm").unwrap().parse().unwrap();
+        assert!((mm - 24.87).abs() < 1e-9);
+        // count_spacing is the saved/API name for Quantity and Pitch.
+        let set = if second { json!({"pattern.distance2":"count_spacing"}) } else { json!({"pattern.distance1":"count_spacing"}) };
+        run(&mut s, "timeline.edit", json!({"feature":id.0,"set":set}));
+        let feature = s.doc.feature(id.0).unwrap();
+        let mats = solidcraft_doc::feature_pattern_matrices(&s.doc, &s.model.state(), feature).unwrap();
+        let mut offsets: Vec<_> = mats.iter().map(|m| [m[3][0], m[3][1]]).collect();
+        offsets.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_offsets(&offsets, &expected);
+    }
 }
 
 #[test]
@@ -8498,15 +8514,46 @@ fn patterns_total_review_seed_edit_invalidates_relative_copies() {
 }
 
 #[test]
-fn patterns_total_review_hole_seed_names_the_unsupported_case() {
+fn patterns_total_review_hole_seed_measures_drill_tool() {
     let mut s = Session::default();
-    run(&mut s, "solid.box", json!({"length":40,"width":30,"height":10,"body_name":"Plate"}));
-    run(&mut s, "solid.hole", json!({"position":[10,15,10],"diameter":5,"depth":10,"name":"Hole1"}));
-    let result =
-        s.execute("solid.pattern.rectangular", &json!({"features":["Hole1"],"dir1":[1,0,0],"distance1":"count_total","count1":2,"extent1":"20 mm"}));
-    let message = match result {
-        Err(e) => e.to_string(),
-        Ok(_) => s.model.results.last().and_then(|r| r.error.clone()).unwrap_or_default(),
-    };
-    assert!(message.contains("holes or joined features"), "{message}");
+    run(&mut s, "solid.box", json!({"length":80,"width":30,"height":10,"body_name":"Plate"}));
+    run(&mut s, "solid.hole", json!({"position":[10,15,10],"diameter":6,"depth":10,"name":"Hole1"}));
+    run(&mut s, "solid.pattern.rectangular", json!({"features":["Hole1"],"dir1":[1,0,0],"distance1":"count_total","count1":4,"extent1":"66 mm"}));
+    let feature = s.doc.features.last().unwrap();
+    let mats = solidcraft_doc::feature_pattern_matrices(&s.doc, &s.model.state(), feature).unwrap();
+    assert_eq!(mats.len(), 3);
+    for (m, x) in mats.iter().zip([20.0, 40.0, 60.0]) {
+        assert!((m[3][0] - x).abs() < 1e-9);
+    }
+    // Four cylindrical through holes, each pi * 3² * 10 mm³.
+    assert!(rel(volume(&mut s), 24000.0 - 360.0 * std::f64::consts::PI) < 1e-6);
+}
+
+#[test]
+fn patterns_total_review_joined_extrude_measures_added_solid() {
+    let mut s = hollow_box_with_join_boss();
+    // Boss is 11 mm wide in Y, so (80 - 11) / (2 - 1) = 69 mm.
+    run(
+        &mut s,
+        "solid.pattern.rectangular",
+        json!({"features":["Join Boss"],"dir1":[0,-1,0],"distance1":"count_total","count1":2,"extent1":"80 mm"}),
+    );
+    let mats = solidcraft_doc::feature_pattern_matrices(&s.doc, &s.model.state(), s.doc.features.last().unwrap()).unwrap();
+    assert_eq!(mats.len(), 1);
+    assert!((mats[0][3][1] + 69.0).abs() < 1e-9);
+    assert!(rel(volume(&mut s), 79500.0) < 1e-6);
+}
+
+#[test]
+fn patterns_total_review_missing_seed_extent_is_clear() {
+    let (_, mut s) = rectangular_offsets(json!({"dir1":[1,0,0],"count1":2,"spacing1":20}));
+    let feature = s.doc.features.last_mut().unwrap();
+    let solidcraft_doc::FeatureKind::Pattern { bodies, features, pattern, .. } = &mut feature.kind else { panic!("no pattern") };
+    bodies.clear();
+    features.push(solidcraft_doc::FeatureId::DANGLING);
+    let solidcraft_doc::PatternKind::Rectangular { distance1, extent1, .. } = pattern else { panic!("no rectangle") };
+    *distance1 = solidcraft_doc::PatternDistance::CountTotal;
+    *extent1 = Some("60 mm".into());
+    let err = solidcraft_doc::feature_pattern_matrices(&s.doc, &s.model.state(), s.doc.features.last().unwrap()).unwrap_err();
+    assert!(err.to_string().contains("cannot find the seed feature's extent"), "{err}");
 }

@@ -306,6 +306,7 @@ pub use eval::sketch_line_plane;
 pub use eval::spline_start_at;
 pub use eval::state_in_frame;
 pub use eval::state_in_frame_at;
+pub use eval::store_pattern_pitches;
 pub use eval::suggested_thread;
 pub use eval::suggested_thread_in;
 pub use eval::tab_slot::TabSlotJoint;

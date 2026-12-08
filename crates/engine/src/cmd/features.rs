@@ -4468,6 +4468,10 @@ fn finish_pattern(
             FeatureKind::Pattern { pattern: solidcraft_doc::PatternKind::Circular { .. }, .. } => CIRCULAR_PATTERN,
             _ => PATH_PATTERN,
         };
+        if !is_comp_pattern {
+            solidcraft_doc::store_pattern_pitches(&s.doc, &s.model.state(), s.active_component, &mut kind)
+                .map_err(|e| bad(command, e.to_string()))?;
+        }
         normalize_pattern_exclusions(s, &mut kind, s.active_component, &s.model.state(), previous, command, true)?;
         let mut reply = add_copy_of_features(s, p, kind, &sources, "pattern", false)?;
         if let Some(template) = body_name_template {

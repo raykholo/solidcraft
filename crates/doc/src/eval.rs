@@ -23077,6 +23077,7 @@ fn pattern_total_extent(
     }
     let inverse = crate::mat_inverse(&doc.component_transform(component)).ok_or_else(|| DocError::Invalid("singular pattern frame".into()))?;
     let mut seeds = Vec::new();
+    let mut feature_seeds = Vec::new();
     if !bodies.is_empty() {
         for (i, name) in bodies.iter().enumerate() {
             let path = placements.get(i).map(Vec::as_slice);
@@ -23093,15 +23094,34 @@ fn pattern_total_extent(
             seeds.push((&mb.body, frame));
         }
     } else {
-        let sources = replayed_sources(doc, features);
-        if sources.iter().any(|src| !src.suppressed && !st.bodies.iter().any(|mb| mb.feature == src.id)) {
-            return Err(DocError::Invalid("total length does not yet support feature seeds that modify an existing body (holes or joined features); use a body seed or Quantity and Pitch".into()));
-        }
-        for mb in &st.bodies {
-            if sources.iter().any(|src| src.id == mb.feature) {
-                seeds.push((&mb.body, crate::mat_mul(&inverse, &body_world(doc, mb))));
+        for src in replayed_sources(doc, features).into_iter().filter(|src| !src.suppressed) {
+            let _frames = ToolFrames::install(doc, src, st);
+            let tools = if matches!(src.kind, FeatureKind::Hole { .. }) {
+                hole_feature_tools(doc, vals, st, src, &mut StartReport::default())?.0.into_iter().map(|t| t.traced).collect()
+            } else {
+                let moved = pattern_source_at_faces(doc, vals, st, st, src)?;
+                feature_tools_with_constructor(
+                    doc,
+                    vals,
+                    moved.as_ref().unwrap_or(src),
+                    st,
+                    &mut None,
+                    ModelBody::traced,
+                    &mut Vec::new(),
+                    &mut None,
+                    false,
+                )?
+            };
+            if tools.is_empty() {
+                return Err(DocError::Invalid("total length cannot find the seed feature's extent".into()));
             }
+            let frame = crate::mat_mul(
+                &inverse,
+                &tools_frame(doc, src).ok_or_else(|| DocError::Invalid("total length cannot find the seed feature's frame".into()))?,
+            );
+            feature_seeds.extend(tools.into_iter().map(|tool| (tool.body, frame)));
         }
+        seeds.extend(feature_seeds.iter().map(|(body, frame)| (body, *frame)));
     }
     if seeds.is_empty() {
         if !bodies.is_empty() || features.iter().all(|id| doc.feature(id.0).is_some_and(|f| f.suppressed)) {
@@ -23115,7 +23135,7 @@ fn pattern_total_extent(
             }
             return Ok(resolved);
         }
-        return Err(DocError::Invalid("total length does not yet support feature seeds that modify an existing body (holes or joined features); use a body seed or Quantity and Pitch".into()));
+        return Err(DocError::Invalid("total length cannot find the seed feature's extent".into()));
     }
     // Resolving Direction 1 must not complete an otherwise incomplete Direction 2.
     let mut unused_spacing: crate::Expr = "0 mm".into();
@@ -23144,6 +23164,29 @@ fn pattern_total_extent(
         *spacing = format!("{} mm", if n > 1 { travel / (n - 1) as f64 } else { 0.0 }).into();
     }
     Ok(resolved)
+}
+
+/// Save the evaluated pitches without changing the saved total-length expressions or modes.
+pub fn store_pattern_pitches(doc: &Document, st: &ModelState, component: u64, kind: &mut FeatureKind) -> Result<()> {
+    let FeatureKind::Pattern { pattern, bodies, placements, features, components, occurrences, .. } = kind else { return Ok(()) };
+    if !components.is_empty() || !occurrences.is_empty() {
+        return Ok(());
+    }
+    let resolved =
+        pattern_total_extent(doc, &doc.evaluation_values(), st, component, &PatternSources { bodies, placements, features, seed: None }, pattern)?;
+    if let (
+        PatternKind::Rectangular { distance1, distance2, spacing1, spacing2, .. },
+        PatternKind::Rectangular { spacing1: pitch1, spacing2: pitch2, .. },
+    ) = (pattern, resolved)
+    {
+        if *distance1 == crate::PatternDistance::CountTotal {
+            *spacing1 = pitch1;
+        }
+        if *distance2 == crate::PatternDistance::CountTotal {
+            *spacing2 = pitch2;
+        }
+    }
+    Ok(())
 }
 
 /// The transforms of a pattern's or mirror's own copies, in its component's frame.
