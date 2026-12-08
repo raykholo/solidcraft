@@ -515,6 +515,11 @@ fn go_to(s: &mut Session, mut snap: Snapshot, cmd: &str) -> Result<Snapshot> {
         }
     }
     snap.doc = Session::refreshed_sheet_fill_history_document(&s.doc, &snap.doc, snap.part, cmd)?;
+    // History restores items, but must never hand an abandoned item's id to a new item.
+    // Keep the allocation high-water mark while leaving restored feature ids unchanged.
+    if snap.doc.next_id < s.doc.next_id {
+        Arc::make_mut(&mut snap.doc).next_id = s.doc.next_id;
+    }
     let same = Arc::ptr_eq(&s.doc, &snap.doc);
     let entering_sketch = s.active_sketch != snap.active_sketch;
     let moved = s.active_sketch != snap.active_sketch

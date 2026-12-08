@@ -4843,3 +4843,36 @@ fn timeline_reorder_before_sketch_names_the_sketch_and_tracks_rename() {
     let err_renamed = s.model.result(holes_id).unwrap().error.as_deref().unwrap_or_default().to_string();
     assert!(err_renamed.contains("unknown sketch `DrillPts` (it must come earlier in the timeline)"), "{err_renamed}");
 }
+
+fn undo_feature_id_plane(s: &mut Session, name: &str, offset: u64) -> u64 {
+    run(s, "construct.plane.offset", json!({"base": "XY", "offset": offset, "name": name}))["feature"].as_u64().unwrap()
+}
+
+#[test]
+fn undo_feature_ids_are_not_reused() {
+    let mut s = Session::default();
+    let a = undo_feature_id_plane(&mut s, "A", 10);
+    let b = undo_feature_id_plane(&mut s, "B", 20);
+    run(&mut s, "edit.undo", json!({}));
+    let c = undo_feature_id_plane(&mut s, "C", 30);
+    assert_ne!(c, b, "a new feature must not take the undone feature's id");
+    assert_ne!(c, a);
+    run(&mut s, "edit.undo", json!({}));
+    let d = undo_feature_id_plane(&mut s, "D", 40);
+    assert!(d > c && c > b && b > a, "each branch needs fresh ids: {a}, {b}, {c}, {d}");
+}
+
+#[test]
+fn undo_feature_ids_survive_redo_and_save() {
+    let mut s = Session::default();
+    undo_feature_id_plane(&mut s, "A", 10);
+    let b = undo_feature_id_plane(&mut s, "B", 20);
+    let next = s.doc.next_id;
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.next_id, next);
+    let saved = solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap();
+    assert_eq!(saved.next_id, next);
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(s.doc.features.iter().find(|f| f.name == "B").unwrap().id, b);
+    assert_eq!(s.doc.next_id, next);
+}
