@@ -6416,6 +6416,7 @@ version = "0.58.3"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "zip",
 ]
 
@@ -6549,6 +6550,18 @@ dependencies = [
  "solidcraft-io",
  "solidcraft-kernel",
  "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
+name = "solidcraft-explorer"
+version = "0.58.3"
+dependencies = [
+ "png",
+ "sha2 0.10.9",
+ "solidcraft-design-preview",
+ "windows",
+ "windows-core",
  "zip",
 ]
 
