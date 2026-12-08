@@ -1,4 +1,4 @@
-# Plugin shaders: view backgrounds and tints (`shaders@0.2`)
+# Plugin shaders: backgrounds, tints and view overlays (`shaders@0.3`)
 
 A plugin can draw the background behind the model in the 3D view: a sky, a picture that turns with
 the camera, a pattern that moves. It ships a small WGSL fragment shader as text. SolidCraft checks the
@@ -108,19 +108,20 @@ most 8192 pixels on a side (or the graphics card's limit), and builds its mipmap
 
 ## The manifest
 
-`capabilities` must list `"shaders@0.2"` (or `"shaders@0.1"`, for backgrounds with no settings, chosen
+`capabilities` must list `"shaders@0.3"` for overlays, or `"shaders@0.2"` for earlier kinds (or `"shaders@0.1"`, for backgrounds with no settings, chosen
 pictures or state grid, as before). Each entry of `shaders`:
 
 | Field | Required | Meaning |
 |---|---|---|
 | `id` | yes | Lowercase letters, digits and `-`, unique in the plugin. The preference names it `<plugin-id>/<id>`. |
 | `name` | yes | What people pick it by, 1 to 80 characters. |
-| `kind` | yes | `"background"`, or `"tint"` ([Tints](#tints), 0.2). |
+| `kind` | yes | `"background"`, `"tint"`, `"panel"`, `"screen"` (0.2), or `"overlay"` (0.3). |
 | `source` | yes | A `.wgsl` file name in the plugin's folder (lowercase, no folders). |
 | `textures` | no | Up to 4 pictures: `{"name": "<wgsl name>", "file": "<file>.png"}` or `.jpg`, and/or `"choose": "<label>"` for a picture the person picks (see below). |
-| `animated` | no | `true`: redrawn about 30 times a second while shown (10 behind another window), with `sc.time` running. `false` (the default): drawn again only when the view turns or resizes or the theme changes; `sc.time` is 0. |
+| `animated` | no | `true`: redrawn about 30 times a second while shown (10 behind another window), with `sc.time` running. `false` (the default): drawn again only when the view turns or resizes or the theme changes; `sc.time` is 0. Active overlays still refresh for pointer input. |
 | `settings` | no | 0.2: up to 4 sliders on the plugin's card, `{"id", "name", "min", "max", "default"}`; the shader reads their values, in order, as `sc.settings.x` to `.w`. |
-| `state` | no | 0.2, backgrounds: `{"width": w, "height": h}`, 1 to 1024 texels a side: a grid the shader keeps from frame to frame. Needs `animated: true`, and then a `fn state` (below). |
+| `sprites` | overlays only | Required for overlays: 1 to 4 boxes. Refused on other kinds. |
+| `state` | no | Backgrounds (0.2) and overlays (0.3): `{"width": w, "height": h}`, 1 to 1024 texels a side: a grid the shader keeps from frame to frame. Needs `animated: true`, and then a `fn state` (below). |
 
 A plugin declares at most 8 shaders. A plugin with shaders and no `runtime` is fine.
 
@@ -195,7 +196,7 @@ starting with `sc` and `Sc` belong to the host.
 The host refuses a shader, at install and at draw time, that:
 
 - is over 64 KiB, or is not UTF-8 WGSL that parses and validates;
-- has no `fn background`;
+- lacks the functions required by its kind;
 - declares an entry point (`@vertex`, `@fragment`, `@compute`): the host supplies them;
 - declares a binding or a `uniform`, `storage` or `workgroup` variable: it reads only `sc`, the two
   samplers and its own textures;
@@ -347,7 +348,102 @@ The picture is drawn on the graphics card when the frame changes, when a setting
 (`"animated": true`) at the screen's rate; it is read back for the face and for ray-traced renders.
 [`plugin-examples/plasma`](plugin-examples/plasma) is a screen drawn by its shader alone.
 
+## View overlays (`shaders@0.3`)
+
+An `"overlay"` shader places 1 to 4 small sprites over the view. It is
+drawn after the 3D view (model, grid, selection tint) and before every piece of host UI.
+A sprite can cover the selection tint of faces under its box. Gizmos, dimensions,
+selection boxes, panels, bars, menus, dialogs, tooltips and the pointer stay above it.
+Overlays never appear in renders, exported pictures or prints. Plugins are desktop only.
+
+Declare `"shaders@0.3"` and `"sprites": 1` (up to 4) in the manifest. Other counts
+are refused, as is `sprites` on any other kind. Write both functions:
+
+```wgsl
+fn place(i: u32) -> ScSprite
+fn overlay(px: ScSpritePixel) -> vec4<f32>
+```
+
+`place` receives the sprite number, starting at 0. Return
+`ScSprite(rect, show, clicks)`. `rect` is `vec4<f32>(left, top, width, height)`
+in points from the view's top left. Width and height must each be 0 to 256.
+Zero size is allowed and draws nothing. Coordinates must be finite; left and top may
+be negative. `show` and `clicks` are `u32`: 0 means false, any other value means true.
+
+`overlay` runs only inside visible, non-empty boxes. Return a linear, premultiplied
+colour: multiply RGB by alpha before returning it. `px.uv` is local to the box,
+0 to 1 from its top left. `px.position` is in physical view pixels from the view's
+top left. `px.index` is the sprite number (`u32`).
+
+Version 0.3 adds these host values:
+
+| Value | Meaning |
+|---|---|
+| `sc.pointer` | `vec2<f32>`, physical view pixels, or (-1, -1) outside the view or while the window is unfocused. Only backgrounds and overlays expose it, while switched on. Divide by `sc.scale` to get points. |
+| `sc.clicks` | `u32`, the overlay's click count, initially 0; wraps at the integer limit. Other kinds receive 0. |
+| `sc.reduced_motion` | `f32`, 1 when the app's existing motion signal requests no motion, else 0. Available to every 0.3 kind. The host keeps running the shader; the shader must honour it. This is not a separate OS query. |
+
+At most one sprite may have `clicks` set, including hidden sprites. A plain left
+click in its visible box, while no tool or command dialog runs, adds 1 to
+`sc.clicks` and picks nothing. The entire rectangle takes the click, including
+transparent pixels. Drags, other buttons, modified clicks and clicks during a tool
+pass through as before. Hidden or empty boxes take no clicks.
+
+Placement is read back a frame late, like tint answers; it may take longer while
+the GPU readback is pending. Drawing and click routing use the last checked boxes.
+Nothing is drawn or clicked before the first checked placement. All boxes are
+checked together, including hidden ones. Nonfinite coordinates, negative or
+oversized dimensions, or two click targets turn the whole overlay off with a status
+line and clear its old click target. Boxes are refused, not clamped.
+
+The `state` grid works here too. It requires `animated: true` and `fn state`, as
+for backgrounds. The host steps the grid, then places and draws from the new grid.
+Both grids start zeroed. A view resize keeps them; choosing the shader again or
+turning it off and on resets them. `place`, `overlay` and `state` have the same
+1024 loop/call budget as backgrounds. The usual source, texture and graphics-card
+checks apply. A failed load, build or readback stops the overlay with a status line.
+Device loss turns it off before restart.
+
+Install the zip, then use the overlay switch on its card in **Preferences > Plugins**.
+Only one overlay is on at a time. The `overlay_shader` preference is
+`"<plugin>/<shader>"`, empty by default. A plugin cannot switch itself on.
+Turning the plugin off or removing it stops its overlay. With none chosen,
+nothing runs: no overlay pass and no pointer read for an overlay.
+
+### Worked example: pointer dot
+
+[`plugin-examples/pointer-dot/`](plugin-examples/pointer-dot/) contains two files.
+Zip `plugin.json` and `dot.wgsl` together and install the zip. The manifest requests
+`shaders@0.3`, kind `overlay` and one sprite. Its shader is:
+
+```wgsl
+// Boxes use points; the pointer uses physical view pixels.
+fn place(i: u32) -> ScSprite {
+    var centre = vec2<f32>(32.0, 32.0);
+    if sc.reduced_motion == 0.0 && all(sc.pointer >= vec2<f32>(0.0)) {
+        centre = sc.pointer / sc.scale;
+    }
+    return ScSprite(vec4<f32>(centre - vec2<f32>(12.0), 24.0, 24.0), 1u, 1u);
+}
+
+fn overlay(px: ScSpritePixel) -> vec4<f32> {
+    let radius = length(px.uv - vec2<f32>(0.5));
+    let alpha = 1.0 - smoothstep(0.42, 0.5, radius);
+    let colour = select(sc.accent.rgb, sc.text.rgb, sc.clicks % 2u == 1u);
+    return vec4<f32>(colour * alpha, alpha);
+}
+```
+
+The dot follows the pointer and alternates between the theme's accent and text
+colours on each click. Outside the view it rests at (32, 32) points. With reduced
+motion it stays at that fixed position. Its transparent corners still take clicks.
+No animation clock or state grid is needed: active overlays refresh for pointer input.
+
 ## Versions
+
+`shaders@0.3` adds view overlays, pointer and click inputs, and reduced motion for every kind.
+Earlier 0.1 and 0.2 packages keep their existing uniform layout and behaviour. Hosts without
+0.3 refuse these packages with the existing unsupported-capability message.
 
 `shaders@0.2` adds tints, panels, screens, settings, chosen pictures and state grids; `shaders@0.1` plugins install and draw as before.
 `shaders@0.1` is version 0.1 of the capability. While it is 0.x, a later minor version may change

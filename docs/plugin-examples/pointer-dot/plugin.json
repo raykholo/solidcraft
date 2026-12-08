@@ -1,0 +1,18 @@
+{
+  "id": "pointer-dot",
+  "name": "Pointer dot",
+  "version": "1.0.0",
+  "description": "A dot follows the pointer and changes colour when clicked.",
+  "capabilities": [
+    "shaders@0.3"
+  ],
+  "shaders": [
+    {
+      "id": "dot",
+      "name": "Pointer dot",
+      "kind": "overlay",
+      "source": "dot.wgsl",
+      "sprites": 1
+    }
+  ]
+}
