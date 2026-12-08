@@ -1726,6 +1726,7 @@ mod tests {
             declarations: runtime.ui.unwrap(),
             swatches: Default::default(),
             shaders: Vec::new(),
+            overlays: Vec::new(),
             tints: Vec::new(),
             panels: Vec::new(),
             shader_settings: Default::default(),

@@ -2308,6 +2308,7 @@ pub(crate) fn listed(id: &str, entries: Vec<solidcraft_engine::plugin::Entry>) -
         declarations: Default::default(),
         swatches: Default::default(),
         shaders: Vec::new(),
+        overlays: Vec::new(),
         tints: Vec::new(),
         panels: Vec::new(),
         shader_settings: Default::default(),
