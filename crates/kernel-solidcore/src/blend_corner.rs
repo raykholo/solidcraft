@@ -194,16 +194,11 @@ fn between_rounds(h: &History, rounds: &[bool], edge: usize) -> bool {
     }
 }
 
-/// The later rounds of `picked` (the body's edges, `sizes` their radii, as the blend resolved
-/// them) when one of them reaches a corner where rounds that made the body meet: the blend to
-/// make in their place, and the new edges (in the body's edge order, with their radii) the
-/// body's record of rounds takes. `Ok(None)` when none does, or when the rounds are not on record
-/// down to that corner. A picked seam between earlier rounds is refused unless a new edge of
-/// the same radius meets it: it has no round of its own.
-pub(crate) fn later_corners(body: &Body, picked: &[usize], sizes: &[f64], turn: crate::FilletTurn) -> Result<Option<(Later, Vec<(usize, f64)>)>> {
-    // The rounds on record, latest first: each one's body before it and the body over that.
-    // Each level's history is the one above it composed with one more step, as `down` composes
-    // them; built in one walk, so a body of n rounds costs n compositions, not n²/2.
+/// The rounds on record, latest first: each one's record and the history of `body` over the body
+/// before it, the same as [`down`] gives for 1, 2, ... levels. Each level is the one above
+/// composed with one more step, so one walk builds them all: n rounds cost n compositions, not
+/// the n²/2 of calling `down` for each depth.
+fn levels_of(body: &Body) -> Vec<(Rounds, History)> {
     let mut levels: Vec<(Rounds, History)> = Vec::new();
     let mut at = body.clone();
     let mut composed: Option<History> = None;
@@ -217,11 +212,22 @@ pub(crate) fn later_corners(body: &Body, picked: &[usize], sizes: &[f64], turn: 
                 None => break,
             },
         };
-        let r = Rounds::clone(&rounds);
         at = rounds.before.clone();
-        levels.push((r, h.clone()));
+        levels.push((Rounds::clone(&rounds), h.clone()));
         composed = Some(h);
     }
+    levels
+}
+
+/// The later rounds of `picked` (the body's edges, `sizes` their radii, as the blend resolved
+/// them) when one of them reaches a corner where rounds that made the body meet: the blend to
+/// make in their place, and the new edges (in the body's edge order, with their radii) the
+/// body's record of rounds takes. `Ok(None)` when none does, or when the rounds are not on record
+/// down to that corner. A picked seam between earlier rounds is refused unless a new edge of
+/// the same radius meets it: it has no round of its own.
+pub(crate) fn later_corners(body: &Body, picked: &[usize], sizes: &[f64], turn: crate::FilletTurn) -> Result<Option<(Later, Vec<(usize, f64)>)>> {
+    // The rounds on record, latest first: each one's body before it and the body over that.
+    let levels = levels_of(body);
     let Some((_, deepest)) = levels.last() else { return Ok(None) };
     let rounds = rounds_of(deepest);
     let topology = body.topology();
@@ -524,6 +530,26 @@ mod tests {
     /// The body's vertex points.
     fn vertices(b: &Body) -> Vec<Vec3> {
         crate::native::brep_record(b).unwrap().vertices.iter().map(|v| Vec3::new(v.point[0], v.point[1], v.point[2])).collect()
+    }
+
+    /// The one-walk levels are exactly `down` at each depth, over a body of several rounds (some
+    /// meeting at corners), and stop where `down` stops.
+    #[test]
+    fn levels_in_one_walk_match_down_at_every_depth() {
+        let (bx, a, b, c) = setup();
+        let mut body = fillet(&bx, &[a], 2.0).unwrap();
+        for (edge, radius) in [(b, 3.0), (c, 2.5)] {
+            body = fillet(&body, &[edge], radius).unwrap();
+        }
+        let far = Vec3::new(0.0, 10.0, 20.0);
+        body = fillet(&body, &[far], 1.5).unwrap();
+        let levels = levels_of(&body);
+        assert!(levels.len() >= 3, "{} levels on record", levels.len());
+        for (k, (_, h)) in levels.iter().enumerate() {
+            assert_eq!(Some(h), down(&body, k + 1).as_ref(), "level {}", k + 1);
+        }
+        assert!(down(&body, levels.len() + 1).is_none());
+        assert!(levels_of(&bx).is_empty() && down(&bx, 1).is_none());
     }
 
     #[test]
