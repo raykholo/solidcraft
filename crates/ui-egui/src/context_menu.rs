@@ -3099,14 +3099,20 @@ pub fn toggle_visibility(app: &mut SolveApp) {
         .collect();
     sketches.sort_unstable();
     sketches.dedup();
-    let origin: Vec<String> = app
+    // Each as its name (to read its state) and the key the command is given: a construction
+    // feature's id, as the Browser's eye sends it, so one named like a body is not taken for the
+    // body (#28152); the origin's own items go by name.
+    let origin: Vec<(String, Value)> = app
         .session
         .selection
         .iter()
         .filter_map(|s| match s {
-            Sel::Plane { name } | Sel::Axis { name } | Sel::ConstructionPoint { name } => Some(name.clone()),
-            Sel::Vertex { body, .. } if body.is_empty() => Some("O".to_string()),
-            Sel::Feature { id } => app.session.doc.feature(*id).filter(|f| f.kind.is_construction()).map(|f| f.name.clone()),
+            Sel::Plane { name } | Sel::Axis { name } | Sel::ConstructionPoint { name } => {
+                let key = app.session.doc.features.iter().find(|f| f.kind.is_construction() && f.name == *name).map_or_else(|| json!(name), |f| json!(f.id));
+                Some((name.clone(), key))
+            }
+            Sel::Vertex { body, .. } if body.is_empty() => Some(("O".to_string(), json!("O"))),
+            Sel::Feature { id } => app.session.doc.feature(*id).filter(|f| f.kind.is_construction()).map(|f| (f.name.clone(), json!(f.id))),
             _ => None,
         })
         .collect();
@@ -3115,13 +3121,13 @@ pub fn toggle_visibility(app: &mut SolveApp) {
     let any_visible = bodies.iter().any(|b| !app.session.visibility.hidden_bodies.contains(b))
         || joints.iter().any(|j| app.session.joint_visible(*j))
         || sketches.iter().any(|s| crate::browser::sketch_visible(app, *s))
-        || origin.iter().any(|o| !app.session.visibility.hidden_origin.contains(o))
+        || origin.iter().any(|(o, _)| !app.session.visibility.hidden_origin.contains(o))
         || app.session.doc.canvases.iter().any(|c| canvases.contains(&c.id) && c.visible);
     let hide = any_visible;
     // One command for the picked bodies, construction items and sketches: the same step the
     // menus run, so hiding from the viewport (V) is undone like any other hide (#2219).
     let mut items: Vec<Value> = bodies.iter().map(|b| json!(b)).collect();
-    items.extend(origin.iter().map(|o| json!(o)));
+    items.extend(origin.iter().map(|(_, key)| key.clone()));
     items.extend(sketches.iter().map(|s| json!(s)));
     if !items.is_empty() {
         let _ = app.run("browser.visibility", json!({ "items": items, "visible": !hide }));
@@ -5494,6 +5500,20 @@ mod tests {
         }
         h.app.run("component.activate", json!({ "component": "root" })).unwrap();
         (h, occs)
+    }
+
+    /// #28152: V on a selected construction plane hides the plane, not the body that shares its
+    /// name.
+    #[test]
+    fn show_hide_on_a_selected_plane_named_like_a_body_hides_the_plane() {
+        let mut h = three_root_boxes();
+        h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 25, "name": "WorkPlane"})).unwrap();
+        let plane = h.app.session.doc.find_feature("WorkPlane").map(|f| f.id).unwrap();
+        h.app.run("timeline.rename", json!({"feature": plane, "name": "BoxA"})).unwrap();
+        h.app.run("select.set", json!({"items": [{"type": "plane", "name": "BoxA"}]})).unwrap();
+        toggle_visibility(&mut h.app);
+        assert_eq!(h.app.session.visibility.hidden_origin, ["BoxA"]);
+        assert!(h.app.session.body_visible("BoxA"), "the body is not the item that changed");
     }
 
     /// Three separate root-level bodies (`BoxA`, `BoxB`, `BoxC`).
