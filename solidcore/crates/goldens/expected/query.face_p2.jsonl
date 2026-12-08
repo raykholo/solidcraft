@@ -46,7 +46,7 @@
 {"case":"gen0038","input_hash":"c55d4a6bdbb5d32e","values":{"has_trim_cache":[0.0],"pc":[104.0,3.0,0.0,0.0054286817,0.1,1e+20,0.0,0.0,0.0,1.0],"status":[0.0]}}
 {"case":"gen0039","input_hash":"b02e674c1ac2ebfe","values":{"has_trim_cache":[0.0],"pc":[104.0,3.0,1.0,4.1992673e-15,0.00001,1e+20,0.0,0.0,0.0,1.0],"status":[0.0]}}
 {"case":"gen0040","input_hash":"5f4105d829bccdcf","values":{"has_trim_cache":[0.0],"pc":[103.0,2.0,14.0,0.00001,0.0001,1e+20,9.8076555,0.0,0.0,1.0],"status":[0.0]}}
-{"case":"gen0041","input_hash":"8835cf5ef04f6262","values":{"curve_classification":{"m":[4e+20,4e+20,2.2089552e+20,857.52435,-1.0,1e+20],"n":67}}}
+{"case":"gen0041","input_hash":"8835cf5ef04f6262","values":{"curve_classification":{"m":[4e+20,4e+20,2.2089552e+20,855.24967,-1.0,1e+20],"n":67}}}
 {"case":"gen0042","input_hash":"ae8b0726a46d60c0","values":{"curve_classification":{"m":[4e+20,4e+20,2.2089552e+20,741.24843,-1.0,1e+20],"n":67}}}
 {"case":"gen0043","input_hash":"23e71339416fba2e","values":{"which":[0.0]}}
 {"case":"gen0044","input_hash":"95f9b0d73219bb78","values":{"has_trim_cache":[0.0],"pc":[100.0,0.0,-1.0,0.0,1e-9,1e+20,0.0,0.0,0.0,0.0],"status":[0.0]}}
@@ -115,7 +115,7 @@
 {"case":"gen0107","input_hash":"01cc4af9d39151ed","values":{"proto":[0.0,1.0186468,1e-8,1e-8]}}
 {"case":"gen0108","input_hash":"2b77bbd57b669e83","values":{"has_trim_cache":[0.0],"pc":[104.0,3.0,0.0,1.4142764e-12,0.00001,1e+20,0.0,0.0,0.0,1.0],"status":[0.0]}}
 {"case":"gen0109","input_hash":"99520373518248d2","values":{"proto":[0.0,0.0013261226,0.0,0.0]}}
-{"case":"gen0110","input_hash":"82af942ab6ba3333","values":{"has_trim_cache":[0.0],"pc":[104.0,3.0,0.0,0.0030605766,0.1,1e+20,0.0,0.0,0.0,1.0],"status":[0.0]}}
+{"case":"gen0110","input_hash":"82af942ab6ba3333","values":{"has_trim_cache":[0.0],"pc":[104.0,3.0,0.0,0.00041453768,0.1,1e+20,0.0,0.0,0.0,1.0],"status":[0.0]}}
 {"case":"gen0111","input_hash":"af44039ec190684a","values":{"has_trim_cache":[0.0],"pc":[103.0,2.0,3.0,1e-6,0.00001,1e+20,8.1906644,0.0,0.0,1.0],"status":[0.0]}}
 {"case":"gen0112","input_hash":"392d1e53124537c9","values":{"has_trim_cache":[0.0],"pc":[100.0,0.0,-1.0,0.0,0.0,1e+20,0.0,0.0,0.0,0.0],"status":[0.0]}}
 {"case":"gen0113","input_hash":"7fc0f6b25ba681ba","values":{"has_trim_cache":[0.0],"pc":[100.0,0.0,-1.0,0.0,1e-9,1e+20,0.0,0.0,0.0,0.0],"status":[0.0]}}

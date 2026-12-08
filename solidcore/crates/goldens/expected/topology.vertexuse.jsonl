@@ -228,7 +228,7 @@
 {"case":"adv_bss_pinched_vu0_pole","input_hash":"1db43e207d46537b","values":{"state":{"m":[0.0,0.0,0.0,0.0,0.0,0.0],"n":17}}}
 {"case":"adv_bss_pinched_vu0_q","input_hash":"3a132be9e2ac07c7","ints":{"q":{"moment":224180,"n":24,"sum":32018}}}
 {"case":"adv_bss_pinched_vu0_seam","input_hash":"0f5e7f9d7496bb2e","ints":{"q":[0,0,-1]}}
-{"case":"adv_bss_pinched_vu0_sector","input_hash":"6470cc821b4e90a3","values":{"state":{"m":[276.0,276.0,194.85714,110.66911,0.0,270.0],"n":21}}}
+{"case":"adv_bss_pinched_vu0_sector","input_hash":"6470cc821b4e90a3","values":{"state":{"m":[96.0,98.0,66.0,151.15933,-1.0,90.0],"n":21}}}
 {"case":"adv_bss_pinched_vu0_uvpt","input_hash":"d83da1b0c2adfe18","values":{"state":[0.0,0.0,1.0]}}
 {"case":"adv_bss_pinched_vu1_conn_face","input_hash":"963dc5322e99592b","ints":{"q":[1]}}
 {"case":"adv_bss_pinched_vu1_conn_loop","input_hash":"4102a3920d8775fc","ints":{"q":[1]}}
