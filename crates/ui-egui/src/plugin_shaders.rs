@@ -22,6 +22,7 @@ pub(crate) struct Loaded {
     /// Its manifest entry, for its settings.
     pub(crate) shader: solidcraft_engine::plugin::shader::Shader,
     /// Each texture's mip levels, largest first: size and straight RGBA.
+    /// Overlays append their atlas (or transparent fallback) after the manifest textures.
     pub(crate) textures: Vec<Vec<([u32; 2], Vec<u8>)>>,
     /// One line for each chosen picture that was refused and replaced by the shipped one.
     pub(crate) notes: Vec<String>,
@@ -294,7 +295,7 @@ pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, Strin
     let side = limit.min(solidcraft_engine::plugin::shader::MAX_TEXTURE_SIDE);
     let max = solidcraft_engine::plugin::shader::MAX_TEXTURE_BYTES;
     let mut notes = Vec::new();
-    let textures = shader
+    let mut textures = shader
         .textures
         .iter()
         .map(|t| {
@@ -322,6 +323,24 @@ pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, Strin
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if shader.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay {
+        let atlas = if let Some(name) = &shader.atlas {
+            let root = dir.canonicalize().map_err(|e| e.to_string())?;
+            let path = dir.join(name).canonicalize().map_err(|e| format!("{name}: {e}"))?;
+            if !path.starts_with(&root) {
+                return Err(format!("{name}: atlas leaves the plugin package"));
+            }
+            let bytes = read_file(&path, 4 * 1024 * 1024)?;
+            let atlas = solidcraft_engine::plugin::shader::decode_atlas(&bytes)?;
+            if atlas.0.iter().any(|&side| side > limit) {
+                return Err(format!("{name}: atlas exceeds the device texture limit"));
+            }
+            atlas
+        } else {
+            ([1, 1], vec![0; 4])
+        };
+        textures.push(vec![atlas]);
+    }
     Ok(Loaded {
         wgsl: compiled.wgsl,
         animated: shader.animated,
