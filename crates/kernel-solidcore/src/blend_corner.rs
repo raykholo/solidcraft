@@ -537,12 +537,11 @@ mod tests {
     #[test]
     fn levels_in_one_walk_match_down_at_every_depth() {
         let (bx, a, b, c) = setup();
-        let mut body = fillet(&bx, &[a], 2.0).unwrap();
-        for (edge, radius) in [(b, 3.0), (c, 2.5)] {
-            body = fillet(&body, &[edge], radius).unwrap();
-        }
-        let far = Vec3::new(0.0, 10.0, 20.0);
-        body = fillet(&body, &[far], 1.5).unwrap();
+        // As `three_rounds_at_a_corner` builds them: a and b in a mitre, then c with its tangent
+        // chain, then an edge clear of all three.
+        let ab = fillet(&bx, &[a, b], 2.0).unwrap();
+        let abc = fillet(&ab, &crate::tangent_chain(&ab, &[c]).unwrap(), 2.0).unwrap();
+        let body = fillet(&abc, &[Vec3::new(0.0, 20.0, 10.0)], 1.5).unwrap();
         let levels = levels_of(&body);
         assert!(levels.len() >= 3, "{} levels on record", levels.len());
         for (k, (_, h)) in levels.iter().enumerate() {
