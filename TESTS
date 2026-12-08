@@ -1,0 +1,5 @@
+solidcraft-ui-egui frame_inputs
+solidcraft-ui-egui plugin_shaders
+solidcraft-ui-egui a_plugin_card_turns_one_overlay_on_at_a_time
+craft-plugin shader
+solidcraft-ui-kit blur
