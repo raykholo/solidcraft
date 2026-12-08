@@ -1777,4 +1777,64 @@ mod tests {
         }
         assert!(!b.editing_enabled());
     }
+
+    /// WR-722 (#18923): a face made on a sub-rectangle of a twisted B-spline patch keeps the
+    /// rectangle's iso-line pcurves as its four edge uses' trims (upstream left them empty, to
+    /// be projected again later), and each trim lies on its edge: the kernel's certified bound
+    /// on `|C(t) - S(uv(t))|` over the edge's whole interval (rounded interval arithmetic over
+    /// the exact nets) is within the edge's tolerance.
+    #[test]
+    fn a_face_on_a_parameter_rectangle_keeps_its_natural_trims_on_its_edges() {
+        use crate::nurbs::b_spline_surface::BSplineSurface;
+        use crate::query::curve_surface_gap::trim_image_gap_bound;
+        use crate::topology::edge;
+        use crate::topology::edgeuse::p1 as eu1;
+        let net = BSplineSurface::create_bilinear_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(2.0, 0.0, 0.5),
+            Point3::new(0.0, 2.0, -0.5),
+            Point3::new(2.0, 2.0, 1.0),
+        )
+        .unwrap();
+        let domain = Extent2d::from_points(Point2::new(0.25, 0.125), Point2::new(0.75, 0.875));
+        let (trims, _) = with_brep(|k, b, fenv| {
+            let m = create_face_in_region_from_surface(
+                k,
+                b,
+                None,
+                Some(Surface::from(net)),
+                &domain,
+                fenv,
+            )
+            .unwrap();
+            assert_eq!(b.face(m.face).unwrap().rectangular_trim, 1);
+            let surface = face2::surface(b, m.face).unwrap().unwrap();
+            let mut trims = 0;
+            for eu in b.edgeuses().ids().collect::<Vec<_>>() {
+                let e = eu1::edge(b, eu).unwrap().expect("a face's edge use has an edge");
+                let rec = b.edge(e).unwrap();
+                let curve = rec.curve.as_ref().expect("the edge's iso curve");
+                let uv = b
+                    .edgeuse(eu)
+                    .unwrap()
+                    .uv_trim_curve
+                    .as_ref()
+                    .expect("the natural trim is kept");
+                let iv = edge::interval(b, e).unwrap();
+                let bound =
+                    trim_image_gap_bound(k, surface, curve, uv, [iv.min(), iv.max()], 0.0)
+                        .unwrap()
+                        .expect("an enclosed bound");
+                assert!(
+                    bound <= rec.tolerance,
+                    "edge use {}: bound {bound:e} over {:e}",
+                    eu.index(),
+                    rec.tolerance
+                );
+                trims += 1;
+            }
+            trims
+        });
+        assert_eq!(trims, 4);
+    }
 }
