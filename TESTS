@@ -1,0 +1,6 @@
+solidcore-kernel b_spline_curve::p3
+solidcore-kernel assert_valid
+solidcore-kernel certificate
+solidcraft-sketch text
+solidcraft-kernel-solidcore prism
+solidcraft-engine text
