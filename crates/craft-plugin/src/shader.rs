@@ -644,6 +644,44 @@ pub fn compile_with_frame(shader: &Shader, source: &str) -> Result<Compiled> {
     compile_inner(shader, source, true)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const OVERLAY_PATCHES: &[(&str, &str, &str)] = &[
+    (
+        "fragment entry",
+        "let colour = clamp(background(ScPixel(v.uv, v.uv * sc.size, normalize(v.ray))),",
+        "let colour = clamp(overlay(ScSpritePixel(v.uv, v.clip.xy, sc_sprite.index)),",
+    ),
+    (
+        "sprite position",
+        "out.clip = vec4<f32>(ndc, 0.0, 1.0);",
+        "let local = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);\n    let pixel = (sc_sprite.rect.xy + local * sc_sprite.rect.zw) * sc.scale;\n    out.clip = vec4<f32>(pixel / sc.size * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);",
+    ),
+    (
+        "six vertices",
+        "let ndc = vec2<f32>(f32((index << 1u) & 2u) * 2.0 - 1.0, f32(index & 2u) * 2.0 - 1.0);",
+        "let corners = array<vec2<f32>, 6>(vec2<f32>(-1.0,-1.0), vec2<f32>(1.0,-1.0), vec2<f32>(-1.0,1.0), vec2<f32>(-1.0,1.0), vec2<f32>(1.0,-1.0), vec2<f32>(1.0,1.0));\n    let ndc = corners[index % 6u];",
+    ),
+];
+
+#[cfg(not(target_arch = "wasm32"))]
+fn overlay_prelude(shader: &Shader, prelude: &str) -> Result<String> {
+    let mut prelude = prelude.to_string();
+    for &(name, anchor, replacement) in OVERLAY_PATCHES {
+        let matches = prelude.matches(anchor).count();
+        if matches != 1 {
+            return Err(refuse(shader, format!("overlay prelude patch {name}: expected exactly one anchor, found {matches}")));
+        }
+        prelude = prelude.replace(anchor, replacement);
+    }
+    prelude.push_str(OVERLAY_PRELUDE);
+    Ok(prelude)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn overlay_prelude(shader: &Shader, _prelude: &str) -> Result<String> {
+    Err(refuse(shader, "overlay shaders require the desktop host"))
+}
+
 fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled> {
     validate(std::slice::from_ref(shader))?;
     if source.len() > MAX_SOURCE_BYTES {
@@ -666,15 +704,7 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
     };
     let mut prelude = prelude.to_string();
     if shader.kind == ShaderKind::Overlay {
-        prelude = prelude.replace(
-            "let colour = clamp(background(ScPixel(v.uv, v.uv * sc.size, normalize(v.ray))),",
-            "let colour = clamp(overlay(ScSpritePixel(v.uv, v.uv * sc.size, 0u)),",
-        );
-        prelude = prelude.replace("out.clip = vec4<f32>(ndc, 0.0, 1.0);", "let local = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);\n    let pixel = (sc_sprite.rect.xy + local * sc_sprite.rect.zw) * sc.scale;\n    out.clip = vec4<f32>(pixel / sc.size * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);");
-        prelude = prelude.replace("ScSpritePixel(v.uv, v.uv * sc.size, 0u)", "ScSpritePixel(v.uv, v.clip.xy, sc_sprite.index)");
-        // The background triangle extends past its box. Overlay sprites use six vertices.
-        prelude = prelude.replace("let ndc = vec2<f32>(f32((index << 1u) & 2u) * 2.0 - 1.0, f32(index & 2u) * 2.0 - 1.0);", "let corners = array<vec2<f32>, 6>(vec2<f32>(-1.0,-1.0), vec2<f32>(1.0,-1.0), vec2<f32>(-1.0,1.0), vec2<f32>(-1.0,1.0), vec2<f32>(1.0,-1.0), vec2<f32>(1.0,1.0));\n    let ndc = corners[index % 6u];");
-        prelude.push_str(OVERLAY_PRELUDE);
+        prelude = overlay_prelude(shader, &prelude)?;
     }
     if frame {
         let pointer = if matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) { "pointer" } else { "sc_pointer_unused" };
@@ -910,6 +940,7 @@ pub fn validate_sprites(sprites: &[Sprite]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 const OVERLAY_PRELUDE: &str = r"
 struct ScSpriteDraw { rect: vec4<f32>, index: u32, }
 @group(0) @binding(9) var<uniform> sc_sprite: ScSpriteDraw;
