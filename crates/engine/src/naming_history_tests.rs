@@ -2357,10 +2357,7 @@ fn a_round_lists_every_edge_an_upstream_edit_removed() {
     assert_eq!(error(&s, "Round"), None);
 }
 
-/// Reopen a saved shell selecting both skins by their names before the side-aware
-/// symmetric Thicken history. Copying must carry these historical names too.
-#[test]
-fn saved_symmetric_thicken_skin_names_survive_a_copy_and_reopen() {
+fn symmetric_thicken_skin_copy() -> Session {
     let mut s = Session::default();
     for (command, params) in [
         ("sketch.create", json!({"plane": "XY", "name": "Low"})),
@@ -2375,6 +2372,32 @@ fn saved_symmetric_thicken_skin_names_survive_a_copy_and_reopen() {
     ] {
         run(&mut s, command, params);
     }
+    s
+}
+
+#[test]
+fn new_symmetric_thicken_has_no_retired_skin_synonyms() {
+    let s = symmetric_thicken_skin_copy();
+    let state = s.model.state();
+    for (body_name, suffix) in [("Vane", ""), ("Vane (2)", "@F5.1")] {
+        let body = state.body(body_name).unwrap();
+        let names = solidcraft_doc::naming::face_names(body);
+        assert_eq!(names.len(), 6);
+        assert!(names.contains(&format!("F3:side:l1{suffix}")));
+        assert!(names.contains(&format!("F4:inner(F3:side:l1){suffix}")));
+        for index in 0..names.len() {
+            for number in [1, 2] {
+                assert!(!solidcraft_doc::naming::face_has_name(body, index, &format!("F4:inner(F3:side:l1)#{number}{suffix}")));
+            }
+        }
+    }
+}
+
+/// Reopen a saved shell selecting both skins by their names before the side-aware
+/// symmetric Thicken history. Copying must carry these historical names too.
+#[test]
+fn saved_symmetric_thicken_skin_names_survive_a_copy_and_reopen() {
+    let s = symmetric_thicken_skin_copy();
     let mut saved: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
     saved["features"].as_array_mut().unwrap().push(json!({
         "id": 6, "name": "SavedShell", "type": "shell", "suppressed": false,
@@ -2383,7 +2406,16 @@ fn saved_symmetric_thicken_skin_names_survive_a_copy_and_reopen() {
         "face_names": ["F4:inner(F3:side:l1)#1@F5.1", "F4:inner(F3:side:l1)#2@F5.1"]
     }));
     saved["next_id"] = json!(7);
+    // This fixture predates this pending migration, even when built by a newer reader.
+    saved.as_object_mut().unwrap().remove("format_pending");
+    saved["format"] = json!("solidcraft/83");
+
     let mut cold = Session::new(solidcraft_doc::Document::from_json(&saved.to_string()).unwrap());
+    let migrated: Value = serde_json::from_str(&cold.doc.to_json()).unwrap();
+    let references = migrated["features"].as_array().unwrap().iter().find(|f| f["name"] == "SavedShell").unwrap()["face_names"].as_array().unwrap();
+    let mut actual: Vec<_> = references.iter().map(|n| n.as_str().unwrap()).collect();
+    actual.sort();
+    assert_eq!(actual, ["F3:side:l1@F5.1", "F4:inner(F3:side:l1)@F5.1"]);
     run(&mut cold, "model.faces", json!({"body": "Vane (2)"}));
     assert_eq!(error(&cold, "SavedShell"), None);
     let state = cold.model.state();
@@ -2393,7 +2425,7 @@ fn saved_symmetric_thicken_skin_names_survive_a_copy_and_reopen() {
         &mut cold,
         "solid.shell",
         json!({
-            "body": "Vane", "faces": ["F4:inner(F3:side:l1)#2", "F4:inner(F3:side:l1)#1"], "thickness": "3 mm"
+            "body": "Vane", "faces": ["F3:side:l1", "F4:inner(F3:side:l1)"], "thickness": "3 mm"
         }),
     );
     // The Boolean regression separately asserts the join. Observe its result here to
