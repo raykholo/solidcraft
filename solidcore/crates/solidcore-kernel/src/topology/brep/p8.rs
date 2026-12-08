@@ -1778,62 +1778,81 @@ mod tests {
         assert!(!b.editing_enabled());
     }
 
-    /// WR-722 (#18923): a face made on a sub-rectangle of a twisted B-spline patch keeps the
-    /// rectangle's iso-line pcurves as its four edges' trims (upstream left them empty, to
-    /// be projected again later), and each trim lies on its edge: the kernel's certified bound
-    /// on `|C(t) - S(uv(t))|` over the edge's whole interval (rounded interval arithmetic over
-    /// the exact nets) is within the edge's tolerance.
+    /// WR-722 (#18923): a face made on a sub-rectangle of a surface's parameter domain keeps
+    /// the rectangle's iso-line pcurves as its four edges' trims (upstream left them empty,
+    /// to be projected again later), and each trim lies on its edge: the kernel's certified
+    /// bound on `|C(t) - S(uv(t))|` over the edge's whole interval (rounded interval
+    /// arithmetic over the exact nets) is within the edge's tolerance. Two surfaces: a
+    /// twisted bilinear B-spline patch and a rational (quadratic circle) cone patch.
     #[test]
     fn a_face_on_a_parameter_rectangle_keeps_its_natural_trims_on_its_edges() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::nurbs::b_spline_curve::NurbCircleParam;
         use crate::nurbs::b_spline_surface::BSplineSurface;
         use crate::query::curve_surface_gap::trim_image_gap_bound;
         use crate::topology::edge;
-        let net = BSplineSurface::create_bilinear_surface(
+        let twisted = BSplineSurface::create_bilinear_surface(
             Point3::new(0.0, 0.0, 0.0),
             Point3::new(2.0, 0.0, 0.5),
             Point3::new(0.0, 2.0, -0.5),
             Point3::new(2.0, 2.0, 1.0),
         )
         .unwrap();
-        let domain = Extent2d::from_points(Point2::new(0.25, 0.125), Point2::new(0.75, 0.875));
-        let (edges, _) = with_brep(|k, b, fenv| {
-            let m = create_face_in_region_from_surface(
-                k,
-                b,
-                None,
-                Some(Surface::from(net)),
-                &domain,
-                fenv,
-            )
-            .unwrap();
-            assert_eq!(b.face(m.face).unwrap().rectangular_trim, 1);
-            let surface = face2::surface(b, m.face).unwrap().unwrap();
-            let mut edges = 0;
-            for (e, rec) in b.edges().iter() {
-                let curve = rec.curve.as_ref().expect("the edge's iso curve");
-                let iv = edge::interval(b, e).unwrap();
-                let mut trims = 0;
-                for &eu in &rec.edgeuses {
-                    let Some(uv) = b.edgeuse(eu).unwrap().uv_trim_curve.as_ref() else {
-                        continue;
-                    };
-                    let bound =
-                        trim_image_gap_bound(k, surface, curve, uv, [iv.min(), iv.max()], 0.0)
-                            .unwrap()
-                            .expect("an enclosed bound");
-                    assert!(
-                        bound <= rec.tolerance,
-                        "edge {}: bound {bound:e} over {:e}",
-                        e.index(),
-                        rec.tolerance
-                    );
-                    trims += 1;
+        let cone = BSplineSurface::create_cone_patch(
+            &Axis2Placement::IDENTITY,
+            2.0,
+            1.0,
+            10.0,
+            200.0,
+            3.0,
+            NurbCircleParam::Quadratic,
+        )
+        .unwrap();
+        for (name, net) in [("twisted", twisted), ("cone", cone)] {
+            let natural = net.natural_uv_domain();
+            let domain = Extent2d::from_points(
+                natural.evaluate(0.25, 0.125),
+                natural.evaluate(0.75, 0.875),
+            );
+            let (edges, _) = with_brep(|k, b, fenv| {
+                let m = create_face_in_region_from_surface(
+                    k,
+                    b,
+                    None,
+                    Some(Surface::from(net)),
+                    &domain,
+                    fenv,
+                )
+                .unwrap();
+                assert_eq!(b.face(m.face).unwrap().rectangular_trim, 1);
+                let surface = face2::surface(b, m.face).unwrap().unwrap();
+                let mut edges = 0;
+                for (e, rec) in b.edges().iter() {
+                    let curve = rec.curve.as_ref().expect("the edge's iso curve");
+                    let iv = edge::interval(b, e).unwrap();
+                    let mut trims = 0;
+                    for &eu in &rec.edgeuses {
+                        let Some(uv) = b.edgeuse(eu).unwrap().uv_trim_curve.as_ref() else {
+                            continue;
+                        };
+                        let bound =
+                            trim_image_gap_bound(k, surface, curve, uv, [iv.min(), iv.max()], 0.0)
+                                .unwrap()
+                                .expect("an enclosed bound");
+                        assert!(
+                            bound <= rec.tolerance,
+                            "{name} edge {}: bound {bound:e} over {:e}",
+                            e.index(),
+                            rec.tolerance
+                        );
+                        trims += 1;
+                    }
+                    assert!(trims > 0, "{name} edge {}: no natural trim", e.index());
+                    edges += 1;
                 }
-                assert!(trims > 0, "edge {}: the natural trim is kept", e.index());
-                edges += 1;
-            }
-            edges
-        });
-        assert_eq!(edges, 4);
+                edges
+            });
+            assert_eq!(edges, 4, "{name}");
+        }
     }
 }
