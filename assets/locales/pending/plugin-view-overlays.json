@@ -1,5 +1,6 @@
 {
   "en": {
-    "prefs.overlay_shader": "View overlay"
+    "prefs.overlay_shader": "View overlay",
+    "prefs.overlay_shader_failed": "Couldn't draw the view overlay"
   }
 }
