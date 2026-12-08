@@ -645,10 +645,11 @@ fn shown_item_ignore_case(s: &Session, world: &solidcraft_doc::ModelState, key: 
 /// (an extrude, a fillet) is not an item of its own, and the key goes on to the next kind. A
 /// sketch that shares its name with a body is the body's (#7206).
 fn shown_feature(world: &solidcraft_doc::ModelState, f: &solidcraft_doc::Feature, key: &str) -> Option<Shown> {
-    // A sketch and a body with exactly the same name, a sketch named after the body it makes
-    // (#7206): the name is the body's. The browser names a sketch by its id and a body only by
-    // its name, so the body could not be reached otherwise.
-    if matches!(f.kind, FeatureKind::Sketch { .. }) && f.name == key && world.bodies.iter().any(|b| b.name == key) {
+    // A sketch or construction item and a body with exactly the same name, a sketch named after
+    // the body it makes (#7206), a plane named like a body (#28152): the name is the body's. The
+    // browser names a sketch or construction item by its id and a body only by its name, so the
+    // body could not be reached otherwise.
+    if (matches!(f.kind, FeatureKind::Sketch { .. }) || f.kind.is_construction()) && f.name == key && world.bodies.iter().any(|b| b.name == key) {
         return Some(Shown::Body(key.to_string()));
     }
     feature_item(f)

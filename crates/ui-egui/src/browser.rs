@@ -3882,7 +3882,10 @@ fn set_visible(app: &mut SolveApp, folder: &str, items: &[&Entry], on: bool) {
                 }
             }
             _ => {
-                let _ = app.run("browser.visibility", json!({ "items": [e.label], "visible": on }));
+                // Construction items go by feature id, as sketches do, so one that shares its
+                // name with a body is not taken for the body (#28152).
+                let item = e.key.parse::<u64>().map_or_else(|_| json!(e.label), |id| json!(id));
+                let _ = app.run("browser.visibility", json!({ "items": [item], "visible": on }));
             }
         }
     }
