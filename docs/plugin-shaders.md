@@ -387,7 +387,9 @@ At most one sprite may have `clicks` set, including hidden sprites. A plain left
 click in its visible box, while no tool or command dialog runs, adds 1 to
 `sc.clicks` and picks nothing. The entire rectangle takes the click, including
 transparent pixels. Drags, other buttons, modified clicks and clicks during a tool
-pass through as before. Hidden or empty boxes take no clicks.
+pass through as before. Hidden or empty boxes take no clicks. A click target under
+the pointer takes the plain clicks meant for the model; switch clicks off while the
+sprite follows the pointer.
 
 Placement is read back a frame late, like tint answers; it may take longer while
 the GPU readback is pending. Drawing and click routing use the last checked boxes.
@@ -420,10 +422,13 @@ Zip `plugin.json` and `dot.wgsl` together and install the zip. The manifest requ
 // Boxes use points; the pointer uses physical view pixels.
 fn place(i: u32) -> ScSprite {
     var centre = vec2<f32>(32.0, 32.0);
-    if sc.reduced_motion == 0.0 && all(sc.pointer >= vec2<f32>(0.0)) {
+    let following = sc.reduced_motion == 0.0 && all(sc.pointer >= vec2<f32>(0.0));
+    if following {
         centre = sc.pointer / sc.scale;
     }
-    return ScSprite(vec4<f32>(centre - vec2<f32>(12.0), 24.0, 24.0), 1u, 1u);
+    // A click target under the pointer would take every click meant for the model:
+    // the dot takes clicks only while it rests at its fixed spot.
+    return ScSprite(vec4<f32>(centre - vec2<f32>(12.0), 24.0, 24.0), 1u, select(1u, 0u, following));
 }
 
 fn overlay(px: ScSpritePixel) -> vec4<f32> {
@@ -434,9 +439,9 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> {
 }
 ```
 
-The dot follows the pointer and alternates between the theme's accent and text
-colours on each click. Outside the view it rests at (32, 32) points. With reduced
-motion it stays at that fixed position. Its transparent corners still take clicks.
+The dot follows the pointer. Outside the view, and with reduced motion, it rests at
+(32, 32) points; only there does it take clicks, and each click switches it between
+the theme's accent and text colours. Its transparent corners take clicks too.
 No animation clock or state grid is needed: active overlays refresh for pointer input.
 
 ## Versions
