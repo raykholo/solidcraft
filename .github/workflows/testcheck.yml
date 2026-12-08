@@ -1,0 +1,206 @@
+name: testcheck
+on:
+  push:
+    branches: ["testcheck/**"]
+# statuses: the heartbeat posts memory to the testcheck commit, which survives a lost runner (12-04).
+permissions:
+  contents: read
+  statuses: write
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      SOLIDCRAFT_GPU: software
+      VIEWPORT_TEST_GPU: software
+      CARGO_INCREMENTAL: "0"
+      RUST_BACKTRACE: "1"
+      # The test threads' stack, as CI and `cargo xtask test` give it (11-29: an agent_chat test overflowed the default).
+      RUST_MIN_STACK: "8388608"
+      # 12-01 runners died ("lost communication") when rustc/linkers thrashed swap and starved the runner agent:
+      # no debuginfo (the big memory/disk/link cost) and nice'd builds keep the agent responsive.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_CI_DEBUG: "0"
+      CARGO_PROFILE_DEV_SPLIT_DEBUGINFO: "off"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ctl
+      - name: Target commit
+        run: echo "SHA=$(cat ctl/SHA)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          repository: raykholo/solidcraft
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+          filter: blob:none
+          path: src
+      - name: Merge upstream main (CI tests a PR merged with main)
+        working-directory: src
+        run: |
+          # 11-29 #24034: green on its own head, but main had added an exhaustive Extent pattern, so CI's
+          # merged build failed to compile. ctl/NOMERGE skips this (a build branch, or testing the head alone).
+          if [ -f ../ctl/NOMERGE ]; then echo "=== MERGE skipped (ctl/NOMERGE)"; exit 0; fi
+          git fetch -q --filter=blob:none https://github.com/tangency-labs/solidcraft main
+          git -c user.name=testcheck -c user.email=testcheck@invalid merge -q --no-edit FETCH_HEAD || { echo "=== MERGE conflicts with upstream main:"; git diff --name-only --diff-filter=U; exit 1; }
+          git update-ref refs/remotes/origin/main FETCH_HEAD
+          echo "=== MERGE tested $(git rev-parse --short HEAD^1) merged with upstream main $(git rev-parse --short FETCH_HEAD)"
+      - uses: dtolnay/rust-toolchain@1.99.1
+      # flyer (2026-12-04): the same workflow runs there when testcheck-route picks it. No sudo, no swap or apt steps; the runner's service caps memory.
+      - name: flyer prep
+        if: runner.environment == 'self-hosted'
+        run: |
+          rm -rf "$GITHUB_WORKSPACE/pkg" "$GITHUB_WORKSPACE/check.log" "$GITHUB_WORKSPACE/repo.log"
+          echo "CARGO_BUILD_JOBS=6" >> "$GITHUB_ENV"
+      - name: Memory headroom
+        if: runner.environment == 'github-hosted'
+        env:
+          HB_TOKEN: ${{ github.token }}
+        # 11-29: hosted runners were stopped mid-compile (exit 143, "runner has received a shutdown signal")
+        # under memory pressure. Swap plus no systemd-oomd plus fewer parallel rustc keep the runner alive.
+        run: |
+          sudo systemctl stop systemd-oomd.service systemd-oomd.socket 2>/dev/null || true
+          # Disk too: workspace clippy plus a test build fill the default 14 GB; the preinstalled SDKs take ~30 GB.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          df -h / /mnt | tail -2
+          sudo fallocate -l 24G /mnt/tc-swap && sudo chmod 600 /mnt/tc-swap && sudo mkswap /mnt/tc-swap > /dev/null && sudo swapon /mnt/tc-swap || echo "swap not added"
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
+          sudo sysctl -q vm.swappiness=10 || true
+          free -g
+          # 12-04: runners were still "lost" with 24 GB of swap: builds that outgrow the 16 GB thrash the whole machine
+          # and starve the runner agent, so the job dies with no log. Every build and test step runs in this group:
+          # it may use 12.5 GB of RAM and swaps beyond that on its own, the rest stays for the agent; if it outgrows
+          # RAM plus swap the kernel kills cargo and the log survives.
+          if sudo mkdir -p /sys/fs/cgroup/tc-build && echo 12800M | sudo tee /sys/fs/cgroup/tc-build/memory.max > /dev/null; then echo "=== MEMCAP 12800M"; else echo "=== MEMCAP not available"; fi
+          # Heartbeat every 2 min into the log (and /tmp/hb.log) and as commit status "hb": logs of a lost runner are gone, statuses stay.
+          cat > /tmp/hb.sh <<'HB'
+          while true; do
+            m=$(free -m | awk '/Mem/{a=$7} /Swap/{s=$3} END{printf "avail=%sM swap=%sM", a, s}')
+            psi=$(awk '/^full/{sub("avg60=","",$3); print $3}' /proc/pressure/memory 2>/dev/null)
+            top=$(ps -eo comm,rss --sort=-rss | awk 'NR>1&&NR<5{printf "%s:%dM ", $1, $2/1024}')
+            oom=$(awk '/^oom_kill /{print $2}' /sys/fs/cgroup/tc-build/memory.events 2>/dev/null)
+            line="$(date -u +%T) $m psi=$psi oom=${oom:-0} load=$(cut -d' ' -f1 /proc/loadavg) $top"
+            echo "=== HB $line disk=$(df -h / | tail -1 | awk '{print $4}')/$(df -h /mnt | tail -1 | awk '{print $4}')mnt"
+            curl -s -m 20 -o /dev/null -X POST -H "Authorization: Bearer $HB_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+              -d "$(printf '{"state":"success","context":"hb","description":"%.139s"}' "$line")" || true
+            sleep 120
+          done
+          HB
+          nohup bash /tmp/hb.sh >> /tmp/hb.log 2>&1 &
+          nohup tail -F /tmp/hb.log > /dev/null 2>&1 &
+      - name: Graphics for the window tests
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers libvulkan1 > /dev/null
+      - name: Package contents (crates named in ctl/PACKAGES)
+        working-directory: src
+        run: |
+          # ctl/PACKAGES: crate names whose `cargo package --list` this run prints, with and without
+          # scripts/package-inputs.py staging when the commit has it. Empty or missing: skipped.
+          pkgs=$(cat ../ctl/PACKAGES 2>/dev/null || true)
+          [ -z "$pkgs" ] && { echo "no PACKAGES"; exit 0; }
+          mkdir -p ../pkg
+          for c in $pkgs; do cargo package --list --allow-dirty -p "$c" > "../pkg/$c.txt" 2> "../pkg/$c.err" || { echo "=== PACKAGE $c: list FAILED"; cat "../pkg/$c.err"; }; done
+          if [ -f scripts/package-inputs.py ]; then
+            python3 -B scripts/package-inputs.py
+            for c in $pkgs; do cargo package --list --allow-dirty -p "$c" > "../pkg/$c.staged.txt" 2>/dev/null || true; done
+            python3 -B scripts/package-inputs.py --clean
+          fi
+          for c in $pkgs; do
+            n=$(wc -l < "../pkg/$c.txt" 2>/dev/null || echo 0); st=$( [ -f "../pkg/$c.staged.txt" ] && wc -l < "../pkg/$c.staged.txt" || echo -)
+            echo "=== PACKAGE $c: $n files, $st with staged inputs"
+          done
+          # A changed Cargo.lock means the committed lock is out of date (CI's --locked builds refuse it):
+          # print the diff to apply, restore the file, run the tests anyway and fail at the end.
+          if ! git diff --quiet -- Cargo.lock; then
+            echo "=== PACKAGE Cargo.lock is out of date; apply this diff:"
+            git diff -- Cargo.lock | head -n 200
+            git checkout -- Cargo.lock
+            touch ../pkg/FAILED
+          fi
+          [ -z "$(git status --porcelain)" ] || { echo "=== PACKAGE staging left files behind:"; git status --porcelain | head; touch ../pkg/FAILED; git stash -u -q || true; }
+      - name: Workspace clippy (what CI's Quick compile and Native Linux Clippy check)
+        working-directory: src
+        run: |
+          echo $$ | sudo tee /sys/fs/cgroup/tc-build/cgroup.procs > /dev/null || echo "=== MEMCAP not applied to this step"
+          # 11-29: three PRs were green on their own crates' tests but failed CI's Quick compile, because main had
+          # exhaustive patterns in other crates (doc placement_reuse, ui-egui render_workspace_setups). ctl/NOCHECK skips.
+          if [ -f ../ctl/NOCHECK ]; then echo "=== CHECK skipped (ctl/NOCHECK)"; exit 0; fi
+          # The exit code decides, not a grep (colored "error" lines never matched ^error; 11-29 #24102 passed a broken build).
+          # 12-03: four runners in a row died here at the 55 min limit (no cache: every run builds the whole workspace
+          # with every test target, and the runner starves). Now: `cargo check --workspace` (lib and bin code) still
+          # catches a break in another crate, and clippy with all targets runs only on the crates this branch changes.
+          # ctl/FULLCLIPPY restores the old workspace-wide clippy.
+          set +e
+          if [ -f ../ctl/FULLCLIPPY ]; then
+            timeout 55m nice -n 10 cargo clippy -j 2 --workspace --all-targets --locked --color never -- -D warnings > ../check.log 2>&1
+            code=$?
+          else
+            pk=""
+            for d in $(git diff --name-only origin/main HEAD | grep -oE '^(solidcore/crates/[^/]+|crates/[^/]+|apps/[^/]+|xtask)' | sort -u); do
+              [ -f "$d/Cargo.toml" ] || continue
+              n=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$d/Cargo.toml" | head -n1)
+              [ -n "$n" ] && cargo metadata --no-deps --format-version 1 --locked 2>/dev/null | grep -q "\"name\":\"$n\"" && pk="$pk -p $n"
+            done
+            echo "=== CHECK cargo check --workspace, then clippy --all-targets on:${pk:- (no workspace crate changed)}"
+            timeout 45m nice -n 10 cargo check --workspace --locked --color never > ../check.log 2>&1
+            code=$?
+            if [ $code -eq 0 ] && [ -n "$pk" ]; then
+              timeout 30m nice -n 10 cargo clippy -j 2 $pk --all-targets --locked --color never -- -D warnings >> ../check.log 2>&1
+              code=$?
+            fi
+          fi
+          set -e
+          if [ $code -ne 0 ]; then
+            echo "=== CHECK workspace clippy FAILED (exit $code)"; grep -E "^error|^ *--> " ../check.log | head -40; exit 1
+          fi
+          echo "=== CHECK clean"
+      - name: Repository checks (what CI's Format and repository checks runs)
+        working-directory: src
+        run: |
+          echo $$ | sudo tee /sys/fs/cgroup/tc-build/cgroup.procs > /dev/null || echo "=== MEMCAP not applied to this step"
+          # 11-29 #24102: a renamed geometry function tripped `cargo xtask app-geometry` on CI only. ctl/NOREPO skips.
+          if [ -f ../ctl/NOREPO ]; then echo "=== REPO skipped (ctl/NOREPO)"; exit 0; fi
+          failed=""
+          for check in app-geometry layers lists mesh-decisions ui-containers ui-text-ids "licences --check" skills assets icons; do
+            if ! cargo xtask $check > ../repo.log 2>&1; then failed="$failed $check"; echo "=== REPO cargo xtask $check FAILED:"; tail -25 ../repo.log; fi
+          done
+          if [ -n "$failed" ]; then echo "=== REPO checks failed:$failed"; exit 1; fi
+          echo "=== REPO checks clean"
+      - name: Run the named tests
+        working-directory: src
+        run: |
+          echo $$ | sudo tee /sys/fs/cgroup/tc-build/cgroup.procs > /dev/null || echo "=== MEMCAP not applied to this step"
+          # 12-01: runners kept dying in this step ("lost communication"); clippy's target/debug is not needed
+          # by a --profile ci test build, so free that disk first, and log disk and memory before building.
+          echo "=== before tests: $(df -h . | tail -1 | awk '{print $4" free"}'), $(free -g | awk '/Mem/{print $7" GiB available"}')"
+          rm -rf target/debug/deps target/debug/incremental target/debug/build 2>/dev/null || true
+          echo "=== after freeing clippy output: $(df -h . | tail -1 | awk '{print $4" free"}')"
+          # ctl/TESTS: one line per run, "<package> <test name filter>"; output is printed in full.
+          # ctl/PROFILE: cargo profile, "ci" (default, as real CI: no debug assertions) or "dev".
+          profile=$(cat ../ctl/PROFILE 2>/dev/null || echo ci)
+          if [ "$profile" = ci ] && ! grep -q '^\[profile\.ci\]' Cargo.toml; then
+            echo "this commit has no [profile.ci]; using dev"; profile=dev
+          fi
+          status=0
+          while read -r pkg filter; do
+            [ -z "$pkg" ] && continue
+            echo "=== TEST $pkg $filter (profile $profile)"
+            set -o pipefail
+            # A binary-only package (xtask) has no --lib target: test its bins instead.
+            targets="--lib --tests"
+            cargo metadata --no-deps --format-version 1 | python3 -c "import json,sys; p=[x for x in json.load(sys.stdin)['packages'] if x['name']==sys.argv[1]]; sys.exit(0 if p and any('lib' in t['kind'] for t in p[0]['targets']) else 1)" "$pkg" || targets="--bins --tests"
+            # 12-01: build first, then run under a memory cap, so a test that runs away with memory fails with
+            # output instead of taking the runner (and the whole log) down with it.
+            timeout 85m nice -n 10 cargo test --profile "$profile" -p "$pkg" $targets --no-run 2>&1 | { grep -E "^error|^warning: unused|Finished" || true; } || { echo "=== BUILD FAILED $pkg"; status=1; continue; }
+            echo "=== BUILT $pkg; $(free -g | awk '/Mem/{print $7" GiB available"}')"
+            ( ulimit -v 12000000; timeout 40m nice -n 10 cargo test --profile "$profile" -p "$pkg" $targets -- "$filter" --nocapture --test-threads=1 ) 2>&1 | { grep -v "^\s*Compiling\|^\s*Downloaded\|^\s*Downloading" || true; } || { echo "=== TESTS FAILED or hit the 12 GB / 40 min cap: $pkg $filter"; status=1; }
+            set +o pipefail
+          done < ../ctl/TESTS
+          [ -f ../pkg/FAILED ] && { echo "=== PACKAGE check failed (see above)"; status=1; }
+          exit $status
+      - name: Heartbeat log
+        if: always()
+        run: tail -n 60 /tmp/hb.log || true
