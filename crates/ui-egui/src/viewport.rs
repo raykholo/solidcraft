@@ -25362,6 +25362,33 @@ mod tests {
     }
 
     #[test]
+    fn section_revolved_body_keeps_display_edges() {
+        let mut s = solidcraft_engine::Session::default();
+        s.execute("sketch.create", &json!({"name":"Profile", "plane":{"origin":[0,0,0],"x_dir":[1,0,0],"y_dir":[0,0,1]}})).unwrap();
+        s.execute("sketch.line", &json!({"points":[[0,0],[0,25]]})).unwrap();
+        s.execute("sketch.arc.three_point", &json!({"start":[0,0],"through":[12.5,12.5],"end":[0,25]})).unwrap();
+        s.execute("sketch.finish", &json!({})).unwrap();
+        s.execute("solid.revolve", &json!({"sketch":"Profile","axis":"Z","angle":"360 deg","operation":"new"})).unwrap();
+        let mut app = SolveApp::new(s, crate::Services::default());
+        app.ui.visual_style = 0;
+        app.ui.ground_shadow = false;
+        app.preferences.vertex_markers = false;
+        let whole = build_scene(&app).merged();
+        let st = crate::open_meshing::shown_world(&app);
+        let mesh = st.bodies[0].mesh();
+        let plane = SectionPlane { id: 1, origin: Vec3::new(0.0, 0.0, 12.5), normal: Vec3::Z };
+        let cut = solidcraft_engine::view::section_segments(&mesh, plane.origin, plane.normal);
+        assert!(!cut.is_empty());
+        app.session.section = vec![plane];
+        let section = build_scene(&app).merged();
+        // Body edge buffers are unchanged: the line shader clips them at the plane.
+        // Only the section perimeter is added, never the sides of surface triangles.
+        assert_eq!(section.lines.len(), whole.lines.len() + cut.len() * crate::gpu::LINE_SIZE);
+        assert_eq!(&section.lines[..whole.lines.len()], whole.lines.as_slice());
+        assert_eq!(section.tris, whole.tris, "the cap uses filled stencil passes over the same faces");
+    }
+
+    #[test]
     fn section_outlines_follow_the_cut() {
         let mut s = solidcraft_engine::Session::default();
         s.execute("solid.box", &json!({"length": 40, "width": 30, "height": 20})).unwrap();
