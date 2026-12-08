@@ -7757,6 +7757,11 @@ fn the_documented_shader_examples_compile() {
         ("dusk", crate::PLUGIN_DUSK_MANIFEST, include_str!("../../../../docs/plugin-examples/dusk/dusk.wgsl")),
         ("panorama", crate::PLUGIN_PANORAMA_MANIFEST, include_str!("../../../../docs/plugin-examples/panorama/panorama.wgsl")),
         (
+            "pointer-dot",
+            include_str!("../../../../docs/plugin-examples/pointer-dot/plugin.json"),
+            include_str!("../../../../docs/plugin-examples/pointer-dot/dot.wgsl"),
+        ),
+        (
             "trails",
             include_str!("../../../../docs/plugin-examples/trails/plugin.json"),
             include_str!("../../../../docs/plugin-examples/trails/trails.wgsl"),
