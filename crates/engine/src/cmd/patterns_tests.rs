@@ -8457,8 +8457,8 @@ fn patterns_total_review_stores_resolved_pitch_in_both_directions() {
         assert!((mm - 24.87).abs() < 1e-9);
         // count_spacing is the saved/API name for Quantity and Pitch.
         let set = if second { json!({"pattern.distance2":"count_spacing"}) } else { json!({"pattern.distance1":"count_spacing"}) };
-        run(&mut s, "timeline.edit", json!({"feature":id.0,"set":set}));
-        let feature = s.doc.feature(id.0).unwrap();
+        run(&mut s, "timeline.edit", json!({"feature":id,"set":set}));
+        let feature = s.doc.feature(id).unwrap();
         let mats = solidcraft_doc::feature_pattern_matrices(&s.doc, &s.model.state(), feature).unwrap();
         let mut offsets: Vec<_> = mats.iter().map(|m| [m[3][0], m[3][1]]).collect();
         offsets.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -8488,7 +8488,7 @@ fn patterns_total_review_suppressed_body_keeps_other_copies() {
 fn patterns_total_review_incomplete_second_direction_is_omitted() {
     for missing in 0..3 {
         let (_, mut s) = rectangular_offsets(json!({"dir1": [1, 0, 0], "count1": 3, "spacing1": 25}));
-        let solidcraft_doc::FeatureKind::Pattern { pattern, .. } = &mut s.doc.features.last_mut().unwrap().kind else { panic!("no pattern") };
+        let solidcraft_doc::FeatureKind::Pattern { pattern, .. } = &mut Arc::make_mut(&mut s.doc).features.last_mut().unwrap().kind else { panic!("no pattern") };
         let solidcraft_doc::PatternKind::Rectangular { dir2, count2, distance2, extent2, .. } = pattern else { panic!("no rectangle") };
         *distance2 = solidcraft_doc::PatternDistance::CountTotal;
         *dir2 = (missing != 0).then_some(solidcraft_doc::Dir(cad_values::Vec3::Y));
@@ -8553,7 +8553,7 @@ fn patterns_total_review_joined_extrude_measures_added_solid() {
 #[test]
 fn patterns_total_review_missing_seed_extent_is_clear() {
     let (_, mut s) = rectangular_offsets(json!({"dir1":[1,0,0],"count1":2,"spacing1":20}));
-    let feature = s.doc.features.last_mut().unwrap();
+    let feature = Arc::make_mut(&mut s.doc).features.last_mut().unwrap();
     let solidcraft_doc::FeatureKind::Pattern { bodies, features, pattern, .. } = &mut feature.kind else { panic!("no pattern") };
     bodies.clear();
     features.push(solidcraft_doc::FeatureId::DANGLING);
