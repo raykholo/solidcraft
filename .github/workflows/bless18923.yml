@@ -66,6 +66,45 @@ jobs:
           path: |
             fmt.log
             tests.log
+  ledgers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ctl
+      - run: echo "SHA=$(cat ctl/SHA)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          repository: raykholo/solidcraft
+          ref: ${{ env.SHA }}
+          fetch-depth: 1
+          path: src
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - name: Upstream sources (TestFiles)
+        working-directory: src/solidcore
+        run: |
+          while IFS='=' read -r k v; do
+            case "$k" in
+              UPSTREAM_REPO|UPSTREAM_VERSION|UPSTREAM_COMMIT) export "$k=$v" ;;
+            esac
+          done < scripts/upstream-pin.env
+          git init upstream
+          git -C upstream remote add origin "$UPSTREAM_REPO"
+          git -C upstream fetch --depth 1 origin "$UPSTREAM_COMMIT" || git -C upstream fetch origin
+          git -C upstream checkout --detach "$UPSTREAM_COMMIT"
+      - name: goldens lib tests
+        working-directory: src/solidcore
+        run: |
+          set +e
+          cargo test --profile goldens -p goldens --lib ${LEDGER_FILTER} -- --test-threads 4 > "$GITHUB_WORKSPACE/ledgers.log" 2>&1
+          echo "exit $?" >> "$GITHUB_WORKSPACE/ledgers.log"
+          grep -E "^test .*FAILED|^test result|^exit" "$GITHUB_WORKSPACE/ledgers.log" | tail -60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ledgers
+          path: ledgers.log
   bless:
     needs: build
     runs-on: ubuntu-24.04
@@ -102,7 +141,7 @@ jobs:
           git -C upstream fetch --depth 1 origin "$UPSTREAM_COMMIT" || git -C upstream fetch origin
           git -C upstream checkout --detach "$UPSTREAM_COMMIT"
       - name: Bless this shard
-        working-directory: src/solidcore/crates/goldens
+        working-directory: src/solidcore
         run: |
           chmod +x "$GITHUB_WORKSPACE/dist/goldens"
           args=()
@@ -111,9 +150,11 @@ jobs:
             if [ $((i % 8)) -eq ${{ matrix.shard }} ]; then args+=(--unit "$u"); fi
             i=$((i+1))
           done < "$GITHUB_WORKSPACE/dist/units.txt"
+          if [ -s "$GITHUB_WORKSPACE/ctl/UNITS" ]; then args=(); [ ${{ matrix.shard }} -eq 0 ] && while read -r u; do args+=(--unit "$u"); done < "$GITHUB_WORKSPACE/ctl/UNITS"; fi
+          [ ${#args[@]} -eq 0 ] && { echo "no units"; touch "$GITHUB_WORKSPACE/bless.log" "$GITHUB_WORKSPACE/bless.patch"; exit 0; }
           echo "${#args[@]} args"
           set +e
-          "$GITHUB_WORKSPACE/dist/goldens" "${args[@]}" --bless --jobs 0 --no-report > "$GITHUB_WORKSPACE/bless.log" 2>&1
+          "$GITHUB_WORKSPACE/dist/goldens" "${args[@]}" ${MODE:---bless} --jobs 0 --no-report > "$GITHUB_WORKSPACE/bless.log" 2>&1
           echo "exit $?" >> "$GITHUB_WORKSPACE/bless.log"
           set -e
           grep -E "^(FAIL|BLESSED|BROKEN)|^goldens:|^exit" "$GITHUB_WORKSPACE/bless.log" || true
