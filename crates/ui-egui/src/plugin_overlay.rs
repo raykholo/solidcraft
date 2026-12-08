@@ -654,11 +654,15 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         Loaded { wgsl: compiled.wgsl, animated: false, kind: ShaderKind::Overlay, shader, textures: Vec::new(), notes: Vec::new(), state: None }
     }
 
-    /// A 64 × 64 pixel picture at scale 1, as the view's overlay target is made.
+    /// A 64 × 64 pixel picture, as the view's overlay target is made.
     fn target(device: &wgpu::Device) -> wgpu::Texture {
+        target_sized(device, [64, 64])
+    }
+
+    fn target_sized(device: &wgpu::Device, [width, height]: [u32; 2]) -> wgpu::Texture {
         device.create_texture(&wgpu::TextureDescriptor {
             label: Some("test overlay target"),
-            size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -669,9 +673,16 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
     }
 
     fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
+        pixels_rows(device, queue, texture).0
+    }
+
+    /// The picture's bytes, with the bytes per row they are laid out at.
+    fn pixels_rows(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> (Vec<u8>, usize) {
+        let (width, height) = (texture.width(), texture.height());
+        let row = (width * 4).div_ceil(256) * 256;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("test overlay pixels"),
-            size: 256 * 64,
+            size: u64::from(row * height),
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -680,24 +691,29 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
             texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(64) },
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(height) },
             },
-            wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
         queue.submit([encoder.finish()]);
         buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(30)) }).unwrap();
         let out = buffer.slice(..).get_mapped_range().unwrap().to_vec();
         buffer.unmap();
-        out
+        (out, row as usize)
     }
 
     fn uniforms() -> Vec<u8> {
+        uniforms_at([64, 64], 1.0)
+    }
+
+    /// The host's values for a view of `size` pixels at `ppp` pixels per point.
+    fn uniforms_at(size: [u32; 2], ppp: f32) -> Vec<u8> {
         let tokens = solidcraft_theme::Tokens::get();
         let legacy = crate::plugin_shaders::host_uniforms(
-            [64, 64],
+            size,
             0.0,
-            1.0,
+            ppp,
             &solidcraft_viewport::Camera::default(),
             &tokens,
             (0.0, [0.0, 0.0]),
@@ -754,6 +770,34 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         let flight = frame(&device, &queue, &mut gpu, &view, &uniforms(), &[], [64.0, 64.0], false, true).unwrap();
         let placed = wait(&device, &gpu, &flight).unwrap();
         assert!(shader::validate_sprites(&placed).is_err());
+    }
+
+    /// Sprite boxes are in points: after the view is resized, or moves to a screen with another
+    /// scale, the sprite covers the same points, so it stays where the shader put it.
+    #[test]
+    fn a_sprite_keeps_its_point_position_through_a_resize_and_a_scale_change() {
+        let Some((_, device, queue)) = crate::gpu::offscreen_device() else { return };
+        let mut gpu = build(&device, &queue, &loaded(DOT)).unwrap();
+        let placed = vec![Sprite { rect: [10.0, 20.0, 30.0, 40.0], show: true, clicks: true }];
+        // (picture size in pixels, pixels per point): the first view, a wider one, then the same
+        // view on a screen at 200 %.
+        for (size, ppp) in [([64, 64], 1.0), ([96, 80], 1.0), ([128, 128], 2.0)] {
+            let texture = target_sized(&device, size);
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let points = [size[0] as f32 / ppp, size[1] as f32 / ppp];
+            assert!(frame(&device, &queue, &mut gpu, &view, &uniforms_at(size, ppp), &placed, points, false, false).is_none());
+            let (bytes, row) = pixels_rows(&device, &queue, &texture);
+            // The colour at a point, sampled at the middle of that point's pixels.
+            let at = |x: f32, y: f32| {
+                let (px, py) = (((x + 0.5) * ppp) as usize, ((y + 0.5) * ppp) as usize);
+                bytes[py * row + px * 4..py * row + px * 4 + 4].to_vec()
+            };
+            assert_eq!(at(10.0, 20.0), vec![255, 0, 0, 255], "{size:?} at {ppp}: the box's first point");
+            assert_eq!(at(39.0, 59.0), vec![255, 0, 0, 255], "{size:?} at {ppp}: its last point");
+            assert_eq!(at(9.0, 30.0), vec![0, 0, 0, 0], "{size:?} at {ppp}: just left of it");
+            assert_eq!(at(40.0, 30.0), vec![0, 0, 0, 0], "{size:?} at {ppp}: just right of it");
+            assert_eq!(at(20.0, 60.0), vec![0, 0, 0, 0], "{size:?} at {ppp}: just below it");
+        }
     }
 
     #[test]
@@ -871,5 +915,77 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         let t = solidcraft_theme::Tokens::get();
         let (overlay, selection) = order(&h, &[t.box_window, t.box_crossing]);
         assert!(overlay < selection, "the overlay (shape {overlay}) is drawn before the selection box (shape {selection})");
+    }
+
+    /// A harness with the `dot` overlay installed and chosen, a box seen from the top, and a
+    /// checked click target over the box's middle (the harness has no graphics device to place
+    /// one, so it is set as the read-back placement would set it). Returns where to click.
+    fn dot_over_a_box() -> (crate::scenario::Harness, egui::Pos2) {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        let plugins = h.dir.join("plugins");
+        let folder = plugins.join("dot");
+        std::fs::create_dir_all(&folder).unwrap();
+        let manifest = serde_json::json!({
+            "id": "dot", "name": "Dot", "version": "1.0.0", "description": "A dot.",
+            "capabilities": ["shaders@0.3"],
+            "shaders": [{"id": "dot", "name": "Dot", "kind": "overlay", "source": "dot.wgsl", "sprites": 1}]
+        });
+        std::fs::write(folder.join("plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(folder.join("dot.wgsl"), DOT).unwrap();
+        h.use_plugins_dir(plugins);
+        h.app.run("solid.box", serde_json::json!({"length": 20, "width": 20, "height": 10})).unwrap();
+        h.call("ui.view", serde_json::json!({"view": "top"}));
+        h.app.cam.distance = 200.0;
+        h.frames(3);
+        h.app.preferences.overlay_shader = "dot/dot".into();
+        let [x, y] = h.at(&serde_json::json!({"world": [10.0, 10.0, 10.0]})).expect("on screen");
+        let at = egui::pos2(x as f32, y as f32);
+        let view = h.app.viewport.rect.expect("the view is shown");
+        let corner = at - view.min - egui::vec2(15.0, 15.0);
+        h.app.plugin_shaders.overlay_input = crate::plugin_shaders::OverlayInput {
+            key: "dot/dot".into(),
+            sprites: vec![Sprite { rect: [corner.x, corner.y, 30.0, 30.0], show: true, clicks: true }],
+            clicks: 0,
+        };
+        (h, at)
+    }
+
+    fn click(h: &mut crate::scenario::Harness, at: egui::Pos2) {
+        h.app.synthetic.push(egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            h.app.synthetic.push(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+        }
+        while !h.app.synthetic.is_empty() {
+            h.frame();
+        }
+        h.frames(2);
+    }
+
+    /// With nothing running, a plain click on the sprite goes to the overlay and picks nothing.
+    #[test]
+    fn a_click_on_the_sprite_goes_to_the_overlay_when_nothing_runs() {
+        let (mut h, at) = dot_over_a_box();
+        click(&mut h, at);
+        assert_eq!(h.app.plugin_shaders.overlay_input.clicks, 1, "the overlay counted the click");
+        assert!(h.app.session.selection.is_empty(), "the model under it was not picked: {:?}", h.app.session.selection);
+    }
+
+    /// While a tool runs, a click on the sprite goes to the tool: sprites take no clicks then.
+    #[test]
+    fn a_click_on_the_sprite_goes_to_a_running_tool() {
+        let (mut h, at) = dot_over_a_box();
+        h.app.start("solid.move");
+        h.frames(2);
+        let before = h.app.dialog.as_ref().expect("the Move dialog is open").inputs[0].items.clone();
+        click(&mut h, at);
+        assert_eq!(h.app.plugin_shaders.overlay_input.clicks, 0, "the overlay took no click");
+        let after = &h.app.dialog.as_ref().expect("the Move dialog is still open").inputs[0].items;
+        assert_ne!(*after, before, "the click picked for the tool: {after:?}");
     }
 }

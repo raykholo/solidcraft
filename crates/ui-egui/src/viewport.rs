@@ -11329,11 +11329,6 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                 painter.add(egui_wgpu::Callback::new_paint_callback(rect, ViewportCallback(frame)));
             }
         }
-        // A plugin's view overlay (`shaders@0.3`): over the 3D view (model, grid, selection
-        // tint), under every piece of host UI painted after this.
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::plugin_overlay::paint(app, &painter, rect, &t);
-
         // The graphics card had no memory for the view's frame (#7296): say once why it looks
         // coarser.
         if !app.viewport.lowered_noted && app.viewport.draw_stats.as_ref().is_some_and(|s| s.lock().is_ok_and(|s| s.lowered)) {
@@ -11344,6 +11339,13 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         unavailable_note(app, &painter, rect);
     } else if app.viewport.gpu_preparing {
         preparing_note(app, &painter, rect);
+    }
+    // A plugin's view overlay (`shaders@0.3`): over the 3D view (model, grid, selection tint),
+    // under every piece of host UI painted after this. Not over the notes that say the view
+    // can't be drawn yet.
+    #[cfg(not(target_arch = "wasm32"))]
+    if !app.viewport.gpu_unavailable && !app.viewport.gpu_preparing {
+        crate::plugin_overlay::paint(app, &painter, rect, &t);
     }
     app.viewport.backdrop = app.viewport.tile.map(|_| backdrop_from..ui.ctx().graphics_mut(|g| g.entry(layer).next_idx().0));
     // The notices and legends belong to the window, not to a view: a card leaves them to the focused one.
