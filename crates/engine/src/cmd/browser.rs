@@ -4907,6 +4907,38 @@ mod tests {
         assert!(s.visibility.hidden_sketches.is_empty(), "the sketch is not the item that changed");
     }
 
+    /// #28152: a body and a construction plane with the same name (a body called "Top Plate" and
+    /// a plane called "Top Plate"). The Browser sends a body's eye as its name and a plane's as
+    /// its feature id, so each eye shows and hides its own item, and Isolate keeps the body.
+    #[test]
+    fn a_body_named_like_a_construction_plane_is_shown_hidden_and_isolated_by_its_name() {
+        let mut s = Session::default();
+        let plane = run(&mut s, "construct.plane.offset", json!({"base": "XY", "offset": 10, "name": "WorkPlane"}))["feature"].as_u64().unwrap();
+        run(&mut s, "timeline.rename", json!({"feature": plane, "name": "Top Plate"}));
+        two_boxes(&mut s);
+        run(&mut s, "body.rename", json!({"body": "A", "name": "Top Plate"}));
+        assert_eq!(names(&s), ["Top Plate".to_string(), "B".to_string()]);
+
+        // The body's eye: the body, not the plane that shares its name.
+        let r = run(&mut s, "browser.visibility", json!({"items": ["Top Plate"], "visible": false}));
+        assert_eq!(r["changed"], 1);
+        assert_eq!(s.visibility.hidden_bodies, ["Top Plate"]);
+        assert!(s.visibility.hidden_origin.is_empty(), "the plane is not the item that changed");
+        run(&mut s, "browser.visibility", json!({"items": ["Top Plate"], "visible": true}));
+        assert!(s.visibility.hidden_bodies.is_empty());
+
+        // The plane's eye, its id a number: the plane, not the body.
+        run(&mut s, "browser.visibility", json!({"items": [plane], "visible": false}));
+        assert_eq!(s.visibility.hidden_origin, ["Top Plate"]);
+        assert!(s.visibility.hidden_bodies.is_empty(), "the body is not the item that changed");
+        run(&mut s, "browser.visibility", json!({"items": [plane], "visible": true}));
+        assert!(s.visibility.hidden_origin.is_empty());
+
+        // Isolate keeps the body and hides the other.
+        run(&mut s, "browser.visibility", json!({"items": ["Top Plate"], "visible": true, "isolate": true}));
+        assert_eq!(s.visibility.hidden_bodies, ["B"]);
+    }
+
     /// #2219: hiding is a step of its own, so Ctrl+Z brings the body back instead of undoing the
     /// command before the hide, and Ctrl+Y hides it again.
     #[test]
