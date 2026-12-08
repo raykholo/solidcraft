@@ -26,12 +26,46 @@ jobs:
           cargo build --profile goldens -p goldens
           mkdir -p ../../dist
           cp bin/goldens/goldens ../../dist/goldens || cp target/goldens/goldens ../../dist/goldens
-          ls expected 2>/dev/null; ls crates/goldens/expected | sed -n 's/\.jsonl$//p' > ../../dist/units.txt
+          ls crates/goldens/expected | sed -n 's/\.jsonl$//p' > ../../dist/units.txt
           wc -l ../../dist/units.txt
       - uses: actions/upload-artifact@v4
         with:
           name: bin
           path: dist/
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ctl
+      - run: echo "SHA=$(cat ctl/SHA)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          repository: raykholo/solidcraft
+          ref: ${{ env.SHA }}
+          fetch-depth: 1
+          path: src
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: fmt
+        working-directory: src/solidcore
+        run: cargo fmt --all -- --check 2>&1 | tee "$GITHUB_WORKSPACE/fmt.log" || true
+      - name: kernel tests
+        working-directory: src/solidcore
+        run: |
+          while read -r line; do t=${line//|/ };
+            echo "== $t"
+            cargo test --profile goldens $t -- --nocapture 2>&1 | tail -40 | tee -a "$GITHUB_WORKSPACE/tests.log"
+          done < "$GITHUB_WORKSPACE/ctl/TESTS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel
+          path: |
+            fmt.log
+            tests.log
   bless:
     needs: build
     runs-on: ubuntu-24.04

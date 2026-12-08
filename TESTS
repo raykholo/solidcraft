@@ -1,0 +1,4 @@
+-p|solidcore-kernel|--lib|a_face_on_a_parameter_rectangle_keeps
+-p|solidcore-kernel|--lib|horn_faces_keep
+-p|solidcore|--test|general_path_sweep|closed_rounded_rectangle
+-p|solidcore|--test|issue_18166_g2_round_cut_by_carried_body
