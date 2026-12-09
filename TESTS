@@ -1,0 +1,4 @@
+solidcore-meshfit mesh_reconstruction
+solidcore-ops mesh_fit
+solidcraft-feature-mesh-fit mesh
+solidcraft-engine mesh
