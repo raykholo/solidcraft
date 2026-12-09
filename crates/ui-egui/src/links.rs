@@ -40,42 +40,49 @@ pub struct Link {
     pub pref: &'static str,
 }
 
-pub const LINKS: &[Link] = &[
-    Link {
-        id: "kofi",
-        url: KOFI_URL,
-        icon: "kofi",
-        menu: "links.kofi_menu",
-        button: "links.kofi_button",
-        label: "links.kofi_label",
-        tip: "links.kofi_tip",
-        hide_tip: "links.kofi_hide",
-        name: "links.kofi_name",
-        hide_name: "links.kofi_hide_name",
-        named: true,
-        fill: solidcraft_ui_kit::app_bar::brand::KOFI,
-        shown: |p| p.show_donate_button,
-        hide: |p| p.show_donate_button = false,
-        pref: "show_donate_button",
-    },
-    Link {
-        id: "discord",
-        url: DISCORD_URL,
-        icon: "discord",
-        menu: "links.discord_menu",
-        button: "links.discord_button",
-        label: "links.discord_label",
-        tip: "links.discord_tip",
-        hide_tip: "links.discord_hide",
-        name: "links.discord_name",
-        hide_name: "links.discord_hide_name",
-        named: false,
-        fill: solidcraft_ui_kit::app_bar::brand::DISCORD,
-        shown: |p| p.show_discord_button,
-        hide: |p| p.show_discord_button = false,
-        pref: "show_discord_button",
-    },
-];
+// SolidCraft 3000 parody: a paid product with no Donate link, so the Ko-fi pill, its Help menu, About and
+// start page entries and its Preferences switch are gone, and no saved preference can bring them back.
+#[cfg_attr(feature = "sc3000", allow(dead_code))]
+const KOFI: Link = Link {
+    id: "kofi",
+    url: KOFI_URL,
+    icon: "kofi",
+    menu: "links.kofi_menu",
+    button: "links.kofi_button",
+    label: "links.kofi_label",
+    tip: "links.kofi_tip",
+    hide_tip: "links.kofi_hide",
+    name: "links.kofi_name",
+    hide_name: "links.kofi_hide_name",
+    named: true,
+    fill: solidcraft_ui_kit::app_bar::brand::KOFI,
+    shown: |p| p.show_donate_button,
+    hide: |p| p.show_donate_button = false,
+    pref: "show_donate_button",
+};
+
+const DISCORD: Link = Link {
+    id: "discord",
+    url: DISCORD_URL,
+    icon: "discord",
+    menu: "links.discord_menu",
+    button: "links.discord_button",
+    label: "links.discord_label",
+    tip: "links.discord_tip",
+    hide_tip: "links.discord_hide",
+    name: "links.discord_name",
+    hide_name: "links.discord_hide_name",
+    named: false,
+    fill: solidcraft_ui_kit::app_bar::brand::DISCORD,
+    shown: |p| p.show_discord_button,
+    hide: |p| p.show_discord_button = false,
+    pref: "show_discord_button",
+};
+
+#[cfg(not(feature = "sc3000"))]
+pub const LINKS: &[Link] = &[KOFI, DISCORD];
+#[cfg(feature = "sc3000")]
+pub const LINKS: &[Link] = &[DISCORD];
 
 pub fn by_id(id: &str) -> Option<&'static Link> {
     LINKS.iter().find(|l| l.id == id)
@@ -170,5 +177,19 @@ mod tests {
         assert_eq!(title_bar(&app).count(), 0);
         // The links themselves stay: the Help menu, About and the start page list all of LINKS.
         assert_eq!(LINKS.len(), 2);
+    }
+}
+
+#[cfg(all(test, feature = "sc3000"))]
+mod sc3000_tests {
+    /// SolidCraft 3000 has no Donate link anywhere, and an old saved preference cannot bring its pill back.
+    #[test]
+    fn sc3000_has_no_donate_link() {
+        assert!(super::by_id("kofi").is_none());
+        assert!(super::LINKS.iter().all(|link| link.pref != "show_donate_button"));
+        assert!(!crate::prefs::Prefs::default().show_donate_button);
+        let mut prefs = crate::prefs::Prefs::default();
+        prefs.show_donate_button = true;
+        assert!(super::LINKS.iter().filter(|link| (link.shown)(&prefs)).all(|link| link.id != "kofi"));
     }
 }
