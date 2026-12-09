@@ -10,7 +10,7 @@ P = b["positions"]
 lo = [min(p[i] for p in P) for i in range(3)]; hi = [max(p[i] for p in P) for i in range(3)]
 centre = [(l + h) / 2 for l, h in zip(lo, hi)]; half = max(h - l for l, h in zip(lo, hi)) / 2
 U = 10000.0
-q = lambda p: [max(-U, min(U, round((p[i] - centre[i]) / half * U))) for i in range(3)]
+q = lambda p: [int(max(-U, min(U, round((p[i] - centre[i]) / half * U)))) for i in range(3)]
 idx, v, t, f = {}, [], [], []
 for fc in b["faces"]:
     for tri in fc["triangles"]:
