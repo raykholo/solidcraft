@@ -1208,11 +1208,14 @@ pub fn direction_query_frame(direction: [f64; 3]) -> Option<[[f64; 4]; 4]> {
 #[must_use]
 pub fn boxes_width_along_x(boxes: impl IntoIterator<Item = ([f64; 3], [f64; 3])>) -> Option<f64> {
     let mut bounds = crate::geom::extent3d::Extent3d::default();
+    // (an extent with no point added is still "defined": it spans from +BIG to -BIG)
+    let mut any = false;
     for (lo, hi) in boxes {
         bounds.add_point(Vec3::from_array(lo));
         bounds.add_point(Vec3::from_array(hi));
+        any = true;
     }
-    if !bounds.is_defined() {
+    if !any {
         return None;
     }
     box_extent_along(
