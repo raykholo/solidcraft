@@ -1,0 +1,6 @@
+solidcraft-engine a_rim_blend_beside
+solidcraft-engine robustness
+solidcore-kernel topology::brep
+solidcore-ops blend
+solidcore-ops boolean
+solidcraft-kernel result_versions
