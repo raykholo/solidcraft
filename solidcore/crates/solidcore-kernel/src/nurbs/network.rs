@@ -1749,6 +1749,17 @@ struct Miss {
 /// by the lean too. By the triangle inequality a miss is at most the misfit of the fit with
 /// `c′` plus `Σ |e(t)|` over the ends, so one past its tolerance by more than that sum is not
 /// the leans' doing: a kink there is judged as anywhere else.
+#[cfg(test)]
+thread_local! {
+    static DIAG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+#[cfg(test)]
+fn diag(line: String) {
+    DIAG.with(|d| d.borrow_mut().push(line));
+}
+#[cfg(not(test))]
+fn diag(_line: String) {}
+
 fn lean_responses(fit: &EndFit, tg: &Target) -> Step<Vec<Vec<Vec3>>> {
     let mut responses = Vec::new();
     for (e, lean) in tg.lean.iter().enumerate() {
@@ -1981,6 +1992,7 @@ fn fit_direction(
                                 carried += space.eval(e, t, 0)?.length();
                             }
                             leaned &= off - tg.tol <= carried;
+                            diag(format!("sample s={s} t={t:e} h={h:e} off={off:e} carried={carried:e} responses={}", responses.len()));
                         }
                         if worst.as_ref().is_none_or(|(w, ..)| off / tg.tol > *w) {
                             let lean = lean.filter(|l| LEAN_PEAK * h * l.slope >= off - tg.tol);
@@ -2042,6 +2054,7 @@ fn fit_direction(
             // take quarter-point values (KINK_QUARTER, the length floor).
             if quarter <= 0.0 {
                 if floor {
+                    diag(format!("REFUSE midpoint-floor s={s} h={h:e} off={off:e}"));
                     let tg = targets.get(ti).ok_or_else(|| internal("a target index"))?;
                     return refuse(NetworkSurfaceRefusal::NotFitted {
                         what: tg.what,
@@ -2059,6 +2072,7 @@ fn fit_direction(
                 // A corner first: a coarser span across it lowers the misfit on this side, so a
                 // miss here is a miss on equal spans at this level too.
                 if breaks_at_joint(tg, lo, hi)? {
+                    diag(format!("REFUSE joint s={s}"));
                     return refuse(NetworkSurfaceRefusal::NotFitted {
                         what: tg.what,
                         off,
@@ -2087,6 +2101,9 @@ fn fit_direction(
             // Grade a lean's boundary layer rather than applying the interior kink's length
             // floor to it, within the numerical floors; the sampled fit decides when it is
             // close enough.
+            diag(format!(
+                "judge s={s} lo={lo:e} h={h:e} off={off:e} leaned={leaned} floor={floor} two={two}"
+            ));
             if leaned && !floor {
                 continue;
             }
@@ -2105,12 +2122,16 @@ fn fit_direction(
                 prev = Some(p);
             }
             if !gt(length / 2.0 * kink, tg.tol) || floor {
+                diag(format!(
+                    "REFUSE length-floor s={s} length={length:e} kink={kink:e} floor={floor}"
+                ));
                 return refuse(refusal);
             }
         }
         mesh.split(&cut)?;
         mesh.grade(&corners, g2)?;
         if mesh.spans.len() > MAX_SPANS {
+            diag(format!("REFUSE max-spans {}", mesh.spans.len()));
             return refuse(not_fitted(worst));
         }
         worst_seen = Some(worst);
@@ -8299,7 +8320,18 @@ mod tests {
                 for step in 1..=30 {
                     let sigma = f64::from(step) / 10.0;
                     let (us, vs) = net(sigma, theta, continuity);
-                    built(us, vs);
+                    DIAG.with(|d| d.borrow_mut().clear());
+                    let r = network_surface(&Kernel::default(), us, vs, TOL).unwrap();
+                    if let Err(e) = r {
+                        DIAG.with(|d| {
+                            let d = d.borrow();
+                            let start = d.len().saturating_sub(80);
+                            for line in &d[start..] {
+                                eprintln!("DIAG {line}");
+                            }
+                        });
+                        panic!("{continuity:?} theta={theta} sigma={sigma}: {e:?}");
+                    }
                 }
             }
         }
