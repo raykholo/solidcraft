@@ -249,3 +249,20 @@ fn losing_what_let_the_view_turn_puts_it_back() {
     step_at(&mut h.app, &h.ctx, t0 + 401.0);
     assert_eq!(h.app.cam, camera);
 }
+
+/// A render, whatever way it was asked for, is a command: it meets the camera the person left, and
+/// the turn has ended by the time it runs.
+#[test]
+fn a_render_like_command_dispatched_during_a_turn_sees_the_saved_camera() {
+    for id in ["render.start", "render.preflight", "view.navigate"] {
+        let (mut h, t0) = ready(20.0);
+        let camera = h.app.cam;
+        two_steps(&mut h, t0, 400.0);
+        assert!(h.app.plugin_shaders.idle_turn.turning());
+        assert_ne!(bits(&h.app.cam), bits(&camera));
+        // Its own result (a refusal, with nothing to render) does not matter: what matters is the view it started from.
+        let _ = h.app.run(id, json!({}));
+        assert!(!h.app.plugin_shaders.idle_turn.turning(), "{id}: the turn has ended");
+        assert_eq!(bits(&h.app.cam), bits(&camera), "{id}: the saved camera");
+    }
+}
