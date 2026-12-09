@@ -5299,6 +5299,18 @@ mod tests {
         }
     }
 
+    /// The Encryption note wraps inside the window instead of running past its edge (#29070).
+    #[test]
+    fn the_encryption_note_stays_inside_the_preferences_window() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        super::control(&mut h.app, &serde_json::json!({"open": "Security"})).unwrap();
+        h.frames(5);
+        let window = crate::scenario::rect_of("prefs:window").unwrap();
+        let note = crate::scenario::rect_of("prefs:security:encryption_note").unwrap();
+        assert!(note.left() >= window.left() && note.right() <= window.right(), "{note:?} outside {window:?}");
+    }
+
     #[test]
     fn invalid_legacy_panel_preferences_recover_before_shared_host_setup() {
         let mut app = SolveApp::new(Default::default(), Default::default());
@@ -6574,6 +6586,23 @@ mod tests {
                 output.textures_delta.clear();
             }
         }
+    }
+
+    /// A long checkbox label on the General page wraps inside the page: it takes more than one
+    /// line and stays within the page's width (#29066).
+    #[test]
+    fn a_long_label_on_the_general_page_wraps_inside_the_page() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.call("ui.resize", json!({"width":1000,"height":720}));
+        open_at(&mut h.app, PAGE_GENERAL);
+        h.frames(6);
+        reveal_preference(&mut h, "prefs:cadmpeg_import");
+        let rect = |handle: &str| crate::scenario::rect_of(handle).unwrap();
+        // "Export STEP and IGES with cadmpeg" below it has a label short enough for one line.
+        let (long, short, page) = (rect("prefs:cadmpeg_import"), rect("prefs:cadmpeg_export"), rect("dialog:page_body"));
+        assert!(long.left() >= page.left() && long.right() <= page.right() + 0.5, "the label stays inside the page: {long:?} in {page:?}");
+        assert!(long.height() > short.height() + 1.0, "the label takes a second line: {long:?}, one line is {short:?}");
     }
 
     #[test]
@@ -12729,7 +12758,7 @@ mod tests {
         h.call("ui.start", json!({"command":"construct.plane.offset"}));
         h.step(&json!({"click":{"browser":"Front"}})).unwrap();
         let picked = h.app.dialog.as_ref().and_then(|d| d.inputs.first()).map(|i| i.items.clone());
-        assert_eq!(picked, Some(vec![solidcraft_engine::Sel::Plane { name: "XZ".into() }]));
+        assert_eq!(picked, Some(vec![solidcraft_engine::Sel::Plane { name: "XZ".into(), feature: None }]));
         assert!(painted_texts(&mut h).iter().any(|t| t == "Front"), "the chip shows the plane's name");
         h.step(&json!({"widget":"OK"})).unwrap();
         h.frames(2);
@@ -13297,6 +13326,27 @@ mod tests {
         assert!(h.app.preferences.mark_orbit_point);
         h.call("ui.prefs", json!({"mark_orbit_point":false,"button":"apply"}));
         assert!(!h.app.preferences.mark_orbit_point);
+    }
+
+    #[test]
+    fn orbit_around_selection_is_off_by_default_and_can_be_turned_on() {
+        let old: Prefs = serde_json::from_value(json!({"nav":"solidworks"})).unwrap();
+        assert!(!old.orbit_around_selection, "saved preferences from before the option keep the old orbit point");
+        let mut h = crate::scenario::Harness::new();
+        h.call("ui.prefs", json!({"open":"Navigation"}));
+        scroll_to_and_click(&mut h, "prefs:orbit_around_selection");
+        assert!(h.app.preferences.orbit_around_selection);
+        h.call("ui.prefs", json!({"button":"apply"}));
+        let mut restored = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        restored.load_prefs(&h.app.prefs());
+        assert!(restored.preferences.orbit_around_selection);
+        assert!(!old.orbit_keep_selection_centre, "Keep the orbit center is off by default");
+        h.call("ui.prefs", json!({"open":"Navigation"}));
+        scroll_to_and_click(&mut h, "prefs:orbit_keep_selection_centre");
+        assert!(h.app.preferences.orbit_keep_selection_centre);
+        h.call("ui.prefs", json!({"button":"defaults"}));
+        assert!(!h.app.preferences.orbit_around_selection);
+        assert!(!h.app.preferences.orbit_keep_selection_centre);
     }
 
     /// An agent's slow commands compute off the window thread unless a person turned that off:
@@ -16347,6 +16397,7 @@ mod settings_search_tests {
                 ("Orbit around", crate::prefs::PAGE_NAVIGATION, "prefs:orbit_around:View center"),
                 ("Under the cursor", crate::prefs::PAGE_NAVIGATION, "prefs:orbit_around:Under the cursor"),
                 ("Origin", crate::prefs::PAGE_NAVIGATION, "prefs:orbit_around:Origin"),
+                ("Orbit around the selection", crate::prefs::PAGE_NAVIGATION, "prefs:orbit_around_selection"),
                 ("View navigator", crate::prefs::PAGE_NAVIGATION, "prefs:navigator:Signed axes"),
                 ("Axes", crate::prefs::PAGE_NAVIGATION, "prefs:navigator:Signed axes"),
                 ("Turn Around button", crate::prefs::PAGE_NAVIGATION, "prefs:navigator_turn_around"),
@@ -16365,8 +16416,9 @@ mod settings_search_tests {
                 h.frames(5);
                 let (_, _, hits) = nav(&h.ctx);
                 let matching: Vec<_> = hits.iter().enumerate().filter(|(_, hit)| hit.page == page).collect();
-                // Axes matches both the navigator's choice and the Turn Around checkbox's label.
-                let expected = if query == "Axes" { 2 } else { 1 };
+                // Axes matches both the navigator's choice and the Turn Around checkbox's label;
+                // Orbit around matches both its choice and the Orbit around the selection checkbox.
+                let expected = if matches!(query, "Axes" | "Orbit around") { 2 } else { 1 };
                 assert_eq!(matching.len(), expected, "{theme}: {query} has the expected indexed settings");
                 let cursor = if query == "Axes" {
                     assert!(matching.iter().any(|(_, hit)| hit.label == tr!(h.app, "prefs.navigator_turn_around")));
@@ -16374,6 +16426,13 @@ mod settings_search_tests {
                         .iter()
                         .find(|(_, hit)| hit.label == tr!(h.app, "prefs.navigation.axes_signed"))
                         .expect("the signed-axes choice matches Axes")
+                        .0
+                } else if query == "Orbit around" {
+                    assert!(matching.iter().any(|(_, hit)| hit.label == tr!(h.app, "nav.orbit_around_selection.label")));
+                    matching
+                        .iter()
+                        .find(|(_, hit)| hit.label != tr!(h.app, "nav.orbit_around_selection.label"))
+                        .expect("the Orbit around choice matches Orbit around")
                         .0
                 } else {
                     matching[0].0
