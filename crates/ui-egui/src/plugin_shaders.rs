@@ -147,6 +147,80 @@ pub(crate) struct OverlayInput {
     pub(crate) key: String,
     pub(crate) sprites: Vec<solidcraft_engine::plugin::shader::Sprite>,
     pub(crate) clicks: u32,
+    /// Whether the click target has been following the pointer.
+    pub(crate) riding: Riding,
+}
+
+/// How long a click target must have followed the pointer, in seconds.
+const RIDE_WINDOW: f64 = 0.5;
+/// How far the pointer must have moved in that time, in points.
+const RIDE_MOVED: f32 = 16.0;
+/// How closely the box must have moved with it, in points.
+const RIDE_FOLLOWED: f32 = 4.0;
+
+/// Whether the click target is riding the pointer: over the last half second the pointer moved
+/// more than 16 points and stayed inside the box, and the box moved with it to within 4 points.
+/// Once it is, the box takes no clicks until the pointer is outside it, so a sprite that follows
+/// the pointer cannot catch every click.
+#[derive(Default)]
+pub(crate) struct Riding {
+    /// When, where the pointer was and where the box's top left was, in points from the view.
+    samples: Vec<(f64, egui::Pos2, egui::Pos2)>,
+    latched: bool,
+}
+
+impl Riding {
+    /// Notes one frame: the pointer (in the view, in points from its top left) and the click
+    /// target's box (left, top, width, height), when there is one.
+    pub(crate) fn track(&mut self, now: f64, pointer: Option<egui::Pos2>, target: Option<[f32; 4]>) {
+        let inside = match (pointer, target) {
+            (Some(p), Some([x, y, w, h])) if p.is_finite() && [x, y, w, h].iter().all(|v| v.is_finite()) => {
+                p.x >= x && p.x < x + w && p.y >= y && p.y < y + h
+            }
+            _ => false,
+        };
+        let (Some(pointer), Some([x, y, ..])) = (pointer, target) else {
+            self.reset();
+            return;
+        };
+        if !inside {
+            // Outside the box: the next click counts, and riding starts over.
+            self.reset();
+            return;
+        }
+        if self.samples.last().is_some_and(|(at, ..)| now < *at) {
+            self.samples.clear();
+        }
+        self.samples.push((now, pointer, egui::pos2(x, y)));
+        self.samples.retain(|(at, ..)| now - *at <= RIDE_WINDOW);
+        if self.samples.len() > 256 {
+            self.samples.remove(0);
+        }
+        let Some(&(first, pointer0, box0)) = self.samples.first() else { return };
+        // A frame or two of slack: the oldest sample sits within a frame of the window's start.
+        let covers = now - first >= RIDE_WINDOW * 0.8;
+        let moved = self.samples.iter().any(|(_, p, _)| (*p - pointer0).length() > RIDE_MOVED);
+        let followed = self.samples.iter().all(|(_, p, b)| ((*b - box0) - (*p - pointer0)).length() <= RIDE_FOLLOWED);
+        if covers && moved && followed {
+            self.latched = true;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.samples.clear();
+        self.latched = false;
+    }
+
+    /// Whether the box has been riding the pointer, and the pointer has not left it since.
+    pub(crate) fn riding(&self) -> bool {
+        self.latched
+    }
+}
+
+/// Whether `p` is on one of the panels, bars, menus or the gizmo painted last frame, their frames
+/// included: such a click is theirs, whatever an overlay drew over the frame.
+pub(crate) fn on_host_edge(edges: &[solidcraft_ui_kit::overlay_edges::Edge], p: egui::Pos2) -> bool {
+    edges.iter().any(|edge| edge.rect.contains(p))
 }
 
 impl OverlayInput {
@@ -156,6 +230,9 @@ impl OverlayInput {
         }
         if solidcraft_engine::plugin::shader::validate_sprites(&self.sprites).is_err() {
             self.sprites.clear();
+            return false;
+        }
+        if self.riding.riding() {
             return false;
         }
         let hit = self.sprites.iter().any(|sprite| {
@@ -191,6 +268,9 @@ pub(crate) fn overlay_click(app: &mut SolveApp, ui: &egui::Ui, response: &egui::
     }
     let plain = response.clicked_by(egui::PointerButton::Primary) && ui.input(|i| i.modifiers.is_none());
     let Some(position) = response.interact_pointer_pos().filter(|p| view.contains(*p)) else { return false };
+    if on_host_edge(&solidcraft_ui_kit::overlay_edges::edges(ui.ctx()), position) {
+        return false;
+    }
     let idle = overlay_can_click(app);
     app.plugin_shaders.overlay_input.click((position - view.min).to_pos2(), plain, idle)
 }
@@ -506,16 +586,6 @@ pub(crate) fn view_frame_values(app: &SolveApp, ctx: &egui::Context, view: egui:
         rects.extend([layout.navigation, layout.axis_view]);
     }
     let over_ui = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| crate::shell::covered(app, p) || rects.iter().any(|r| r.contains(p)));
-    rects = rects.into_iter().map(|r| r.intersect(view)).filter(|r| r.is_finite() && r.is_positive()).collect();
-    rects.sort_by(|a, b| {
-        b.area()
-            .total_cmp(&a.area())
-            .then_with(|| a.min.x.total_cmp(&b.min.x))
-            .then_with(|| a.min.y.total_cmp(&b.min.y))
-            .then_with(|| a.max.x.total_cmp(&b.max.x))
-            .then_with(|| a.max.y.total_cmp(&b.max.y))
-    });
-    rects.dedup();
     let pointer_active = ctx.input(|i| i.pointer.any_down())
         || ctx.dragged_id().is_some()
         || app.plugin_shaders.navigating
@@ -526,10 +596,13 @@ pub(crate) fn view_frame_values(app: &SolveApp, ctx: &egui::Context, view: egui:
         | (u32::from(command_running(app)) << 1)
         | (u32::from(over_ui) << 2)
         | (u32::from(!over_ui && frame.pointer[0] >= 0.0 && app.viewport.hover.is_some()) << 3);
-    for (slot, rect) in frame.occupied.iter_mut().zip(rects.iter()) {
-        let offset = rect.min - view.min;
-        *slot = [offset.x, offset.y, rect.width(), rect.height()];
-        frame.occupied_count += 1;
+    // Where the host's panels, bars, open menus and the view gizmo were painted last frame: outlines
+    // and kinds only (`sc_edge`, `shaders@0.3`).
+    let listed = solidcraft_ui_kit::overlay_edges::list(&solidcraft_ui_kit::overlay_edges::edges(ctx), view);
+    for ((rect, kind), edge) in frame.edges.iter_mut().zip(frame.edge_kinds.iter_mut()).zip(&listed) {
+        *rect = edge.rect;
+        *kind = edge.kind;
+        frame.edge_count += 1;
     }
     frame
 }
@@ -1024,7 +1097,7 @@ fn draw(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn overlay_inputs_activity_and_occupied_host_geometry() {
+    fn overlay_inputs_activity_and_host_geometry() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
         h.app.run("solid.box", serde_json::json!({"length": 20, "width": 20, "height": 20, "center": [0, 0, 0]})).unwrap();
@@ -1037,7 +1110,7 @@ mod tests {
         let off = super::view_frame_values(&h.app, &h.ctx, view);
         assert_eq!(off.pointer, [-1.0; 2]);
         assert_eq!(off.activity, 0);
-        assert_eq!(off.occupied_count, 0);
+        assert_eq!(off.edge_count, 0);
 
         h.app.preferences.overlay_shader = "demo/dot".into();
         let camera = h.app.cam;
@@ -1065,16 +1138,8 @@ mod tests {
         assert!(!h.app.plugin_shaders.navigating);
         assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).activity & 1, 0);
 
-        let frame = super::view_frame_values(&h.app, &h.ctx, view);
         let history = h.app.shell.history.expect("History is laid out").intersect(view);
         assert!(history.is_positive());
-        assert!(frame.occupied.contains(&[history.min.x - view.min.x, history.min.y - view.min.y, history.width(), history.height()]));
-        let toolbar = h.app.viewport.layout.as_ref().expect("view controls are laid out").navigation.intersect(view);
-        assert!(toolbar.is_positive());
-        assert!(frame.occupied.contains(&[toolbar.min.x - view.min.x, toolbar.min.y - view.min.y, toolbar.width(), toolbar.height()]));
-        for pair in frame.occupied[..frame.occupied_count as usize].windows(2) {
-            assert!(pair[0][2] * pair[0][3] >= pair[1][2] * pair[1][3]);
-        }
         h.frame_with(vec![egui::Event::PointerMoved(history.center())]);
         assert_ne!(super::view_frame_values(&h.app, &h.ctx, view).activity & 4, 0);
         let model_at = crate::viewport::projection(&h.app, view).to_screen(cad_values::Vec3::ZERO).unwrap();
@@ -1112,8 +1177,116 @@ mod tests {
         let off = super::view_frame_values(&h.app, &h.ctx, view);
         assert_eq!(off.pointer, [-1.0; 2]);
         assert_eq!(off.activity, 0);
-        assert_eq!(off.occupied_count, 0);
-        assert_eq!(off.occupied, [[0.0; 4]; 8]);
+        assert_eq!(off.edge_count, 0);
+        assert_eq!(off.edges, [[0.0; 4]; 16]);
+    }
+
+    /// A click target that follows the pointer takes no clicks until the pointer leaves it.
+    #[test]
+    fn a_target_riding_the_pointer_takes_no_clicks_until_the_pointer_leaves() {
+        use solidcraft_engine::plugin::shader::Sprite;
+        let mut input = super::OverlayInput {
+            key: "demo/cat".into(),
+            sprites: vec![Sprite { rect: [0.0, 0.0, 40.0, 40.0], show: true, clicks: true }],
+            ..Default::default()
+        };
+        // The pointer moves 60 points in half a second and the box (centred on it) goes with it.
+        let mut at = 0.0;
+        let mut pointer = egui::pos2(20.0, 20.0);
+        while at <= 0.6 {
+            pointer = egui::pos2(20.0 + at as f32 * 100.0, 20.0);
+            let rect = [pointer.x - 20.0, pointer.y - 20.0, 40.0, 40.0];
+            input.sprites[0].rect = rect;
+            input.riding.track(at, Some(pointer), Some(rect));
+            at += 0.033;
+        }
+        assert!(input.riding.riding());
+        assert!(!input.click(pointer, true, true), "a ridden box takes no click");
+        assert_eq!(input.clicks, 0);
+        // Standing still inside it for longer than half a second does not give clicks back.
+        for step in 1..40 {
+            input.riding.track(at + f64::from(step) * 0.033, Some(pointer), Some(input.sprites[0].rect));
+        }
+        assert!(!input.click(pointer, true, true));
+        // Out of the box, and back: it takes clicks again.
+        input.riding.track(at + 2.0, Some(pointer + egui::vec2(100.0, 0.0)), Some(input.sprites[0].rect));
+        assert!(!input.riding.riding());
+        input.riding.track(at + 2.1, Some(pointer), Some(input.sprites[0].rect));
+        assert!(input.click(pointer, true, true));
+        assert_eq!(input.clicks, 1);
+        // The pointer leaving the view clears it too.
+        input.riding.latched = true;
+        input.riding.track(at + 3.0, None, Some(input.sprites[0].rect));
+        assert!(!input.riding.riding());
+    }
+
+    /// A box that stays put, one that lags the pointer, and a pointer that barely moves are not riding.
+    #[test]
+    fn a_target_that_does_not_follow_is_not_riding() {
+        let run = |follow: f32, travel: f32, seconds: f64| {
+            let mut riding = super::Riding::default();
+            let mut at = 0.0;
+            while at <= seconds {
+                let moved = (at / seconds) as f32 * travel;
+                let pointer = egui::pos2(100.0 + moved, 100.0);
+                let rect = [80.0 + moved * follow, 80.0, 60.0, 60.0];
+                riding.track(at, Some(pointer), Some(rect));
+                at += 0.033;
+            }
+            riding.riding()
+        };
+        assert!(run(1.0, 50.0, 0.6), "follows to the point");
+        assert!(!run(0.0, 50.0, 0.6), "a box that stays put");
+        assert!(!run(0.5, 50.0, 0.6), "a box that lags behind");
+        assert!(!run(1.0, 10.0, 0.6), "the pointer moved 16 points or less");
+        assert!(!run(1.0, 50.0, 0.2), "not for half a second yet");
+        // The pointer leaving the box during the window starts it over.
+        let mut riding = super::Riding::default();
+        riding.track(0.0, Some(egui::pos2(100.0, 100.0)), Some([80.0, 80.0, 60.0, 60.0]));
+        riding.track(0.3, Some(egui::pos2(300.0, 100.0)), Some([80.0, 80.0, 60.0, 60.0]));
+        assert!(!riding.riding());
+        riding.track(0.6, Some(egui::pos2(100.0, 100.0)), Some([80.0, 80.0, 60.0, 60.0]));
+        assert!(!riding.riding());
+        // Non-finite input never panics or rides.
+        riding.track(0.7, Some(egui::pos2(f32::NAN, 1.0)), Some([f32::NAN; 4]));
+        assert!(!riding.riding());
+    }
+
+    /// A click on a panel, bar or menu, its frame included, is theirs, wherever a sprite is.
+    #[test]
+    fn a_click_on_a_listed_surface_is_not_the_sprites() {
+        use solidcraft_ui_kit::overlay_edges::{Edge, kinds};
+        let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::new("menu"));
+        let menu = Edge { rect: egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(80.0, 60.0)), kind: kinds::MENU, layer };
+        assert!(super::on_host_edge(&[menu], egui::pos2(100.5, 130.0)), "its frame");
+        assert!(super::on_host_edge(&[menu], egui::pos2(140.0, 130.0)), "its inside");
+        assert!(!super::on_host_edge(&[menu], egui::pos2(99.0, 130.0)), "the band outside is the view");
+        assert!(!super::on_host_edge(&[], egui::pos2(140.0, 130.0)));
+    }
+
+    /// With an overlay chosen the host lists what it painted: at most 16, within reach of the view,
+    /// only kinds 0 to 3, and none with no overlay.
+    #[test]
+    fn the_host_lists_what_it_painted_for_an_overlay() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.frames(3);
+        let view = h.app.viewport.rect.expect("the model view is laid out");
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).edge_count, 0, "no overlay: nothing is listed");
+        h.app.preferences.overlay_shader = "demo/dot".into();
+        h.frames(3);
+        let frame = super::view_frame_values(&h.app, &h.ctx, view);
+        assert!(frame.edge_count <= 16);
+        let reach = view.expand(24.0);
+        for i in 0..frame.edge_count as usize {
+            let [x, y, w, hgt] = frame.edges[i];
+            let rect = egui::Rect::from_min_size(view.min + egui::vec2(x, y), egui::vec2(w, hgt));
+            assert!(reach.contains_rect(rect.shrink(0.01)), "{rect:?} is cut to the view grown by 24 points");
+            assert!(frame.edge_kinds[i] <= 3);
+        }
+        h.app.preferences.overlay_shader.clear();
+        h.frames(3);
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).edge_count, 0);
     }
 
     #[test]
@@ -1123,6 +1296,7 @@ mod tests {
             key: "demo/dot".into(),
             sprites: vec![Sprite { rect: [10.0, 20.0, 30.0, 40.0], show: true, clicks: true }],
             clicks: 0,
+            ..Default::default()
         };
         let inside = egui::pos2(15.0, 25.0);
         assert!(!input.click(inside, false, true), "drags, modifiers and other buttons pass through");

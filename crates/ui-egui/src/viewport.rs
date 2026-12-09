@@ -14963,6 +14963,7 @@ pub(crate) fn show_host_controls(app: &mut SolveApp, ui: &mut egui::Ui, rect: Re
     refresh_layout(app, ui.ctx());
     if crate::navigation_bar_view::canvas_caps(app).orbit {
         axis_view(app, ui, rect, true);
+        gizmo_edge(app, ui);
         if !crate::render_workspace::active(app) {
             crate::view_angles::show(app, ui, rect);
         }
@@ -14970,6 +14971,17 @@ pub(crate) fn show_host_controls(app: &mut SolveApp, ui: &mut egui::Ui, rect: Re
     crate::review_pins::poll(app, ui.ctx());
     crate::review_pins::show(app, ui, rect);
     crate::navigation_bar_view::show(app, ui, rect);
+}
+
+/// A plugin's view overlay is told of the view gizmo (the orientation axes and the buttons above
+/// them) and may draw on its frame: recorded right after it is painted.
+fn gizmo_edge(app: &SolveApp, ui: &egui::Ui) {
+    if !compass_enabled(app) {
+        return;
+    }
+    if let Some(layout) = app.viewport.layout.as_ref().filter(|l| l.axis_view.is_positive()) {
+        solidcraft_ui_kit::overlay_edges::record(ui.ctx(), ui.layer_id(), layout.axis_view, solidcraft_ui_kit::overlay_edges::kinds::GIZMO);
+    }
 }
 
 /// Controls inside a tiled card, acting on the view the app is standing in for.

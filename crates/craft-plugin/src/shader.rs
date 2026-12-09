@@ -629,7 +629,7 @@ fn bindings(module: &naga::Module) -> Vec<(u32, Resource)> {
 fn host_functions(kind: ShaderKind) -> &'static [&'static str] {
     match kind {
         ShaderKind::Background | ShaderKind::Tint => &["sc_encode"],
-        ShaderKind::Overlay => &["sc_encode", "sc_atlas_sample"],
+        ShaderKind::Overlay => &["sc_encode", "sc_atlas_sample", "sc_edge"],
         ShaderKind::Panel => &["sc_linear", "sc_gamma", "sc_backdrop", "sc_blurred"],
         ShaderKind::Screen => &["sc_frame", "sc_frame_texel"],
     }
@@ -723,13 +723,17 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
     if frame {
         let pointer = if matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) { "pointer" } else { "sc_pointer_unused" };
         prelude = prelude
-            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,\n    activity: u32,\n    occupied_count: u32,\n    sc_padding: vec2<u32>,\n    occupied: array<vec4<f32>, 8>,"));
+            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,\n    activity: u32,\n    edge_count: u32,\n    sc_padding: vec2<u32>,\n    sc_edges: array<vec4<f32>, 16>,\n    sc_edge_kinds: array<vec4<u32>, 4>,"));
     }
     if frame && !matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) {
+        prelude = prelude.replace("    activity:", "    sc_activity_unused:");
+    }
+    if frame && shader.kind != ShaderKind::Overlay {
+        // Only an overlay is told where the host's panels, bars and menus are.
         prelude = prelude
-            .replace("    activity:", "    sc_activity_unused:")
-            .replace("    occupied:", "    sc_occupied_unused:")
-            .replace("    occupied_count:", "    sc_occupied_count_unused:");
+            .replace("    edge_count:", "    sc_edge_count_unused:")
+            .replace("    sc_edges:", "    sc_edges_unused:")
+            .replace("    sc_edge_kinds:", "    sc_edge_kinds_unused:");
     }
     let (function, needs) = (shader.kind.function(), shader.kind.signature());
     let full = format!(
@@ -936,9 +940,13 @@ fn spend(expressions: &mut naga::Arena<naga::Expression>, counter: naga::Handle<
 mod tests;
 
 /// Appended frame data follows the legacy 160 bytes: pointer (two floats), clicks (u32),
-/// reduced_motion (f32), activity/count (u32), then eight padding bytes and eight point rectangles
-/// aligned at byte 192. Use (-1,-1) outside/unfocused. Never upload view inputs for other kinds.
-pub const FRAME_HOST_UNIFORM_BYTES: usize = 320;
+/// reduced_motion (f32), activity and edge count (u32), then eight padding bytes, sixteen edge
+/// rectangles in points aligned at byte 192 and sixteen edge kinds (u32, four to a 16-byte row)
+/// at byte 448. Use (-1,-1) outside/unfocused. Never upload view inputs for other kinds.
+pub const FRAME_HOST_UNIFORM_BYTES: usize = 512;
+
+/// The most host UI outlines (`sc_edge`) an overlay is told about.
+pub const MAX_EDGES: usize = 16;
 
 /// Placement readback from the GPU, in points (left, top, width, height).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -973,6 +981,11 @@ struct ScSpriteDraw { rect: vec4<f32>, index: u32, }
 @group(0) @binding(9) var<uniform> sc_sprite: ScSpriteDraw;
 struct ScSprite { rect: vec4<f32>, show: u32, clicks: u32, }
 struct ScSpritePixel { uv: vec2<f32>, position: vec2<f32>, index: u32, }
+struct ScEdge { rect: vec4<f32>, kind: u32, }
+fn sc_edge(i: u32) -> ScEdge {
+    if i >= min(sc.edge_count, 16u) { return ScEdge(vec4<f32>(0.0), 0u); }
+    return ScEdge(sc.sc_edges[i], sc.sc_edge_kinds[i / 4u][i % 4u]);
+}
 @group(1) @binding(0) var<storage, read_write> sc_sprites: array<ScSprite>;
 @compute @workgroup_size(1)
 fn sc_place_main(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -987,8 +1000,12 @@ pub struct FrameValues {
     pub clicks: u32,
     pub reduced_motion: bool,
     pub activity: u32,
-    pub occupied: [[f32; 4]; 8],
-    pub occupied_count: u32,
+    /// The host UI outlines, topmost first, in points from the view's top left.
+    pub edges: [[f32; 4]; MAX_EDGES],
+    /// What each outline is: 0 docked panel, 1 floating bar, 2 open menu, 3 the view gizmo.
+    pub edge_kinds: [u32; MAX_EDGES],
+    /// How many of `edges` are listed (at most [`MAX_EDGES`]); overlays only.
+    pub edge_count: u32,
 }
 
 impl FrameValues {
@@ -1010,13 +1027,17 @@ impl FrameValues {
         out.extend_from_slice(&(if self.reduced_motion { 1.0_f32 } else { 0.0_f32 }).to_le_bytes());
         let view = matches!(kind, ShaderKind::Background | ShaderKind::Overlay);
         out.extend_from_slice(&(if view { self.activity & 15 } else { 0 }).to_le_bytes());
-        out.extend_from_slice(&(if view { self.occupied_count.min(8) } else { 0 }).to_le_bytes());
+        let listed = if kind == ShaderKind::Overlay { self.edge_count.min(MAX_EDGES as u32) as usize } else { 0 };
+        out.extend_from_slice(&(listed as u32).to_le_bytes());
         out.extend_from_slice(&[0; 8]);
-        for (index, rect) in self.occupied.into_iter().enumerate() {
-            let rect = if view && index < self.occupied_count.min(8) as usize && rect.iter().all(|v| v.is_finite()) { rect } else { [0.0; 4] };
+        for (index, rect) in self.edges.into_iter().enumerate() {
+            let rect = if index < listed && rect.iter().all(|v| v.is_finite()) { rect } else { [0.0; 4] };
             for value in rect {
                 out.extend_from_slice(&value.to_le_bytes());
             }
+        }
+        for (index, edge_kind) in self.edge_kinds.into_iter().enumerate() {
+            out.extend_from_slice(&(if index < listed { edge_kind.min(3) } else { 0 }).to_le_bytes());
         }
         Ok(out)
     }

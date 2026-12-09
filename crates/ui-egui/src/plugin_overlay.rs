@@ -474,6 +474,8 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         }
         return;
     }
+    // An overlay is chosen: the host keeps where its panels, bars and menus are painted from now on.
+    solidcraft_ui_kit::overlay_edges::enable(painter.ctx(), None);
     let plugin = shader.split_once('/').map_or(shader.as_str(), |(id, _)| id).to_owned();
     if !crate::plugins::enabled(app, &plugin) {
         // Its plugin was turned off or removed: it stops at once.
@@ -574,6 +576,10 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let focused = ctx.input(|i| i.focused);
     let clicks = app.plugin_shaders.overlay_input.clicks;
     let sprites = app.plugin_shaders.overlay_input.sprites.clone();
+    // Whether the click target has been riding the pointer (it then takes no clicks).
+    let pointer = ctx.input(|i| i.pointer.hover_pos().filter(|p| i.focused && rect.contains(*p))).map(|p| p - rect.min).map(|v| v.to_pos2());
+    let target = sprites.iter().find(|s| s.show && s.clicks).map(|s| s.rect);
+    app.plugin_shaders.overlay_input.riding.track(now, pointer, target);
     let key = (ctx.viewport_id(), app.viewport.scene_slot());
     let mut frame_values = crate::plugin_shaders::view_frame_values(app, &ctx, rect);
     let Some(active) = app.plugin_shaders.overlay.active.as_mut() else { return };
@@ -619,6 +625,9 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         active.in_flight = flight;
     }
     painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+    // The same picture is drawn again, clipped to the frames and bands of the panels, bars and menus
+    // painted after this (`overlay_edges::record`): it is shaded once, here.
+    solidcraft_ui_kit::overlay_edges::enable(&ctx, Some(solidcraft_ui_kit::overlay_edges::Band { texture: id, view: rect }));
 }
 
 /// Turns the overlay off for this choice, with one line in the status bar, and drops its click target.

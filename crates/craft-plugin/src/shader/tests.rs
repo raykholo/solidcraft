@@ -733,24 +733,60 @@ fn overlay_atlas_pixels_and_limits() {
 }
 
 #[test]
-fn shader_activity_and_occupied_inputs() {
-    let source = "fn background(px: ScPixel) -> vec4<f32> { return sc.occupied[min(sc.occupied_count, 7u)] + vec4<f32>(f32(sc.activity)); }";
-    let compiled = compile_with_frame(&background(&[]), source).unwrap();
-    assert!(compiled.bindings.contains(&(0, Resource::Uniform(320))));
-    assert!(compile(&background(&[]), source).is_err());
+fn shader_activity_and_edge_inputs() {
+    let overlay = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..background(&[]) };
+    let source = "fn place(i: u32) -> ScSprite { let e = sc_edge(0u); return ScSprite(e.rect, e.kind, sc.edge_count); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(f32(sc.activity)); }";
+    let compiled = compile_with_frame(&overlay, source).unwrap();
+    assert!(compiled.bindings.contains(&(0, Resource::Uniform(512))));
+    assert!(compile(&overlay, source).is_ok());
+    // Only an overlay is told where the host's UI is: not a background, and no `sc.occupied` at all.
+    let background_source = "fn background(px: ScPixel) -> vec4<f32> { return vec4<f32>(f32(sc.edge_count)); }";
+    assert!(compile_with_frame(&background(&[]), background_source).is_err());
+    assert!(compile_with_frame(&background(&[]), "fn background(px: ScPixel) -> vec4<f32> { return sc_edge(0u).rect; }").is_err());
+    assert!(compile_with_frame(&background(&[]), "fn background(px: ScPixel) -> vec4<f32> { return sc.occupied[0]; }").is_err());
+    assert!(compile_with_frame(&overlay, "fn place(i: u32) -> ScSprite { return ScSprite(sc.occupied[0], 1u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(0.0); }").is_err());
+    // The host's own function name cannot be taken by a plugin.
+    assert!(compile_with_frame(&overlay, "fn sc_edge(i: u32) -> u32 { return i; } fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(0.0), 0u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(0.0); }").is_err());
 }
 
 #[test]
-fn shader_activity_and_occupied_uniform_offsets() {
-    let frame = FrameValues { activity: 15, occupied: [[1.0, 2.0, 30.0, 40.0]; 8], occupied_count: 1, ..Default::default() };
+fn shader_activity_and_edge_uniform_offsets() {
+    let mut edges = [[0.0; 4]; MAX_EDGES];
+    let mut kinds = [0; MAX_EDGES];
+    for (i, (edge, kind)) in edges.iter_mut().zip(kinds.iter_mut()).enumerate() {
+        *edge = [i as f32 + 1.0, 2.0, 30.0, 40.0];
+        *kind = (i % 4) as u32;
+    }
+    let frame = FrameValues { activity: 15, edges, edge_kinds: kinds, edge_count: 3, ..Default::default() };
     let bytes = frame.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
-    assert_eq!(bytes.len(), 320);
+    assert_eq!(bytes.len(), FRAME_HOST_UNIFORM_BYTES);
+    assert_eq!(&bytes[..160], &[0; 160], "the 0.2 layout is untouched");
     assert_eq!(&bytes[176..180], &15_u32.to_le_bytes());
-    assert_eq!(&bytes[180..184], &1_u32.to_le_bytes());
+    assert_eq!(&bytes[180..184], &3_u32.to_le_bytes());
     assert_eq!(&bytes[184..192], &[0; 8]);
+    // Edge 0, then edge 2 (the last listed), then edge 3 (not listed: zero).
     assert_eq!(&bytes[192..196], &1.0_f32.to_le_bytes());
     assert_eq!(&bytes[204..208], &40.0_f32.to_le_bytes());
-    assert!(bytes[208..].iter().all(|b| *b == 0));
+    assert_eq!(&bytes[192 + 32..192 + 36], &3.0_f32.to_le_bytes());
+    assert!(bytes[192 + 48..448].iter().all(|b| *b == 0));
+    // Kinds follow the rectangles, four to a row; unlisted kinds are zero.
+    assert_eq!(&bytes[448..452], &0_u32.to_le_bytes());
+    assert_eq!(&bytes[452..456], &1_u32.to_le_bytes());
+    assert_eq!(&bytes[456..460], &2_u32.to_le_bytes());
+    assert!(bytes[460..].iter().all(|b| *b == 0));
+    // More than sixteen is clamped, and a kind past 3 is not passed on.
+    let many = FrameValues { edges, edge_kinds: [9; MAX_EDGES], edge_count: 99, ..Default::default() };
+    let bytes = many.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
+    assert_eq!(&bytes[180..184], &16_u32.to_le_bytes());
+    assert_eq!(&bytes[448..452], &3_u32.to_le_bytes());
+    // A non-finite rectangle is passed as zero.
+    let nan = FrameValues { edges: [[f32::NAN; 4]; MAX_EDGES], edge_count: 1, ..Default::default() };
+    assert!(nan.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap()[192..208].iter().all(|b| *b == 0));
+    // Backgrounds and every other kind get no edges, and tints no activity either.
+    for kind in [ShaderKind::Background, ShaderKind::Tint, ShaderKind::Panel, ShaderKind::Screen] {
+        let other = frame.uniforms(&[0; HOST_UNIFORM_BYTES], kind).unwrap();
+        assert!(other[180..].iter().all(|b| *b == 0), "{kind:?}");
+    }
     let tint = frame.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Tint).unwrap();
     assert!(tint[176..].iter().all(|b| *b == 0));
 }

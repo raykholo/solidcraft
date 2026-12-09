@@ -385,7 +385,42 @@ Version 0.3 adds these host values:
 
 `sc.activity: u32` is a read-only bit set for overlays and backgrounds: 1 means a mouse button is held or a drag/orbit/pan is in progress; 2 means a tool or command is running; 4 means the pointer is over host UI rather than the bare view; 8 means the pointer is over the model, using the host's existing hover pick. No other input is passed.
 
-`sc.occupied: array<vec4<f32>, 8>` and `sc.occupied_count: u32` are read-only host UI rectangles `(x, y, width, height)` in points relative to the view, at most eight, largest first. They come from measured host layout, including the floating view toolbar, view cube, History bar, overlapping panels and bars, and dialogs. They have no labels. Unused entries are zero. Collection is skipped when both view effects are off.
+### Edges (overlays only)
+
+`sc.edge_count: u32` and `fn sc_edge(i: u32) -> ScEdge` tell an overlay where the host's panels,
+floating bars, open menus and the view gizmo are, so a character can walk along the top of a menu or
+sit on a bar. `sc_edge` is declared by the host; a plugin cannot declare a function with that name.
+Backgrounds and the other kinds get neither.
+
+```wgsl
+struct ScEdge {
+    rect: vec4<f32>,  // left, top, width, height, in points from the view's top left
+    kind: u32,        // 0 a docked panel, 1 a floating bar, 2 an open menu, 3 the view gizmo
+}
+```
+
+- **What is listed.** Up to 16, topmost first, of the panels, floating bars, open menus (menu-bar
+  menus, submenus and context menus) and the view gizmo (the orientation axes and the buttons above
+  them) that lie within 24 points of the view. Dialogs, tooltips, notices, combo drop-downs and other
+  popups are never listed. An edge has an outline and a kind: no title, contents, name or id.
+- **Cut rectangles.** Each rectangle is cut to the view grown by 24 points on every side, so a big
+  panel's size beyond the view is not given away. For `i >= sc.edge_count`, `sc_edge(i)` is a zero
+  rectangle and kind 0.
+- **When.** Updated every frame from what the host painted in the previous frame. `sc.edge_count`
+  is 0 while no overlay is switched on, and in renders and exports. It does not depend on reduced motion.
+- **The band.** Besides the sprite boxes drawn under the host UI, an overlay may draw over each
+  listed edge's frame (the outermost 2 points inside its outline) and in the band up to 24 points
+  outside it, where the host draws its shadow. The host shades each box once and paints the same
+  pixels again just after each panel, bar, menu or gizmo, clipped to four strips around the inside:
+  never the inside (more than 2 points inside the outline). Anything the host paints later (a menu
+  opened over a panel, dialogs, tooltips, popups, the pointer) still covers it. The band adds no
+  sprites, boxes or pixels to shade, and uses only render passes and clip rectangles (no extra
+  compute work or storage buffers).
+- **Clicks.** A click on a panel, bar or menu, its frame included, always goes to it, even where a
+  sprite is drawn over the frame. A click in the band outside the frame is a click on the view, so
+  the click-target rule below applies. A click target that has carried the pointer (over the last
+  half second the pointer moved more than 16 points and stayed inside the box, which moved with it
+  to within 4 points) takes no clicks until the pointer has left the box.
 
 At most one sprite may have `clicks` set, including hidden sprites. A plain left
 click in its visible box, while no tool or command is running and the pointer is not over the model, adds 1 to
@@ -474,7 +509,7 @@ No animation clock or state grid is needed: active overlays refresh for pointer 
 
 ## Versions
 
-`shaders@0.3` adds view overlays and their click counts. Overlays and backgrounds receive pointer, activity and occupied-region inputs; every kind receives reduced motion.
+`shaders@0.3` adds view overlays and their click counts. Overlays and backgrounds receive pointer and activity inputs, overlays also the edges of the host's panels, bars, menus and gizmo; every kind receives reduced motion.
 Earlier 0.1 and 0.2 packages keep their existing uniform layout and behaviour. Hosts without
 0.3 refuse these packages with the existing unsupported-capability message.
 

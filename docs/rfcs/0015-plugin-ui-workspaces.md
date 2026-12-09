@@ -785,7 +785,7 @@ refuses it with the existing message.
 
 `sc.activity: u32` is a read-only bit set for overlays and backgrounds: 1 means a mouse button is held or a drag/orbit/pan is in progress; 2 means a tool or command is running; 4 means the pointer is over host UI rather than the bare view; 8 means the pointer is over the model, using the host's existing hover pick. No other input is passed.
 
-`sc.occupied: array<vec4<f32>, 8>` and `sc.occupied_count: u32` are read-only host UI rectangles `(x, y, width, height)` in points relative to the view, at most eight, largest first. They come from measured host layout, including the floating view toolbar, view cube, History bar, overlapping panels and bars, and dialogs. They have no labels. Unused entries are zero. Collection is skipped when both view effects are off.
+`sc.edge_count: u32` and `sc_edge(i)` (overlays only) give the outlines and kinds (0 docked panel, 1 floating bar, 2 open menu, 3 view gizmo) of up to 16 host panels, bars, menus and the gizmo within 24 points of the view, topmost first, cut to the view grown by 24 points, never dialogs or popups. An overlay may also draw on their 2-point frames and in the 24-point band outside them, never inside. A click on them goes to them; a click target that has been riding the pointer takes no clicks until the pointer leaves it. See `docs/plugin-shaders.md`.
 
 ### The contract
 
