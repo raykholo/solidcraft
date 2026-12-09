@@ -1731,6 +1731,7 @@ mod tests {
             swatches: Default::default(),
             shaders: Vec::new(),
             overlays: Vec::new(),
+            depth_overlays: Vec::new(),
             tints: Vec::new(),
             panels: Vec::new(),
             shader_settings: Default::default(),

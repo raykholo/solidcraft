@@ -2435,6 +2435,7 @@ pub(crate) fn listed(id: &str, entries: Vec<solidcraft_engine::plugin::Entry>) -
         swatches: Default::default(),
         shaders: Vec::new(),
         overlays: Vec::new(),
+        depth_overlays: Vec::new(),
         tints: Vec::new(),
         panels: Vec::new(),
         shader_settings: Default::default(),

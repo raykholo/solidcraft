@@ -13,6 +13,7 @@ fn background(textures: &[&str]) -> Shader {
         blur: None,
         sprites: None,
         atlas: None,
+        depth: false,
         state: None,
     }
 }
@@ -753,4 +754,71 @@ fn shader_activity_and_occupied_uniform_offsets() {
     assert!(bytes[208..].iter().all(|b| *b == 0));
     let tint = frame.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Tint).unwrap();
     assert!(tint[176..].iter().all(|b| *b == 0));
+}
+
+const DEPTH_OVERLAY: &str = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(0.0, 0.0, 10.0, 10.0), 1u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { let d = textureLoad(sc_depth, vec2<i32>(0), 0).r; return vec4<f32>(d, 0.0, 0.0, 1.0); }";
+
+#[test]
+fn the_prelude_declares_sc_depth_only_for_an_overlay_that_asks() {
+    let asking = Shader { kind: ShaderKind::Overlay, sprites: Some(1), depth: true, ..background(&[]) };
+    let compiled = compile(&asking, DEPTH_OVERLAY).unwrap();
+    assert!(compiled.wgsl.contains("sc_depth"), "{}", compiled.wgsl);
+    assert!(compiled.bindings.iter().any(|(binding, resource)| *binding == DEPTH_BINDING && *resource == Resource::Texture));
+    naga::front::wgsl::parse_str(&compiled.wgsl).unwrap();
+
+    let silent = Shader { depth: false, ..asking.clone() };
+    let error = reason(compile(&silent, DEPTH_OVERLAY).unwrap_err());
+    assert!(error.contains("\"depth\": true"), "{error}");
+    let plain = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(0.0, 0.0, 10.0, 10.0), 1u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0); }";
+    assert!(!compile(&silent, plain).unwrap().wgsl.contains("sc_depth"));
+    assert!(!compile(&silent, plain).unwrap().bindings.iter().any(|(binding, _)| *binding == DEPTH_BINDING));
+    // The host's name cannot be declared by the plugin.
+    let own = format!("@group(0) @binding(11) var sc_depth: texture_2d<f32>;\n{plain}");
+    assert!(compile(&silent, &own).is_err());
+}
+
+#[test]
+fn only_an_overlay_may_ask_for_depth() {
+    let overlay: Shader = serde_json::from_value(json!({"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1,"depth":true})).unwrap();
+    assert!(overlay.depth);
+    assert_eq!(serde_json::to_value(&overlay).unwrap()["depth"], true);
+    validate(std::slice::from_ref(&overlay)).unwrap();
+    let off: Shader = serde_json::from_value(json!({"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1})).unwrap();
+    assert!(!off.depth && serde_json::to_value(&off).unwrap().get("depth").is_none());
+    let other = Shader { depth: true, ..background(&[]) };
+    assert!(validate(&[other]).is_err());
+}
+
+#[test]
+fn the_depth_picture_has_one_texel_per_four_points() {
+    assert_eq!(depth_size([1920.0, 1080.0], 16384), [480, 270]);
+    assert_eq!(depth_size([1921.0, 1079.5], 16384), [481, 270]);
+    assert_eq!(depth_size([0.0, f32::NAN], 16384), [1, 1]);
+    assert_eq!(depth_size([1.0, 4.0], 16384), [1, 1]);
+    assert_eq!(depth_size([100000.0, 8.0], 2048), [2048, 2]);
+}
+
+#[test]
+fn depth_bytes_run_from_one_at_the_nearest_to_255_at_the_farthest_and_zero_for_no_model() {
+    let bytes = depth_bytes(&[None, Some(2.0), Some(3.0), Some(4.0), None]);
+    assert_eq!(bytes, [0, 1, 128, 255, 0]);
+    assert!(bytes.iter().all(|b| *b == 0 || *b >= 1), "a model texel is never 0");
+    assert_eq!(depth_bytes(&[Some(0.5), Some(0.5)]), [1, 1], "one depth is the nearest");
+    assert_eq!(depth_bytes(&[None, None]), [0, 0]);
+    assert_eq!(depth_bytes(&[Some(f32::NAN), Some(1.0), Some(2.0)]), [0, 1, 255], "a bad value is no model");
+}
+
+#[test]
+fn depth_bytes_have_no_scale() {
+    let part = [None, Some(0.2), Some(0.35), Some(0.9), Some(0.2), None, Some(0.6)];
+    let big: Vec<Option<f32>> = part.iter().map(|d| d.map(|d| d * 1000.0)).collect();
+    assert_eq!(depth_bytes(&part), depth_bytes(&big), "the same relative depths at 1x and 1000x");
+    let shifted: Vec<Option<f32>> = part.iter().map(|d| d.map(|d| d + 40.0)).collect();
+    assert_eq!(depth_bytes(&part), depth_bytes(&shifted));
+}
+
+#[test]
+fn a_frame_with_no_model_is_all_zero() {
+    assert_eq!(depth_bytes(&vec![None; 64]), vec![0; 64]);
+    assert_eq!(depth_bytes(&[]), Vec::<u8>::new());
 }

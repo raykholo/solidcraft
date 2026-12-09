@@ -106,6 +106,8 @@ pub struct Plugin {
     pub shaders: Vec<(String, String)>,
     /// Its optional view overlays (shaders@0.3).
     pub overlays: Vec<(String, String)>,
+    /// The keys of its overlays whose manifest asks for the depth picture (`"depth": true`).
+    pub depth_overlays: Vec<String>,
     /// Its tints for the ribbon and panels (`shaders@0.2`), as `shaders`.
     pub tints: Vec<(String, String)>,
     /// Its panel shaders (`shaders@0.2`), as `shaders`.
@@ -196,6 +198,7 @@ fn check(m: Manifest, folder: &str) -> Result<Plugin, String> {
         swatches: Default::default(),
         shaders: Vec::new(),
         overlays: Vec::new(),
+        depth_overlays: Vec::new(),
         tints: Vec::new(),
         panels: Vec::new(),
         shader_settings: Default::default(),
@@ -261,6 +264,12 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
     };
     let (shaders, tints) = (of(solidcraft_engine::plugin::shader::ShaderKind::Background), of(solidcraft_engine::plugin::shader::ShaderKind::Tint));
     let overlays = of(solidcraft_engine::plugin::shader::ShaderKind::Overlay);
+    let depth_overlays = parsed
+        .shaders
+        .iter()
+        .filter(|s| s.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay && s.depth)
+        .map(|s| format!("{}/{}", parsed.id, s.id))
+        .collect();
     let panels = of(solidcraft_engine::plugin::shader::ShaderKind::Panel);
     let screen_shader = parsed
         .screen
@@ -295,6 +304,7 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
     plugin.approval = approval;
     plugin.shaders = shaders;
     plugin.overlays = overlays;
+    plugin.depth_overlays = depth_overlays;
     plugin.tints = tints;
     plugin.panels = panels;
     plugin.shader_settings = shader_settings;
@@ -1227,6 +1237,11 @@ fn plugin_settings(app: &mut SolveApp, ui: &mut egui::Ui, plugin: &Plugin, on: b
                     app.preferences.overlay_shader = if value { key.clone() } else { String::new() };
                 }
                 if active {
+                    if plugin.depth_overlays.contains(key) {
+                        let depth_label = tr!(app, "prefs.overlay_depth").to_owned();
+                        let response = crate::ui_kit::checkbox(ui, &depth_label, &mut app.preferences.overlay_depth);
+                        crate::scenario::publish_target(&format!("prefs:overlay_depth:{key}"), response.rect);
+                    }
                     shader_sliders(app, ui, plugin, key);
                 }
             }
@@ -2720,6 +2735,7 @@ mod tests {
             swatches: Default::default(),
             shaders: Vec::new(),
             overlays: Vec::new(),
+            depth_overlays: Vec::new(),
             tints: Vec::new(),
             panels: Vec::new(),
             shader_settings: Default::default(),
