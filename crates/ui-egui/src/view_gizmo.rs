@@ -67,6 +67,12 @@ impl State {
         self.stored = self.shape.as_ref().map(Shape::to_json);
     }
 
+    /// SolidCraft 3000: a built-in navigator's shape.
+    #[cfg(feature = "sc3000")]
+    pub(crate) fn set_shape(&mut self, shape: Shape) {
+        self.set(Some(shape));
+    }
+
     fn set(&mut self, shape: Option<Shape>) {
         self.stored = shape.as_ref().map(Shape::to_json);
         self.shape = shape;
@@ -86,6 +92,10 @@ pub struct Shape {
     pub colour: Option<[u8; 3]>,
     /// Faces with colours of their own (B-rep face index → colour).
     pub face_colours: BTreeMap<u32, [u8; 3]>,
+    /// SolidCraft 3000: the built-in navigator this is ([`crate::sc3000_tree`]). It is saved by
+    /// name, and read from the app's own snapshot.
+    #[cfg(feature = "sc3000")]
+    pub builtin: Option<&'static str>,
 }
 
 impl Shape {
@@ -111,6 +121,10 @@ impl Shape {
 
     /// The stored form, as [`Shape::from_json`] reads it.
     pub fn to_json(&self) -> Value {
+        #[cfg(feature = "sc3000")]
+        if let Some(name) = self.builtin {
+            return json!({ "sc3000_builtin": name });
+        }
         snapshot(&self.name, &self.mesh, self.colour, &self.face_colours).unwrap_or(Value::Null)
     }
 
@@ -122,6 +136,21 @@ impl Shape {
     /// Read a stored snapshot ([`snapshot`] packs it); `None` for anything malformed or over the
     /// caps.
     pub fn from_json(v: &Value) -> Option<Shape> {
+        #[cfg(feature = "sc3000")]
+        if let Some(name) = v.get("sc3000_builtin").and_then(Value::as_str) {
+            return crate::sc3000_tree::builtin(name);
+        }
+        Shape::read(v, None)
+    }
+
+    /// A built-in navigator's own snapshot: read as any other (the same limits), and kept by name.
+    #[cfg(feature = "sc3000")]
+    pub(crate) fn from_builtin_json(v: &Value, builtin: &'static str) -> Option<Shape> {
+        Shape::read(v, Some(builtin))
+    }
+
+    /// Read a snapshot; `builtin` names the app's own (kept by name).
+    fn read(v: &Value, builtin: Option<&'static str>) -> Option<Shape> {
         let name: String = v.get("name")?.as_str()?.chars().take(MAX_NAME).collect();
         let points: Vec<i16> = numbers(v, "v", 9 * MAX_TRIANGLES)?;
         let words = |key: &str, cap: usize| -> Option<Vec<u16>> { numbers(v, key, cap) };
@@ -192,7 +221,16 @@ impl Shape {
             .unwrap_or_default();
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let shape = Shape { name, id, mesh: Arc::new(mesh), colour, face_colours };
+        let shape = Shape {
+            name,
+            id,
+            mesh: Arc::new(mesh),
+            colour,
+            face_colours,
+            #[cfg(feature = "sc3000")]
+            builtin,
+        };
+        let _ = builtin;
         // A stored body meets the limits a picked one does (a hand-edited file or an imported
         // profile could hold a stick), and is kept only if it saves again: a face number or
         // bounds the packer refuses would be drawn now and dropped at the next save.
@@ -363,18 +401,30 @@ pub(crate) fn menu_items(app: &SolveApp) -> Vec<Item> {
                 NavigatorStyle::Axes => (tr!(app, "prefs.axes"), "origin"),
                 NavigatorStyle::Custom => (solidcraft_ui_text::tr_label("Custom"), "body"),
             };
-            act("ui.navigatorStyle", label, icon).with(json!({ "style": style })).key(if app.preferences.navigator_style == style {
-                "current"
-            } else {
-                ""
-            })
+            act("ui.navigatorStyle", label, icon).with(json!({ "style": style })).key(
+                if app.preferences.navigator_style == style && !(style == NavigatorStyle::Custom && builtin_shown(app)) { "current" } else { "" },
+            )
         })
         .collect();
+    // SolidCraft 3000's own navigators beside Axes and Custom.
+    #[cfg(feature = "sc3000")]
+    items.extend(crate::sc3000_tree::menu_items(app));
     // The design's own Home view (#19972): the camera as it is now, and back to the iso view.
     items.push(Item::sep());
     items.push(act("ui.setHome", "Set Current View as Home", "home"));
     items.push(crate::context_menu::cmd(app, "view.reset_home", "Reset Home View"));
     items
+}
+
+/// A built-in navigator of SolidCraft 3000 is the one drawn (never, in the stock build).
+fn builtin_shown(app: &SolveApp) -> bool {
+    #[cfg(feature = "sc3000")]
+    return crate::sc3000_tree::builtin_shown(app);
+    #[cfg(not(feature = "sc3000"))]
+    {
+        let _ = app;
+        false
+    }
 }
 
 /// Make the camera as it is now the design's Home view (`view.set_home`).
@@ -820,11 +870,12 @@ mod tests {
             let rows = items(&h.app, &Target::ViewGizmo);
             let labels: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
             // Test change: Set as (#6455) and its separator now open the navigator's menu.
-            assert_eq!(
-                labels,
-                ["Set as", "", "Axes", "Custom", "", "Set Current View as Home", "Reset Home View"],
-                "Set as, the two types, then Home"
-            );
+            let wanted: &[&str] = if cfg!(feature = "sc3000") {
+                &["Set as", "", "Axes", "Custom", "Cat tree", "Cube", "", "Set Current View as Home", "Reset Home View"]
+            } else {
+                &["Set as", "", "Axes", "Custom", "", "Set Current View as Home", "Reset Home View"]
+            };
+            assert_eq!(labels, wanted, "Set as, the types, then Home");
             let current: Vec<_> = rows.iter().filter(|i| i.shortcut == "current").collect();
             assert_eq!(current.len(), 1);
             assert_eq!(current[0].params.as_ref().map(|p| p["style"].clone()), Some(json!(from)));
