@@ -1736,6 +1736,17 @@ struct Miss {
     leaned: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    static DIAG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+#[cfg(test)]
+fn diag(line: String) {
+    DIAG.with(|d| d.borrow_mut().push(line));
+}
+#[cfg(not(test))]
+fn diag(_line: String) {}
+
 /// For each end of `tg` where it leans out of a face and takes a derivative, the spline of
 /// the error that the lean leaves in its fit, in `fit`'s space.
 ///
@@ -1749,17 +1760,6 @@ struct Miss {
 /// by the lean too. By the triangle inequality a miss is at most the misfit of the fit with
 /// `c′` plus `Σ |e(t)|` over the ends, so one past its tolerance by more than that sum is not
 /// the leans' doing: a kink there is judged as anywhere else.
-#[cfg(test)]
-thread_local! {
-    static DIAG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-#[cfg(test)]
-fn diag(line: String) {
-    DIAG.with(|d| d.borrow_mut().push(line));
-}
-#[cfg(not(test))]
-fn diag(_line: String) {}
-
 fn lean_responses(fit: &EndFit, tg: &Target) -> Step<Vec<Vec<Vec3>>> {
     let mut responses = Vec::new();
     for (e, lean) in tg.lean.iter().enumerate() {
