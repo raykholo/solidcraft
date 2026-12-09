@@ -1,0 +1,4 @@
+solidcraft-engine install_zip
+solidcraft-engine plugin::check
+solidcraft-io safe_zip
+solidcraft-io vfs
