@@ -234,6 +234,10 @@ pub(crate) fn folder_of(app: &SolveApp, key: &str) -> Option<String> {
     if let Some(dir) = app.session.plugin_state.plugins_dir() {
         paths.push(dir.join(plugin).to_string_lossy().into_owned());
     }
+    // Packages compiled into the app come after any installed copy of the same id.
+    paths.extend(
+        crate::builtin_plugins::packages().iter().filter(|package| package.id == plugin).map(|package| crate::builtin_plugins::folder(package.id)),
+    );
     paths.into_iter().find(|path| manifest(path).is_ok_and(|m| m.id == plugin && m.shaders.iter().any(|s| s.id == shader)))
 }
 
@@ -242,11 +246,15 @@ pub(crate) fn manifest(folder: &str) -> Result<solidcraft_engine::plugin::Manife
     let dir = std::path::Path::new(folder);
     let name = dir.file_name().and_then(|n| n.to_str()).ok_or("a plugin folder needs a name")?;
     let path = dir.join("plugin.json");
-    let size = std::fs::metadata(&path).map_err(|e| format!("plugin.json: {e}"))?.len();
-    if size > solidcraft_engine::plugin::MAX_MANIFEST_BYTES as u64 {
-        return Err("plugin.json: too large".into());
-    }
-    let bytes = std::fs::read(&path).map_err(|e| format!("plugin.json: {e}"))?;
+    let bytes = if let Some(built_in) = crate::builtin_plugins::read(&path, solidcraft_engine::plugin::MAX_MANIFEST_BYTES) {
+        built_in.map_err(|e| format!("plugin.json: {e}"))?
+    } else {
+        let size = std::fs::metadata(&path).map_err(|e| format!("plugin.json: {e}"))?.len();
+        if size > solidcraft_engine::plugin::MAX_MANIFEST_BYTES as u64 {
+            return Err("plugin.json: too large".into());
+        }
+        std::fs::read(&path).map_err(|e| format!("plugin.json: {e}"))?
+    };
     solidcraft_engine::plugin::parse_package_manifest(&bytes, name, dir).map_err(|e| e.to_string())
 }
 
@@ -276,6 +284,9 @@ pub(crate) fn shown(key: &str) -> &str {
 
 /// Reads one file of at most `max` bytes.
 fn read_file(path: &std::path::Path, max: usize) -> Result<Vec<u8>, String> {
+    if let Some(built_in) = crate::builtin_plugins::read(path, max) {
+        return built_in;
+    }
     let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
     let size = std::fs::metadata(path).map_err(|e| format!("{name}: {e}"))?.len();
     if size > max as u64 {
@@ -332,13 +343,25 @@ pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, Strin
         .collect::<Result<Vec<_>, _>>()?;
     if shader.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay {
         let atlas = if let Some(name) = &shader.atlas {
-            let root = dir.canonicalize().map_err(|e| e.to_string())?;
-            let path = dir.join(name).canonicalize().map_err(|e| format!("{name}: {e}"))?;
-            if !path.starts_with(&root) {
-                return Err(format!("{name}: atlas leaves the plugin package"));
-            }
+            // A package compiled into the app has no folder to resolve, and its art may be larger
+            // than a plugin's atlas may be.
+            let built_in = crate::builtin_plugins::owns(dir);
+            let path = if built_in {
+                dir.join(name)
+            } else {
+                let root = dir.canonicalize().map_err(|e| e.to_string())?;
+                let path = dir.join(name).canonicalize().map_err(|e| format!("{name}: {e}"))?;
+                if !path.starts_with(&root) {
+                    return Err(format!("{name}: atlas leaves the plugin package"));
+                }
+                path
+            };
             let bytes = read_file(&path, 4 * 1024 * 1024)?;
-            let atlas = solidcraft_engine::plugin::shader::decode_atlas(&bytes)?;
+            let atlas = if built_in {
+                solidcraft_engine::plugin::shader::decode_atlas_within(&bytes, BUILT_IN_ATLAS_SIDE)?
+            } else {
+                solidcraft_engine::plugin::shader::decode_atlas(&bytes)?
+            };
             if atlas.0.iter().any(|&side| side > limit) {
                 return Err(format!("{name}: atlas exceeds the device texture limit"));
             }
@@ -357,6 +380,28 @@ pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, Strin
         notes,
         state: shader.state.map(|s| [s.width, s.height]),
     })
+}
+
+/// The most pixels on a side of a built-in package's atlas (a plugin's is held to 2048).
+const BUILT_IN_ATLAS_SIDE: u32 = 4096;
+
+/// What an error scope reports, once it can: the app waits for it on the desktop, and in the
+/// browser, where the answer comes from the page after this returns, takes it only if it is already
+/// there (`None`: not known), as the scope is asked and never waited for.
+pub(crate) fn settled<F: std::future::Future>(future: F) -> Option<F::Output> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Some(pollster::block_on(future))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut future = std::pin::pin!(future);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::future::Future::poll(future.as_mut(), &mut context) {
+            std::task::Poll::Ready(output) => Some(output),
+            std::task::Poll::Pending => None,
+        }
+    }
 }
 
 /// A picture's mip levels, at most `limit` on a side, down to 1×1.
@@ -818,7 +863,7 @@ fn build(rs: &egui_wgpu::RenderState, key: &str, loaded: Loaded) -> Result<Activ
     };
     let mut error = None;
     for scope in scopes.into_iter().rev() {
-        if let Some(e) = pollster::block_on(scope.pop()) {
+        if let Some(Some(e)) = settled(scope.pop()) {
             error = Some(e.to_string());
         }
     }

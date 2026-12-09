@@ -1609,6 +1609,10 @@ mod web {
                 self.cloud.banner(ui);
                 self.cloud.strip(ui);
                 self.app.sc3000_odd_version = self.cloud.odd_version;
+                // The system's own setting: the built-in cat stays still when it asks for less motion.
+                self.app.sc3000_cat.os_reduced_motion = web_sys::window()
+                    .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
+                    .is_some_and(|query| query.matches());
             }
             #[cfg(feature = "sc3000")]
             solidcraft_ui_egui::sc3000_helper::set_web_busy(ui.ctx(), self.cloud.phone.step.is_some() || self.cloud.scene.is_some());

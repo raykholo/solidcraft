@@ -256,6 +256,25 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
         return Err("plugin.json is missing or larger than 128 KiB".into());
     }
     let (parsed, approval) = read_package_listed(dir, folder)?;
+    plugin_of(parsed, approval, dir, folder, true)
+}
+
+/// A package built into the app, listed like an installed one but with no folder to read: its
+/// manifest comes from memory (`builtin_plugins`) and it has no component, images or approval.
+fn built_in_plugin(package: &crate::builtin_plugins::Package) -> Result<(Plugin, bool), String> {
+    let dir = std::path::PathBuf::from(crate::builtin_plugins::folder(package.id));
+    plugin_of(crate::builtin_plugins::manifest(package.id)?, String::new(), &dir, package.id, false)
+}
+
+/// A listed plugin from its checked manifest. `images`: whether its entries' pictures are read
+/// from `dir`.
+fn plugin_of(
+    parsed: solidcraft_engine::plugin::Manifest,
+    approval: String,
+    dir: &Path,
+    folder: &str,
+    images: bool,
+) -> Result<(Plugin, bool), String> {
     let of = |kind: solidcraft_engine::plugin::shader::ShaderKind| -> Vec<(String, String)> {
         parsed.shaders.iter().filter(|s| s.kind == kind).map(|shader| (format!("{}/{}", parsed.id, shader.id), shader.name.clone())).collect()
     };
@@ -315,8 +334,10 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
         plugin.ribbon_groups = runtime.ribbon_groups;
         plugin.groups = runtime.permissions.command_groups;
     }
-    plugin.images = crate::plugin_images::load_with_groups(dir, &plugin.id, &plugin.entries, &plugin.ribbon_groups);
-    plugin.swatches = crate::plugin_images::load_swatches(dir, &plugin.entries);
+    if images {
+        plugin.images = crate::plugin_images::load_with_groups(dir, &plugin.id, &plugin.entries, &plugin.ribbon_groups);
+        plugin.swatches = crate::plugin_images::load_swatches(dir, &plugin.entries);
+    }
     Ok((plugin, executable))
 }
 
@@ -398,7 +419,15 @@ pub(crate) fn inventory<'a>(dir: Option<&Path>, inspected: impl Iterator<Item = 
         }
     }
     let (installed, skipped) = dir.map(scan_packages).unwrap_or_default();
-    for (plugin, executable) in found.into_iter().chain(installed) {
+    // Packages compiled into the app come last, so an installed copy of the same id wins.
+    let built_in = crate::builtin_plugins::packages().into_iter().filter_map(|package| match built_in_plugin(&package) {
+        Ok(listed) => Some(listed),
+        Err(error) => {
+            log::warn!("plugins: the built-in plugin {} is unreadable: {error}", package.id);
+            None
+        }
+    });
+    for (plugin, executable) in found.into_iter().chain(installed).chain(built_in) {
         match packages.entry(plugin.id.clone()) {
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert((plugin, executable));
@@ -704,6 +733,8 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context, wait: bool) {
 /// like any other, and its reply, should it ever come, has nowhere to go (the job worked on a copy of
 /// the session, so nothing of it reaches this one).
 fn tick_at(app: &mut SolveApp, ctx: &egui::Context, wait: bool, now: web_time::Instant) {
+    #[cfg(feature = "sc3000")]
+    crate::sc3000_cat::sync(app, ctx);
     crate::plugin_themes::sync(app);
     let Some(job) = app.prefs_window.plugin_job.take() else { return };
     let result = if wait {
@@ -1150,6 +1181,7 @@ fn plugin_card(app: &mut SolveApp, ui: &mut egui::Ui, dir: &Path, plugin: &Plugi
     crate::scenario::publish_target(&format!("prefs:plugin:{}:folder", plugin.id), folder.rect);
     crate::scenario::publish_target(&format!("prefs:plugin:{}", plugin.id), check.rect);
     if folder.clicked()
+        && !crate::builtin_plugins::owns(Path::new(&plugin.path))
         && let Some(show) = &app.services.show_in_folder
     {
         show(&Path::new(&plugin.path).join("plugin.json").display().to_string());

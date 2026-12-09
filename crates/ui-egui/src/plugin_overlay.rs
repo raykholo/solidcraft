@@ -277,7 +277,7 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
     let groups: Vec<wgpu::BindGroup> = if grids.is_empty() { vec![group(None)] } else { grids.iter().map(|g| group(Some(g))).collect() };
     let mut error = None;
     for scope in scopes.into_iter().rev() {
-        if let Some(e) = pollster::block_on(scope.pop()) {
+        if let Some(Some(e)) = crate::plugin_shaders::settled(scope.pop()) {
             error = Some(e.to_string());
         }
     }
@@ -458,6 +458,12 @@ fn collect(device: &wgpu::Device, gpu: &Gpu, flight: &Arc<Mutex<Option<bool>>>) 
     Some(sprites)
 }
 
+/// The key of the overlay that is drawn now, once it has loaded and built.
+#[cfg(feature = "sc3000")]
+pub(crate) fn drawing(app: &SolveApp) -> Option<&str> {
+    app.plugin_shaders.overlay.active.as_ref().map(|active| active.key.as_str())
+}
+
 /// Draws the chosen overlay over the view `rect`, after the view's own picture: call it right
 /// after the view's paint callback, before any host UI is painted over the view.
 pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rect, tokens: &solidcraft_theme::Tokens) {
@@ -466,6 +472,8 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
         return;
     }
+    #[cfg(feature = "sc3000")]
+    crate::sc3000_cat::report(app, rect);
     let shader = app.preferences.overlay_shader.clone();
     if shader.is_empty() {
         // Off: nothing runs, and no pointer is read.
@@ -506,11 +514,19 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
             };
             let pending: Pending = Arc::default();
             let (slot, repaint, k, limit) = (pending.clone(), ctx.clone(), shader.clone(), rs.device.limits().max_texture_dimension_2d);
-            let spawned = crate::worker::spawn("overlay shader loader", move || {
+            let load = move || {
                 let result = crate::plugin_shaders::load(folder, k, Default::default(), limit);
                 *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
                 repaint.request_repaint();
-            });
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let spawned = crate::worker::spawn("overlay shader loader", load);
+            // The browser has no threads: the package is read here, from memory, in one frame.
+            #[cfg(target_arch = "wasm32")]
+            let spawned = {
+                load();
+                Ok::<(), std::io::Error>(())
+            };
             // No thread to load it on: the next frame reports it like a shader that failed to load.
             if let Err(e) = spawned {
                 *pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(Err(e.to_string()));
