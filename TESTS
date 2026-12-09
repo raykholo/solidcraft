@@ -1,0 +1,4 @@
+solidcraft-craft-plugin shader
+solidcraft-ui-kit overlay_edges
+solidcraft-ui-egui plugin_shaders
+solidcraft-ui-egui plugin_overlay
