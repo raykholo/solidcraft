@@ -32,6 +32,7 @@ def nrm(a, b, c):
     u = [b[i]-a[i] for i in range(3)]; w = [c[i]-a[i] for i in range(3)]
     n = [u[1]*w[2]-u[2]*w[1], u[2]*w[0]-u[0]*w[2], u[0]*w[1]-u[1]*w[0]]
     l = math.sqrt(sum(x*x for x in n)); return [x/l for x in n] if l > 0 else None
+letter_faces = {fc['index'] for fc in b['faces'] if fc['name'].split(':')[0] in letters}
 adj = collections.defaultdict(list)
 for k in range(len(f)):
     a, b, c = t[3*k:3*k+3]
@@ -41,6 +42,8 @@ for (x, y), ks in adj.items():
     if len(ks) != 2 or f[ks[0]] == f[ks[1]]: continue
     n1 = nrm(*[pt(i) for i in t[3*ks[0]:3*ks[0]+3]]); n2 = nrm(*[pt(i) for i in t[3*ks[1]:3*ks[1]+3]])
     if not n1 or not n2 or sum(p*q for p, q in zip(n1, n2)) > math.cos(math.radians(20)): continue
+    # Engraved letters get no outline: at navigator size the lines would bury the red letters.
+    if f[ks[0]] in letter_faces or f[ks[1]] in letter_faces: continue
     pairs[tuple(sorted((f[ks[0]], f[ks[1]])))].append((x, y))
 e, en, ef = [], [], []
 for pair, segs in sorted(pairs.items()):
