@@ -1,0 +1,14 @@
+{
+  "en": {
+    "sc3000.cat.help": "A cat walks over the view and follows your pointer. Click it to shoo it away. With reduced motion it sits still.",
+    "sc3000.cat.no_compute": "This graphics card cannot run the cat, so it stays off.",
+    "sc3000.cat.on": "Show the cat",
+    "sc3000.cat.title": "Cat chases mouse"
+  },
+  "de": {
+    "sc3000.cat.help": "Eine Katze läuft über die Ansicht und folgt Ihrem Zeiger. Ein Klick scheucht sie weg. Bei reduzierter Bewegung sitzt sie still.",
+    "sc3000.cat.no_compute": "Diese Grafikkarte kann die Katze nicht ausführen, daher bleibt sie aus.",
+    "sc3000.cat.on": "Die Katze zeigen",
+    "sc3000.cat.title": "Katze jagt Maus"
+  }
+}
