@@ -1,0 +1,62 @@
+{
+  "id": "cat-chases-mouse",
+  "name": "Cat chases mouse",
+  "version": "0.2.0",
+  "description": "A ginger atlas cat above the grid, animated or still, with day and night themes.",
+  "capabilities": [
+    "themes@0.1",
+    "shaders@0.3"
+  ],
+  "themes": [
+    {
+      "id": "day",
+      "source": "day.json"
+    },
+    {
+      "id": "night",
+      "source": "night.json"
+    }
+  ],
+  "shaders": [
+    {
+      "id": "pointer-cat",
+      "name": "Cat chases mouse",
+      "kind": "overlay",
+      "source": "pointer-cat.wgsl",
+      "atlas": "cat-atlas.png",
+      "animated": true,
+      "sprites": 1,
+      "state": {
+        "width": 4,
+        "height": 1
+      },
+      "settings": [
+        {
+          "id": "size",
+          "name": "Size",
+          "min": 0.25,
+          "max": 1.5,
+          "default": 0.66
+        }
+      ]
+    },
+    {
+      "id": "cat-still",
+      "name": "Cat chases mouse, still",
+      "kind": "overlay",
+      "source": "cat-still.wgsl",
+      "atlas": "cat-atlas.png",
+      "animated": false,
+      "sprites": 1,
+      "settings": [
+        {
+          "id": "size",
+          "name": "Size",
+          "min": 0.25,
+          "max": 1.5,
+          "default": 0.66
+        }
+      ]
+    }
+  ]
+}

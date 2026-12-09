@@ -1,0 +1,290 @@
+{
+  "image": "cat-atlas.png",
+  "scale": 1.5,
+  "cell_px": [
+    255,
+    165
+  ],
+  "cell_pt": [
+    170,
+    110
+  ],
+  "columns": 8,
+  "size_px": [
+    2040,
+    3465
+  ],
+  "ground_y_pt": 104,
+  "facing": "right",
+  "note": "Cells are packed left to right, top to bottom, in the order below; an animation's frames are consecutive. Cell n is at column n mod 8, row n div 8. The cat faces right; mirror uv.x to face left. The ground line is 104 pt down each cell; the cat is centred horizontally. 167 cells (21 rows); the rest are transparent. Animations side and corner are for edges (see their own notes and anchors): the cat on a vertical edge and turning a corner. speed is cell points per second at size 1.0 (world speed = speed * size; 63.636 * 0.66 = 42 pt/s). Cells 114-139 are the pointer ride (ride_*): the cat hops onto the pointer, dangles from its front paws, and after a hard jiggle falls, twists upright, lands and shakes itself off. Cells 140-156 are the hole cells (peer, duck, tail_up, peek): the lowest point of the cat in each is the ground line, and the host sinks that line below the face. Cells 157-166 are the idle visit to a spinning widget (bat, watch, flick). The pointer is the mouse: no mouse frames.",
+  "animations": [
+    {
+      "name": "walk",
+      "first": 0,
+      "frames": 16,
+      "fps": 32,
+      "speed": 63.636,
+      "note": "calm 4-beat lateral-sequence walk; frames are chosen by distance travelled (stride = speed * frames / fps cell pt)"
+    },
+    {
+      "name": "run",
+      "first": 16,
+      "frames": 8,
+      "fps": 42,
+      "speed": 227.273,
+      "note": "trot (diagonal pairs) when it hurries; same distance-locked rule"
+    },
+    {
+      "name": "stalk",
+      "first": 24,
+      "frames": 8,
+      "fps": 21,
+      "speed": 36.364,
+      "note": "slow low creep toward the pointer; same distance-locked rule"
+    },
+    {
+      "name": "pounce",
+      "first": 32,
+      "frames": 12,
+      "fps": 10,
+      "note": "notice, crouch x2, wiggle x2, launch pushes, flight x2, landing x2, settle x2; timing: POUNCE_TIMING. Pounce frame 12 (the early push) is the cell of animation pounce_push"
+    },
+    {
+      "name": "sit",
+      "first": 44,
+      "frames": 12,
+      "fps": 4,
+      "note": "0-3 tail sway loop, 4-6 slow blink, 7 ears turned front, 8 ears turned back, 9-11 tail flick"
+    },
+    {
+      "name": "loaf",
+      "first": 56,
+      "frames": 11,
+      "fps": 3,
+      "note": "0-2 breathing, 3-5 slow blink, 6 ears front, 7 ears back, 8-10 tail flick"
+    },
+    {
+      "name": "groom",
+      "first": 67,
+      "frames": 9,
+      "fps": 5,
+      "note": "0 settled, 1 paw lifts, 2-3 lick, 4-6 wipe the face, 7 back to the mouth, 8 lowering"
+    },
+    {
+      "name": "stretch",
+      "first": 76,
+      "frames": 8,
+      "fps": 5,
+      "note": "0 lean, 1-3 front-down stretch (2-3 yawn), 4 rise, 5-6 rear leg stretch, 7 settle"
+    },
+    {
+      "name": "nap",
+      "first": 84,
+      "frames": 9,
+      "fps": 4,
+      "note": "0-2 curling in (loaf, half, curled), 3-6 breathing, 7-8 ear twitch; reversed to get up"
+    },
+    {
+      "name": "pounce_push",
+      "first": 93,
+      "frames": 1,
+      "fps": 10,
+      "note": "pounce frame 12: the early push; stored in the spare cell after nap so no other cell index shifts"
+    },
+    {
+      "name": "side",
+      "first": 94,
+      "frames": 16,
+      "fps": 32,
+      "speed": 63.636,
+      "anchor_pt": [
+        50,
+        29
+      ],
+      "note": "walk cycle on a vertical edge (rig turned 90 degrees clockwise: edge on the left at anchor x, back to the right, head down); same stride as walk"
+    },
+    {
+      "name": "corner",
+      "first": 110,
+      "frames": 4,
+      "fps": 4,
+      "anchors_pt": [
+        [
+          106,
+          74
+        ],
+        [
+          106,
+          74
+        ],
+        [
+          106,
+          52
+        ],
+        [
+          106,
+          26
+        ]
+      ],
+      "note": "top edge to side edge, one cell per phase: 0 arrive and look ahead, 1 look down over the corner, 2 front paws over, body bending, 3 hind paws at the corner, body on the wall. Each cell has its own anchor: the corner point where the top edge meets the side edge. The cat is above the top edge and right of the side edge; the sole lines are y = anchor y (top) and x = anchor x (side)."
+    },
+    {
+      "name": "ride_notice",
+      "first": 114,
+      "frames": 2,
+      "fps": 4,
+      "note": "0 looks up at the pointer (head tilted, ears up), 1 gathers (rump up, chest low); feet planted at the pounce's x"
+    },
+    {
+      "name": "ride_hop",
+      "first": 116,
+      "frames": 4,
+      "fps": 10,
+      "anchor_pt": [
+        85,
+        16
+      ],
+      "note": "hop up to the pointer: 0 push-off, 1 rising, 2 apex with paws open, 3 catch (paws closed on the pointer). The box is moved on a ballistic arc so that org_pt follows it. Cell 3 hangs from anchor_pt. org_pt is each cell's body centre, the point the host moves along the hop arc and the point the sprite turns about in a fall",
+      "org_pt": [
+        [
+          85.31,
+          65.01
+        ],
+        [
+          84.0,
+          58.0
+        ],
+        [
+          78.5,
+          52.71
+        ],
+        [
+          83.08,
+          47.03
+        ]
+      ]
+    },
+    {
+      "name": "ride_dangle",
+      "first": 120,
+      "frames": 4,
+      "fps": 6,
+      "anchor_pt": [
+        85,
+        16
+      ],
+      "note": "hanging by the front paws, body vertical, head up, belly toward +x: 0 straight, 1 hind legs swung toward the belly, 2 toward the back, 3 gritting a hard pull. The sprite swings about anchor_pt (the front paws on the pointer). org_pt is each cell's body centre, the point the host moves along the hop arc and the point the sprite turns about in a fall",
+      "org_pt": [
+        [
+          82.48,
+          52.12
+        ],
+        [
+          82.48,
+          52.12
+        ],
+        [
+          82.48,
+          52.12
+        ],
+        [
+          82.48,
+          52.12
+        ]
+      ]
+    },
+    {
+      "name": "ride_release",
+      "first": 124,
+      "frames": 1,
+      "fps": 6,
+      "anchor_pt": [
+        85,
+        16
+      ],
+      "note": "the grip slips: paws spread, mouth open, tail puffed; same anchor_pt as the dangle. org_pt is each cell's body centre, the point the host moves along the hop arc and the point the sprite turns about in a fall",
+      "org_pt": [
+        [
+          86.68,
+          54.12
+        ]
+      ]
+    },
+    {
+      "name": "ride_twist",
+      "first": 125,
+      "frames": 6,
+      "fps": 12,
+      "pivot_pt": [
+        85,
+        66
+      ],
+      "feet_dy_pt": 38,
+      "note": "mid-air righting twist in profile, about pivot_pt: 0 on its back, head turns first (1), then the front (2-3), then the hind end (4), 5 feet down with legs reaching for the ground (contact when the pivot is feet_dy_pt above the floor)"
+    },
+    {
+      "name": "ride_land",
+      "first": 131,
+      "frames": 3,
+      "fps": 8,
+      "note": "landing on its feet: 0 impact squash, 1 recover, 2 stand dazed; ground line 104 like every standing cell"
+    },
+    {
+      "name": "ride_shake",
+      "first": 134,
+      "frames": 6,
+      "fps": 12,
+      "note": "shake off: head and body whip left and right, ears flapping, 5 settles"
+    },
+    {
+      "name": "peer",
+      "first": 140,
+      "frames": 3,
+      "fps": 4,
+      "note": "0 lean over the edge, 1 peering down, 2 a sniff with the tail up; the pose before a hop (stretch-style rig, ground line y 104)"
+    },
+    {
+      "name": "duck",
+      "first": 143,
+      "frames": 5,
+      "fps": 10,
+      "note": "head-first dive, nose turning down 8 to 66 degrees; the lowest point of the cat is the ground line y 104, the host sinks that line below the face and hides the cat by depth; drawn at rig scale 0.82 to fit the turned cat in the cell, so draw it at size x size_mult to match the pounce cells",
+      "size_mult": 1.366
+    },
+    {
+      "name": "tail_up",
+      "first": 148,
+      "frames": 4,
+      "fps": 6,
+      "note": "only the tail, root on the ground line (x 85, y 106), a swish; the rest of the cat is below the face"
+    },
+    {
+      "name": "peek",
+      "first": 152,
+      "frames": 5,
+      "fps": 4,
+      "note": "head and shoulders with both paws on the rim (ground line y 104 is the rim): 0-1 rising, 2 half-closed, 3 closed, 4 open again with an ear flick"
+    },
+    {
+      "name": "bat",
+      "first": 157,
+      "frames": 4,
+      "fps": 8,
+      "note": "sitting up, one forepaw bats: 0 up-reach cocked, 1 up-reach tap, 2 side-swipe wound back, 3 side-swipe through; paw tips are BAT_PAW in art/make_cat.py"
+    },
+    {
+      "name": "watch",
+      "first": 161,
+      "frames": 3,
+      "fps": 3,
+      "note": "sitting up on its haunches watching something spin: head follows from upper left, up, upper right"
+    },
+    {
+      "name": "flick",
+      "first": 164,
+      "frames": 3,
+      "fps": 6,
+      "note": "satisfied: eyes shut, tail whips up and over (loop 0-1-2)"
+    }
+  ]
+}
