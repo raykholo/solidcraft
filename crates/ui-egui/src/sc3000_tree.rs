@@ -61,10 +61,10 @@ pub fn builtin(name: &str) -> Option<Shape> {
 
 /// The anchors in the tree snapshot's own units (longest side 2, centred), from `anchors.json`.
 pub const PERCH: [f64; 3] = [0.0, 0.0, 1.0];
-pub const DOOR: [f64; 3] = [0.0, -0.51948, 0.15584];
-pub const HOOK: [f64; 3] = [0.27273, 0.0, 0.83117];
-/// One model millimetre in those units: the tree is 77 mm tall, its longest side, so half of it is 38.5 mm.
-pub const MM: f64 = 1.0 / 38.5;
+pub const DOOR: [f64; 3] = [0.0, -0.66667, -0.03667];
+pub const HOOK: [f64; 3] = [0.35, 0.0, 0.84];
+/// One model millimetre in those units: the tree is 60 mm tall, its longest side, so half of it is 30 mm.
+pub const MM: f64 = 1.0 / 30.0;
 /// The door faces Front: -Y.
 pub const DOOR_NORMAL: [f64; 3] = [0.0, -1.0, 0.0];
 
