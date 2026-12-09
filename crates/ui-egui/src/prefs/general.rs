@@ -212,10 +212,13 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::scenario::publish_target("prefs:dialog_first_letter_buttons", first_letter.rect);
         });
         ui_kit::settings_section(ui, "community", tr!(app, "prefs.community"), |ui| {
-            let locked = app.policy.locks("show_donate_button");
-            let donate = crate::policy::row(ui, locked, |ui| setting::show_donate_button(app, ui))
-                .backing_on_hover_text(tr!(app, "prefs.show_donate_button_help"));
-            crate::scenario::publish_target("prefs:show_donate_button", donate.rect);
+            // SolidCraft 3000 has no Donate button, so no switch for it.
+            if !cfg!(feature = "sc3000") {
+                let locked = app.policy.locks("show_donate_button");
+                let donate = crate::policy::row(ui, locked, |ui| setting::show_donate_button(app, ui))
+                    .backing_on_hover_text(tr!(app, "prefs.show_donate_button_help"));
+                crate::scenario::publish_target("prefs:show_donate_button", donate.rect);
+            }
             let locked = app.policy.locks("show_discord_button");
             let discord = crate::policy::row(ui, locked, |ui| setting::show_discord_button(app, ui))
                 .backing_on_hover_text(tr!(app, "prefs.show_discord_button_help"));
