@@ -3243,6 +3243,7 @@ fn draw_page(app: &mut SolveApp, ui: &mut egui::Ui, index: usize, t: &Tokens) {
                 ui_kit::checkbox(ui, app.tr_by_id(key), &mut checked);
                 ui.ctx().data_mut(|d| d.insert_temp(id, checked));
             }
+            crate::sc3000_cat::settings(app, ui);
         }
         PAGE_GENERAL => general::show(app, ui),
         PAGE_APPEARANCE => interface::appearance(app, ui),

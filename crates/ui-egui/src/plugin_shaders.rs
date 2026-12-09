@@ -321,6 +321,10 @@ pub(crate) fn folder_of(app: &SolveApp, key: &str) -> Option<String> {
     if let Some(dir) = app.session.plugin_state.plugins_dir() {
         paths.push(dir.join(plugin).to_string_lossy().into_owned());
     }
+    // Packages compiled into the app come after any installed copy of the same id.
+    paths.extend(
+        crate::builtin_plugins::packages().iter().filter(|package| package.id == plugin).map(|package| crate::builtin_plugins::folder(package.id)),
+    );
     paths.into_iter().find(|path| manifest(path).is_ok_and(|m| m.id == plugin && m.shaders.iter().any(|s| s.id == shader)))
 }
 
@@ -329,11 +333,15 @@ pub(crate) fn manifest(folder: &str) -> Result<solidcraft_engine::plugin::Manife
     let dir = std::path::Path::new(folder);
     let name = dir.file_name().and_then(|n| n.to_str()).ok_or("a plugin folder needs a name")?;
     let path = dir.join("plugin.json");
-    let size = std::fs::metadata(&path).map_err(|e| format!("plugin.json: {e}"))?.len();
-    if size > solidcraft_engine::plugin::MAX_MANIFEST_BYTES as u64 {
-        return Err("plugin.json: too large".into());
-    }
-    let bytes = std::fs::read(&path).map_err(|e| format!("plugin.json: {e}"))?;
+    let bytes = if let Some(built_in) = crate::builtin_plugins::read(&path, solidcraft_engine::plugin::MAX_MANIFEST_BYTES) {
+        built_in.map_err(|e| format!("plugin.json: {e}"))?
+    } else {
+        let size = std::fs::metadata(&path).map_err(|e| format!("plugin.json: {e}"))?.len();
+        if size > solidcraft_engine::plugin::MAX_MANIFEST_BYTES as u64 {
+            return Err("plugin.json: too large".into());
+        }
+        std::fs::read(&path).map_err(|e| format!("plugin.json: {e}"))?
+    };
     solidcraft_engine::plugin::parse_package_manifest(&bytes, name, dir).map_err(|e| e.to_string())
 }
 
@@ -363,6 +371,9 @@ pub(crate) fn shown(key: &str) -> &str {
 
 /// Reads one file of at most `max` bytes.
 fn read_file(path: &std::path::Path, max: usize) -> Result<Vec<u8>, String> {
+    if let Some(built_in) = crate::builtin_plugins::read(path, max) {
+        return built_in;
+    }
     let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
     let size = std::fs::metadata(path).map_err(|e| format!("{name}: {e}"))?.len();
     if size > max as u64 {
@@ -432,11 +443,18 @@ pub(crate) fn load_placed(
         .collect::<Result<Vec<_>, _>>()?;
     if shader.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay {
         let atlas = if let Some(name) = &shader.atlas {
-            let root = dir.canonicalize().map_err(|e| e.to_string())?;
-            let path = dir.join(name).canonicalize().map_err(|e| format!("{name}: {e}"))?;
-            if !path.starts_with(&root) {
-                return Err(format!("{name}: atlas leaves the plugin package"));
-            }
+            // A package compiled into the app has no folder to resolve.
+            let built_in = crate::builtin_plugins::owns(dir);
+            let path = if built_in {
+                dir.join(name)
+            } else {
+                let root = dir.canonicalize().map_err(|e| e.to_string())?;
+                let path = dir.join(name).canonicalize().map_err(|e| format!("{name}: {e}"))?;
+                if !path.starts_with(&root) {
+                    return Err(format!("{name}: atlas leaves the plugin package"));
+                }
+                path
+            };
             let bytes = read_file(&path, 4 * 1024 * 1024)?;
             // Up to the documented ceiling or this device's texture limit, whichever is smaller.
             solidcraft_engine::plugin::shader::decode_atlas_within(&bytes, limit).map_err(|e| format!("{name}: {e} on this graphics card"))?
