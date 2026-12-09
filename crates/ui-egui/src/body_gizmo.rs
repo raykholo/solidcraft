@@ -76,6 +76,9 @@ struct Raster {
     /// Triangle index per sample ([`NONE`]: empty).
     tri: Vec<u32>,
     shade: Vec<f32>,
+    /// Per sample, the highlight the view's key light adds (grey levels, 0 to 1; built-in navigators only,
+    /// else zero).
+    spec: Vec<f32>,
     /// Visible edge pieces: the edge's index and its ends, in samples.
     edges: Vec<(usize, [f64; 2], [f64; 2])>,
 }
@@ -96,15 +99,48 @@ impl Raster {
     }
 }
 
+/// The model view's body lighting for a surface of unit normal `n` seen along `back` (toward the eye), as the
+/// viewport's fragment shader computes it (`lit_color` in `crates/viewport-gpu/shaders/viewport.wgsl`, the plain
+/// branch): the colour is multiplied by `k = 0.42 + 0.38 diff + 0.25 fill` (a key light along
+/// `normalize(0.8 back + (-0.3, 0.2, 0.6))` and an eye fill), then the highlight `0.25 (n.h)^40`, h the half
+/// vector of key and eye, is added to every channel; all in sRGB values, clamped at 1. Returns `(k, highlight)`.
+fn model_light(n: Vec3, back: Vec3) -> (f32, f32) {
+    let v = back.normalized().unwrap_or(Vec3::Z);
+    let key = (v * 0.8 + Vec3::new(-0.3, 0.2, 0.6)).normalized().unwrap_or(v);
+    let diff = n.dot(key).max(0.0);
+    let fill = n.dot(v).max(0.0);
+    let half = (key + v).normalized().unwrap_or(v);
+    let spec = n.dot(half).max(0.0).powf(40.0) * 0.25;
+    ((0.42 + 0.38 * diff + 0.25 * fill) as f32, spec as f32)
+}
+
+/// SolidCraft 3000's built-in navigators are drawn as the model view draws their bodies: lit as it lights them,
+/// never faded into the view.
+fn is_builtin(shape: &Shape) -> bool {
+    #[cfg(feature = "sc3000")]
+    return shape.builtin.is_some();
+    #[cfg(not(feature = "sc3000"))]
+    {
+        let _ = shape;
+        false
+    }
+}
+
 /// Orthographic view of `mesh` along `cam`, its bounding sphere filling `side` samples.
 fn raster(mesh: &Mesh, cam: &Camera, side: usize) -> Raster {
+    raster_lit(mesh, cam, side, false)
+}
+
+/// [`raster`], the faces lit as the model view lights bodies when `model` ([`model_light`]) and by how squarely
+/// they meet the eye otherwise.
+fn raster_lit(mesh: &Mesh, cam: &Camera, side: usize, model: bool) -> Raster {
     let side = side.clamp(1, MAX_PIXELS * SS);
     let n = side * side;
-    let mut out = Raster { side, depth: vec![f64::NEG_INFINITY; n], tri: vec![NONE; n], shade: vec![0.0; n], edges: Vec::new() };
+    let mut out = Raster { side, depth: vec![f64::NEG_INFINITY; n], tri: vec![NONE; n], shade: vec![0.0; n], spec: vec![0.0; n], edges: Vec::new() };
     let Some(view) = View::new(mesh, cam, side) else { return out };
     let back = view.basis.2;
     // The face shading: a face square to the eye is the full face colour, an edge-on one 72 %.
-    let shade = |n: Vec3| 0.72 + 0.28 * n.dot(back).clamp(0.0, 1.0) as f32;
+    let shade = |n: Vec3| -> (f32, f32) { if model { model_light(n, back) } else { (0.72 + 0.28 * n.dot(back).clamp(0.0, 1.0) as f32, 0.0) } };
     let limit = (side - 1) as f64;
     for (i, t) in mesh.triangles.iter().enumerate() {
         let Some(p) = mesh.tri(t) else { continue };
@@ -113,7 +149,7 @@ fn raster(mesh: &Mesh, cam: &Camera, side: usize) -> Raster {
         if normal.dot(back) <= 0.0 {
             continue;
         }
-        let lit: [f32; 3] = std::array::from_fn(|j| {
+        let lit: [(f32, f32); 3] = std::array::from_fn(|j| {
             shade(t.get(j).and_then(|v| mesh.normals.get(*v as usize)).copied().filter(|v| v.dot(normal) > 0.0).unwrap_or(normal))
         });
         let [a, b, c] = p.map(|v| view.project(v));
@@ -138,7 +174,8 @@ fn raster(mesh: &Mesh, cam: &Camera, side: usize) -> Raster {
                 if out.depth.get(s).is_some_and(|d| z > *d) {
                     out.depth[s] = z;
                     out.tri[s] = u32::try_from(i).unwrap_or(NONE);
-                    out.shade[s] = w0 as f32 * lit[0] + w1 as f32 * lit[1] + w2 as f32 * lit[2];
+                    out.shade[s] = w0 as f32 * lit[0].0 + w1 as f32 * lit[1].0 + w2 as f32 * lit[2].0;
+                    out.spec[s] = w0 as f32 * lit[0].1 + w1 as f32 * lit[1].1 + w2 as f32 * lit[2].1;
                 }
             }
         }
@@ -261,8 +298,8 @@ fn face_colour(shape: &Shape, face: Option<u32>, look: &Look) -> Color32 {
                 let k = look.lift;
                 return rgb(own.r().saturating_add(k), own.g().saturating_add(k), own.b().saturating_add(k));
             }
-            // Idle, it fades into the view as the axes does.
-            if look.active { own } else { own.lerp_to_gamma(background, 0.55) }
+            // Idle, it fades into the view as the axes does; SolidCraft 3000's built-in navigators never fade.
+            if look.active || is_builtin(shape) { own } else { own.lerp_to_gamma(background, 0.55) }
         }
     }
 }
@@ -272,7 +309,12 @@ fn face_colour(shape: &Shape, face: Option<u32>, look: &Look) -> Color32 {
 fn compose(r: &Raster, shape: &Shape, look: &Look) -> egui::ColorImage {
     let mesh = &shape.mesh;
     let px = r.side / SS;
-    let dim = |c: Color32, s: f32| rgb((f32::from(c.r()) * s) as u8, (f32::from(c.g()) * s) as u8, (f32::from(c.b()) * s) as u8);
+    // The colour times the shade, plus the highlight (grey levels), clamped.
+    let dim = |c: Color32, s: f32, add: f32| {
+        let level = |v: u8| (f32::from(v) * s + add).clamp(0.0, 255.0) as u8;
+        rgb(level(c.r()), level(c.g()), level(c.b()))
+    };
+    let highlights = look.texture == NavigatorTexture::Modeled;
     let mut colours: std::collections::HashMap<Option<u32>, Color32> = std::collections::HashMap::new();
     let mut pixels = Vec::with_capacity(px * px);
     for y in 0..px {
@@ -285,7 +327,8 @@ fn compose(r: &Raster, shape: &Shape, look: &Look) -> egui::ColorImage {
                     let face = mesh.tri_face.get(tri as usize).copied();
                     let base = *colours.entry(face).or_insert_with(|| face_colour(shape, face, look));
                     let flat = face.is_some() && face == look.hovered && look.texture == NavigatorTexture::Themed;
-                    let colour = if flat { base } else { dim(base, r.shade.get(i).copied().unwrap_or(1.0)) };
+                    let add = if highlights { r.spec.get(i).copied().unwrap_or(0.0) * 255.0 } else { 0.0 };
+                    let colour = if flat { base } else { dim(base, r.shade.get(i).copied().unwrap_or(1.0), add) };
                     for (acc, v) in sum.iter_mut().zip([colour.r(), colour.g(), colour.b(), 255]) {
                         *acc += f32::from(v);
                     }
@@ -380,7 +423,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, shown: cra
         .and_then(|mut cell| {
             if !cell.as_ref().is_some_and(|k| (k.shape, k.basis) == key && k.side == side) {
                 let texture = cell.take().and_then(|k| k.texture);
-                let raster = raster(mesh, &cam, side);
+                let raster = raster_lit(mesh, &cam, side, is_builtin(&shape));
                 let faces = face_samples(&raster, mesh);
                 *cell = Some(Cache { shape: key.0, basis: key.1, side, raster, faces, look: None, texture });
             }
@@ -415,8 +458,8 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, shown: cra
                 for (_, a, b) in cache.raster.edges.iter().filter(|(e, _, _)| of_hovered(*e) == lit) {
                     let edge = match texture {
                         NavigatorTexture::Themed => t.navigator_border,
-                        // Idle, the model's edges fade into the view with its faces.
-                        NavigatorTexture::Modeled if active => view.body_edge,
+                        // Idle, the model's edges fade into the view with its faces (not SolidCraft 3000's built-in ones).
+                        NavigatorTexture::Modeled if active || is_builtin(&shape) => view.body_edge,
                         NavigatorTexture::Modeled => view.body_edge.lerp_to_gamma(view.viewport_top, 0.55),
                     };
                     painter.line_segment([to_screen(*a), to_screen(*b)], Stroke::new(1.0, if lit { hover_outline } else { edge }));
@@ -521,6 +564,63 @@ mod tests {
         assert!(raster(&shape.mesh, &bad, 16).tri.iter().all(|t| *t == NONE));
         let empty = raster(&Mesh::default(), &Camera::default(), 16);
         assert!(empty.tri.iter().all(|t| *t == NONE) && empty.edges.is_empty());
+    }
+
+    /// SolidCraft 3000: a built-in navigator is lit as the model view lights bodies (`lit_color` in
+    /// `crates/viewport-gpu/shaders/viewport.wgsl`: k = 0.42 + 0.38 diff + 0.25 fill, plus 0.25 (n.h)^40), whatever the
+    /// pointer does, and never fades.
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn sc3000_builtin_shading_is_the_model_view_formula() {
+        let unit = |x: f64, y: f64, z: f64| Vec3::new(x, y, z).normalized().unwrap();
+        // A face square to the eye (n = back = +z): key (-0.3, 0.2, 1.4)/1.44568, diff 0.96842, fill 1.
+        let (k, spec) = model_light(Vec3::Z, Vec3::Z);
+        assert!((k - 1.037_992).abs() < 1e-5 && (spec - 0.181_806).abs() < 1e-5, "square to the eye: {k} {spec}");
+        // A face at 45 degrees to the eye: diff 0.58583, fill 0.70711, no highlight.
+        let (k, spec) = model_light(unit(1.0, 0.0, 1.0), Vec3::Z);
+        assert!((k - 0.801_227).abs() < 1e-5 && spec < 1e-6, "at 45 degrees: {k} {spec}");
+        // The front face seen from front, right and top: the grey the model view shows for a white face (167).
+        let (k, spec) = model_light(unit(0.0, -1.0, 0.0), unit(1.0, -1.0, 1.0));
+        assert!((k - 0.654_346).abs() < 1e-5 && spec < 1e-9, "iso front: {k} {spec}");
+        assert_eq!((255.0 * k) as u8, 166);
+        // The cube's raster carries exactly that per sample, and its pixels are the face colour so lit, idle too.
+        let shape = crate::sc3000_tree::builtin(crate::sc3000_tree::CUBE).expect("the cube loads");
+        assert!(is_builtin(&shape));
+        let cam = Camera::default();
+        let r = raster_lit(&shape.mesh, &cam, 128, true);
+        let mut seen = 0;
+        for (i, t) in r.tri.iter().enumerate() {
+            if *t == NONE {
+                continue;
+            }
+            let p = shape.mesh.tri(&shape.mesh.triangles[*t as usize]).unwrap();
+            let n = (p[1] - p[0]).cross(p[2] - p[0]).normalized().unwrap();
+            let (k, spec) = model_light(n, cam.back());
+            assert!((r.shade[i] - k).abs() < 2e-3 && (r.spec[i] - spec).abs() < 2e-3, "sample {i}: {} {} against {k} {spec}", r.shade[i], r.spec[i]);
+            seen += 1;
+        }
+        assert!(seen > 1000, "{seen} samples");
+        let t = Tokens::light();
+        let look = Look {
+            hovered: None,
+            texture: NavigatorTexture::Modeled,
+            active: false,
+            colours: [t.navigator_face, t.navigator_hover, t.body, t.viewport_top],
+            lift: 0,
+        };
+        let img = compose(&r, &shape, &look);
+        let px = r.side / SS;
+        let top = |x: usize, y: usize| -> bool {
+            (0..SS).all(|j| (0..SS).all(|i| r.at(x * SS + i, y * SS + j).and_then(|t| shape.mesh.tri_face.get(t).copied()) == Some(1)))
+        };
+        let (x, y) = (0..px).flat_map(|y| (0..px).map(move |x| (x, y))).find(|(x, y)| top(*x, *y)).expect("the cyan top shows");
+        let [cr, cg, cb] = shape.colour_of(Some(1)).expect("the top has its own colour");
+        let (k, spec) = model_light(Vec3::Z, cam.back());
+        let want = |c: u8| (f32::from(c) * k + spec * 255.0).clamp(0.0, 255.0);
+        let got = img.pixels[y * px + x];
+        for (g, c) in [(got.r(), cr), (got.g(), cg), (got.b(), cb)] {
+            assert!((f32::from(g) - want(c)).abs() <= 2.0, "idle top pixel {got:?} against the model view's {} {} {}", want(cr), want(cg), want(cb));
+        }
     }
 
     #[test]
