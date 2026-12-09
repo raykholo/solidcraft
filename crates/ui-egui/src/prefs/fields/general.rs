@@ -81,8 +81,8 @@ macro_rules! general_preferences {
             /// The Discord button at the status bar's right end; the × on it turns it off.
             show_discord_button: bool = true, PAGE_GENERAL => check_id("prefs.show_discord_button");
             /// The Donate button (Ko-fi) at the status bar's right end. The button's × turns it off; the Help
-            /// menu, About and the start page keep their link.
-            show_donate_button: bool = true, PAGE_GENERAL => check_id("prefs.show_donate_button");
+            /// menu, About and the start page keep their link. Off and never drawn in SolidCraft 3000.
+            show_donate_button: bool = !cfg!(feature = "sc3000"), PAGE_GENERAL => check_id("prefs.show_donate_button");
             /// Show Home on an ordinary empty launch and after closing the last design.
             show_home_on_startup: bool = true, PAGE_GENERAL;
             /// Slicers that can load a file into the window that is already open do so (default on).
