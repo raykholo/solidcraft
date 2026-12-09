@@ -244,7 +244,7 @@ fn visible_edges(mesh: &Mesh, view: &View, r: &Raster) -> Vec<(usize, [f64; 2], 
 /// normal faces the eye), 5 hook.x, 6 hook.y, 7 spare.
 #[cfg(feature = "sc3000")]
 fn sc3000_anchors(mesh: &Mesh, cam: &Camera, side: usize, image: Rect, step: f32) -> Option<[f32; 8]> {
-    use crate::sc3000_tree::{DOOR, DOOR_NORMAL, HOOK, PERCH};
+    use crate::sc3000_tree::{DOOR, DOOR_NORMAL, HOOK, MM, PERCH};
     let view = View::new(mesh, cam, side)?;
     let at = |p: [f64; 3]| {
         let (x, y, _) = view.project(Vec3::new(p[0], p[1], p[2]));
@@ -253,7 +253,11 @@ fn sc3000_anchors(mesh: &Mesh, cam: &Camera, side: usize, image: Rect, step: f32
     };
     let (perch, door, hook) = (at(PERCH), at(DOOR), at(HOOK));
     let facing = Vec3::new(DOOR_NORMAL[0], DOOR_NORMAL[1], DOOR_NORMAL[2]).dot(view.basis.2) > 0.0;
-    Some([perch.0, perch.1, door.0, door.1, f32::from(u8::from(facing)), hook.0, hook.1, 0.0])
+    // Slot 7: view points per model millimetre along screen-vertical (world Z's projected length), so the
+    // cat's size and the post follow the tree steadily while the view turns.
+    let above = at([PERCH[0], PERCH[1], PERCH[2] + MM]);
+    let zu = (perch.1 - above.1).abs();
+    Some([perch.0, perch.1, door.0, door.1, f32::from(u8::from(facing)), hook.0, hook.1, zu])
 }
 
 /// What the faces are painted with: the hovered face, the texture, and the colours used.
