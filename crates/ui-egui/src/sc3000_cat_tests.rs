@@ -169,6 +169,7 @@ fn the_switch_is_on_the_page_and_turns_the_cat_on_and_off() {
     assert!(crate::scenario::rect_of("sc3000_cat:size").is_some(), "the size slider shows while the cat is on");
     set_on(&mut h.app, false, false);
     assert!(!is_on(&h.app));
+    crate::scenario::clear_handles();
     let mut output = crate::test_support::frame(
         &ctx,
         egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() },
