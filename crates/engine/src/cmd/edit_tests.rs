@@ -4863,16 +4863,13 @@ fn undo_feature_ids_are_not_reused() {
 }
 
 #[test]
-fn undo_feature_ids_survive_redo_and_save() {
+fn undo_restores_the_saved_design_exactly_and_redo_keeps_the_id() {
     let mut s = Session::default();
     undo_feature_id_plane(&mut s, "A", 10);
+    let saved = s.doc.to_json();
     let b = undo_feature_id_plane(&mut s, "B", 20);
-    let next = s.doc.next_id;
     run(&mut s, "edit.undo", json!({}));
-    assert_eq!(s.doc.next_id, next);
-    let saved = solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap();
-    assert_eq!(saved.next_id, next);
+    assert_eq!(s.doc.to_json(), saved, "the counter is saved as it was");
     run(&mut s, "edit.redo", json!({}));
-    assert_eq!(s.doc.features.iter().find(|f| f.name == "B").unwrap().id, b);
-    assert_eq!(s.doc.next_id, next);
+    assert_eq!(s.doc.features.iter().find(|f| f.name == "B").map(|f| f.id), Some(b));
 }

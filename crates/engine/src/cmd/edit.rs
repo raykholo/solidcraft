@@ -515,10 +515,13 @@ fn go_to(s: &mut Session, mut snap: Snapshot, cmd: &str) -> Result<Snapshot> {
         }
     }
     snap.doc = Session::refreshed_sheet_fill_history_document(&s.doc, &snap.doc, snap.part, cmd)?;
-    // History restores items, but must never hand an abandoned item's id to a new item.
-    // Keep the allocation high-water mark while leaving restored feature ids unchanged.
-    if snap.doc.next_id < s.doc.next_id {
-        Arc::make_mut(&mut snap.doc).next_id = s.doc.next_id;
+    // The restored document is saved exactly as it was (its counter included), but a new feature
+    // must not take the id of one history left behind: references keyed by feature id (a drawing
+    // dimension's edge names) would read the new feature as the old one. The floor lives in the
+    // session's copy only, never in the file.
+    let floor = s.doc.next_id.max(s.doc.feature_id_floor.get());
+    if snap.doc.feature_id_floor.get() < floor {
+        Arc::make_mut(&mut snap.doc).feature_id_floor = solidcraft_doc::IdFloor::new(floor);
     }
     let same = Arc::ptr_eq(&s.doc, &snap.doc);
     let entering_sketch = s.active_sketch != snap.active_sketch;

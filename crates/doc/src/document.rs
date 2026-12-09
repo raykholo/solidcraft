@@ -6549,6 +6549,27 @@ pub fn is_counted_body_name(name: &str) -> bool {
     name.strip_prefix("Body").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<usize>().is_ok())
 }
 
+/// A session-only lower bound for new feature ids ([`Document::feature_id_floor`]). Every two
+/// floors are equal, so it never makes two designs differ.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IdFloor(u64);
+
+impl IdFloor {
+    pub fn new(floor: u64) -> Self {
+        IdFloor(floor)
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl PartialEq for IdFloor {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// The document.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
@@ -6602,6 +6623,11 @@ pub struct Document {
     pub marker: Option<usize>,
     #[serde(default)]
     pub next_id: u64,
+    /// The id no feature added in this session takes below: history (undo) restores `next_id`
+    /// as it was, so the counter alone would give a new feature an undone feature's id. Never
+    /// saved and never compared, so a restored design stays exactly what it was.
+    #[serde(skip)]
+    pub feature_id_floor: IdFloor,
     /// Body names the design used and must not use again: a name a `body.rename` freed (#4957).
     /// The design's own counter starts over at every evaluation, so without these a design that
     /// is evaluated again after a rename hands the freed name to the next body, and a script
@@ -7114,6 +7140,7 @@ impl Document {
             features: Vec::new(),
             marker: None,
             next_id: 1,
+            feature_id_floor: IdFloor::default(),
             reserved_body_names: Default::default(),
             components: Vec::new(),
             next_component_color_index: 0,
@@ -8074,7 +8101,7 @@ impl Document {
         if self.name_clash(&kind, &name) {
             return Err(DocError::Invalid(format!("another feature is called `{name}`")));
         }
-        let id = self.next_id.max(1);
+        let id = self.next_id.max(self.feature_id_floor.get()).max(1);
         self.next_id = id.checked_add(1).ok_or_else(|| DocError::Invalid("too many items in the design".into()))?;
         let f = Feature {
             id,
@@ -8121,7 +8148,7 @@ impl Document {
         self.check_form_pattern_order(&f.kind)?;
         crate::normalise_box_turn(&mut f.kind)?;
         if f.id == 0 {
-            f.id = self.next_id.max(1);
+            f.id = self.next_id.max(self.feature_id_floor.get()).max(1);
         } else if f.id > MAX_FEATURE_ID {
             return Err(DocError::Invalid(format!("feature id {} is out of range", f.id)));
         } else if self.feature(f.id).is_some() {
