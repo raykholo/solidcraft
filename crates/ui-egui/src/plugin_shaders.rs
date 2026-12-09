@@ -1256,7 +1256,7 @@ mod tests {
     #[test]
     fn a_click_on_a_listed_surface_is_not_the_sprites() {
         use solidcraft_ui_kit::overlay_edges::{Edge, kinds};
-        let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::new("menu"));
+        let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("menu"));
         let menu = Edge { rect: egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(80.0, 60.0)), kind: kinds::MENU, layer };
         assert!(super::on_host_edge(&[menu], egui::pos2(100.5, 130.0)), "its frame");
         assert!(super::on_host_edge(&[menu], egui::pos2(140.0, 130.0)), "its inside");

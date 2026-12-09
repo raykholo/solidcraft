@@ -994,6 +994,7 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
             key: "dot/dot".into(),
             sprites: vec![Sprite { rect: [corner.x, corner.y, 30.0, 30.0], show: true, clicks: true }],
             clicks: 0,
+            ..Default::default()
         };
         (h, at)
     }
