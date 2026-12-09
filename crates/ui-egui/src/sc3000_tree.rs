@@ -63,6 +63,8 @@ pub fn builtin(name: &str) -> Option<Shape> {
 pub const PERCH: [f64; 3] = [0.0, 0.0, 1.0];
 pub const DOOR: [f64; 3] = [0.0, -0.51948, 0.15584];
 pub const HOOK: [f64; 3] = [0.27273, 0.0, 0.83117];
+/// One model millimetre in those units: the tree is 77 mm tall, its longest side, so half of it is 38.5 mm.
+pub const MM: f64 = 1.0 / 38.5;
 /// The door faces Front: -Y.
 pub const DOOR_NORMAL: [f64; 3] = [0.0, -1.0, 0.0];
 
@@ -74,7 +76,7 @@ pub struct Tree {
     last: Option<(NavigatorStyle, Option<u64>)>,
     // values channel: the overlay values channel (not in this tree yet) sends these to the cat, in
     // slot order: 0 perch.x, 1 perch.y, 2 door.x, 3 door.y, 4 door_visible (1 or 0), 5 hook.x,
-    // 6 hook.y, 7 spare (0). Screen positions in view points, from the navigator's own camera and
+    // 6 hook.y, 7 zu (view points per model millimetre along screen-vertical). Screen positions in view points, from the navigator's own camera and
     // raster mapping; every slot is -1 when the tree is not drawn this frame.
     pub anchors: [f32; 8],
     /// Per flat face of the shape with this id: the snapped direction of its normal and its area.
@@ -506,7 +508,7 @@ mod tests {
         for (x, y) in [(a[0], a[1]), (a[2], a[3]), (a[5], a[6])] {
             assert!(outer.contains(Pos2::new(x, y)), "({x}, {y}) in {outer:?}");
         }
-        assert_eq!(a[7], 0.0);
+        assert!(a[7] > 0.0 && a[7] < 10.0, "slot 7: view points per model millimetre, {a:?}");
         // Seen from the front, right and top: the perch is above the door on screen, and the door shows.
         assert!(a[1] < a[3], "the perch is above the door on screen: {a:?}");
         assert_eq!(a[4], 1.0, "the door faces the viewer in the iso view");
