@@ -726,6 +726,8 @@ fn overlay_atlas_pixels_and_limits() {
     let mut large = Vec::new();
     image::codecs::png::PngEncoder::new(&mut large).write_image(&vec![0; 2049 * 4], 2049, 1, image::ExtendedColorType::Rgba8).unwrap();
     assert!(decode_atlas(&large).unwrap_err().contains("2048"));
+    assert_eq!(decode_atlas_within(&large, 4096).unwrap().0, [2049, 1], "a package the app ships may be larger");
+    assert!(decode_atlas_within(&large, 2048).unwrap_err().contains("2048"));
     for path in ["../cat.png", "/cat.png", "cat.jpg", "a/cat.png"] {
         let shader = serde_json::from_value(json!({"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1,"atlas":path})).unwrap();
         assert!(validate(&[shader]).is_err(), "{path}");

@@ -653,7 +653,7 @@ pub fn compile_with_frame(shader: &Shader, source: &str) -> Result<Compiled> {
     compile_inner(shader, source, true)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web-overlay"))]
 const OVERLAY_PATCHES: &[(&str, &str, &str)] = &[
     (
         "premultiplied colour",
@@ -677,7 +677,7 @@ const OVERLAY_PATCHES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web-overlay"))]
 fn overlay_prelude(shader: &Shader, prelude: &str) -> Result<String> {
     let mut prelude = prelude.to_string();
     for &(name, anchor, replacement) in OVERLAY_PATCHES {
@@ -691,7 +691,7 @@ fn overlay_prelude(shader: &Shader, prelude: &str) -> Result<String> {
     Ok(prelude)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "web-overlay")))]
 fn overlay_prelude(shader: &Shader, _prelude: &str) -> Result<String> {
     Err(refuse(shader, "overlay shaders require the desktop host"))
 }
@@ -961,7 +961,7 @@ pub fn validate_sprites(sprites: &[Sprite]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "web-overlay"))]
 const OVERLAY_PRELUDE: &str = r"
 @group(0) @binding(10) var sc_atlas: texture_2d<f32>;
 fn sc_atlas_sample(cell: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
@@ -1024,14 +1024,20 @@ impl FrameValues {
 
 /// Decode an atlas with strict encoded and decoded bounds before allocating pixels.
 pub fn decode_atlas(bytes: &[u8]) -> std::result::Result<([u32; 2], Vec<u8>), String> {
+    decode_atlas_within(bytes, 2048)
+}
+
+/// [`decode_atlas`] with another most pixels on a side: for packages the app itself ships, whose
+/// art is larger than a plugin's may be. A plugin's atlas is always held to [`decode_atlas`].
+pub fn decode_atlas_within(bytes: &[u8], side: u32) -> std::result::Result<([u32; 2], Vec<u8>), String> {
     use image::ImageDecoder;
     if bytes.len() > 4 * 1024 * 1024 {
         return Err("atlas exceeds 4 MiB".into());
     }
     let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| format!("atlas is not a valid PNG: {e}"))?;
     let (w, h) = decoder.dimensions();
-    if w == 0 || h == 0 || w > 2048 || h > 2048 {
-        return Err("atlas must be at most 2048 × 2048 pixels".into());
+    if w == 0 || h == 0 || w > side || h > side {
+        return Err(format!("atlas must be at most {side} × {side} pixels"));
     }
     let rgba = image::DynamicImage::from_decoder(decoder).map_err(|e| format!("atlas PNG: {e}"))?.into_rgba8();
     Ok(([w, h], rgba.into_raw()))

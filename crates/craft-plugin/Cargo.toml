@@ -12,6 +12,9 @@ workspace = true
 # Lets a test host stop the clock a call's time limit reads (`PluginHost::time_limit_clock_stopped`).
 # Enable it only as a dev-dependency.
 test-support = []
+# Compiles overlay shaders in the browser build too (they are refused there otherwise). Only the
+# SolidCraft 3000 web app turns it on, for its built-in overlay.
+web-overlay = []
 
 [dependencies]
 image = { workspace = true, features = ["jpeg"] }
