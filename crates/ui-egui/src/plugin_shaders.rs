@@ -1278,11 +1278,10 @@ mod tests {
         let frame = super::view_frame_values(&h.app, &h.ctx, view);
         assert!(frame.edge_count <= 16);
         let reach = view.expand(24.0);
-        for i in 0..frame.edge_count as usize {
-            let [x, y, w, hgt] = frame.edges[i];
-            let rect = egui::Rect::from_min_size(view.min + egui::vec2(x, y), egui::vec2(w, hgt));
+        for ([x, y, w, hgt], kind) in frame.edges.iter().zip(&frame.edge_kinds).take(frame.edge_count as usize) {
+            let rect = egui::Rect::from_min_size(view.min + egui::vec2(*x, *y), egui::vec2(*w, *hgt));
             assert!(reach.contains_rect(rect.shrink(0.01)), "{rect:?} is cut to the view grown by 24 points");
-            assert!(frame.edge_kinds[i] <= 3);
+            assert!(*kind <= 3);
         }
         h.app.preferences.overlay_shader.clear();
         h.frames(3);
