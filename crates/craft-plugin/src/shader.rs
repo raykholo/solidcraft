@@ -135,6 +135,10 @@ pub struct Shader {
     /// `fn idle_turn() -> f32` (`shaders@0.3`, `docs/plugin-shaders.md`). Overlays only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub idle_turn: bool,
+    /// An overlay that asks for the coarse depth picture of the model, `sc_depth`. It only gets
+    /// one while the person has turned on "Let it see the shape of the model" (`overlay_depth`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub depth: bool,
 }
 
 /// A panel shader's blur radius when its manifest names none.
@@ -231,6 +235,9 @@ pub fn validate(shaders: &[Shader]) -> Result<()> {
         }
         if shader.idle_turn && shader.kind != ShaderKind::Overlay {
             return Err(invalid(format!("{field}.idle_turn"), "only overlays may ask to turn the view while it is idle"));
+        }
+        if shader.depth && shader.kind != ShaderKind::Overlay {
+            return Err(invalid(format!("{field}.depth"), "only overlays may ask for the depth picture"));
         }
         if shader.textures.len() > MAX_TEXTURES {
             return Err(invalid(format!("{field}.textures"), format!("at most {MAX_TEXTURES} textures")));
@@ -644,6 +651,7 @@ fn host_functions(kind: ShaderKind) -> &'static [&'static str] {
 
 const NO_STATE_GRID: &str = "uses the state (ScStatePixel, sc_state), but its manifest has no state grid: add \"state\" to the shader";
 const NEEDS_IDLE_TURN: &str = "needs fn idle_turn() -> f32, since its manifest has \"idle_turn\": true";
+const NO_DEPTH: &str = "uses sc_depth, but its manifest does not ask for the depth picture: add \"depth\": true to the shader";
 const NEEDS_STATE: &str = "needs fn state(px: ScStatePixel) -> vec4<f32>, since its manifest has a state grid";
 
 fn refuse(shader: &Shader, reason: impl Into<String>) -> HostError {
@@ -728,6 +736,9 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
     let mut prelude = prelude.to_string();
     if shader.kind == ShaderKind::Overlay {
         prelude = overlay_prelude(shader, &prelude)?;
+        if shader.depth {
+            prelude.push_str(OVERLAY_DEPTH_PRELUDE);
+        }
     }
     if frame {
         let pointer = if matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) { "pointer" } else { "sc_pointer_unused" };
@@ -766,6 +777,8 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
             refuse(shader, NEEDS_STATE)
         } else if shader.state.is_none() && (e.message().contains("ScStatePixel") || e.message().contains("sc_state")) {
             refuse(shader, NO_STATE_GRID)
+        } else if !shader.depth && e.message().contains("sc_depth") {
+            refuse(shader, NO_DEPTH)
         } else {
             refuse(shader, format!("{}{}", at(e.location(&full)), e.message()))
         }
@@ -776,6 +789,9 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
     let mut host: BTreeSet<&str> = ["sc", "sc_clamp", "sc_repeat"].into_iter().chain(shader.textures.iter().map(|t| t.name.as_str())).collect();
     if shader.kind == ShaderKind::Overlay {
         host.extend(["sc_sprites", "sc_sprite", "sc_atlas"]);
+        if shader.depth {
+            host.insert("sc_depth");
+        }
     }
     if shader.kind == ShaderKind::Tint {
         host.extend(["sc_regions", "sc_tints"]);
@@ -1005,6 +1021,43 @@ fn sc_place_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x == n { sc_sprites[n] = ScSprite(vec4<f32>({idle}, 0.0, 0.0, 0.0), 0u, 0u); }
 }
 ";
+
+/// The binding of an overlay's `sc_depth`, after the sprite box (9) and the atlas (10).
+pub const DEPTH_BINDING: u32 = 11;
+
+/// The depth picture, declared only for an overlay whose manifest asks (`"depth": true`).
+const OVERLAY_DEPTH_PRELUDE: &str = r"
+@group(0) @binding(11) var sc_depth: texture_2d<f32>;
+";
+
+/// Texels of the depth picture each way for a view of `points` (width, height): one per 4 points,
+/// rounded up, at least 1 and at most `max` (the graphics card's texture size). A 1920 by 1080
+/// point view is 480 by 270.
+pub fn depth_size(points: [f32; 2], max: u32) -> [u32; 2] {
+    let side = |p: f32| if p.is_finite() && p > 0.0 { ((p / 4.0).ceil().min(f32::from(u16::MAX)) as u32).clamp(1, max.max(1)) } else { 1 };
+    [side(points[0]), side(points[1])]
+}
+
+/// One texel of the depth picture. `depth` is the visible model's distance there, `None` where
+/// there is no model (0); `near` and `far` are the nearest and farthest depth of this frame. The
+/// nearest model point is 1 (1/255), the farthest 255 (1.0), the rest in between, so the picture
+/// has no scale: the same part at any size gives the same bytes. A frame whose model is all at one
+/// depth is all 1. The depth picture's last render pass in `viewport-gpu` does the same sum.
+pub fn depth_byte(depth: Option<f32>, near: f32, far: f32) -> u8 {
+    let Some(depth) = depth.filter(|d| d.is_finite()) else { return 0 };
+    let span = far - near;
+    let t = if span.is_finite() && span > 0.0 { ((depth - near) / span).clamp(0.0, 1.0) } else { 0.0 };
+    1 + (t * 254.0 + 0.5) as u8
+}
+
+/// A whole frame's depth picture from each texel's depth (`None`: no model), normalised by its own
+/// nearest and farthest depth. All zero when no texel has a model.
+pub fn depth_bytes(depths: &[Option<f32>]) -> Vec<u8> {
+    let seen = || depths.iter().flatten().copied().filter(|d| d.is_finite());
+    let near = seen().fold(f32::INFINITY, f32::min);
+    let far = seen().fold(f32::NEG_INFINITY, f32::max);
+    depths.iter().map(|d| depth_byte(*d, near, far)).collect()
+}
 
 /// Frame values appended by `compile_with_frame` (or an overlay's `compile`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

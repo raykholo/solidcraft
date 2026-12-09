@@ -1732,6 +1732,7 @@ mod tests {
             shaders: Vec::new(),
             overlays: Vec::new(),
             idle_turn_overlays: Default::default(),
+            depth_overlays: Vec::new(),
             tints: Vec::new(),
             panels: Vec::new(),
             shader_settings: Default::default(),
