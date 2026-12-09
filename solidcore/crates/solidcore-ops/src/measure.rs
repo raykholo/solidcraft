@@ -3635,37 +3635,14 @@ pub fn placed_bodies_width(
     seeds: &[(&Body, crate::affine::Matrix)],
     direction: [f64; 3],
 ) -> Result<f64> {
-    let [x, y] = crate::affine::orthonormal_axes(direction, [0.0, 1.0, 0.0])?;
-    let [z, _] = crate::affine::frame_axes(y, x)?;
-    let query = [
-        [x[0], y[0], z[0], 0.0],
-        [x[1], y[1], z[1], 0.0],
-        [x[2], y[2], z[2], 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let mut bounds = Extent3d::default();
+    let query = solidcore::math::direction_query_frame(direction).ok_or(Error::Argument)?;
+    let mut boxes = Vec::with_capacity(seeds.len());
     for (body, frame) in seeds {
         let moved = body.copy()?;
         moved.transform(&crate::affine::then(frame, &query)?)?;
-        let (lo, hi) = moved.bounds()?;
-        bounds.add_point(Vec3::from_array(lo));
-        bounds.add_point(Vec3::from_array(hi));
+        boxes.push(moved.bounds()?);
     }
-    if !bounds.is_defined() {
-        return Err(Error::Argument);
-    }
-    crate::affine::extent_along(
-        bounds.min().to_array(),
-        bounds.max().to_array(),
-        &[
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ],
-        [1.0, 0.0, 0.0],
-    )
-    .map_err(|_| Error::Argument)
+    solidcore::math::boxes_width_along_x(boxes).ok_or(Error::Argument)
 }
 
 #[cfg(test)]

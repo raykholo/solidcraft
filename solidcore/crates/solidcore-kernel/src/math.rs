@@ -1136,6 +1136,49 @@ pub fn box_extent_along(
     }
 }
 
+/// Not upstream: the map into a frame whose X axis runs along `direction`, as a matrix whose
+/// columns are the frame's axes (`[[x0, y0, z0, 0], [x1, y1, z1, 0], [x2, y2, z2, 0], [0, 0, 0,
+/// 1]]`). `x` is `direction` made unit and `y` the unit axis nearest the world Y square to it;
+/// `z` completes the frame ([`Transform::orthonormal_frame`], [`Transform::frame_axes`]). `None`
+/// when `direction` is not finite or has no length.
+#[must_use]
+pub fn direction_query_frame(direction: [f64; 3]) -> Option<[[f64; 4]; 4]> {
+    let d = Vec3::from_array(direction);
+    if !finite3(d) {
+        return None;
+    }
+    let [x, y] = Transform::orthonormal_frame(d, Vec3::new(0.0, 1.0, 0.0)).ok()?;
+    let [z, _] = Transform::frame_axes(y, x)?;
+    Some([
+        [x.x, y.x, z.x, 0.0],
+        [x.y, y.y, z.y, 0.0],
+        [x.z, y.z, z.z, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+}
+
+/// Not upstream: how far the union of the boxes `(min, max)` (all in one frame) reaches along that
+/// frame's X axis: the boxes' [`crate::geom::extent3d::Extent3d`] union's
+/// [`box_extent_along`] the unit X direction. `None` for no box, or a box or extent not finite.
+#[must_use]
+pub fn boxes_width_along_x(boxes: impl IntoIterator<Item = ([f64; 3], [f64; 3])>) -> Option<f64> {
+    let mut bounds = crate::geom::extent3d::Extent3d::default();
+    for (lo, hi) in boxes {
+        bounds.add_point(Vec3::from_array(lo));
+        bounds.add_point(Vec3::from_array(hi));
+    }
+    if !bounds.is_defined() {
+        return None;
+    }
+    box_extent_along(
+        bounds.min(),
+        bounds.max(),
+        &Transform::default(),
+        Vec3::new(1.0, 0.0, 0.0),
+    )
+    .ok()
+}
+
 /// Not upstream: whether the outer direction `axis` runs along one of the own axes of a body
 /// placed by `placement` (so a box of the body is tight along it): the unit direction `axis` is
 /// in the body's own frame has a component of at least `1 - 1e-9` in size.
@@ -1740,6 +1783,22 @@ pub fn shorter_piece_middle_2d(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direction_query_frame_puts_the_direction_on_x_and_the_width_spans_the_union() {
+        let frame = direction_query_frame([0.0, 0.0, 2.0]).unwrap();
+        let x = [frame[0][0], frame[1][0], frame[2][0]];
+        assert!((x[0]).abs() < 1e-12 && (x[1]).abs() < 1e-12 && (x[2] - 1.0).abs() < 1e-12);
+        assert!(direction_query_frame([0.0; 3]).is_none());
+        assert!(direction_query_frame([f64::NAN, 0.0, 1.0]).is_none());
+        let boxes = [
+            ([0.0, 0.0, 0.0], [3.0, 1.0, 1.0]),
+            ([5.0, 0.0, 0.0], [7.0, 1.0, 1.0]),
+        ];
+        let width = boxes_width_along_x(boxes).unwrap();
+        assert!((width - 7.0).abs() < 1e-12, "{width}");
+        assert!(boxes_width_along_x([]).is_none());
+    }
 
     #[test]
     fn translation_between_brings_the_first_point_to_the_second() {
