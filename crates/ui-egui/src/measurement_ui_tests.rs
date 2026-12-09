@@ -875,12 +875,21 @@ fn measured_bottom_face_uses_selection_highlight() {
     h.app.run("solid.box", json!({"length":30,"width":40,"height":12,"body_name":"Box"})).unwrap();
     let st = crate::open_meshing::session_world(&h.app.session);
     let mesh = st.body("Box").unwrap().mesh();
-    let index = mesh.triangles.iter().zip(&mesh.tri_face).find_map(|(tri, face)| {
-        mesh.tri(tri)?.iter().all(|p| p.z.abs() < 1e-6).then_some(*face as usize)
-    }).unwrap();
+    let index = mesh
+        .triangles
+        .iter()
+        .zip(&mesh.tri_face)
+        .find_map(|(tri, face)| mesh.tri(tri)?.iter().all(|p| p.z.abs() < 1e-6).then_some(*face as usize))
+        .unwrap();
     let face = Sel::Face { body: "Box".into(), index, point: cad_values::Vec3::new(15., 20., 0.) };
     for view in ["top", "bottom"] {
         h.call("ui.view", json!({"view":view}));
+        h.app.dialog = None;
+        // Measure takes planes, so its open dialog draws the origin planes and axes through the
+        // model (`picking_plane`): that is the baseline the face must add nothing to.
+        h.app.session.selection.clear();
+        h.app.start("inspect.measure");
+        let bare = crate::viewport::build_highlight(&h.app);
         h.app.dialog = None;
         h.app.session.selection = vec![face.clone()];
         let ordinary = crate::viewport::build_highlight(&h.app);
@@ -888,11 +897,9 @@ fn measured_bottom_face_uses_selection_highlight() {
         assert!(h.app.session.selection.is_empty());
         assert_eq!(h.app.highlighted(), vec![face.clone()]);
         let measured = crate::viewport::build_highlight(&h.app);
-        let vertices = |scene: &crate::gpu::GpuScene| {
-            scene.blocks.iter().flat_map(|b| b.bytes.vertices.iter().copied()).collect::<Vec<_>>()
-        };
+        let vertices = |scene: &crate::gpu::GpuScene| scene.blocks.iter().flat_map(|b| b.bytes.vertices.iter().copied()).collect::<Vec<_>>();
         assert!(!vertices(&ordinary).is_empty(), "{view}: face is in GPU feedback");
         assert_eq!(vertices(&measured), vertices(&ordinary), "{view}: same depth-tested face fill");
-        assert!(measured.overlay.is_empty(), "{view}: no foreground face fill");
+        assert_eq!(measured.overlay, bare.overlay, "{view}: the measured face adds nothing drawn over the model");
     }
 }
