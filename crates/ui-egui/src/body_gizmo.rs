@@ -203,6 +203,23 @@ fn visible_edges(mesh: &Mesh, view: &View, r: &Raster) -> Vec<(usize, [f64; 2], 
     out
 }
 
+/// SolidCraft 3000: where the cat tree's perch, door and hook are on screen (view points), as the
+/// raster maps the body: slots 0 perch.x, 1 perch.y, 2 door.x, 3 door.y, 4 door visible (the door's
+/// normal faces the eye), 5 hook.x, 6 hook.y, 7 spare.
+#[cfg(feature = "sc3000")]
+fn sc3000_anchors(mesh: &Mesh, cam: &Camera, side: usize, image: Rect, step: f32) -> Option<[f32; 8]> {
+    use crate::sc3000_tree::{DOOR, DOOR_NORMAL, HOOK, PERCH};
+    let view = View::new(mesh, cam, side)?;
+    let at = |p: [f64; 3]| {
+        let (x, y, _) = view.project(Vec3::new(p[0], p[1], p[2]));
+        let screen = image.min + vec2(x as f32 * step, y as f32 * step);
+        (screen.x, screen.y)
+    };
+    let (perch, door, hook) = (at(PERCH), at(DOOR), at(HOOK));
+    let facing = Vec3::new(DOOR_NORMAL[0], DOOR_NORMAL[1], DOOR_NORMAL[2]).dot(view.basis.2) > 0.0;
+    Some([perch.0, perch.1, door.0, door.1, f32::from(u8::from(facing)), hook.0, hook.1, 0.0])
+}
+
 /// What the faces are painted with: the hovered face, the texture, and the colours used.
 #[derive(Clone, Copy, PartialEq)]
 struct Look {
@@ -414,6 +431,11 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, shown: cra
         crate::scenario::publish_handle(&format!("body_gizmo:face:{face}"), *at);
     }
     crate::scenario::publish_count("body_gizmo:faces", handles.len() as f64);
+    #[cfg(feature = "sc3000")]
+    if shape.builtin.is_some() {
+        let anchors = (shape.builtin == Some(crate::sc3000_tree::TREE)).then(|| sc3000_anchors(mesh, &cam, side, image, step)).flatten();
+        crate::sc3000_tree::drawn(app, &shape, anchors, &handles);
+    }
     crate::scenario::publish_count("axis_view_highlights", f64::from(u8::from(hovered.is_some())));
     if let Some(tri) = hovered {
         crate::scenario::publish_count("body_gizmo:hovered", f64::from(mesh.tri_face.get(tri).copied().unwrap_or_default()));
@@ -421,6 +443,9 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, shown: cra
         if ui.input(|i| i.pointer.primary_clicked())
             && let Some(normal) = shape.face_normal(tri)
         {
+            // SolidCraft 3000's built-in navigators look along the nearest of 26 directions.
+            #[cfg(feature = "sc3000")]
+            let normal = if shape.builtin.is_some() { crate::sc3000_tree::snap(normal) } else { normal };
             navigator_controls::navigate(app, None, Some(app.cam.to_frame(normal)), None, navigator_controls::custom_pivot(app));
         }
     }
