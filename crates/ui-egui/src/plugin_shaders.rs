@@ -192,7 +192,7 @@ pub(crate) fn overlay_click(app: &mut SolveApp, ui: &egui::Ui, response: &egui::
     let plain = response.clicked_by(egui::PointerButton::Primary) && ui.input(|i| i.modifiers.is_none());
     let Some(position) = response.interact_pointer_pos().filter(|p| view.contains(*p)) else { return false };
     let idle = overlay_can_click(app);
-    app.plugin_shaders.overlay_input.click(egui::pos2(position.x - view.min.x, position.y - view.min.y), plain, idle)
+    app.plugin_shaders.overlay_input.click((position - view.min).to_pos2(), plain, idle)
 }
 
 #[derive(Default)]
@@ -527,7 +527,8 @@ pub(crate) fn view_frame_values(app: &SolveApp, ctx: &egui::Context, view: egui:
         | (u32::from(over_ui) << 2)
         | (u32::from(!over_ui && frame.pointer[0] >= 0.0 && app.viewport.hover.is_some()) << 3);
     for (slot, rect) in frame.occupied.iter_mut().zip(rects.iter()) {
-        *slot = [rect.min.x - view.min.x, rect.min.y - view.min.y, rect.width(), rect.height()];
+        let offset = rect.min - view.min;
+        *slot = [offset.x, offset.y, rect.width(), rect.height()];
         frame.occupied_count += 1;
     }
     frame
@@ -1134,6 +1135,15 @@ mod tests {
         assert!(!input.click(inside, true, true));
         assert!(input.sprites.is_empty(), "invalid placement cannot leave a stale target");
         assert_eq!(input.clicks, 1);
+    }
+
+    #[test]
+    fn view_offsets_are_points_from_the_view_corner() {
+        let view = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(400.0, 300.0));
+        let rect = egui::Rect::from_min_size(egui::pos2(120.0, 70.0), egui::vec2(30.0, 40.0));
+        assert_eq!((egui::pos2(115.0, 75.0) - view.min).to_pos2(), egui::pos2(15.0, 25.0));
+        let offset = rect.min - view.min;
+        assert_eq!([offset.x, offset.y, rect.width(), rect.height()], [20.0, 20.0, 30.0, 40.0]);
     }
 
     #[test]
