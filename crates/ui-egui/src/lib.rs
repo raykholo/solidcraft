@@ -402,6 +402,8 @@ pub mod sc3000_helper;
 pub mod sc3000_round5;
 #[cfg(feature = "sc3000")]
 pub mod sc3000_support;
+#[cfg(feature = "sc3000")]
+pub mod sc3000_tree;
 mod scale_bar;
 pub mod scenario;
 pub(crate) mod scene_palette;
@@ -940,6 +942,10 @@ pub struct SolveApp {
     /// Whether the About window shows the parody's cloud version string.
     #[cfg(feature = "sc3000")]
     pub sc3000_odd_version: bool,
+    /// The parody's built-in view navigators (cat tree, cube): the default, the person's choice and
+    /// where the cat's anchors are on screen.
+    #[cfg(feature = "sc3000")]
+    pub sc3000_tree: sc3000_tree::Tree,
     /// Common panel foundation, internal opt-in; stays on the app across document tabs.
     pub(crate) panel_runtime: Option<panel_runtime::AppPanelRuntime>,
     /// Current immutable geometry while production content borrows the app.
@@ -1498,6 +1504,8 @@ impl SolveApp {
             sc3000_drawing_pdf: false,
             #[cfg(feature = "sc3000")]
             sc3000_odd_version: false,
+            #[cfg(feature = "sc3000")]
+            sc3000_tree: Default::default(),
             panel_runtime: None,
             ui_runtime: modules::runtime(),
             module_presentation: Default::default(),
@@ -2034,6 +2042,10 @@ impl SolveApp {
                 obj.insert(key, value);
             }
         }
+        #[cfg(feature = "sc3000")]
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("sc3000_navigator".into(), self.sc3000_tree.stored());
+        }
         // A setting the organization's policy sets is saved with the person's own value.
         policy::keep_own(self, &mut v);
         v.to_string()
@@ -2150,6 +2162,11 @@ impl SolveApp {
         if v.pointer("/preferences/navigator_style").and_then(Value::as_str) == Some("cube") {
             let note = tr!(self, "ui.navigator.cube_removed").to_string();
             self.set_status(note, false);
+        }
+        #[cfg(feature = "sc3000")]
+        {
+            let (style, shape) = (self.preferences.navigator_style, self.view_gizmo.shape.as_ref().map(|s| s.id));
+            self.sc3000_tree.loaded(&v, style, shape);
         }
         // Before a design given at start opens: its paths follow the network preferences.
         prefs::sync_surface_analysis(self);
