@@ -6,7 +6,7 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 }
 
 fn edge(r: Rect, kind: u32) -> Edge {
-    Edge { rect: r, kind, layer: LayerId::unique(Order::Middle, Id::unique(("edge", kind))) }
+    Edge { rect: r, kind, layer: LayerId::new(Order::Middle, Id::unique(("edge", kind))) }
 }
 
 /// Whether `p` is more than `FRAME` points inside `outline`.
@@ -101,7 +101,7 @@ fn frame(ctx: &Context, body: impl FnMut(&Context)) -> egui::FullOutput {
 #[test]
 fn nothing_is_kept_or_drawn_without_an_overlay() {
     let ctx = crate::test_support::context();
-    let layer = LayerId::unique(Order::Middle, Id::unique("panel"));
+    let layer = LayerId::new(Order::Middle, Id::unique("panel"));
     let out = frame(&ctx, |ctx| record(ctx, layer, rect(10.0, 10.0, 100.0, 100.0), kinds::PANEL));
     assert!(out.shapes.is_empty(), "no band is drawn");
     frame(&ctx, |ctx| assert!(edges(ctx).is_empty()));
@@ -110,8 +110,8 @@ fn nothing_is_kept_or_drawn_without_an_overlay() {
 #[test]
 fn edges_are_the_previous_frames_topmost_first_and_lapse() {
     let ctx = crate::test_support::context();
-    let low = LayerId::unique(Order::Middle, Id::unique("low"));
-    let high = LayerId::unique(Order::Foreground, Id::unique("high"));
+    let low = LayerId::new(Order::Middle, Id::unique("low"));
+    let high = LayerId::new(Order::Foreground, Id::unique("high"));
     let paint = |ctx: &Context| {
         enable(ctx, None);
         record(ctx, low, rect(10.0, 10.0, 100.0, 100.0), kinds::PANEL);
@@ -138,7 +138,7 @@ fn edges_are_the_previous_frames_topmost_first_and_lapse() {
 #[test]
 fn a_band_is_drawn_after_each_surface_only_once_the_overlay_has_a_picture() {
     let ctx = crate::test_support::context();
-    let layer = LayerId::unique(Order::Middle, Id::unique("bar"));
+    let layer = LayerId::new(Order::Middle, Id::unique("bar"));
     let view = rect(0.0, 0.0, 500.0, 400.0);
     let texture = TextureId::Managed(7);
     let without = frame(&ctx, |ctx| {
