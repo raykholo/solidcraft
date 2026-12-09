@@ -2438,15 +2438,15 @@ fn saved_symmetric_thicken_skin_names_survive_a_copy_and_reopen() {
 /// An inner copy suffix belongs to the source face; only the outer one is an instance.
 #[test]
 fn saved_symmetric_thicken_skin_names_nested_copy() {
-    let mut doc = symmetric_thicken_skin_copy().doc;
+    let mut doc = (*symmetric_thicken_skin_copy().doc).clone();
     doc.features.truncate(3);
     let mut s = Session::new(doc);
     run(&mut s, "solid.move", json!({"bodies": ["Body1"], "angle": "90 deg", "copy": true}));
     run(&mut s, "surface.thicken", json!({"bodies": ["Body1 (2)"], "thickness": "3 mm", "symmetric": true, "body_name": "Nested"}));
     run(&mut s, "solid.move", json!({"bodies": ["Nested"], "angle": "90 deg", "copy": true}));
-    let copy = s.doc.features[3].id.0;
-    let thicken = s.doc.features[4].id.0;
-    let outer = s.doc.features[5].id.0;
+    let copy = s.doc.features[3].id;
+    let thicken = s.doc.features[4].id;
+    let outer = s.doc.features[5].id;
     for (body, suffix) in [("Nested", String::new()), ("Nested (2)", format!("@F{outer}.1"))] {
         let mut saved: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
         saved["features"].as_array_mut().unwrap().push(json!({
