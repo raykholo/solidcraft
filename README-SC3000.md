@@ -49,6 +49,9 @@ The parody note is English until the app starts, then follows the app's language
   the notice repeats at most once an hour and stores no history on disk.
 - Preferences has a “SolidCraft 3000 Cloud” page. Its toggles affect only their
   own checkmarks for the current session.
+- A ginger cat, built in as a plugin, walks over the view and chases your pointer; click it to shoo it off.
+  It is on in a new profile, switches off under Preferences › SolidCraft 3000 Cloud, and sits still when the
+  system asks for reduced motion. It needs WebGPU: on WebGL2 it stays off.
 
 ## Phone verification
 
