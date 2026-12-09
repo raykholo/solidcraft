@@ -7459,6 +7459,8 @@ fn same_but_features(a: &Document, b: &Document) -> bool {
         kernel,
         // The names of deleted features change only with the features.
         deleted_feature_names: _,
+        // A session-only floor for new feature ids, never saved: it only keeps ids unique.
+        feature_id_floor: _,
     } = a;
     *plugin_data == b.plugin_data
         && *markup_images == b.markup_images
