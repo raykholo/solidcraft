@@ -623,4 +623,43 @@ mod tests {
         let commands = crate::dialogs::apply_commands(&harness.app, harness.app.dialog.as_ref().unwrap()).unwrap();
         assert!(StraightPreview::default().compute(&harness.app, &commands, Colors::from_tokens(&solidcraft_theme::Tokens::get())).is_none());
     }
+
+    #[test]
+    fn infinite_construction_lines_stay_out_of_the_profile_and_the_preview() {
+        let mut harness = Harness::new();
+        harness.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
+        harness.app.run("sketch.rectangle.two_point", json!({"p0":[0.,0.],"p1":[10.,10.]})).unwrap();
+        harness.app.run("sketch.circle.center", json!({"center":[30,5],"diameter":6})).unwrap();
+        // Infinite lines through the profile and tangent to the circle; each line type flipped on
+        // top of the infinite one as the report's log did.
+        for (command, at) in [("sketch.construction_line.horizontal", [0., 5.]), ("sketch.construction_line.horizontal", [0., 8.]), ("sketch.construction_line.vertical", [5., 0.])] {
+            harness.app.run(command, json!({"at":at})).unwrap();
+        }
+        let ids: Vec<String> = harness.app.session.model.state().sketches[0].sketch.curves.iter().filter(|c| c.infinite).map(|c| c.id.clone()).collect();
+        assert_eq!(ids.len(), 3);
+        harness.app.run("sketch.construction", json!({"curves":ids,"value":true})).unwrap();
+        harness.app.run("sketch.finish", json!({})).unwrap();
+        let sketch = harness.app.session.model.state().sketches[0].clone();
+        assert_eq!(sketch.profiles.len(), 2, "the rectangle and the circle only");
+        let index = sketch
+            .profiles
+            .iter()
+            .position(|profile| profile.region.outer.segs.iter().all(|segment| matches!(segment, Seg2::Line { .. })))
+            .unwrap();
+        for profile in &sketch.profiles {
+            let size = profile.region.outer.segs.iter().flat_map(|s| [s.start(), s.end()]).fold(0.0_f64, |m, p| m.max(p.x.abs()).max(p.y.abs()));
+            assert!(size <= 40., "a profile reaches {size} mm from the origin");
+        }
+        harness.app.session.selection = vec![Sel::Profile { sketch: sketch.feature, index }];
+        harness.app.start("solid.extrude");
+        if let Kind::Extrude { distance, operation, auto_op, .. } = &mut harness.app.dialog.as_mut().unwrap().kind {
+            *distance = "2".into();
+            *operation = 0;
+            *auto_op = false;
+        }
+        let commands = crate::dialogs::apply_commands(&harness.app, harness.app.dialog.as_ref().unwrap()).unwrap();
+        let scene =
+            StraightPreview::default().compute(&harness.app, &commands, Colors::from_tokens(&solidcraft_theme::Tokens::get())).unwrap().unwrap();
+        assert!((mesh_volume(&scene.scene) - 200.).abs() < 1e-5, "the preview is the rectangle only");
+    }
 }
