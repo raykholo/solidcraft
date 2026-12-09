@@ -1,0 +1,6 @@
+solidcraft-ui-egui plugin_overlay
+craft-plugin shader
+solidcraft-ui-egui plugin_shaders
+solidcraft-engine the_documented_shader_examples_compile
+solidcraft-engine overlay_atlas
+solidcraft-ui-egui overlay_atlas
