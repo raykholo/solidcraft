@@ -106,6 +106,8 @@ pub struct Plugin {
     pub shaders: Vec<(String, String)>,
     /// Its optional view overlays (shaders@0.3).
     pub overlays: Vec<(String, String)>,
+    /// The keys (as in `overlays`) of the overlays whose manifest asks to turn the view while idle.
+    pub idle_turn_overlays: std::collections::BTreeSet<String>,
     /// Its tints for the ribbon and panels (`shaders@0.2`), as `shaders`.
     pub tints: Vec<(String, String)>,
     /// Its panel shaders (`shaders@0.2`), as `shaders`.
@@ -196,6 +198,7 @@ fn check(m: Manifest, folder: &str) -> Result<Plugin, String> {
         swatches: Default::default(),
         shaders: Vec::new(),
         overlays: Vec::new(),
+        idle_turn_overlays: Default::default(),
         tints: Vec::new(),
         panels: Vec::new(),
         shader_settings: Default::default(),
@@ -295,6 +298,12 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
     plugin.approval = approval;
     plugin.shaders = shaders;
     plugin.overlays = overlays;
+    plugin.idle_turn_overlays = parsed
+        .shaders
+        .iter()
+        .filter(|s| s.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay && s.idle_turn)
+        .map(|s| format!("{}/{}", plugin.id, s.id))
+        .collect();
     plugin.tints = tints;
     plugin.panels = panels;
     plugin.shader_settings = shader_settings;
@@ -1197,6 +1206,7 @@ fn plugin_settings(app: &mut SolveApp, ui: &mut egui::Ui, plugin: &Plugin, on: b
     }
     let label = tr!(app, "prefs.background_shader").to_owned();
     let overlay_label = tr!(app, "prefs.overlay_shader").to_owned();
+    let idle_label = tr!(app, "prefs.overlay_idle_turn").to_owned();
     let tint_label = tr!(app, "prefs.tint_shader").to_owned();
     let panel_label = tr!(app, "prefs.panel_shader").to_owned();
     ui.indent(("plugin_settings", &plugin.id), |ui| {
@@ -1228,6 +1238,10 @@ fn plugin_settings(app: &mut SolveApp, ui: &mut egui::Ui, plugin: &Plugin, on: b
                 }
                 if active {
                     shader_sliders(app, ui, plugin, key);
+                    if plugin.idle_turn_overlays.contains(key) {
+                        let response = crate::ui_kit::checkbox(ui, &idle_label, &mut app.preferences.overlay_idle_turn);
+                        crate::scenario::publish_target(&format!("prefs:overlay_idle_turn:{key}"), response.rect);
+                    }
                 }
             }
             for (key, name) in &plugin.tints {
@@ -2720,6 +2734,7 @@ mod tests {
             swatches: Default::default(),
             shaders: Vec::new(),
             overlays: Vec::new(),
+            idle_turn_overlays: Default::default(),
             tints: Vec::new(),
             panels: Vec::new(),
             shader_settings: Default::default(),

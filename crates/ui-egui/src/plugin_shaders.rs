@@ -147,6 +147,9 @@ pub(crate) struct OverlayInput {
     pub(crate) key: String,
     pub(crate) sprites: Vec<solidcraft_engine::plugin::shader::Sprite>,
     pub(crate) clicks: u32,
+    /// The overlay's last answer to `idle_turn`, in degrees a second (0: none, or not asked for),
+    /// read back a frame late like the placement (`crate::idle_turn`).
+    pub(crate) idle_turn: f32,
 }
 
 impl OverlayInput {
@@ -204,6 +207,8 @@ pub(crate) struct State {
     pub(crate) overlay_input: OverlayInput,
     /// The chosen view overlay, loading or drawn (`crate::plugin_overlay`).
     pub(crate) overlay: crate::plugin_overlay::State,
+    /// The view turning while nobody is at the app (`crate::idle_turn`).
+    pub(crate) idle_turn: crate::idle_turn::IdleTurn,
     loading: Option<(String, Pending)>,
     active: Option<Active>,
     /// The key that failed, so it is not tried again every frame; a new choice clears it.
@@ -1123,6 +1128,7 @@ mod tests {
             key: "demo/dot".into(),
             sprites: vec![Sprite { rect: [10.0, 20.0, 30.0, 40.0], show: true, clicks: true }],
             clicks: 0,
+            idle_turn: 0.0,
         };
         let inside = egui::pos2(15.0, 25.0);
         assert!(!input.click(inside, false, true), "drags, modifiers and other buttons pass through");

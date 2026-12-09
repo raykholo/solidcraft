@@ -131,6 +131,10 @@ pub struct Shader {
     /// One package PNG used by overlay sprites.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atlas: Option<String>,
+    /// An overlay that may turn the view slowly while nobody is at the app, by way of its
+    /// `fn idle_turn() -> f32` (`shaders@0.3`, `docs/plugin-shaders.md`). Overlays only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub idle_turn: bool,
 }
 
 /// A panel shader's blur radius when its manifest names none.
@@ -224,6 +228,9 @@ pub fn validate(shaders: &[Shader]) -> Result<()> {
             && (shader.kind != ShaderKind::Overlay || !plain_file(atlas, &["png"]))
         {
             return Err(invalid(format!("{field}.atlas"), "only overlays may name one lowercase .png file"));
+        }
+        if shader.idle_turn && shader.kind != ShaderKind::Overlay {
+            return Err(invalid(format!("{field}.idle_turn"), "only overlays may ask to turn the view while it is idle"));
         }
         if shader.textures.len() > MAX_TEXTURES {
             return Err(invalid(format!("{field}.textures"), format!("at most {MAX_TEXTURES} textures")));
@@ -636,6 +643,7 @@ fn host_functions(kind: ShaderKind) -> &'static [&'static str] {
 }
 
 const NO_STATE_GRID: &str = "uses the state (ScStatePixel, sc_state), but its manifest has no state grid: add \"state\" to the shader";
+const NEEDS_IDLE_TURN: &str = "needs fn idle_turn() -> f32, since its manifest has \"idle_turn\": true";
 const NEEDS_STATE: &str = "needs fn state(px: ScStatePixel) -> vec4<f32>, since its manifest has a state grid";
 
 fn refuse(shader: &Shader, reason: impl Into<String>) -> HostError {
@@ -687,7 +695,8 @@ fn overlay_prelude(shader: &Shader, prelude: &str) -> Result<String> {
         }
         prelude = prelude.replace(anchor, replacement);
     }
-    prelude.push_str(OVERLAY_PRELUDE);
+    // The answer to `idle_turn` is the last element of the placement buffer, after the sprites.
+    prelude.push_str(&OVERLAY_PRELUDE.replace("{idle}", if shader.idle_turn { "idle_turn()" } else { "0.0" }));
     Ok(prelude)
 }
 
@@ -747,6 +756,8 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
         let in_host = e.location(&full).is_some_and(|l| l.line_number as usize > lines);
         if in_host && e.message().contains(function) {
             refuse(shader, needs)
+        } else if in_host && shader.idle_turn && e.message().contains("idle_turn") {
+            refuse(shader, NEEDS_IDLE_TURN)
         } else if in_host && shader.state.is_some() && e.message().contains("state") {
             refuse(shader, NEEDS_STATE)
         } else if shader.state.is_none() && (e.message().contains("ScStatePixel") || e.message().contains("sc_state")) {
@@ -976,7 +987,9 @@ struct ScSpritePixel { uv: vec2<f32>, position: vec2<f32>, index: u32, }
 @group(1) @binding(0) var<storage, read_write> sc_sprites: array<ScSprite>;
 @compute @workgroup_size(1)
 fn sc_place_main(@builtin(global_invocation_id) id: vec3<u32>) {
-    if id.x < min(arrayLength(&sc_sprites), 4u) { sc_sprites[id.x] = place(id.x); }
+    let n = arrayLength(&sc_sprites) - 1u;
+    if id.x < min(n, 4u) { sc_sprites[id.x] = place(id.x); }
+    if id.x == n { sc_sprites[n] = ScSprite(vec4<f32>({idle}, 0.0, 0.0, 0.0), 0u, 0u); }
 }
 ";
 

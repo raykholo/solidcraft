@@ -13,6 +13,7 @@ fn background(textures: &[&str]) -> Shader {
         blur: None,
         sprites: None,
         atlas: None,
+        idle_turn: false,
         state: None,
     }
 }
@@ -627,6 +628,31 @@ fn overlay_placement_and_frame_contract() {
     assert!(validate_sprites(&[Sprite { rect: [f32::NAN; 4], ..sprite }]).is_err());
     assert!(compile_with_frame(&tint_shader(), "fn tint(r: ScRegion) -> vec4<f32> { return vec4<f32>(sc.pointer,0.0,1.0); }").is_err());
     compile_with_frame(&tint_shader(), "fn tint(r: ScRegion) -> vec4<f32> { return vec4<f32>(sc.reduced_motion); }").unwrap();
+}
+
+#[test]
+fn an_overlay_asks_for_the_idle_turn_by_manifest_and_defines_idle_turn() {
+    let place = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(0.0, 0.0, 8.0, 8.0), 1u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0); }";
+    let asking = Shader { kind: ShaderKind::Overlay, sprites: Some(1), idle_turn: true, ..background(&[]) };
+    // Asked for but not defined: refused with the signature it needs.
+    let error = compile(&asking, place).unwrap_err().to_string();
+    assert!(error.contains("fn idle_turn() -> f32"), "{error}");
+    // Defined and asked for: the answer is written after the sprites.
+    let defined = format!("{place} fn idle_turn() -> f32 {{ return 20.0; }}");
+    let compiled = compile(&asking, &defined).unwrap();
+    assert!(compiled.wgsl.contains("idle_turn()"));
+    // Not asked for: the function, if the source has one, is never called, and the answer is 0.
+    let quiet = Shader { idle_turn: false, ..asking.clone() };
+    let compiled = compile(&quiet, &defined).unwrap();
+    assert!(!compiled.wgsl.contains("sc_sprites[n] = ScSprite(vec4<f32>(idle_turn()"));
+    compile(&quiet, place).unwrap();
+    // Only overlays may ask.
+    assert!(validate(&[Shader { idle_turn: true, ..background(&[]) }]).is_err());
+    // The manifest key round-trips, and is left out when off.
+    let shaders = json!([{"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1,"idle_turn":true}]);
+    let parsed = manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],"shaders":shaders})).unwrap();
+    assert!(parsed.shaders.iter().all(|s| s.idle_turn));
+    assert!(serde_json::to_value(&quiet).unwrap().get("idle_turn").is_none());
 }
 
 #[test]

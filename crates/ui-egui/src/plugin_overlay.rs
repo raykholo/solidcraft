@@ -227,7 +227,8 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
     let align = u64::from(device.limits().min_uniform_buffer_offset_alignment).max(1);
     let stride = (SPRITE_BYTES as u64).div_ceil(align) * align;
     let boxes = buffer("sc_plugin_overlay_boxes", stride * (MAX_SPRITES as u64 + 1), wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
-    let placed_bytes = (sprites * SPRITE_BYTES) as u64;
+    // The sprites, then one more element: the answer to `idle_turn` (its first float).
+    let placed_bytes = ((sprites + 1) * SPRITE_BYTES) as u64;
     let placed = buffer("sc_plugin_overlay_placed", placed_bytes, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
     let readback = buffer("sc_plugin_overlay_read", placed_bytes, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
     let placed_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -404,7 +405,7 @@ fn frame(
         pass.set_pipeline(&gpu.place);
         pass.set_bind_group(0, bind, &[0]);
         pass.set_bind_group(1, &gpu.placed_group, &[]);
-        pass.dispatch_workgroups(gpu.sprites as u32, 1, 1);
+        pass.dispatch_workgroups(gpu.sprites as u32 + 1, 1, 1);
     }
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -426,7 +427,7 @@ fn frame(
             pass.draw(0..6, 0..1);
         }
     }
-    let bytes = (gpu.sprites * SPRITE_BYTES) as u64;
+    let bytes = ((gpu.sprites + 1) * SPRITE_BYTES) as u64;
     if place {
         encoder.copy_buffer_to_buffer(&gpu.placed, 0, &gpu.readback, 0, bytes);
     }
@@ -441,17 +442,21 @@ fn frame(
     })
 }
 
-/// The placement read back, once it is: `None` while it is still on its way, `Some(None)` when
-/// it could not be read.
-fn collect(device: &wgpu::Device, gpu: &Gpu, flight: &Arc<Mutex<Option<bool>>>) -> Option<Option<Vec<Sprite>>> {
+/// The placement read back, once it is, with the answer to `idle_turn` (degrees a second, 0 when
+/// the shader has none): `None` while it is still on its way, `Some(None)` when it could not be read.
+fn collect(device: &wgpu::Device, gpu: &Gpu, flight: &Arc<Mutex<Option<bool>>>) -> Option<Option<(Vec<Sprite>, f32)>> {
     let _ = device.poll(wgpu::PollType::Poll);
     let done = (*flight.lock().unwrap_or_else(PoisonError::into_inner))?;
     if !done {
         return Some(None);
     }
-    let bytes = (gpu.sprites * SPRITE_BYTES) as u64;
+    let bytes = ((gpu.sprites + 1) * SPRITE_BYTES) as u64;
     let sprites = match gpu.readback.slice(..bytes).get_mapped_range() {
-        Ok(view) => Some(sprites_from(&view)),
+        Ok(view) => {
+            let (placed, rest) = view.split_at(gpu.sprites * SPRITE_BYTES);
+            let idle = rest.get(..4).and_then(|w| <[u8; 4]>::try_from(w).ok()).map_or(0.0, f32::from_le_bytes);
+            Some((sprites_from(placed), idle))
+        }
         Err(_) => None,
     };
     gpu.readback.unmap();
@@ -554,12 +559,15 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         Some(result)
     });
     match collected {
-        Some(Some(sprites)) => {
+        Some(Some((sprites, idle))) => {
             if let Err(error) = shader::validate_sprites(&sprites) {
                 fail(app, &shader, &error.to_string());
                 return;
             }
             app.plugin_shaders.overlay_input.sprites = sprites;
+            // Only a shader whose manifest asked for the idle turn is ever turned for.
+            let asked = app.plugin_shaders.overlay.active.as_ref().is_some_and(|a| a.shader.idle_turn);
+            app.plugin_shaders.overlay_input.idle_turn = if asked { crate::idle_turn::clamp_speed(idle) } else { 0.0 };
         }
         Some(None) => {
             fail(app, &shader, "its placement could not be read back");
@@ -748,7 +756,7 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         for _ in 0..200 {
             device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(30)) }).unwrap();
             if let Some(read) = collect(device, gpu, flight) {
-                return read;
+                return read.map(|(sprites, _)| sprites);
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -777,6 +785,35 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         assert_eq!(at(5, 5), vec![0, 0, 0, 0], "outside it");
         assert_eq!(at(40, 30), vec![0, 0, 0, 0], "just right of it");
         assert_eq!(at(20, 60), vec![0, 0, 0, 0], "just below it");
+    }
+
+    /// `idle_turn` is evaluated with the placement and read back with it, a frame late; a shader
+    /// that does not ask has its answer read as 0.
+    #[test]
+    fn the_idle_turn_answer_is_read_back_with_the_placement() {
+        let Some((_, device, queue)) = crate::gpu::offscreen_device() else { return };
+        let source = format!("{DOT}\nfn idle_turn() -> f32 {{ return 20.0; }}");
+        for (asked, expected) in [(true, 20.0_f32), (false, 0.0)] {
+            let mut loaded = loaded(&source);
+            loaded.shader.idle_turn = asked;
+            loaded.wgsl = shader::compile_with_frame(&loaded.shader, &source).unwrap().wgsl;
+            let mut gpu = build(&device, &queue, &loaded).unwrap();
+            let texture = target(&device);
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let flight = frame(&device, &queue, &mut gpu, &view, &uniforms(), &[], [64.0, 64.0], false, true).expect("a placement started");
+            let mut read = None;
+            for _ in 0..200 {
+                device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(30)) }).unwrap();
+                read = collect(&device, &gpu, &flight);
+                if read.is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let (sprites, idle) = read.expect("read back").expect("readable");
+            assert_eq!(sprites.len(), 1, "the idle answer is not a sprite");
+            assert_eq!(idle, expected);
+        }
     }
 
     #[test]
