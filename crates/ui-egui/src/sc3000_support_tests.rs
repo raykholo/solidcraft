@@ -84,11 +84,11 @@ fn every_discord_link_and_documentation_open_community_support_and_no_page() {
         h.frames(3);
         h.step(&json!({"click":{"handle":"home:discord"}})).unwrap();
     });
-    // Ko-fi is not a support link: it still opens its real page.
+    // SolidCraft 3000 has no Donate link: the start page lists none, and nothing opened a page.
     h.app.help.sc3000_support.close();
     h.frames(2);
-    h.step(&json!({"click":{"handle":"home:kofi"}})).unwrap();
-    assert_eq!(h.take_opened(), ["https://ko-fi.com/bherbruck"]);
+    assert!(h.step(&json!({"click":{"handle":"home:kofi"}})).is_err(), "no Donate link on the start page");
+    assert!(h.take_opened().is_empty());
     assert!(!h.app.help.sc3000_support.open);
 }
 
