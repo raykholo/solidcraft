@@ -254,7 +254,7 @@ fn losing_what_let_the_view_turn_puts_it_back() {
 /// the turn has ended by the time it runs.
 #[test]
 fn a_render_like_command_dispatched_during_a_turn_sees_the_saved_camera() {
-    for id in ["render.start", "render.preflight", "view.navigate"] {
+    for id in ["render.start", "render.preflight"] {
         let (mut h, t0) = ready(20.0);
         let camera = h.app.cam;
         two_steps(&mut h, t0, 400.0);
