@@ -354,6 +354,38 @@ fn joint_pose_future_body_is_not_an_input_of_an_earlier_wildcard_union() {
     assert_joint_only_moves(&mut s, "Other turn");
 }
 
+/// #28019: a part whose import check finished with an issue, as STEP-imported parts often do,
+/// still moves on its joint without evaluating anything again, once the check's findings are
+/// settled; and a joint move itself settles them.
+#[test]
+fn joint_pose_after_an_import_check_with_issues_evaluates_nothing_again() {
+    for refresh_first in [true, false] {
+        let mut s = joined_motion_part(PartAuthoring::InComponent, JoinSelection::Named);
+        unrelated_motion_rotor(&mut s);
+        let base = s.doc.features.iter().find(|f| f.name == "Base").map(|f| f.id).unwrap();
+        let end = s.model.running_import_check_for_tests(base);
+        end(vec![solidcraft_doc::kernel::ImportIssue {
+            kind: solidcraft_doc::kernel::IssueKind::NeedsRepair,
+            item: None,
+            part: "Part".into(),
+            paths: Vec::new(),
+            faces: 0,
+            times: 1,
+            detail: "solid 'Part': needs repair".into(),
+        }]);
+        assert!(s.model.has_pending_import_checks());
+        if refresh_first {
+            s.refresh();
+        } else {
+            let r = run(&mut s, "joint.drive", json!({"joint":"Turn","value":3,"quiet":true}));
+            assert_eq!(r["moved"], true, "{r}");
+        }
+        assert!(!s.model.has_pending_import_checks(), "refresh first: {refresh_first}: the finished check is still pending");
+        assert!(s.model.result(base).and_then(|r| r.warning.as_deref()).is_some_and(|w| w.contains("needs repair")));
+        assert_joint_only_moves(&mut s, "Turn");
+    }
+}
+
 #[test]
 fn joint_pose_empty_cache_keeps_unchanged_definition_results() {
     let mut s = joined_motion_part(PartAuthoring::RootThenTransfer, JoinSelection::Named);
