@@ -1918,6 +1918,15 @@ impl Body {
             }
     }
 
+    /// Whether this body is `source` where the rigid motion `m` puts it, read from the two records
+    /// alone: so it holds for a body moved in several steps or read from a file, and for none whose
+    /// shape was changed. `false` for a mesh body, and a matrix that is not a rigid motion.
+    pub fn is_moved_from(&self, source: &Body, m: &[[f64; 4]; 4]) -> bool {
+        !self.is_mesh()
+            && !source.is_mesh()
+            && crate::placement::Rigid::of_matrix(m).is_some_and(|motion| crate::placement::is_moved(&self.record, &source.record, &motion))
+    }
+
     /// Whether face `index`'s normal in its body is its surface's natural normal (its first
     /// oriented face's `forward`, the side the record walks it by).
     pub(crate) fn face_forward(&self, index: usize) -> bool {
@@ -2318,6 +2327,16 @@ impl Body {
                 (d <= tol).then_some((d, f))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// Each face's box, in face order ([`solidcore_ops::Body::face_boxes`]): a point further
+    /// than `r` from a face's box is further than `r` from the face by [`crate::point_closest`].
+    /// `None` for a mesh body, or one the kernel can't take or box.
+    pub fn face_boxes(&self) -> Option<Vec<Aabb3>> {
+        let form = self.ops_body()?;
+        let (ops, order) = &*form;
+        let boxes = ops.face_boxes(order).ok()?;
+        Some(boxes.into_iter().map(|[lo, hi]| Aabb3 { min: v3(lo), max: v3(hi) }).collect())
     }
 
     /// The face holding `p` within the body's modelling tolerance. Distances are to the exact
