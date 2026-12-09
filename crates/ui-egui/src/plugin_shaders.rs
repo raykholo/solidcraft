@@ -27,6 +27,8 @@ pub(crate) struct Loaded {
     /// One line for each chosen picture that was refused and replaced by the shipped one.
     pub(crate) notes: Vec<String>,
     pub(crate) state: Option<[u32; 2]>,
+    /// How an overlay's `place` was compiled to run (other kinds: compute, unused).
+    pub(crate) place: solidcraft_engine::plugin::shader::PlacePath,
 }
 
 pub(crate) type Pending = Arc<Mutex<Option<Result<Loaded, String>>>>;
@@ -366,6 +368,17 @@ fn read_file(path: &std::path::Path, max: usize) -> Result<Vec<u8>, String> {
 
 /// Reads and checks the chosen background off the window thread.
 pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, String>, limit: u32) -> Result<Loaded, String> {
+    load_placed(folder, key, pictures, limit, solidcraft_engine::plugin::shader::PlacePath::Compute)
+}
+
+/// [`load`], with an overlay compiled for the placement `path` the graphics card runs.
+pub(crate) fn load_placed(
+    folder: String,
+    key: String,
+    pictures: BTreeMap<String, String>,
+    limit: u32,
+    path: solidcraft_engine::plugin::shader::PlacePath,
+) -> Result<Loaded, String> {
     let manifest = manifest(&folder)?;
     let shader_id = key.split_once('/').map(|(_, s)| s).unwrap_or_default();
     let shader = manifest.shaders.iter().find(|s| s.id == shader_id).ok_or_else(|| format!("{key} is not in the plugin any more"))?;
@@ -373,7 +386,9 @@ pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, Strin
     let read = |file: &str, max: usize| read_file(&dir.join(file), max);
     let source = read(&shader.source, solidcraft_engine::plugin::shader::MAX_SOURCE_BYTES)?;
     let source = String::from_utf8(source).map_err(|_| format!("{} is not UTF-8 text", shader.source))?;
-    let compiled = if manifest.capabilities.iter().any(|cap| cap == "shaders@0.3") {
+    let compiled = if shader.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay {
+        solidcraft_engine::plugin::shader::compile_placed(shader, &source, path)
+    } else if manifest.capabilities.iter().any(|cap| cap == "shaders@0.3") {
         solidcraft_engine::plugin::shader::compile_with_frame(shader, &source)
     } else {
         solidcraft_engine::plugin::shader::compile(shader, &source)
@@ -418,11 +433,8 @@ pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, Strin
                 return Err(format!("{name}: atlas leaves the plugin package"));
             }
             let bytes = read_file(&path, 4 * 1024 * 1024)?;
-            let atlas = solidcraft_engine::plugin::shader::decode_atlas(&bytes)?;
-            if atlas.0.iter().any(|&side| side > limit) {
-                return Err(format!("{name}: atlas exceeds the device texture limit"));
-            }
-            atlas
+            // Up to the documented ceiling or this device's texture limit, whichever is smaller.
+            solidcraft_engine::plugin::shader::decode_atlas_within(&bytes, limit).map_err(|e| format!("{name}: {e} on this graphics card"))?
         } else {
             ([1, 1], vec![0; 4])
         };
@@ -436,7 +448,27 @@ pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, Strin
         textures,
         notes,
         state: shader.state.map(|s| [s.width, s.height]),
+        place: path,
     })
+}
+
+/// What an error scope reports, once it can: the app waits for it on the desktop, and in the
+/// browser, where the answer comes from the page after this returns and nothing may block, takes
+/// it only if it is already there (`None`: not known yet).
+pub(crate) fn settled<F: std::future::Future>(future: F) -> Option<F::Output> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Some(pollster::block_on(future))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut future = std::pin::pin!(future);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::future::Future::poll(future.as_mut(), &mut context) {
+            std::task::Poll::Ready(output) => Some(output),
+            std::task::Poll::Pending => None,
+        }
+    }
 }
 
 /// A picture's mip levels, at most `limit` on a side, down to 1×1.
@@ -891,7 +923,7 @@ fn build(rs: &egui_wgpu::RenderState, key: &str, loaded: Loaded) -> Result<Activ
     };
     let mut error = None;
     for scope in scopes.into_iter().rev() {
-        if let Some(e) = pollster::block_on(scope.pop()) {
+        if let Some(Some(e)) = settled(scope.pop()) {
             error = Some(e.to_string());
         }
     }
