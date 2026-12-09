@@ -3232,7 +3232,7 @@ fn rectangular_pattern_total_length_sends_and_reopens() {
     h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Block"})).unwrap();
     let mut d = Dialog::for_command(&h.app, "solid.pattern.rectangular").unwrap();
     d.inputs[0].items = vec![Sel::Body { name: "Block".into() }];
-    d.inputs[1].items = vec![Sel::Axis { name: "X".into() }];
+    d.inputs[1].items = vec![Sel::Axis { name: "X".into(), feature: None }];
     d.extra.insert("distance1".into(), json!("count_total"));
     if let Kind::PatternRect { count, extent, .. } = &mut d.kind {
         *count = "3".into();
