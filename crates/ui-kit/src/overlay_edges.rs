@@ -67,7 +67,7 @@ struct Ledger {
 }
 
 fn key(ctx: &Context) -> Id {
-    Id::new(("solidcraft_overlay_edges", ctx.viewport_id()))
+    Id::unique(("solidcraft_overlay_edges", ctx.viewport_id()))
 }
 
 fn recent(seen: u64, frame: u64) -> bool {
@@ -144,7 +144,7 @@ pub fn edges(ctx: &Context) -> Vec<Edge> {
     let rank = |layer: &LayerId| order.iter().position(|other| other == layer).map_or(0, |at| at + 1);
     // Later painted is higher within a layer, and a higher layer is above all of a lower one.
     let mut ranked: Vec<(usize, usize, Edge)> = found.drain(..).enumerate().map(|(index, edge)| (rank(&edge.layer), index, edge)).collect();
-    ranked.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+    ranked.sort_by_key(|entry| std::cmp::Reverse((entry.0, entry.1)));
     ranked.into_iter().map(|(_, _, edge)| edge).collect()
 }
 
