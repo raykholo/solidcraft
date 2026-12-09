@@ -2,7 +2,9 @@
 //! small sprites a plugin places each frame, drawn after the 3D view (model, grid, selection
 //! tint) and before every piece of host UI.
 //!
-//! Each frame the overlay's `place` runs on the GPU once per sprite. Its boxes are read back a
+//! Each frame the overlay's `place` runs on the GPU once per sprite: in a compute pass writing a
+//! storage buffer, or, on graphics APIs with neither (WebGL2), in a render pass writing a small
+//! `Rgba32Uint` target ([`PlacePath`]); the plugin's WGSL is the same. Its boxes are read back a
 //! frame later and checked as a whole ([`shader::validate_sprites`]); only checked boxes are drawn
 //! and offered as the click target. A shader that does not load or build, or that places a box
 //! out of bounds, is turned off with one line in the status bar. With no overlay chosen nothing
@@ -12,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use egui_wgpu::wgpu;
 
-use solidcraft_engine::plugin::shader::{self, STATE_BINDING, ShaderKind, Sprite};
+use solidcraft_engine::plugin::shader::{self, PLACE_TEXELS_PER_SPRITE, PlacePath, STATE_BINDING, ShaderKind, Sprite};
 
 use crate::SolveApp;
 use crate::plugin_shaders::{FORMAT, FORMAT_STATE, Loaded, Pending, Slots, TARGET_KEEP_SECS, TargetKey};
@@ -62,7 +64,7 @@ struct Target {
 /// An overlay's pipelines and buffers on one device.
 pub(crate) struct Gpu {
     draw: wgpu::RenderPipeline,
-    place: wgpu::ComputePipeline,
+    place: Place,
     /// One bind group, or one per state grid (each naming it for both state bindings).
     groups: Vec<wgpu::BindGroup>,
     uniforms: wgpu::Buffer,
@@ -71,12 +73,51 @@ pub(crate) struct Gpu {
     boxes: wgpu::Buffer,
     stride: u64,
     sprites: usize,
-    placed: wgpu::Buffer,
-    placed_group: wgpu::BindGroup,
+    /// The placement as bytes: `ScSprite` for each sprite, 32 bytes apiece, whichever path wrote it.
     readback: wgpu::Buffer,
     sim: Option<Sim>,
     /// The state grids, when the overlay has one: the step renders into the one not current.
     grid_views: Vec<wgpu::TextureView>,
+}
+
+/// Where `place` runs and what it writes.
+enum Place {
+    Compute { pipeline: wgpu::ComputePipeline, placed: wgpu::Buffer, group: wgpu::BindGroup },
+    /// One fragment per texel of a [`PLACE_TEXELS_PER_SPRITE`] by one `Rgba32Uint` target, which
+    /// holds the same bytes the storage buffer would.
+    Render { pipeline: wgpu::RenderPipeline, texture: wgpu::Texture, view: wgpu::TextureView },
+}
+
+/// The texture format of the render path's placement target: renderable and readable in every
+/// graphics API wgpu runs on, WebGL2 included (unlike `Rgba32Float`, which needs an extension there).
+const PLACE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
+
+/// What the adapter offers that the placement step depends on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Caps {
+    /// Compute shaders exist.
+    pub(crate) compute: bool,
+    /// Storage buffers a compute shader may bind.
+    pub(crate) storage_buffers: u32,
+    /// `Rgba32Uint` can be drawn to and copied out of.
+    pub(crate) place_target: bool,
+}
+
+impl Caps {
+    pub(crate) fn of(adapter: &wgpu::Adapter) -> Self {
+        let usages = adapter.get_texture_format_features(PLACE_FORMAT).allowed_usages;
+        Self {
+            compute: adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS),
+            storage_buffers: adapter.limits().max_storage_buffers_per_shader_stage,
+            place_target: usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC),
+        }
+    }
+}
+
+/// The placement path for an adapter: compute where there are compute shaders and storage buffers
+/// (desktop, unchanged), a render pass otherwise.
+pub(crate) fn place_path(caps: Caps) -> PlacePath {
+    if caps.compute && caps.storage_buffers > 0 { PlacePath::Compute } else { PlacePath::Render }
 }
 
 /// A state overlay's two grids: each step writes the other one, which placing and drawing then read.
@@ -110,15 +151,22 @@ impl Gpu {
     }
 }
 
-/// Whether `loaded` can run as an overlay here: it is one, and the device runs compute shaders.
-fn check(adapter: Option<&wgpu::Adapter>, loaded: &Loaded) -> Result<(), String> {
+/// Whether `loaded` can run as an overlay on a device with `caps`: it is one, and what its
+/// placement path needs exists.
+fn check_caps(caps: Option<Caps>, loaded: &Loaded) -> Result<(), String> {
     if loaded.kind != ShaderKind::Overlay {
         return Err("not an overlay".into());
     }
-    if adapter.is_some_and(|a| !a.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS)) {
-        return Err("this graphics card runs no compute shaders".into());
+    let Some(caps) = caps else { return Ok(()) };
+    match loaded.place {
+        PlacePath::Compute if !caps.compute || caps.storage_buffers == 0 => Err("this graphics card runs no compute shaders".into()),
+        PlacePath::Render if !caps.place_target => Err("this graphics card cannot draw to 32-bit integer pictures".into()),
+        _ => Ok(()),
     }
-    Ok(())
+}
+
+fn check(adapter: Option<&wgpu::Adapter>, loaded: &Loaded) -> Result<(), String> {
+    check_caps(adapter.map(Caps::of), loaded)
 }
 
 /// The pipelines and bindings for `loaded`, made under error scopes: a module the graphics card
@@ -139,7 +187,9 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         label: Some("sc_plugin_overlay"),
         source: wgpu::ShaderSource::Wgsl(loaded.wgsl.as_str().into()),
     });
-    let shared = wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE;
+    let render_place = loaded.place == PlacePath::Render;
+    // No compute stage on the render path: such a graphics API has none.
+    let shared = if render_place { wgpu::ShaderStages::VERTEX_FRAGMENT } else { wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE };
     let entry =
         |binding: u32, visibility: wgpu::ShaderStages, ty: wgpu::BindingType| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
     let box_size = wgpu::BufferSize::new(SPRITE_BYTES as u64);
@@ -187,39 +237,29 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         }
     }
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("sc_plugin_overlay"), entries: &entries });
-    let placed_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("sc_plugin_overlay_placed"),
-        entries: &[entry(
-            0,
-            wgpu::ShaderStages::COMPUTE,
-            wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only: false },
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-        )],
+    let placed_layout = (!render_place).then(|| {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sc_plugin_overlay_placed"),
+            entries: &[entry(
+                0,
+                wgpu::ShaderStages::COMPUTE,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: false },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            )],
+        })
     });
     let draw_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("sc_plugin_overlay"),
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let place_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("sc_plugin_overlay_place"),
-        bind_group_layouts: &[Some(&layout), Some(&placed_layout)],
-        immediate_size: 0,
-    });
     // Sprites overlap and the picture is shown over the view: premultiplied, as the fragment stage writes it.
-    let draw = pipeline(device, &module, &draw_layout, "sc_fragment", FORMAT, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
-    let step = loaded.state.map(|_| pipeline(device, &module, &draw_layout, "sc_state_fragment", FORMAT_STATE, None));
-    let place = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("sc_plugin_overlay_place"),
-        layout: Some(&place_layout),
-        module: &module,
-        entry_point: Some("sc_place_main"),
-        compilation_options: Default::default(),
-        cache: None,
-    });
+    let draw =
+        pipeline(device, &module, &draw_layout, "sc_vertex", "sc_fragment", FORMAT, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+    let step = loaded.state.map(|_| pipeline(device, &module, &draw_layout, "sc_vertex", "sc_state_fragment", FORMAT_STATE, None));
     let buffer = |label: &str, size: u64, usage: wgpu::BufferUsages| {
         device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
     };
@@ -229,13 +269,46 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
     let boxes = buffer("sc_plugin_overlay_boxes", stride * (MAX_SPRITES as u64 + 1), wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST);
     // The sprites, then one more element: the answer to `idle_turn` (its first float).
     let placed_bytes = ((sprites + 1) * SPRITE_BYTES) as u64;
-    let placed = buffer("sc_plugin_overlay_placed", placed_bytes, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
     let readback = buffer("sc_plugin_overlay_read", placed_bytes, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
-    let placed_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("sc_plugin_overlay_placed"),
-        layout: &placed_layout,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: placed.as_entire_binding() }],
-    });
+    let place = match &placed_layout {
+        Some(placed_layout) => {
+            let place_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("sc_plugin_overlay_place"),
+                bind_group_layouts: &[Some(&layout), Some(placed_layout)],
+                immediate_size: 0,
+            });
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("sc_plugin_overlay_place"),
+                layout: Some(&place_layout),
+                module: &module,
+                entry_point: Some("sc_place_main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            let placed = buffer("sc_plugin_overlay_placed", placed_bytes, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sc_plugin_overlay_placed"),
+                layout: placed_layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: placed.as_entire_binding() }],
+            });
+            Place::Compute { pipeline, placed, group }
+        }
+        None => {
+            let pipeline = pipeline(device, &module, &draw_layout, "sc_place_vertex", "sc_place_fragment", PLACE_FORMAT, None);
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("sc_plugin_overlay_placed"),
+                size: wgpu::Extent3d { width: ((shader::PLACE_IDLE_ELEMENT + 1) * PLACE_TEXELS_PER_SPRITE) as u32, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: PLACE_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            Place::Render { pipeline, texture, view }
+        }
+    };
     let sampler = |mode: wgpu::AddressMode| {
         device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("sc_plugin_overlay"),
@@ -278,7 +351,7 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
     let groups: Vec<wgpu::BindGroup> = if grids.is_empty() { vec![group(None)] } else { grids.iter().map(|g| group(Some(g))).collect() };
     let mut error = None;
     for scope in scopes.into_iter().rev() {
-        if let Some(e) = pollster::block_on(scope.pop()) {
+        if let Some(Some(e)) = crate::plugin_shaders::settled(scope.pop()) {
             error = Some(e.to_string());
         }
     }
@@ -289,13 +362,14 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         (Some(size), Some(pipeline)) => Some(Sim { pipeline, size, current: 0, frame: 0, stepped: None }),
         _ => None,
     };
-    Ok(Gpu { draw, place, groups, uniforms, boxes, stride, sprites, placed, placed_group, readback, sim, grid_views: grids })
+    Ok(Gpu { draw, place, groups, uniforms, boxes, stride, sprites, readback, sim, grid_views: grids })
 }
 
 fn pipeline(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
+    vertex: &str,
     entry: &str,
     format: wgpu::TextureFormat,
     blend: Option<wgpu::BlendState>,
@@ -303,7 +377,7 @@ fn pipeline(
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("sc_plugin_overlay"),
         layout: Some(layout),
-        vertex: wgpu::VertexState { module, entry_point: Some("sc_vertex"), compilation_options: Default::default(), buffers: &[] },
+        vertex: wgpu::VertexState { module, entry_point: Some(vertex), compilation_options: Default::default(), buffers: &[] },
         fragment: Some(wgpu::FragmentState {
             module,
             entry_point: Some(entry),
@@ -401,11 +475,40 @@ fn frame(
     }
     let bind = gpu.groups.get(group)?;
     if place {
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("sc_plugin_overlay_place"), timestamp_writes: None });
-        pass.set_pipeline(&gpu.place);
-        pass.set_bind_group(0, bind, &[0]);
-        pass.set_bind_group(1, &gpu.placed_group, &[]);
-        pass.dispatch_workgroups(gpu.sprites as u32 + 1, 1, 1);
+        match &gpu.place {
+            Place::Compute { pipeline, group, .. } => {
+                let mut pass =
+                    encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("sc_plugin_overlay_place"), timestamp_writes: None });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, bind, &[0]);
+                pass.set_bind_group(1, group, &[]);
+                pass.dispatch_workgroups(gpu.sprites as u32 + 1, 1, 1);
+            }
+            Place::Render { pipeline, view, .. } => {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("sc_plugin_overlay_place"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, bind, &[0]);
+                // One triangle covering the target, drawn twice: the sprites' texels, then the
+                // idle answer's, so `place` runs for the sprites the manifest declares only.
+                let per = PLACE_TEXELS_PER_SPRITE as u32;
+                pass.set_scissor_rect(0, 0, gpu.sprites as u32 * per, 1);
+                pass.draw(0..3, 0..1);
+                pass.set_scissor_rect(shader::PLACE_IDLE_ELEMENT as u32 * per, 0, per, 1);
+                pass.draw(0..3, 0..1);
+            }
+        }
     }
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -429,7 +532,28 @@ fn frame(
     }
     let bytes = ((gpu.sprites + 1) * SPRITE_BYTES) as u64;
     if place {
-        encoder.copy_buffer_to_buffer(&gpu.placed, 0, &gpu.readback, 0, bytes);
+        match &gpu.place {
+            Place::Compute { placed, .. } => encoder.copy_buffer_to_buffer(placed, 0, &gpu.readback, 0, bytes),
+            // One row: no row alignment applies, and the texels' bytes are the storage buffer's,
+            // the idle answer after the sprites as there.
+            Place::Render { texture, .. } => {
+                let per = PLACE_TEXELS_PER_SPRITE as u32;
+                let mut copy = |from: u32, texels: u32, to: usize| {
+                    let mut source = texture.as_image_copy();
+                    source.origin.x = from;
+                    encoder.copy_texture_to_buffer(
+                        source,
+                        wgpu::TexelCopyBufferInfo {
+                            buffer: &gpu.readback,
+                            layout: wgpu::TexelCopyBufferLayout { offset: (to * SPRITE_BYTES) as u64, bytes_per_row: None, rows_per_image: None },
+                        },
+                        wgpu::Extent3d { width: texels, height: 1, depth_or_array_layers: 1 },
+                    );
+                };
+                copy(0, gpu.sprites as u32 * per, 0);
+                copy(shader::PLACE_IDLE_ELEMENT as u32 * per, per, gpu.sprites);
+            }
+        }
     }
     queue.submit([encoder.finish()]);
     place.then(|| {
@@ -513,11 +637,20 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
             };
             let pending: Pending = Arc::default();
             let (slot, repaint, k, limit) = (pending.clone(), ctx.clone(), shader.clone(), rs.device.limits().max_texture_dimension_2d);
-            let spawned = crate::worker::spawn("overlay shader loader", move || {
-                let result = crate::plugin_shaders::load(folder, k, Default::default(), limit);
+            let path = place_path(Caps::of(&rs.adapter));
+            let load = move || {
+                let result = crate::plugin_shaders::load_placed(folder, k, Default::default(), limit, path);
                 *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
                 repaint.request_repaint();
-            });
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let spawned = crate::worker::spawn("overlay shader loader", load);
+            // The browser has no threads: the package is read here, in one frame.
+            #[cfg(target_arch = "wasm32")]
+            let spawned = {
+                load();
+                Ok::<(), std::io::Error>(())
+            };
             // No thread to load it on: the next frame reports it like a shader that failed to load.
             if let Err(e) = spawned {
                 *pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(Err(e.to_string()));
@@ -683,10 +816,14 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
 ";
 
     fn loaded(source: &str) -> Loaded {
+        loaded_by(source, PlacePath::Compute)
+    }
+
+    fn loaded_by(source: &str, place: PlacePath) -> Loaded {
         let shader: shader::Shader =
             serde_json::from_value(serde_json::json!({"id": "dot", "name": "Dot", "kind": "overlay", "source": "dot.wgsl", "sprites": 1})).unwrap();
-        let compiled = shader::compile_with_frame(&shader, source).unwrap();
-        Loaded { wgsl: compiled.wgsl, animated: false, kind: ShaderKind::Overlay, shader, textures: Vec::new(), notes: Vec::new(), state: None }
+        let compiled = shader::compile_placed(&shader, source, place).unwrap();
+        Loaded { wgsl: compiled.wgsl, animated: false, kind: ShaderKind::Overlay, shader, textures: Vec::new(), notes: Vec::new(), state: None, place }
     }
 
     /// A 64 × 64 pixel picture, as the view's overlay target is made.
@@ -802,10 +939,15 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
     fn the_idle_turn_answer_is_read_back_with_the_placement() {
         let Some((_, device, queue)) = crate::gpu::offscreen_device() else { return };
         let source = format!("{DOT}\nfn idle_turn() -> f32 {{ return 20.0; }}");
-        for (asked, expected) in [(true, 20.0_f32), (false, 0.0)] {
-            let mut loaded = loaded(&source);
+        for (path, asked, expected) in [
+            (PlacePath::Compute, true, 20.0_f32),
+            (PlacePath::Compute, false, 0.0),
+            (PlacePath::Render, true, 20.0),
+            (PlacePath::Render, false, 0.0),
+        ] {
+            let mut loaded = loaded_by(&source, path);
             loaded.shader.idle_turn = asked;
-            loaded.wgsl = shader::compile_with_frame(&loaded.shader, &source).unwrap().wgsl;
+            loaded.wgsl = shader::compile_placed(&loaded.shader, &source, path).unwrap().wgsl;
             let mut gpu = build(&device, &queue, &loaded).unwrap();
             let texture = target(&device);
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -841,6 +983,44 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         assert_eq!(&bytes[30 * 256 + 20 * 4..30 * 256 + 20 * 4 + 4], &[128, 0, 0, 128]);
         assert_eq!(&bytes[5 * 256 + 5 * 4..5 * 256 + 5 * 4 + 4], &[0; 4]);
         eprintln!("overlay atlas GPU readback verified");
+    }
+
+    /// The render path (no compute, no storage buffers) places, reads back and draws what the
+    /// compute path does, for the same WGSL.
+    #[test]
+    fn the_render_path_places_and_draws_like_the_compute_path() {
+        let Some((_, device, queue)) = crate::gpu::offscreen_device() else { return };
+        let mut by_path = Vec::new();
+        for path in [PlacePath::Compute, PlacePath::Render] {
+            let mut gpu = build(&device, &queue, &loaded_by(DOT, path)).unwrap();
+            let texture = target(&device);
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let flight = frame(&device, &queue, &mut gpu, &view, &uniforms(), &[], [64.0, 64.0], false, true).expect("a placement started");
+            let placed = wait(&device, &gpu, &flight).unwrap();
+            assert_eq!(placed, vec![Sprite { rect: [10.0, 20.0, 30.0, 40.0], show: true, clicks: true }], "{path:?}");
+            frame(&device, &queue, &mut gpu, &view, &uniforms(), &placed, [64.0, 64.0], false, false);
+            by_path.push(pixels(&device, &queue, &texture));
+        }
+        assert_eq!(by_path[0], by_path[1], "the same picture");
+    }
+
+    #[test]
+    fn the_placement_path_follows_the_adapter() {
+        let caps = |compute, storage_buffers| Caps { compute, storage_buffers, place_target: true };
+        assert_eq!(place_path(caps(true, 8)), PlacePath::Compute, "desktop keeps compute");
+        assert_eq!(place_path(caps(false, 0)), PlacePath::Render, "WebGL2");
+        assert_eq!(place_path(caps(false, 8)), PlacePath::Render, "storage buffers alone are not enough");
+        assert_eq!(place_path(caps(true, 0)), PlacePath::Render, "compute with nothing to write to");
+    }
+
+    #[test]
+    fn a_graphics_card_is_refused_only_for_what_its_path_needs() {
+        let all = Caps { compute: true, storage_buffers: 8, place_target: true };
+        let gl = Caps { compute: false, storage_buffers: 0, place_target: true };
+        let (compute, render) = (loaded(DOT), loaded_by(DOT, PlacePath::Render));
+        assert!(check_caps(Some(all), &compute).is_ok() && check_caps(Some(gl), &render).is_ok() && check_caps(None, &render).is_ok());
+        assert!(check_caps(Some(gl), &compute).unwrap_err().contains("compute"));
+        assert!(check_caps(Some(Caps { place_target: false, ..gl }), &render).unwrap_err().contains("32-bit"));
     }
 
     /// A box past the limits is refused as a whole, so it is neither drawn nor clicked.

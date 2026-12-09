@@ -751,7 +751,13 @@ fn overlay_atlas_pixels_and_limits() {
     assert!(decode_atlas(&vec![0; 4 * 1024 * 1024 + 1]).unwrap_err().contains("4 MiB"));
     let mut large = Vec::new();
     image::codecs::png::PngEncoder::new(&mut large).write_image(&vec![0; 2049 * 4], 2049, 1, image::ExtendedColorType::Rgba8).unwrap();
-    assert!(decode_atlas(&large).unwrap_err().contains("2048"));
+    assert_eq!(decode_atlas(&large).unwrap().0, [2049, 1], "the documented ceiling is 8192, not 2048");
+    assert!(decode_atlas_within(&large, 2048).unwrap_err().contains("2048"));
+    assert_eq!(decode_atlas_within(&large, 4096).unwrap().0, [2049, 1], "a device limit above the picture's side");
+    assert_eq!(decode_atlas_within(&large, 1 << 20).unwrap().0, [2049, 1], "never more than the ceiling");
+    let mut wide = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut wide).write_image(&vec![0; 8193 * 4], 8193, 1, image::ExtendedColorType::Rgba8).unwrap();
+    assert!(decode_atlas_within(&wide, 1 << 20).unwrap_err().contains("8192"));
     for path in ["../cat.png", "/cat.png", "cat.jpg", "a/cat.png"] {
         let shader = serde_json::from_value(json!({"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1,"atlas":path})).unwrap();
         assert!(validate(&[shader]).is_err(), "{path}");
@@ -815,4 +821,88 @@ fn shader_activity_and_edge_uniform_offsets() {
     }
     let tint = frame.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Tint).unwrap();
     assert!(tint[176..].iter().all(|b| *b == 0));
+}
+
+const PLACE_SAMPLE: &str = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(sc.pointer + vec2<f32>(f32(i), 1.0), 20.0, 20.0), 1u, i % 2u); }
+fn overlay(px: ScSpritePixel) -> vec4<f32> { return sc_atlas_sample(vec4<f32>(0.0, 0.0, 1.0, 1.0), px.uv) + vec4<f32>(sc_edge(0u).rect.x * 0.0); }
+";
+
+fn overlay_shader() -> Shader {
+    Shader { kind: ShaderKind::Overlay, sprites: Some(2), ..background(&[]) }
+}
+
+/// The compiled module written as the graphics layer writes it for WebGL2 (GLSL ES 3.00), for each
+/// of `entries`: the stage and the name.
+fn webgl(compiled: &Compiled, entries: &[(naga::ShaderStage, &str)]) -> Vec<String> {
+    let module = naga::front::wgsl::parse_str(&compiled.wgsl).unwrap();
+    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap();
+    let options = naga::back::glsl::Options {
+        version: naga::back::glsl::Version::Embedded { version: 300, is_webgl: true },
+        ..Default::default()
+    };
+    entries
+        .iter()
+        .map(|&(shader_stage, name)| {
+            let pipeline = naga::back::glsl::PipelineOptions { shader_stage, entry_point: name.into(), multiview: None };
+            let mut out = String::new();
+            naga::back::glsl::Writer::new(&mut out, &module, &info, &options, &pipeline, Default::default())
+                .and_then(|mut writer| writer.write())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            out
+        })
+        .collect()
+}
+
+#[test]
+fn overlay_prelude_per_place_path() {
+    let shader = overlay_shader();
+    let compute = compile_placed(&shader, PLACE_SAMPLE, PlacePath::Compute).unwrap();
+    assert_eq!(compute, compile_with_frame(&shader, PLACE_SAMPLE).unwrap(), "compute is the default path");
+    assert!(compute.wgsl.contains("sc_place_main") && compute.wgsl.contains("var<storage"));
+    let render = compile_placed(&shader, PLACE_SAMPLE, PlacePath::Render).unwrap();
+    for banned in ["storage", "@compute", "sc_place_main", "sc_sprites", "workgroup", "arrayLength"] {
+        assert!(!render.wgsl.contains(banned), "the render path declares {banned}:\n{}", render.wgsl);
+    }
+    assert!(render.wgsl.contains("sc_place_vertex") && render.wgsl.contains("sc_place_fragment"));
+    assert!(render.bindings.iter().all(|(_, resource)| *resource != Resource::Other), "{:?}", render.bindings);
+}
+
+#[test]
+fn overlay_render_path_translates_to_webgl2() {
+    use naga::ShaderStage::{Fragment, Vertex};
+    let render = compile_placed(&overlay_shader(), PLACE_SAMPLE, PlacePath::Render).unwrap();
+    let out = webgl(&render, &[(Vertex, "sc_vertex"), (Fragment, "sc_fragment"), (Vertex, "sc_place_vertex"), (Fragment, "sc_place_fragment")]);
+    assert!(out.iter().all(|text| text.contains("#version 300 es") && !text.contains("buffer")), "{out:?}");
+}
+
+#[test]
+fn overlay_compute_path_still_validates_for_desktop_graphics() {
+    use naga::ShaderStage::Compute;
+    let compute = compile_placed(&overlay_shader(), PLACE_SAMPLE, PlacePath::Compute).unwrap();
+    let module = naga::front::wgsl::parse_str(&compute.wgsl).unwrap();
+    assert!(module.entry_points.iter().any(|e| e.stage == Compute && e.name == "sc_place_main"));
+}
+
+#[test]
+fn a_plugin_cannot_declare_the_other_paths_host_entry_points() {
+    let shader = overlay_shader();
+    let fragment = format!("{PLACE_SAMPLE}@fragment fn sc_place_fragment() -> @location(0) vec4<u32> {{ return vec4<u32>(0u); }}\n");
+    assert!(compile_placed(&shader, &fragment, PlacePath::Compute).is_err());
+    let storage = format!("{PLACE_SAMPLE}@group(1) @binding(0) var<storage, read_write> sc_sprites: array<ScSprite>;\n");
+    assert!(compile_placed(&shader, &storage, PlacePath::Render).is_err(), "no storage buffer slips in through a host name");
+}
+
+#[test]
+fn placement_texels_round_trip() {
+    for sprite in [
+        Sprite { rect: [1.5, -2.25, 64.0, 0.0], show: true, clicks: false },
+        Sprite { rect: [f32::MAX, f32::MIN_POSITIVE, 256.0, 255.5], show: false, clicks: true },
+        Sprite { rect: [0.0; 4], show: false, clicks: false },
+    ] {
+        assert_eq!(unpack_sprite(pack_sprite(&sprite)), sprite);
+    }
+    let texels = pack_sprite(&Sprite { rect: [1.0, 2.0, 3.0, 4.0], show: true, clicks: true });
+    assert_eq!(texels[0], [1.0_f32.to_bits(), 2.0_f32.to_bits(), 3.0_f32.to_bits(), 4.0_f32.to_bits()]);
+    assert_eq!(texels[1], [1, 1, 0, 0]);
+    assert_eq!(unpack_sprite([[0; 4], [7, 0, 9, 9]]).show, true, "nonzero flags are true");
 }

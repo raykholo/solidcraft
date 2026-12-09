@@ -355,7 +355,9 @@ An `"overlay"` shader places 1 to 4 small sprites over the view. It is
 drawn after the 3D view (model, grid, selection tint) and before every piece of host UI.
 A sprite can cover the selection tint of faces under its box. Gizmos, dimensions,
 selection boxes, panels, bars, menus, dialogs, tooltips and the pointer stay above it.
-Overlays never appear in renders, exported pictures or prints. Plugins are desktop only.
+Overlays never appear in renders, exported pictures or prints. Overlays run on WebGL2 too: where
+the graphics card has no compute shaders or storage buffers the host runs `place` in a render pass
+instead, from the same WGSL (plugins change nothing). Plugins themselves are desktop only for now.
 
 Declare `"shaders@0.3"` and `"sprites": 1` (up to 4) in the manifest. Other counts
 are refused, as is `sprites` on any other kind. Write both functions:
@@ -441,7 +443,9 @@ line and clear its old click target. Boxes are refused, not clamped.
 
 An overlay may name one shipped image with `"atlas": "cat-atlas.png"`.
 Only overlays accept this field. Installation decodes the PNG and refuses missing,
-invalid or oversized files: at most 4 MiB encoded and 2048 × 2048 pixels. The file
+invalid or oversized files: at most 4 MiB encoded and 8192 × 8192 pixels, or the graphics
+card's largest picture if that is smaller (a card that cannot hold the atlas turns the overlay
+off with a status line; the host never rescales it, since cells are in atlas pixels). The file
 must be a plain package filename; paths and links outside the package are refused.
 
 `sc_atlas: texture_2d<f32>` uses the linear `sc_clamp` sampler.

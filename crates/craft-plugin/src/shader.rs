@@ -653,15 +653,51 @@ fn refuse(shader: &Shader, reason: impl Into<String>) -> HostError {
 /// Refuses entry points, resource bindings or overrides of the plugin's own, and a missing
 /// `background` or `tint` function (by the shader's kind).
 pub fn compile(shader: &Shader, source: &str) -> Result<Compiled> {
-    compile_inner(shader, source, shader.kind == ShaderKind::Overlay)
+    compile_inner(shader, source, shader.kind == ShaderKind::Overlay, PlacePath::Compute)
 }
 
 /// Compile with the appended 0.3 frame uniforms. Old `compile` callers keep their 160-byte ABI.
 pub fn compile_with_frame(shader: &Shader, source: &str) -> Result<Compiled> {
-    compile_inner(shader, source, true)
+    compile_inner(shader, source, true, PlacePath::Compute)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// How an overlay's `place` runs on the GPU. Plugins write the same `fn place(i: u32) -> ScSprite`
+/// for both; only the host's own entry points and declarations differ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlacePath {
+    /// One compute invocation per sprite, writing a storage buffer (`sc_place_main`).
+    Compute,
+    /// One fragment per texel of a small `Rgba32Uint` target (`sc_place_vertex`,
+    /// `sc_place_fragment`), for graphics APIs with no compute shaders or storage buffers (WebGL2).
+    Render,
+}
+
+/// [`compile_with_frame`] for an overlay placed by `path`. Other kinds ignore the path.
+pub fn compile_placed(shader: &Shader, source: &str, path: PlacePath) -> Result<Compiled> {
+    compile_inner(shader, source, true, path)
+}
+
+/// The `Rgba32Uint` texels a render-path placement takes per sprite: the box (four float bit
+/// patterns), then show, clicks and two zeros.
+pub const PLACE_TEXELS_PER_SPRITE: usize = 2;
+
+/// The element of a render-path placement target that holds the answer to `idle_turn` (in the
+/// compute path it follows the sprites; here it is always after the four a shader may have).
+pub const PLACE_IDLE_ELEMENT: usize = 4;
+
+/// One sprite as the render path's fragment stage writes it: [`PLACE_TEXELS_PER_SPRITE`] texels of
+/// four words.
+pub fn pack_sprite(sprite: &Sprite) -> [[u32; 4]; PLACE_TEXELS_PER_SPRITE] {
+    let [x, y, w, h] = sprite.rect.map(f32::to_bits);
+    [[x, y, w, h], [u32::from(sprite.show), u32::from(sprite.clicks), 0, 0]]
+}
+
+/// The sprite in `texels` (as [`pack_sprite`] wrote them; nonzero flags are true).
+pub fn unpack_sprite(texels: [[u32; 4]; PLACE_TEXELS_PER_SPRITE]) -> Sprite {
+    let [[x, y, w, h], [show, clicks, _, _]] = texels;
+    Sprite { rect: [x, y, w, h].map(f32::from_bits), show: show != 0, clicks: clicks != 0 }
+}
+
 const OVERLAY_PATCHES: &[(&str, &str, &str)] = &[
     (
         "premultiplied colour",
@@ -685,8 +721,7 @@ const OVERLAY_PATCHES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-#[cfg(not(target_arch = "wasm32"))]
-fn overlay_prelude(shader: &Shader, prelude: &str) -> Result<String> {
+fn overlay_prelude(shader: &Shader, prelude: &str, path: PlacePath) -> Result<String> {
     let mut prelude = prelude.to_string();
     for &(name, anchor, replacement) in OVERLAY_PATCHES {
         let matches = prelude.matches(anchor).count();
@@ -695,17 +730,20 @@ fn overlay_prelude(shader: &Shader, prelude: &str) -> Result<String> {
         }
         prelude = prelude.replace(anchor, replacement);
     }
-    // The answer to `idle_turn` is the last element of the placement buffer, after the sprites.
-    prelude.push_str(&OVERLAY_PRELUDE.replace("{idle}", if shader.idle_turn { "idle_turn()" } else { "0.0" }));
+    prelude.push_str(OVERLAY_PRELUDE);
+    // The answer to `idle_turn` is one element after the sprites, whichever path places them.
+    let idle = if shader.idle_turn { "idle_turn()" } else { "0.0" };
+    prelude.push_str(
+        &match path {
+            PlacePath::Compute => OVERLAY_PLACE_COMPUTE,
+            PlacePath::Render => OVERLAY_PLACE_RENDER,
+        }
+        .replace("{idle}", idle),
+    );
     Ok(prelude)
 }
 
-#[cfg(target_arch = "wasm32")]
-fn overlay_prelude(shader: &Shader, _prelude: &str) -> Result<String> {
-    Err(refuse(shader, "overlay shaders require the desktop host"))
-}
-
-fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled> {
+fn compile_inner(shader: &Shader, source: &str, frame: bool, path: PlacePath) -> Result<Compiled> {
     validate(std::slice::from_ref(shader))?;
     if source.len() > MAX_SOURCE_BYTES {
         return Err(refuse(shader, format!("larger than {} KiB", MAX_SOURCE_BYTES / 1024)));
@@ -727,7 +765,7 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
     };
     let mut prelude = prelude.to_string();
     if shader.kind == ShaderKind::Overlay {
-        prelude = overlay_prelude(shader, &prelude)?;
+        prelude = overlay_prelude(shader, &prelude, path)?;
     }
     if frame {
         let pointer = if matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) { "pointer" } else { "sc_pointer_unused" };
@@ -775,7 +813,10 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
     }
     let mut host: BTreeSet<&str> = ["sc", "sc_clamp", "sc_repeat"].into_iter().chain(shader.textures.iter().map(|t| t.name.as_str())).collect();
     if shader.kind == ShaderKind::Overlay {
-        host.extend(["sc_sprites", "sc_sprite", "sc_atlas"]);
+        host.extend(["sc_sprite", "sc_atlas"]);
+        if path == PlacePath::Compute {
+            host.insert("sc_sprites");
+        }
     }
     if shader.kind == ShaderKind::Tint {
         host.extend(["sc_regions", "sc_tints"]);
@@ -789,7 +830,15 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
     if shader.state.is_some() && !module.functions.iter().any(|(_, f)| f.name.as_deref() == Some("state")) {
         return Err(refuse(shader, NEEDS_STATE));
     }
-    let mut entries = vec!["sc_vertex", "sc_fragment", "sc_tint_main", "sc_place_main"];
+    let mut entries = vec!["sc_vertex", "sc_fragment", "sc_tint_main"];
+    if shader.kind == ShaderKind::Overlay {
+        match path {
+            PlacePath::Compute => entries.push("sc_place_main"),
+            PlacePath::Render => entries.extend(["sc_place_vertex", "sc_place_fragment"]),
+        }
+    } else {
+        entries.push("sc_place_main");
+    }
     if shader.state.is_some() {
         host.extend(["sc_state", "sc_state_prev"]);
         entries.push("sc_state_fragment");
@@ -980,7 +1029,6 @@ pub fn validate_sprites(sprites: &[Sprite]) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 const OVERLAY_PRELUDE: &str = r"
 @group(0) @binding(10) var sc_atlas: texture_2d<f32>;
 fn sc_atlas_sample(cell: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
@@ -997,12 +1045,36 @@ fn sc_edge(i: u32) -> ScEdge {
     if i >= min(sc.edge_count, 16u) { return ScEdge(vec4<f32>(0.0), 0u); }
     return ScEdge(sc.sc_edges[i], sc.sc_edge_kinds[i / 4u][i % 4u]);
 }
+";
+
+/// Compute path: `place` once per sprite into a storage buffer.
+const OVERLAY_PLACE_COMPUTE: &str = r"
 @group(1) @binding(0) var<storage, read_write> sc_sprites: array<ScSprite>;
 @compute @workgroup_size(1)
 fn sc_place_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let n = arrayLength(&sc_sprites) - 1u;
     if id.x < min(n, 4u) { sc_sprites[id.x] = place(id.x); }
     if id.x == n { sc_sprites[n] = ScSprite(vec4<f32>({idle}, 0.0, 0.0, 0.0), 0u, 0u); }
+}
+";
+
+/// Render path: no compute and no storage buffers. One fragment per texel of an `Rgba32Uint`
+/// target (`PLACE_TEXELS_PER_SPRITE` texels per sprite, see `pack_sprite`).
+const OVERLAY_PLACE_RENDER: &str = r"
+@vertex
+fn sc_place_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let corner = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4<f32>(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment
+fn sc_place_fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<u32> {
+    let texel = u32(at.x);
+    let index = texel / 2u;
+    var sprite = ScSprite(vec4<f32>(0.0), 0u, 0u);
+    if index < 4u { sprite = place(index); }
+    if index == 4u { sprite = ScSprite(vec4<f32>({idle}, 0.0, 0.0, 0.0), 0u, 0u); }
+    if texel % 2u == 0u { return bitcast<vec4<u32>>(sprite.rect); }
+    return vec4<u32>(sprite.show, sprite.clicks, 0u, 0u);
 }
 ";
 
@@ -1058,14 +1130,21 @@ impl FrameValues {
 
 /// Decode an atlas with strict encoded and decoded bounds before allocating pixels.
 pub fn decode_atlas(bytes: &[u8]) -> std::result::Result<([u32; 2], Vec<u8>), String> {
+    decode_atlas_within(bytes, MAX_TEXTURE_SIDE)
+}
+
+/// [`decode_atlas`] with the most pixels on a side given: the documented ceiling
+/// ([`MAX_TEXTURE_SIDE`]) or less, as the graphics card allows.
+pub fn decode_atlas_within(bytes: &[u8], side: u32) -> std::result::Result<([u32; 2], Vec<u8>), String> {
     use image::ImageDecoder;
+    let side = side.clamp(1, MAX_TEXTURE_SIDE);
     if bytes.len() > 4 * 1024 * 1024 {
         return Err("atlas exceeds 4 MiB".into());
     }
     let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| format!("atlas is not a valid PNG: {e}"))?;
     let (w, h) = decoder.dimensions();
-    if w == 0 || h == 0 || w > 2048 || h > 2048 {
-        return Err("atlas must be at most 2048 × 2048 pixels".into());
+    if w == 0 || h == 0 || w > side || h > side {
+        return Err(format!("atlas must be at most {side} × {side} pixels"));
     }
     let rgba = image::DynamicImage::from_decoder(decoder).map_err(|e| format!("atlas PNG: {e}"))?.into_rgba8();
     Ok(([w, h], rgba.into_raw()))
