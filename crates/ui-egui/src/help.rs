@@ -91,6 +91,9 @@ fn policy_line_for(policy: &crate::policy::Policy) -> String {
 /// and the Mac App Store build has no Check for Updates (the store updates it,
 /// [`crate::update::STORE_BUILD`]).
 pub fn listed(item: &str) -> bool {
+    if crate::edition::SOLIDCAT && matches!(item, "report" | "kofi" | "discord") {
+        return false;
+    }
     match item {
         "install_cli" => cfg!(target_os = "macos"),
         "updates" => !crate::update::STORE_BUILD,
@@ -101,6 +104,9 @@ pub fn listed(item: &str) -> bool {
 /// Whether a Help menu item can run now: behind an open bug report, the items that open a
 /// window would cover it (#7188). Report an Issue… shows the report.
 pub fn available(app: &SolveApp, item: &str) -> bool {
+    if !listed(item) {
+        return false;
+    }
     if item == "updates" && crate::update::STORE_BUILD {
         return false;
     }

@@ -146,6 +146,7 @@ pub fn report_card(
     details: ReportCardDetails<'_>,
     expanded: &mut bool,
     copy_path_label: &str,
+    offer_report: bool,
     mut actions: impl FnMut(ReportCardAction, &egui::Response),
 ) -> egui::Response {
     let t = Tokens::get();
@@ -170,9 +171,12 @@ pub fn report_card(
                         actions(ReportCardAction::Delete, &delete);
                         solidcraft_ui_registry::publish_target(&format!("dialog:card:{key}:delete"), delete.rect);
                         delete.backing_on_hover_text(label);
-                        let report = crate::icon_label_button(ui, solidcraft_ui_text::tr_by_id("ui.crash_card.report"), "bug_report", true, false);
-                        actions(ReportCardAction::Report, &report);
-                        solidcraft_ui_registry::publish_target(&format!("dialog:card:{key}:report"), report.rect);
+                        if offer_report {
+                            let report =
+                                crate::icon_label_button(ui, solidcraft_ui_text::tr_by_id("ui.crash_card.report"), "bug_report", true, false);
+                            actions(ReportCardAction::Report, &report);
+                            solidcraft_ui_registry::publish_target(&format!("dialog:card:{key}:report"), report.rect);
+                        }
                         let (rect, response) =
                             ui.allocate_exact_size(vec2(ui.available_width().max(0.0), t.control_height + t.space_4), egui::Sense::click());
                         if response.clicked() {

@@ -272,6 +272,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                 ui_kit::ReportCardDetails { fields: &fields, code: &code },
                                 &mut expanded,
                                 tr!("crash.copy_path"),
+                                !crate::edition::SOLIDCAT,
                                 |action, button| {
                                     let (name, label) = match action {
                                         ui_kit::ReportCardAction::Delete => ("delete", tr!("ui.delete")),
