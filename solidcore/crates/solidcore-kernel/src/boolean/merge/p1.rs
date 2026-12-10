@@ -673,9 +673,15 @@ pub(crate) fn classify_point_editing_disabled(
     tolerance: f64,
     boundary: bool,
 ) -> Result<PointClassification<EntityRef>> {
+    eprintln!(
+        "DIAG29727 classify-entry point={point:?} boundary={boundary} infinite={:?} faces={}",
+        b.infinite_region(),
+        b.faces().ids().count()
+    );
     let editing = b.editing_enabled();
     b.set_editing_enabled(false);
     let result = query.point_3d_classify(k, b, point, tolerance, boundary);
+    eprintln!("DIAG29727 classify-exit result={result:?}");
     b.set_editing_enabled(editing);
     result
 }

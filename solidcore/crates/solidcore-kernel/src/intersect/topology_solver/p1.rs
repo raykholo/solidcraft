@@ -1669,10 +1669,19 @@ impl<'a, O: SolutionObject> LocalSolver<'a, O> {
                 )?
             };
 
+            eprintln!("DIAG29727 face-ray point={:?} direction={line_vec:?} domain={uv_domain:?} tolerance={} roots={}", self.point, tol + face_tol, solutions.len());
             for found in solutions.as_slice() {
+                eprintln!(
+                    "DIAG29727 face-root t={:?} u={:?} v={:?} kind={:?}",
+                    found.start.param(0),
+                    found.start.param(1),
+                    found.start.param(2),
+                    found.solution_type
+                );
                 let mut sol = *found;
                 let scale = self.point.max_dimension();
                 if op == SolverOperation::Rayfire && sol.start.param(0)? < -EFF_ZERO * scale {
+                    eprintln!("DIAG29727 face-root rejected=behind-origin");
                     continue;
                 }
 
@@ -1681,9 +1690,13 @@ impl<'a, O: SolutionObject> LocalSolver<'a, O> {
                 // [060718 bd]
                 let src_zone_tol = vertex_zone_tol_3d(ts.kernel, objects, self.point_vertex)?;
                 let uv = Vec2::new(sol.start.param(1)?, sol.start.param(2)?);
-                if face_point_classify(ts.kernel, objects, face, uv, src_zone_tol, true, true)?
-                    == POINT_CLASS_UNKNOWN
-                {
+                let trim_class =
+                    face_point_classify(ts.kernel, objects, face, uv, src_zone_tol, true, true)?;
+                eprintln!(
+                    "DIAG29727 face-root uv={uv:?} trim_class={trim_class:?} unknown={}",
+                    trim_class == POINT_CLASS_UNKNOWN
+                );
+                if trim_class == POINT_CLASS_UNKNOWN {
                     continue;
                 }
 
@@ -1693,6 +1706,7 @@ impl<'a, O: SolutionObject> LocalSolver<'a, O> {
                 if sol.solution_type == SolutionType::RangeOfValues {
                     let start = self.point + sol.start.param(0)? * ray;
                     if !face_classifies_on_face(ts.kernel, objects, face, start, tol)? {
+                        eprintln!("DIAG29727 face-root rejected=range-point-off-face");
                         continue;
                     }
                 }
@@ -1701,6 +1715,7 @@ impl<'a, O: SolutionObject> LocalSolver<'a, O> {
                 if objects.surface_owner(face_surface)? != Some(face) {
                     let start = self.point + sol.start.param(0)? * ray;
                     if !face_classifies_on_face(ts.kernel, objects, face, start, tol)? {
+                        eprintln!("DIAG29727 face-root rejected=composite-point-off-face");
                         continue;
                     }
                 } // end composite face check
@@ -1714,6 +1729,11 @@ impl<'a, O: SolutionObject> LocalSolver<'a, O> {
 
                 // add solution to output m_rTopologySolver.m_pSolutions if appropriate
                 ts.add_sorted_solution(&sol, SortKey::BySolutionValue, true)?;
+                eprintln!(
+                    "DIAG29727 face-root submitted t={} accumulated={}",
+                    sol.start.solution_value,
+                    ts.base.solutions.len()
+                );
             } // end for each solution
         } else if ts.base.projected_operation {
             let certified_maximum = op == SolverOperation::ProjectedMaximize
