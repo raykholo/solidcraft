@@ -205,3 +205,20 @@ fn the_art_decodes_into_a_face_and_fifteen_frames() {
     assert_eq!(pet.len(), PET_FRAMES);
     assert!(pet.iter().all(|f| f.size == [64, 64] && f.pixels.iter().any(|p| p.a() > 0)), "every frame has a cat in it");
 }
+
+#[test]
+fn preferences_cancel_waits_for_fresh_quiet_time_before_greeting() {
+    let mut h = harness();
+    h.call("ui.prefs", json!({"open":"Layout"}));
+    h.app.help.cat_helper.visit_now();
+    h.frames(240);
+    assert!(!h.app.help.cat_helper.open && !h.app.preferences.cat_helper_greeted);
+    h.call("ui.prefs", json!({"button":"cancel"}));
+    assert!(
+        !h.app.help.cat_helper.open && !h.app.preferences.cat_helper_greeted,
+        "Cancel restores preferences without immediately recording a greeting"
+    );
+    h.app.help.cat_helper.visit_now();
+    h.frames(4);
+    assert!(h.app.help.cat_helper.open && h.app.preferences.cat_helper_greeted, "the greeting can still happen once Preferences has closed");
+}
