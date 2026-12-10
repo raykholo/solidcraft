@@ -2338,6 +2338,7 @@ fn classify_remaining(
                 let Some(classification) = located else {
                     continue;
                 };
+                eprintln!("DIAG29727 classify op={operation:?} reverse={reverse} face={f:?} edge={edge_id:?} point={point:?} result={classification:?}");
                 // The other pass checks PC_REGION; the primary pass only casts
                 // GetObject(). These are caller decisions, not query behaviour.
                 if reverse && classification.point_class() != PointClassType::Region {

@@ -676,6 +676,7 @@ pub(crate) fn classify_point_editing_disabled(
     let editing = b.editing_enabled();
     b.set_editing_enabled(false);
     let result = query.point_3d_classify(k, b, point, tolerance, boundary);
+    eprintln!("DIAG29727 point={point:?} boundary={boundary} result={result:?}");
     b.set_editing_enabled(editing);
     result
 }

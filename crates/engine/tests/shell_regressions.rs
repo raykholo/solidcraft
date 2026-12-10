@@ -182,9 +182,10 @@ fn a_closed_shell_of_a_cone_with_a_variable_rim_round_is_never_the_solid_unchang
         json!({"edges": [[0, -1, 3]], "radius": 0.14, "type": "variable", "radius2": 0.14, "start": [1, 0, 3], "mid": [[0.5, 0.28]]}),
     );
     let solid = volume(&s);
-    let error = s.execute("solid.shell", &json!({"faces": [], "thickness": 0.12, "body": "Part"})).unwrap_err().to_string();
-    assert!(error.contains("cavity"), "{error}");
-    assert_eq!(volume(&s), solid, "the solid stays as it was");
+    run(&mut s, "solid.shell", json!({"faces": [], "thickness": 0.12, "body": "Part"}));
+    assert_eq!(s.model.state().bodies[0].body.shell_count(), 2);
+    let hollow = volume(&s);
+    assert!(hollow > 0.0 && hollow < solid, "solid={solid}, hollow={hollow}");
 }
 
 /// #17158: a box with a round pocket cut into its top through two of its sides, and the two
