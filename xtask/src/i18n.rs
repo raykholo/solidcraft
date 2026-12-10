@@ -26,15 +26,10 @@ const DIR: &str = "assets/locales";
 /// catalog and is checked implicitly; keep this in step with `COMPLETE` in `ui-egui::i18n`.
 const COMPLETE: &[&str] = &["ar", "he", "ja", "vi", "zh"];
 
-/// SolidCraft 3000's parody strings (the `sc3000` feature, off by default) ship in English and
+/// SolidCraft 3000's parody strings (`sc3000`) and the cat edition's (`cat`), both off by default, ship in English and
 /// German only, by design: the complete catalogs show them in English. They are left out of the
 /// coverage check; keep this in step with `ENGLISH_AND_GERMAN_ONLY` in `ui-egui::i18n`.
-const ENGLISH_AND_GERMAN_ONLY: &str = "sc3000.";
-
-/// The cat edition's strings (the `cat` feature, off by default) ship in English and
-/// German only, by design: the complete catalogs show them in English. They are left out of the
-/// coverage check; keep this in step with `ENGLISH_AND_GERMAN_ONLY` in `ui-egui::i18n`.
-const ENGLISH_AND_GERMAN_ONLY: &str = "cat.";
+const ENGLISH_AND_GERMAN_ONLY: &[&str] = &["sc3000.", "cat."];
 
 /// What `run` found.
 #[derive(Default)]
@@ -92,7 +87,7 @@ fn run_with_registry(root: &Path, args: &[&str], registry: impl FnOnce() -> Resu
             continue;
         }
         let missing: Vec<String> =
-            english.keys().filter(|k| !k.starts_with(ENGLISH_AND_GERMAN_ONLY) && !messages.contains_key(*k)).cloned().collect();
+            english.keys().filter(|k| !ENGLISH_AND_GERMAN_ONLY.iter().any(|p| k.starts_with(p)) && !messages.contains_key(*k)).cloned().collect();
         if !missing.is_empty() {
             report.missing.insert(id.clone(), missing);
         }
