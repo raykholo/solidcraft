@@ -1235,6 +1235,7 @@ impl FilletBrep {
             let mut dir = target.vertex(fv)?.point - other_pnt;
 
             // find the surface/surface intersection curve knowing only 1 end-point
+            eprintln!("DIAG25684 fillet_pair v={v:?} other={other_fv:?} seed={other_pnt:?} dir={dir:?} tol={approx_tol} surface_kinds={:?}/{:?}", surface1.type_string(), surface2.type_string());
             let result = srf_srf_intersection(
                 k,
                 self,
@@ -1248,6 +1249,10 @@ impl FilletBrep {
                 ang_tol,
                 true,
                 None,
+            );
+            eprintln!(
+                "DIAG25684 fillet_pair SSI result={:?}",
+                result.as_ref().map(|c| c.curve_3d.is_some())
             );
             let curves = match result {
                 Err(e) if e.is_unported_or_cancelled() => return Err(e),

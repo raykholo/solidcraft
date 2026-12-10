@@ -1096,6 +1096,16 @@ fn bench_fillet_edge_index_counts() {
 /// Replay #25684: the front round ends on the drafted flange's parting fold.
 #[test]
 fn concave_round_over_convex_round_ending_on_draft_fold() {
+    diag25684_case(0.5);
+}
+
+#[test]
+fn concave_round_over_convex_round_ending_on_draft_fold_control() {
+    diag25684_case(0.48);
+}
+
+fn diag25684_case(convex_radius: f64) {
+    eprintln!("DIAG25684 CASE convex_radius={convex_radius}");
     let mut s = Session::default();
     // Step 1.
     run(&mut s, "sketch.create", json!({"plane":"YZ"}));
@@ -1130,7 +1140,7 @@ fn concave_round_over_convex_round_ending_on_draft_fold() {
     // Step 16.
     run(&mut s, "solid.extrude", json!({"distance":0.5,"direction":"negative","operation":"join","taper":"-2 deg","targets":["Body1"]}));
     // Step 17.
-    run(&mut s, "solid.fillet", json!({"body":"Body1","radius":0.5,"name":"ConvexFront","edges":[[-0.5,7,11.98254],[-0.5,9.98254,8]]}));
+    run(&mut s, "solid.fillet", json!({"body":"Body1","radius":convex_radius,"name":"ConvexFront","edges":[[-0.5,7,11.98254],[-0.5,9.98254,8]]}));
     // Step 18.
     run(&mut s, "solid.fillet", json!({"body":"Body1","radius":1,"name":"ConcaveJunction","edges":[[5,3.825396,11.825396],[-0.5,3.98254,7.5]]}));
     let measure = run(&mut s, "inspect.measure", json!({}));

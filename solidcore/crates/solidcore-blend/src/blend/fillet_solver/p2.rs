@@ -2647,198 +2647,229 @@ impl FilletSolver {
         guess_edge_parameter: f64,
         tsect: &mut TsectPnt,
     ) -> Result<Option<f64>> {
-        // check state - need both offset surfaces
-        if ops.solver_surface(0)?.is_none() || ops.solver_surface(1)?.is_none() {
-            return Err(fail(SolverFailure::OffsetSurfaceMissing));
+        eprintln!("DIAG25684 rail_edgeuse_intersect begin");
+        for i in 0..2 {
+            eprintln!(
+                "DIAG25684 support={i} kind={:?}",
+                ops.solver_surface(i)
+                    .map(|s| s.map(|s| s.base_surface().type_string()))
+            );
         }
-        let rail_srf = srf_of_rail(rail_index)?;
-        let other_srf = srf_of_rail(1 - rail_index)?;
+        let diag_result = (|| {
+            // check state - need both offset surfaces
+            if ops.solver_surface(0)?.is_none() || ops.solver_surface(1)?.is_none() {
+                return Err(fail(SolverFailure::OffsetSurfaceMissing));
+            }
+            let rail_srf = srf_of_rail(rail_index)?;
+            let other_srf = srf_of_rail(1 - rail_index)?;
 
-        // get original Brep sideEdge->Curve to intersect
-        let side_edge = eu::edge(b, side_eu)?;
+            // get original Brep sideEdge->Curve to intersect
+            let side_edge = eu::edge(b, side_eu)?;
 
-        // let edgeuse->Surface UV guess = edgeuse->UVTrimCurve(GuessEdgeParameter)
-        get_or_create_uv_trim_curve(k, b, side_eu, false, false, true)?.status?;
-        let mut uv_trim = eu::uv_trim_curve(b, side_eu)?
-            .0
-            .cloned()
-            .ok_or_else(|| invalid("no UV trim curve"))?;
-        check_uv_bspline_kind(&uv_trim)?;
-        let p2d = uv_trim.evaluate_point(k, guess_edge_parameter)?;
-        let uv_guess = Point2::new(p2d.x, p2d.y);
+            // let edgeuse->Surface UV guess = edgeuse->UVTrimCurve(GuessEdgeParameter)
+            get_or_create_uv_trim_curve(k, b, side_eu, false, false, true)?.status?;
+            let mut uv_trim = eu::uv_trim_curve(b, side_eu)?
+                .0
+                .cloned()
+                .ok_or_else(|| invalid("no UV trim curve"))?;
+            check_uv_bspline_kind(&uv_trim)?;
+            let p2d = uv_trim.evaluate_point(k, guess_edge_parameter)?;
+            let uv_guess = Point2::new(p2d.x, p2d.y);
 
-        // Now Set up Solver
-        let jacobian_size = ops
-            .jacobian_size()?
-            .checked_add(1)
-            .ok_or_else(|| invalid("Jacobian size overflows with edge-use parameter"))?;
-        let mut intervals = ExtentNd::new(jacobian_size);
-        set_interval(&mut intervals, 0, uv_trim.natural_interval());
+            // Now Set up Solver
+            let jacobian_size = ops
+                .jacobian_size()?
+                .checked_add(1)
+                .ok_or_else(|| invalid("Jacobian size overflows with edge-use parameter"))?;
+            let mut intervals = ExtentNd::new(jacobian_size);
+            set_interval(&mut intervals, 0, uv_trim.natural_interval());
 
-        let base = ops
-            .solver_surface(rail_index)?
-            .map(|surface| surface.base_surface().clone())
-            .ok_or_else(|| invalid("no offset surface"))?;
-        let mut domain = base.natural_uv_domain_with_nurb(k)?;
-        // virtual SetupOffsetExtension: dispatched on the solver's kind
-        ops.setup_offset_extension(k, &base, &mut domain)?;
+            let base = ops
+                .solver_surface(rail_index)?
+                .map(|surface| surface.base_surface().clone())
+                .ok_or_else(|| invalid("no offset surface"))?;
+            eprintln!(
+                "DIAG25684 rail_surface_kind={:?} trim_curve_kind={:?}",
+                base.type_string(),
+                uv_trim.type_string()
+            );
+            let mut domain = base.natural_uv_domain_with_nurb(k)?;
+            // virtual SetupOffsetExtension: dispatched on the solver's kind
+            ops.setup_offset_extension(k, &base, &mut domain)?;
 
-        // Opt-in, not upstream (`fixes.fillet_trace_reaches_rails`, WR-610; the fork's
-        // tangency-labs/smlib@6e77631): a straight side edge on a plane continues
-        // exactly along its line, as far as the base surface's domain is extended
-        // across the edge (its extension factor, or the trace's reach). A rail that
-        // leaves its face across a cliff meets the side edge's line past the edge's
-        // end; bounded to the edge's own interval, the solve found that point only
-        // from a first guess already on it.
-        if k.fixes.fillet_trace_reaches_rails {
-            if let Some(side_edge) = side_edge {
-                let widened = run_side_edge_on_along_its_line(
-                    k,
-                    b,
-                    side_eu,
-                    side_edge,
-                    &uv_trim,
-                    &base,
-                    &domain,
-                    ops.solver(),
-                    &mut intervals,
-                )?;
-                // Not upstream (WR-654, #1981): a B-spline trim clamps to its ends, so
-                // the widened interval reached no point of its line past them; a line
-                // trim on the other wall did, and the two rails' ends at the side vertex
-                // fell apart.
-                if widened {
-                    continue_bspline_trim_past_its_ends(&mut uv_trim);
+            // Opt-in, not upstream (`fixes.fillet_trace_reaches_rails`, WR-610; the fork's
+            // tangency-labs/smlib@6e77631): a straight side edge on a plane continues
+            // exactly along its line, as far as the base surface's domain is extended
+            // across the edge (its extension factor, or the trace's reach). A rail that
+            // leaves its face across a cliff meets the side edge's line past the edge's
+            // end; bounded to the edge's own interval, the solve found that point only
+            // from a first guess already on it.
+            if k.fixes.fillet_trace_reaches_rails {
+                if let Some(side_edge) = side_edge {
+                    let widened = run_side_edge_on_along_its_line(
+                        k,
+                        b,
+                        side_eu,
+                        side_edge,
+                        &uv_trim,
+                        &base,
+                        &domain,
+                        ops.solver(),
+                        &mut intervals,
+                    )?;
+                    // Not upstream (WR-654, #1981): a B-spline trim clamps to its ends, so
+                    // the widened interval reached no point of its line past them; a line
+                    // trim on the other wall did, and the two rails' ends at the side vertex
+                    // fell apart.
+                    if widened {
+                        continue_bspline_trim_past_its_ends(&mut uv_trim);
+                    }
                 }
             }
-        }
-        set_interval(
-            &mut intervals,
-            1,
-            Extent1d::from_min_max(domain.min.x, domain.max.x),
-        );
-        set_interval(
-            &mut intervals,
-            2,
-            Extent1d::from_min_max(domain.min.y, domain.max.y),
-        );
+            set_interval(
+                &mut intervals,
+                1,
+                Extent1d::from_min_max(domain.min.x, domain.max.x),
+            );
+            set_interval(
+                &mut intervals,
+                2,
+                Extent1d::from_min_max(domain.min.y, domain.max.y),
+            );
 
-        let mut periodicities = vec![false, false, false];
-        let mut guess_t = vec![guess_edge_parameter, uv_guess.x, uv_guess.y];
+            let mut periodicities = vec![false, false, false];
+            let mut guess_t = vec![guess_edge_parameter, uv_guess.x, uv_guess.y];
 
-        let do_surf2_calcs = true; // Do surface2 calculations.
-        let surf1_index = 1; // UV values of Surface1
+            let do_surf2_calcs = true; // Do surface2 calculations.
+            let surf1_index = 1; // UV values of Surface1
 
-        // given current inputs - place a good guess for upcoming solve in sGuessT
-        let mut surface1 = ops
-            .solver_surface(rail_index)?
-            .cloned()
-            .ok_or_else(|| invalid("no offset surface"))?;
-        let loaded = ops.load_initial_values(
-            k,
-            Some(b),
-            do_surf2_calcs,
-            rail_index,
-            &mut surface1,
-            surf1_index,
-            &mut intervals,
-            &mut periodicities,
-            &mut guess_t,
-        );
-        if let Some(selected) = ops.solver_surface_mut(rail_index)? {
-            *selected = surface1;
-        }
-        let loaded = loaded?;
-
-        let side_tol = edge::tolerance(
-            b,
-            side_edge.ok_or_else(|| invalid("edge use without edge"))?,
-        )?;
-        let tol = ops.solver().approx_tol_3d + side_tol;
-
-        // specify the rail/curve intersection evaluate function for the NewtonRaphson Solver
-        let ivl = uv_trim.natural_interval();
-        let mut eval = RailUvEval(
-            RailUvCurveIntersectEnfo::new(&uv_trim, ivl, rail_index, ops),
-            k,
-        );
-        let mut ls = LocalSolveNd::new(&mut eval, Some(&intervals), Some(&periodicities));
-        ls.set_desired_accuracy(EFF_ZERO_SQ);
-        ls.set_boundary_handler(BoundaryHandler::TotalBoundaryHits, 8);
-        ls.set_maximum_iterations(30);
-
-        // Solve it
-        let sol = ls.solve_it(&guess_t, tol)?;
-        if !sol.found {
-            return Ok(None);
-        }
-        // `RailUvCurveIntersectEnfo` equates `side_eu`'s trim curve (on its face's surface) with
-        // the rail surface's UV coordinates. After a rollover onto a sharp edge (`onto_edge`),
-        // the rail sits on `EdgeSupport` (whose UV is fan angle x spine parameter, unrelated to
-        // any face's UV), so a UV match can sit arbitrarily far from `side_eu` in 3D; reject
-        // any solution where the 3D points on the side edge and rail surface do not meet within
-        // `tol` so the end corner handles the vertex `NoIntRailEu`.
-        if ops
-            .solver()
-            .rolled_edges
-            .get(rail_index)
-            .and_then(Option::as_ref)
-            .is_some()
-        {
-            let side_id = side_edge.ok_or_else(|| invalid("edge use without edge"))?;
-            let side_pt = edge::curve(b, side_id)?
-                .ok_or_else(|| invalid("edge without curve"))?
-                .evaluate_point(k, sol_at(&sol.x, 0)?)?;
-            let rail_pt = ops
+            // given current inputs - place a good guess for upcoming solve in sGuessT
+            let mut surface1 = ops
                 .solver_surface(rail_index)?
-                .ok_or_else(|| invalid("no offset surface"))?
-                .base_surface()
-                .evaluate_point(
-                    k,
-                    Point2::new(
-                        sol_at(&sol.x, surf1_index)?,
-                        sol_at(&sol.x, surf1_index + 1)?,
-                    ),
-                )?;
-            if side_pt.distance(rail_pt) > tol {
+                .cloned()
+                .ok_or_else(|| invalid("no offset surface"))?;
+            let loaded = ops.load_initial_values(
+                k,
+                Some(b),
+                do_surf2_calcs,
+                rail_index,
+                &mut surface1,
+                surf1_index,
+                &mut intervals,
+                &mut periodicities,
+                &mut guess_t,
+            );
+            if let Some(selected) = ops.solver_surface_mut(rail_index)? {
+                *selected = surface1;
+            }
+            let loaded = loaded?;
+
+            let side_tol = edge::tolerance(
+                b,
+                side_edge.ok_or_else(|| invalid("edge use without edge"))?,
+            )?;
+            let tol = ops.solver().approx_tol_3d + side_tol;
+
+            // specify the rail/curve intersection evaluate function for the NewtonRaphson Solver
+            let ivl = uv_trim.natural_interval();
+            let mut eval = RailUvEval(
+                RailUvCurveIntersectEnfo::new(&uv_trim, ivl, rail_index, ops),
+                k,
+            );
+            let mut ls = LocalSolveNd::new(&mut eval, Some(&intervals), Some(&periodicities));
+            ls.set_desired_accuracy(EFF_ZERO_SQ);
+            ls.set_boundary_handler(BoundaryHandler::TotalBoundaryHits, 8);
+            ls.set_maximum_iterations(30);
+
+            // Solve it
+            eprintln!("DIAG25684 Newton seed={guess_t:?} intervals={intervals:?} tol={tol}");
+            let sol = ls.solve_it(&guess_t, tol)?;
+            eprintln!(
+                "DIAG25684 Newton result={sol:?} termination={:?}",
+                ls.termination_reason()
+            );
+            if !sol.found {
+                eprintln!("DIAG25684 reject {}:{}", file!(), line!());
                 return Ok(None);
             }
-        }
-
-        // lSurf2Index is set by LoadInitialValues (uninitialised otherwise)
-        let surf2_index = loaded
-            .ok_or_else(|| invalid("LoadInitialValues set no second surface index"))?
-            .surface2_index;
-        let x = &sol.x;
-        let edgeuse_parameter = sol_at(x, 0)?;
-
-        // set intersection point
-        *tsect.uv_pos_mut(rail_srf) =
-            Point2::new(sol_at(x, surf1_index)?, sol_at(x, surf1_index + 1)?);
-        *tsect.uv_pos_mut(other_srf) =
-            Point2::new(sol_at(x, surf2_index)?, sol_at(x, surf2_index + 1)?);
-        tsect.curve_parameter = edgeuse_parameter; // Just throw this into here for now.
-
-        // Set this here, otherwise it will be ignored in LoadInitialValues().
-        if matches!(
-            tsect.point_type,
-            IntersectionPointType::Undefined | IntersectionPointType::Unknown
-        ) {
-            tsect.point_type = IntersectionPointType::Crossing;
-        }
-
-        // Load other fillet surface variables being solved for into the fillet point.
-        for (cnt, i) in ((surf2_index + 2)..x.len()).enumerate() {
-            if cnt == MAX_USER_DOUBLES {
-                return Err(fail(SolverFailure::TooManySolverValues {
-                    limit: MAX_USER_DOUBLES,
-                }));
+            // `RailUvCurveIntersectEnfo` equates `side_eu`'s trim curve (on its face's surface) with
+            // the rail surface's UV coordinates. After a rollover onto a sharp edge (`onto_edge`),
+            // the rail sits on `EdgeSupport` (whose UV is fan angle x spine parameter, unrelated to
+            // any face's UV), so a UV match can sit arbitrarily far from `side_eu` in 3D; reject
+            // any solution where the 3D points on the side edge and rail surface do not meet within
+            // `tol` so the end corner handles the vertex `NoIntRailEu`.
+            if ops
+                .solver()
+                .rolled_edges
+                .get(rail_index)
+                .and_then(Option::as_ref)
+                .is_some()
+            {
+                let side_id = side_edge.ok_or_else(|| invalid("edge use without edge"))?;
+                let side_pt = edge::curve(b, side_id)?
+                    .ok_or_else(|| invalid("edge without curve"))?
+                    .evaluate_point(k, sol_at(&sol.x, 0)?)?;
+                let rail_pt = ops
+                    .solver_surface(rail_index)?
+                    .ok_or_else(|| invalid("no offset surface"))?
+                    .base_surface()
+                    .evaluate_point(
+                        k,
+                        Point2::new(
+                            sol_at(&sol.x, surf1_index)?,
+                            sol_at(&sol.x, surf1_index + 1)?,
+                        ),
+                    )?;
+                eprintln!(
+                    "DIAG25684 rolled_edge side={side_pt:?} rail={rail_pt:?} residual={} tol={tol}",
+                    side_pt.distance(rail_pt)
+                );
+                if side_pt.distance(rail_pt) > tol {
+                    eprintln!("DIAG25684 reject {}:{}", file!(), line!());
+                    return Ok(None);
+                }
             }
-            if let Some(slot) = tsect.user_doubles.get_mut(cnt) {
-                *slot = sol_at(x, i)?;
+
+            // lSurf2Index is set by LoadInitialValues (uninitialised otherwise)
+            let surf2_index = loaded
+                .ok_or_else(|| invalid("LoadInitialValues set no second surface index"))?
+                .surface2_index;
+            let x = &sol.x;
+            let edgeuse_parameter = sol_at(x, 0)?;
+
+            // set intersection point
+            *tsect.uv_pos_mut(rail_srf) =
+                Point2::new(sol_at(x, surf1_index)?, sol_at(x, surf1_index + 1)?);
+            *tsect.uv_pos_mut(other_srf) =
+                Point2::new(sol_at(x, surf2_index)?, sol_at(x, surf2_index + 1)?);
+            tsect.curve_parameter = edgeuse_parameter; // Just throw this into here for now.
+
+            // Set this here, otherwise it will be ignored in LoadInitialValues().
+            if matches!(
+                tsect.point_type,
+                IntersectionPointType::Undefined | IntersectionPointType::Unknown
+            ) {
+                tsect.point_type = IntersectionPointType::Crossing;
             }
-        }
-        Ok(Some(edgeuse_parameter))
+
+            // Load other fillet surface variables being solved for into the fillet point.
+            for (cnt, i) in ((surf2_index + 2)..x.len()).enumerate() {
+                if cnt == MAX_USER_DOUBLES {
+                    return Err(fail(SolverFailure::TooManySolverValues {
+                        limit: MAX_USER_DOUBLES,
+                    }));
+                }
+                if let Some(slot) = tsect.user_doubles.get_mut(cnt) {
+                    *slot = sol_at(x, i)?;
+                }
+            }
+            Ok(Some(edgeuse_parameter))
+        })();
+        eprintln!(
+            "DIAG25684 rail_edgeuse_intersect result={diag_result:?} deviation={} uv={:?}",
+            tsect.deviation, tsect.uv_curve_pv
+        );
+        diag_result
     }
 
     /// `RailRailIntersect(crUVGuess, lRailIndex, pOtherFillet, lOtherRailIndex,
@@ -2873,209 +2904,231 @@ impl FilletSolver {
         other_tsect: &mut TsectPnt,
         hold_end_radii: bool,
     ) -> Result<bool> {
-        // check inputs
-        if !has_surface(ops.solver(), 0)?
-            || !has_surface(ops.solver(), 1)?
-            || !has_surface(other.solver(), 0)?
-            || !has_surface(other.solver(), 1)?
-        {
-            return Err(fail(SolverFailure::OffsetSurfaceMissing));
+        eprintln!("DIAG25684 rail_rail_intersect begin");
+        for i in 0..2 {
+            eprintln!(
+                "DIAG25684 support={i} kind={:?}",
+                ops.solver_surface(i)
+                    .map(|s| s.map(|s| s.base_surface().type_string()))
+            );
         }
-
-        let affine = planar_constant_offsets(ops)? && planar_constant_offsets(other)?;
-
-        // Set up Solver Size
-        let jacobian_size = ops.jacobian_size()?;
-        let other_jacobian_size = other.jacobian_size()?;
-        let jacobian_size = jacobian_size
-            .checked_add(other_jacobian_size)
-            .ok_or_else(|| invalid("Jacobian sizes sum overflows"))?
-            .checked_sub(2)
-            .ok_or_else(|| invalid("Jacobian sizes sum below 2"))?;
-
-        // compute and save extended domain size for TargetRail->Surface
-        let base = ops
-            .solver()
-            .surface(rail_index)?
-            .map(|slot| slot.surface.base_surface().clone())
-            .ok_or_else(|| invalid("no offset surface"))?;
-        let mut domain = base.natural_uv_domain_with_nurb(k)?;
-        // virtual SetupOffsetExtension: dispatched on the solver's kind
-        ops.setup_offset_extension(k, &base, &mut domain)?;
-        let mut intervals = ExtentNd::new(jacobian_size);
-        set_interval(
-            &mut intervals,
-            0,
-            Extent1d::from_min_max(domain.min.x, domain.max.x),
-        );
-        set_interval(
-            &mut intervals,
-            1,
-            Extent1d::from_min_max(domain.min.y, domain.max.y),
-        );
-
-        // mark periodicities for TargetRail->Surface
-        let mut periodicities = vec![false, false];
-
-        // Set Solver GuessPoint
-        let mut guess_t = vec![uv_guess.x, uv_guess.y];
-
-        // Temporarily replace the variable-radius functions with a constant. [Reg Iter:306]
-        // `SmTemporaryRadiusChange::SetUp` does nothing unless the solver is an
-        // `SmVariableRadiusFS` (`SM_CAST_PTR`), first for this solver, then the other.
-        // WR-300 (the fork's tangency-labs/smlib@465b62b): only where `hold_end_radii`
-        // (a corner calculated as constant radius, as the callers decide);
-        // `SmTemporaryRadiusChange(NULL, ..)` does nothing.
-        let other_side_eu = other.solver().edgeuse(other_rail_index)?;
-        let this_side_eu = ops.solver().edgeuse(rail_index)?;
-        let temp_this = match (ops.variable_radius_mut(), other_side_eu) {
-            (Some(vrfs), Some(side)) if hold_end_radii => {
-                let target = brep.as_deref().ok_or_else(|| {
-                    invalid("variable-radius RailRailIntersect requires target B-rep")
-                })?;
-                crate::blend::fillet_executive::p2::DirectTemporaryRadiusChange::new(
-                    Some(vrfs),
-                    target,
-                    rail_index,
-                    side,
-                )?
+        eprintln!("DIAG25684 rail_rail seed={uv_guess:?} rails={rail_index}/{other_rail_index} points={:?}/{:?}", tsect.curve_pv, other_tsect.curve_pv);
+        let diag_result = (|| {
+            // check inputs
+            if !has_surface(ops.solver(), 0)?
+                || !has_surface(ops.solver(), 1)?
+                || !has_surface(other.solver(), 0)?
+                || !has_surface(other.solver(), 1)?
+            {
+                return Err(fail(SolverFailure::OffsetSurfaceMissing));
             }
-            _ => crate::blend::fillet_executive::p2::DirectTemporaryRadiusChange::default(),
-        };
-        let temp_other = match (other.variable_radius_mut(), this_side_eu) {
-            (Some(vrfs), Some(side)) if hold_end_radii => {
-                let Some(target) = brep.as_deref() else {
-                    temp_this.revert(ops.variable_radius_mut());
-                    return Err(invalid(
-                        "variable-radius RailRailIntersect requires target B-rep",
-                    ));
-                };
-                match crate::blend::fillet_executive::p2::DirectTemporaryRadiusChange::new(
-                    Some(vrfs),
-                    target,
-                    other_rail_index,
-                    side,
-                ) {
-                    Ok(c) => c,
-                    Err(e) => {
+
+            let affine = planar_constant_offsets(ops)? && planar_constant_offsets(other)?;
+
+            // Set up Solver Size
+            let jacobian_size = ops.jacobian_size()?;
+            let other_jacobian_size = other.jacobian_size()?;
+            let jacobian_size = jacobian_size
+                .checked_add(other_jacobian_size)
+                .ok_or_else(|| invalid("Jacobian sizes sum overflows"))?
+                .checked_sub(2)
+                .ok_or_else(|| invalid("Jacobian sizes sum below 2"))?;
+
+            // compute and save extended domain size for TargetRail->Surface
+            let base = ops
+                .solver()
+                .surface(rail_index)?
+                .map(|slot| slot.surface.base_surface().clone())
+                .ok_or_else(|| invalid("no offset surface"))?;
+            let mut domain = base.natural_uv_domain_with_nurb(k)?;
+            // virtual SetupOffsetExtension: dispatched on the solver's kind
+            ops.setup_offset_extension(k, &base, &mut domain)?;
+            let mut intervals = ExtentNd::new(jacobian_size);
+            set_interval(
+                &mut intervals,
+                0,
+                Extent1d::from_min_max(domain.min.x, domain.max.x),
+            );
+            set_interval(
+                &mut intervals,
+                1,
+                Extent1d::from_min_max(domain.min.y, domain.max.y),
+            );
+
+            // mark periodicities for TargetRail->Surface
+            let mut periodicities = vec![false, false];
+
+            // Set Solver GuessPoint
+            let mut guess_t = vec![uv_guess.x, uv_guess.y];
+
+            // Temporarily replace the variable-radius functions with a constant. [Reg Iter:306]
+            // `SmTemporaryRadiusChange::SetUp` does nothing unless the solver is an
+            // `SmVariableRadiusFS` (`SM_CAST_PTR`), first for this solver, then the other.
+            // WR-300 (the fork's tangency-labs/smlib@465b62b): only where `hold_end_radii`
+            // (a corner calculated as constant radius, as the callers decide);
+            // `SmTemporaryRadiusChange(NULL, ..)` does nothing.
+            let other_side_eu = other.solver().edgeuse(other_rail_index)?;
+            let this_side_eu = ops.solver().edgeuse(rail_index)?;
+            let temp_this = match (ops.variable_radius_mut(), other_side_eu) {
+                (Some(vrfs), Some(side)) if hold_end_radii => {
+                    let target = brep.as_deref().ok_or_else(|| {
+                        invalid("variable-radius RailRailIntersect requires target B-rep")
+                    })?;
+                    crate::blend::fillet_executive::p2::DirectTemporaryRadiusChange::new(
+                        Some(vrfs),
+                        target,
+                        rail_index,
+                        side,
+                    )?
+                }
+                _ => crate::blend::fillet_executive::p2::DirectTemporaryRadiusChange::default(),
+            };
+            let temp_other = match (other.variable_radius_mut(), this_side_eu) {
+                (Some(vrfs), Some(side)) if hold_end_radii => {
+                    let Some(target) = brep.as_deref() else {
                         temp_this.revert(ops.variable_radius_mut());
-                        return Err(e);
+                        return Err(invalid(
+                            "variable-radius RailRailIntersect requires target B-rep",
+                        ));
+                    };
+                    match crate::blend::fillet_executive::p2::DirectTemporaryRadiusChange::new(
+                        Some(vrfs),
+                        target,
+                        other_rail_index,
+                        side,
+                    ) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            temp_this.revert(ops.variable_radius_mut());
+                            return Err(e);
+                        }
                     }
                 }
-            }
-            _ => crate::blend::fillet_executive::p2::DirectTemporaryRadiusChange::default(),
-        };
+                _ => crate::blend::fillet_executive::p2::DirectTemporaryRadiusChange::default(),
+            };
 
-        let result = (|| -> Result<bool> {
-            // Append a good lRailIndex->OtherSurface UVguessPoint into sGuessT
-            let do_surf2_calcs = true;
-            let surf1_index = 0;
-            let mut surface1 = take_surface(ops.solver(), rail_index)?;
-            let loaded = ops.load_initial_values(
-                k,
-                brep.as_deref_mut(),
-                do_surf2_calcs,
-                rail_index,
-                &mut surface1,
-                surf1_index,
-                &mut intervals,
-                &mut periodicities,
-                &mut guess_t,
-            );
-            put_surface(ops.solver_mut(), rail_index, surface1)?;
-            let loaded = loaded?;
+            let result = (|| -> Result<bool> {
+                // Append a good lRailIndex->OtherSurface UVguessPoint into sGuessT
+                let do_surf2_calcs = true;
+                let surf1_index = 0;
+                let mut surface1 = take_surface(ops.solver(), rail_index)?;
+                let loaded = ops.load_initial_values(
+                    k,
+                    brep.as_deref_mut(),
+                    do_surf2_calcs,
+                    rail_index,
+                    &mut surface1,
+                    surf1_index,
+                    &mut intervals,
+                    &mut periodicities,
+                    &mut guess_t,
+                );
+                put_surface(ops.solver_mut(), rail_index, surface1)?;
+                let loaded = loaded?;
 
-            // Append a good lOtherRailIndex->OtherSurface UVguessPoint into sGuessT
-            let mut other_surface1 = take_surface(other.solver(), other_rail_index)?;
-            let other_loaded = other.load_initial_values(
-                k,
-                brep.as_deref_mut(),
-                do_surf2_calcs,
-                other_rail_index,
-                &mut other_surface1,
-                surf1_index,
-                &mut intervals,
-                &mut periodicities,
-                &mut guess_t,
-            );
-            put_surface(other.solver_mut(), other_rail_index, other_surface1)?;
-            let other_loaded = other_loaded?;
+                // Append a good lOtherRailIndex->OtherSurface UVguessPoint into sGuessT
+                let mut other_surface1 = take_surface(other.solver(), other_rail_index)?;
+                let other_loaded = other.load_initial_values(
+                    k,
+                    brep.as_deref_mut(),
+                    do_surf2_calcs,
+                    other_rail_index,
+                    &mut other_surface1,
+                    surf1_index,
+                    &mut intervals,
+                    &mut periodicities,
+                    &mut guess_t,
+                );
+                put_surface(other.solver_mut(), other_rail_index, other_surface1)?;
+                let other_loaded = other_loaded?;
 
-            let tol = ops.solver().approx_tol_3d + other.solver().approx_tol_3d;
+                let tol = ops.solver().approx_tol_3d + other.solver().approx_tol_3d;
 
-            // Set Solver Manager
-            let mut eval = RailRailEval(
-                RailRailIntersectEnfo::new(rail_index, ops, other_rail_index, other),
-                k,
-            );
-            // A planar corner's contacts can lie on the supports' continuations.
-            // Half a patch's span bounds neither its plane nor the rails' crossing.
-            // The affine system needs no search bounds; face containment is checked
-            // when the resulting rails are classified and trimmed.
-            let bounds = (!affine).then_some(&intervals);
-            let mut ls = LocalSolveNd::new(&mut eval, bounds, Some(&periodicities));
-            ls.set_desired_accuracy(EFF_ZERO_SQ);
-            ls.set_boundary_handler(BoundaryHandler::TotalBoundaryHits, 8);
-            ls.set_maximum_iterations(30);
+                // Set Solver Manager
+                let mut eval = RailRailEval(
+                    RailRailIntersectEnfo::new(rail_index, ops, other_rail_index, other),
+                    k,
+                );
+                // A planar corner's contacts can lie on the supports' continuations.
+                // Half a patch's span bounds neither its plane nor the rails' crossing.
+                // The affine system needs no search bounds; face containment is checked
+                // when the resulting rails are classified and trimmed.
+                let bounds = (!affine).then_some(&intervals);
+                let mut ls = LocalSolveNd::new(&mut eval, bounds, Some(&periodicities));
+                ls.set_desired_accuracy(EFF_ZERO_SQ);
+                ls.set_boundary_handler(BoundaryHandler::TotalBoundaryHits, 8);
+                ls.set_maximum_iterations(30);
 
-            // Solve it
-            let sol = ls.solve_it(&guess_t, tol)?;
-            if !sol.found {
-                return Ok(false);
-            }
-
-            let surf2_index = loaded
-                .ok_or_else(|| invalid("LoadInitialValues set no second surface index"))?
-                .surface2_index;
-            let other_surf2_index = other_loaded
-                .ok_or_else(|| invalid("LoadInitialValues set no second surface index"))?
-                .surface2_index;
-            let x = &sol.x;
-            let rail_srf = srf_of_rail(rail_index)?;
-            let rail_other_srf = srf_of_rail(1 - rail_index)?;
-            *tsect.uv_pos_mut(rail_srf) =
-                Point2::new(sol_at(x, surf1_index)?, sol_at(x, surf1_index + 1)?);
-            *tsect.uv_pos_mut(rail_other_srf) =
-                Point2::new(sol_at(x, surf2_index)?, sol_at(x, surf2_index + 1)?);
-
-            // Load other fillet surface variables being solved for into the fillet point.
-            for (cnt, i) in ((surf2_index + 2)..other_surf2_index).enumerate() {
-                if cnt == MAX_USER_DOUBLES {
-                    return Err(fail(SolverFailure::TooManySolverValues {
-                        limit: MAX_USER_DOUBLES,
-                    }));
+                // Solve it
+                eprintln!("DIAG25684 Newton seed={guess_t:?} intervals={intervals:?} tol={tol}");
+                let sol = ls.solve_it(&guess_t, tol)?;
+                eprintln!(
+                    "DIAG25684 Newton result={sol:?} termination={:?}",
+                    ls.termination_reason()
+                );
+                if !sol.found {
+                    eprintln!("DIAG25684 reject {}:{}", file!(), line!());
+                    return Ok(false);
                 }
-                if let Some(slot) = tsect.user_doubles.get_mut(cnt) {
-                    *slot = sol_at(x, i)?;
-                }
-            }
 
-            let o_srf = srf_of_rail(other_rail_index)?;
-            let o_other_srf = srf_of_rail(1 - other_rail_index)?;
-            *other_tsect.uv_pos_mut(o_srf) =
-                Point2::new(sol_at(x, surf1_index)?, sol_at(x, surf1_index + 1)?);
-            *other_tsect.uv_pos_mut(o_other_srf) = Point2::new(
-                sol_at(x, other_surf2_index)?,
-                sol_at(x, other_surf2_index + 1)?,
-            );
+                let surf2_index = loaded
+                    .ok_or_else(|| invalid("LoadInitialValues set no second surface index"))?
+                    .surface2_index;
+                let other_surf2_index = other_loaded
+                    .ok_or_else(|| invalid("LoadInitialValues set no second surface index"))?
+                    .surface2_index;
+                let x = &sol.x;
+                let rail_srf = srf_of_rail(rail_index)?;
+                let rail_other_srf = srf_of_rail(1 - rail_index)?;
+                *tsect.uv_pos_mut(rail_srf) =
+                    Point2::new(sol_at(x, surf1_index)?, sol_at(x, surf1_index + 1)?);
+                *tsect.uv_pos_mut(rail_other_srf) =
+                    Point2::new(sol_at(x, surf2_index)?, sol_at(x, surf2_index + 1)?);
 
-            // Load values into rOtherTsectPnt.
-            for (cnt, i) in ((other_surf2_index + 2)..x.len()).enumerate() {
-                if cnt == MAX_USER_DOUBLES {
-                    return Err(fail(SolverFailure::TooManySolverValues {
-                        limit: MAX_USER_DOUBLES,
-                    }));
+                // Load other fillet surface variables being solved for into the fillet point.
+                for (cnt, i) in ((surf2_index + 2)..other_surf2_index).enumerate() {
+                    if cnt == MAX_USER_DOUBLES {
+                        return Err(fail(SolverFailure::TooManySolverValues {
+                            limit: MAX_USER_DOUBLES,
+                        }));
+                    }
+                    if let Some(slot) = tsect.user_doubles.get_mut(cnt) {
+                        *slot = sol_at(x, i)?;
+                    }
                 }
-                if let Some(slot) = other_tsect.user_doubles.get_mut(cnt) {
-                    *slot = sol_at(x, i)?;
+
+                let o_srf = srf_of_rail(other_rail_index)?;
+                let o_other_srf = srf_of_rail(1 - other_rail_index)?;
+                *other_tsect.uv_pos_mut(o_srf) =
+                    Point2::new(sol_at(x, surf1_index)?, sol_at(x, surf1_index + 1)?);
+                *other_tsect.uv_pos_mut(o_other_srf) = Point2::new(
+                    sol_at(x, other_surf2_index)?,
+                    sol_at(x, other_surf2_index + 1)?,
+                );
+
+                // Load values into rOtherTsectPnt.
+                for (cnt, i) in ((other_surf2_index + 2)..x.len()).enumerate() {
+                    if cnt == MAX_USER_DOUBLES {
+                        return Err(fail(SolverFailure::TooManySolverValues {
+                            limit: MAX_USER_DOUBLES,
+                        }));
+                    }
+                    if let Some(slot) = other_tsect.user_doubles.get_mut(cnt) {
+                        *slot = sol_at(x, i)?;
+                    }
                 }
-            }
-            Ok(true)
+                Ok(true)
+            })();
+
+            temp_other.revert(other.variable_radius_mut());
+            temp_this.revert(ops.variable_radius_mut());
+            result
         })();
-
-        temp_other.revert(other.variable_radius_mut());
-        temp_this.revert(ops.variable_radius_mut());
-        result
+        eprintln!(
+            "DIAG25684 rail_rail_intersect result={diag_result:?} deviation={} uv={:?}",
+            tsect.deviation, tsect.uv_curve_pv
+        );
+        diag_result
     }
 
     /// `CreateCliffRollOverSideFG(pRailOnCliff, pSideEdge, pSideFace, bTrimSideFaces,

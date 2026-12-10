@@ -1383,26 +1383,36 @@ fn rail_edgeuse_intersect(
     guess: f64,
     tsect: &mut TsectPnt,
 ) -> Result<Option<f64>> {
-    use crate::blend::fillet_executive::p2::DirectTemporaryRadiusChange;
+    eprintln!("DIAG25684 rail_edge geom={g:?} rail={rail_index} side={side_eu:?} seed={guess} point={:?} uv={:?}", tsect.curve_pv, tsect.uv_curve_pv);
+    let diag_result = (|| {
+        use crate::blend::fillet_executive::p2::DirectTemporaryRadiusChange;
 
-    let change = match temp_radius_solver {
-        Some(si) => {
-            let vrfs = solvers.variable_radius_mut(si)?;
-            DirectTemporaryRadiusChange::new(vrfs, target, rail_index, side_eu)?
+        let change = match temp_radius_solver {
+            Some(si) => {
+                let vrfs = solvers.variable_radius_mut(si)?;
+                DirectTemporaryRadiusChange::new(vrfs, target, rail_index, side_eu)?
+            }
+            None => DirectTemporaryRadiusChange::default(),
+        };
+        let si = RailSolvers::geom_solver(fb, g)?;
+        let result = {
+            let fs = solvers.solver_ops_mut(si)?;
+            fb.rail_edgeuse_intersect_with_geometry(
+                k, g, fs, target, rail_index, side_eu, guess, tsect,
+            )
+        };
+        if let Some(si) = temp_radius_solver {
+            if let Ok(vrfs) = solvers.variable_radius_mut(si) {
+                change.revert(vrfs);
+            }
         }
-        None => DirectTemporaryRadiusChange::default(),
-    };
-    let si = RailSolvers::geom_solver(fb, g)?;
-    let result = {
-        let fs = solvers.solver_ops_mut(si)?;
-        fb.rail_edgeuse_intersect_with_geometry(k, g, fs, target, rail_index, side_eu, guess, tsect)
-    };
-    if let Some(si) = temp_radius_solver {
-        if let Ok(vrfs) = solvers.variable_radius_mut(si) {
-            change.revert(vrfs);
-        }
-    }
-    result
+        result
+    })();
+    eprintln!(
+        "DIAG25684 rail_edge result={diag_result:?} deviation={} point={:?} uv={:?}",
+        tsect.deviation, tsect.curve_pv, tsect.uv_curve_pv
+    );
+    diag_result
 }
 
 /// The side edge parameters the search for a rail's end tries, in order. `defaults` are the

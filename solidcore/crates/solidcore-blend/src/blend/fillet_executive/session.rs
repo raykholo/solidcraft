@@ -1208,11 +1208,17 @@ fn live_corner_vert_geom(
     fv: VertexId,
     depth: usize,
 ) -> Result<()> {
-    let vertex = pseudo.fillet_vertex(fv)?;
-    if vertex.is_processed() {
-        return Ok(());
-    }
-    match vertex.fillet_vertex_type() {
+    eprintln!(
+        "DIAG25684 vertex={fv:?} depth={depth} data={:?} point={:?}",
+        pseudo.fillet_vertex(fv),
+        pseudo.vertex_point(fv)
+    );
+    let diag_result = (|| {
+        let vertex = pseudo.fillet_vertex(fv)?;
+        if vertex.is_processed() {
+            return Ok(());
+        }
+        match vertex.fillet_vertex_type() {
         FilletVertexType::OnVertex => pseudo.calc_vert_on_vert(fv, target),
         FilletVertexType::RailXEdgeuse => {
             let live = live_vertex_solvers(pseudo, solvers, fv)?;
@@ -1334,6 +1340,12 @@ fn live_corner_vert_geom(
         // the fork's SM_FV_PRECOMPUTED (61547af): placed by its corner's own build
         | FilletVertexType::Precomputed => Ok(()),
     }
+    })();
+    eprintln!(
+        "DIAG25684 vertex={fv:?} result={diag_result:?} after={:?}",
+        pseudo.fillet_vertex(fv)
+    );
+    diag_result
 }
 
 /// Not the fork's (SolidCraft #19454): the vertices, the edges or a face of the blend of
@@ -1559,107 +1571,120 @@ fn live_corner_vertices_geom(
     id: FilletCornerId,
     rolled_end: bool,
 ) -> Result<()> {
-    let corner = corners
-        .get(id.0 as usize)
-        .ok_or_else(|| invalid("corner is not live"))?;
-    // Not the fork's (#17346 / solidcore#2546): a tight-corner Join places its wall vertex at
-    // U_i = V_i + R n_F and its base vertex at the exact sharp-corner apex P in closed form.
-    if corner
-        .blend
-        .is_some_and(crate::blend::blend_corner::BlendCorner::is_tight_corner_join)
-    {
-        let lookup = SweptSessionSolvers {
-            solvers: &*solvers,
-            executive: None,
-        };
-        return crate::blend::blend_corner::tight_corner::place_tight_corner_vertices(
-            k, target, pseudo, corner, &lookup,
-        );
-    }
-    let mut context = (
-        k,
-        &mut *target,
-        &mut *pseudo,
-        &mut *solvers,
-        corners,
-        extended_surfaces,
+    eprintln!(
+        "DIAG25684 corner={id:?} rolled_end={rolled_end} type={:?} original={:?}",
+        corners.get(id.0 as usize).map(|c| c.kind.corner_type()),
+        corners.get(id.0 as usize).and_then(|c| c.filleted_vertex())
     );
-    corner.calc_corner_vert_geom_with(
-        &mut context,
-        |(_, _, pseudo, _, _, _), fv| Ok(pseudo.fillet_vertex(fv)?.is_processed()),
-        |(k, target, pseudo, solvers, corners, extended_surfaces), fv| match live_corner_vert_geom(
+    let diag_result = (|| {
+        let corner = corners
+            .get(id.0 as usize)
+            .ok_or_else(|| invalid("corner is not live"))?;
+        // Not the fork's (#17346 / solidcore#2546): a tight-corner Join places its wall vertex at
+        // U_i = V_i + R n_F and its base vertex at the exact sharp-corner apex P in closed form.
+        if corner
+            .blend
+            .is_some_and(crate::blend::blend_corner::BlendCorner::is_tight_corner_join)
+        {
+            let lookup = SweptSessionSolvers {
+                solvers: &*solvers,
+                executive: None,
+            };
+            return crate::blend::blend_corner::tight_corner::place_tight_corner_vertices(
+                k, target, pseudo, corner, &lookup,
+            );
+        }
+        let mut context = (
             k,
-            target,
-            pseudo,
-            solvers,
+            &mut *target,
+            &mut *pseudo,
+            &mut *solvers,
             corners,
             extended_surfaces,
-            fv,
-            0,
-        ) {
-            Err(e) if rolled_end && !e.is_unported_or_cancelled() => {
-                if crate::blend::blend_corner::end::place_rolled_rail_end(
-                    k, target, pseudo, corner, fv,
-                )? {
-                    Ok(())
-                } else {
-                    Err(e)
+        );
+        corner.calc_corner_vert_geom_with(
+            &mut context,
+            |(_, _, pseudo, _, _, _), fv| Ok(pseudo.fillet_vertex(fv)?.is_processed()),
+            |(k, target, pseudo, solvers, corners, extended_surfaces), fv| {
+                match live_corner_vert_geom(
+                    k,
+                    target,
+                    pseudo,
+                    solvers,
+                    corners,
+                    extended_surfaces,
+                    fv,
+                    0,
+                ) {
+                    Err(e) if rolled_end && !e.is_unported_or_cancelled() => {
+                        if crate::blend::blend_corner::end::place_rolled_rail_end(
+                            k, target, pseudo, corner, fv,
+                        )? {
+                            Ok(())
+                        } else {
+                            Err(e)
+                        }
+                    }
+                    result => result,
                 }
-            }
-            result => result,
-        },
-        |(_, target, pseudo, solvers, _, _), corner, processed| {
-            corner.adjust_vertex_law_intervals(pseudo, target, &mut **solvers, processed)
-        },
-    )?;
-    // The fork's (WR-697, 4241a1b): SmBlendCorner::CalcCornerVertGeom places a Ball's
-    // contacts in closed form after the base's vertex geometry (PlaceBallContacts)
-    if corner
-        .blend
-        .is_some_and(crate::blend::blend_corner::BlendCorner::is_ball)
-    {
-        let lookup = SweptSessionSolvers {
-            solvers: &*solvers,
-            executive: None,
-        };
-        crate::blend::blend_corner::ball::place_ball_contacts(k, target, pseudo, corner, &lookup)?;
-    }
-    // Not the fork's (#19089): the support change's vertices at its balls' contacts, after
-    // the base's vertex geometry
-    if corner
-        .blend
-        .is_some_and(crate::blend::blend_corner::BlendCorner::is_support_ball)
-    {
-        let lookup = SweptSessionSolvers {
-            solvers: &*solvers,
-            executive: None,
-        };
-        crate::blend::blend_corner::support_ball::place_support_ball_vertices(
-            k, pseudo, corner, &lookup,
+            },
+            |(_, target, pseudo, solvers, _, _), corner, processed| {
+                corner.adjust_vertex_law_intervals(pseudo, target, &mut **solvers, processed)
+            },
         )?;
-    }
-    // WR-716: the chamfer event's vertices at their exact points
-    if corner
-        .blend
-        .is_some_and(crate::blend::blend_corner::BlendCorner::is_chamfer)
-    {
-        crate::blend::blend_corner::chamfer::place_chamfer_vertices(pseudo, corner)?;
-    }
-    // The fork's (WR-697, 6fd0411): a Mixed corner places its vertices A, P, Q and B once
-    // both blends are traced (CalcMixedVertGeom), after the base's vertex geometry
-    if corner
-        .blend
-        .is_some_and(crate::blend::blend_corner::BlendCorner::is_mixed)
-    {
-        let lookup = SweptSessionSolvers {
-            solvers: &*solvers,
-            executive: None,
-        };
-        crate::blend::blend_corner::mixed::calc_mixed_vert_geom(
-            k, target, pseudo, corner, &lookup,
-        )?;
-    }
-    Ok(())
+        // The fork's (WR-697, 4241a1b): SmBlendCorner::CalcCornerVertGeom places a Ball's
+        // contacts in closed form after the base's vertex geometry (PlaceBallContacts)
+        if corner
+            .blend
+            .is_some_and(crate::blend::blend_corner::BlendCorner::is_ball)
+        {
+            let lookup = SweptSessionSolvers {
+                solvers: &*solvers,
+                executive: None,
+            };
+            crate::blend::blend_corner::ball::place_ball_contacts(
+                k, target, pseudo, corner, &lookup,
+            )?;
+        }
+        // Not the fork's (#19089): the support change's vertices at its balls' contacts, after
+        // the base's vertex geometry
+        if corner
+            .blend
+            .is_some_and(crate::blend::blend_corner::BlendCorner::is_support_ball)
+        {
+            let lookup = SweptSessionSolvers {
+                solvers: &*solvers,
+                executive: None,
+            };
+            crate::blend::blend_corner::support_ball::place_support_ball_vertices(
+                k, pseudo, corner, &lookup,
+            )?;
+        }
+        // WR-716: the chamfer event's vertices at their exact points
+        if corner
+            .blend
+            .is_some_and(crate::blend::blend_corner::BlendCorner::is_chamfer)
+        {
+            crate::blend::blend_corner::chamfer::place_chamfer_vertices(pseudo, corner)?;
+        }
+        // The fork's (WR-697, 6fd0411): a Mixed corner places its vertices A, P, Q and B once
+        // both blends are traced (CalcMixedVertGeom), after the base's vertex geometry
+        if corner
+            .blend
+            .is_some_and(crate::blend::blend_corner::BlendCorner::is_mixed)
+        {
+            let lookup = SweptSessionSolvers {
+                solvers: &*solvers,
+                executive: None,
+            };
+            crate::blend::blend_corner::mixed::calc_mixed_vert_geom(
+                k, target, pseudo, corner, &lookup,
+            )?;
+        }
+        Ok(())
+    })();
+    eprintln!("DIAG25684 corner={id:?} result={diag_result:?}");
+    diag_result
 }
 
 /// The live executive's `GetFilletCornerOfVertex` (`m_vVertexCornerMap`) and corner

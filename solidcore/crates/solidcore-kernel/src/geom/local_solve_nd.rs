@@ -489,6 +489,7 @@ impl<'a, E: EvalNFunctions + ?Sized> LocalSolveNd<'a, E> {
 
         // accumulate the errors
         let mut sum_f = sum_abs(&equation_values);
+        eprintln!("DIAG25684 Newton residual={sum_f} x={solution:?} equations={equation_values:?}");
 
         // exit case - the initial guess was good enough
         if sum_f < self.desired_accuracy && self.evaluator.is_converged() {
@@ -710,6 +711,9 @@ impl<'a, E: EvalNFunctions + ?Sized> LocalSolveNd<'a, E> {
 
             // set up the next iteration
             sum_f = next_sum_f;
+            eprintln!(
+                "DIAG25684 Newton residual={sum_f} x={solution:?} equations={equation_values:?}"
+            );
 
             let mut step_size = 0.0;
             for (cur, &ng) in solution.iter_mut().zip(&next_guess) {
@@ -774,6 +778,9 @@ impl<'a, E: EvalNFunctions + ?Sized> LocalSolveNd<'a, E> {
         // use the best solution seen
         if sum_f > best_sum_f && best_sum_f.abs() < BIG_DOUBLE {
             sum_f = best_sum_f;
+            eprintln!(
+                "DIAG25684 Newton residual={sum_f} x={solution:?} equations={equation_values:?}"
+            );
             solution = best_guess;
             // A best guess that cannot be reevaluated is no solution (WR-253).
             let reevaluated = eval_outcome(self.evaluator.evaluate(

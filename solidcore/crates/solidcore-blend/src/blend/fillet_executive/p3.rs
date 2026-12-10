@@ -4458,7 +4458,9 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                     stage,
                 );
             }
+            eprintln!("DIAG25684 executive corner index={index}");
             if let Err(stage) = caught_but_refusal(access.vertices_calculate(k, corner, self))? {
+                eprintln!("DIAG25684 executive vertex failure index={index} stage={stage:?}");
                 return self.corner_vertex_failure(
                     access,
                     corner,
