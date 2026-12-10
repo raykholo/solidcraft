@@ -22,6 +22,11 @@ macro_rules! general_preferences {
             /// Off (the default) keeps SolidCraft's own STEP and IGES writers, as before.
             cadmpeg_export: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_export");
             cadmpeg_import: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_import");
+            /// SolidCat: Purrcy, the cat helper, may come now and then ([`crate::cat_helper`]). On under
+            /// SolidCat, off in SolidCraft, which has no such switch. Off removes the card for good.
+            cat_helper: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.helper");
+            /// Purrcy has said hello on this computer before, so she waits for a quiet spell from now on.
+            cat_helper_greeted: bool = false, 0;
             /// Check for updates at start and once a day (docs/updates.md).
             check_updates: bool = true, 0;
             /// With a dialog open, typing the first letter of a button's label presses it: O for OK,

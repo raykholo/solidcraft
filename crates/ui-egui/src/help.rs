@@ -41,6 +41,9 @@ pub struct HelpState {
     pub connect: Option<ConnectView>,
     /// The GPU the window renders with (set by the host).
     pub gpu: Option<String>,
+    /// SolidCat: Purrcy, the cat helper.
+    #[cfg(feature = "cat")]
+    pub cat_helper: crate::cat_helper::Helper,
 }
 
 /// One line per fact, for bug reports.
@@ -329,6 +332,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
     connect(app, ctx);
     crate::crash_ui::show(app, ctx);
     crate::messages::show(app, ctx);
+    #[cfg(feature = "cat")]
+    crate::cat_helper::show(app, ctx);
 }
 
 fn about(app: &mut SolveApp, ctx: &egui::Context) {
