@@ -1,0 +1,5 @@
+solidcore-ops boolean
+solidcore-kernel intersect
+solidcore-kernel curve
+solidcore-kernel trim
+solidcore-ops shell
