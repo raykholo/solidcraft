@@ -243,7 +243,8 @@ fn ribbon_edit_sketch_handles_an_empty_design_without_running_a_command() {
     h.settle();
     let items = crate::context_menu::items(&h.app, &h.app.menu.target);
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0].label, "No sketches to edit");
+    let expected = if crate::edition::SOLIDCAT { "No sketches yet. Draw a line and the cat will follow it." } else { "No sketches to edit" };
+    assert_eq!(items[0].label, expected);
     assert!(!items[0].enabled);
     assert_eq!(h.app.session.active_sketch, None);
     assert!(h.app.session.doc.features.is_empty());
