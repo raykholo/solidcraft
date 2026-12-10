@@ -548,6 +548,7 @@ mod tests {
             screen: None,
             screen_shader: None,
             screen_frames: false,
+            value_entries: Default::default(),
             entries: serde_json::from_value(json!([
                 {"name":"sheets","kind":"exporter","extensions":["dxf"],"output":"files","label":"Cut sheets"},
                 {"name":"list","kind":"exporter","extensions":["csv"]}
@@ -595,6 +596,7 @@ mod tests {
             screen: None,
             screen_shader: None,
             screen_frames: false,
+            value_entries: Default::default(),
             entries: serde_json::from_value(json!([
                 {"name":"report","effect":"read","slots":[
                     {"kind":"menu","name":"Manufacturing"}, {"kind":"menu","name":"Plugins"},

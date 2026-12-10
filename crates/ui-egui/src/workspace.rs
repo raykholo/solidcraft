@@ -1740,6 +1740,7 @@ mod tests {
             screen: None,
             screen_shader: None,
             screen_frames: false,
+            value_entries: Default::default(),
         }
     }
 

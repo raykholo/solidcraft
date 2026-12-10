@@ -475,6 +475,53 @@ Only one overlay is on at a time. The `overlay_shader` preference is
 Turning the plugin off or removing it stops its overlay. With none chosen,
 nothing runs: no overlay pass and no pointer read for an overlay.
 
+### Values a plugin's commands set (overlays only)
+
+A shader reads the host's values, its pictures, its own state grid and the settings sliders, which
+only the person moves. Values let the plugin's commands tell the shader something: a button can say
+that a treat was given. `fn sc_value(i: u32) -> f32` is the plugin's `i`-th declared value, and 0 for
+any other `i` (past the eighth, or past the ones the manifest declares). `sc_value` is declared by
+the host, only for overlays; a plugin cannot declare a function with that name, and backgrounds and
+the other kinds do not have it.
+
+```json
+"capabilities": ["shaders@0.3"],
+"values": [{"id": "treats"}, {"id": "bowl"}],
+"entries": [
+  {"name": "treat", "kind": "value", "label": "Give a treat", "value": "treats", "op": "add", "by": 1,
+   "input_schema": {"type": "object", "x-solidcraft-icon": "icons/treat.svg"}},
+  {"name": "fill", "kind": "value", "label": "Fill the food bowl", "value": "bowl", "op": "time",
+   "input_schema": {"type": "object", "x-solidcraft-icon": "icons/bowl.svg"}}
+]
+```
+
+- **Values.** Up to 8 per plugin, named in `"values"` (lowercase letters, digits and dashes, each
+  once), all 0 at the start of a session. Only that plugin's own overlays read them, in the order
+  declared. The values are never given to the plugin's code.
+- **Value entries.** `"kind": "value"` entries need no runtime. `"op": "set"` puts `by` in the value,
+  `"add"` adds `by`, and `"time"` puts the app's clock in it, the same clock `sc.time` counts (seconds,
+  back to 0 each hour; a shader that wants to know how long ago it was pressed must be `"animated"`,
+  as `sc.time` stays 0 otherwise). `by` is needed by `set` and `add` (a finite number within plus or minus a
+  million) and not allowed for `time`. A value entry takes no inputs: `input_schema` is an object
+  schema without properties, there for its icon (`x-solidcraft-icon`). Names are distinct from the
+  runtime's entries, and a plugin has at most 32 entries all together.
+- **As commands.** A value entry is an ordinary plugin command, `<plugin>.<entry>`, with the `read`
+  effect: it is placed in `slots` like any other entry, with its icon, a ribbon button or a Plugins
+  menu item, and it is callable by agents over MCP. It needs no command group and no approval,
+  runs no plugin code and opens no dialog, so it is the same from the menu, a script and `engine.execute`.
+- **From code.** A plugin with a runtime may add `"shaders.set-value"` to `runtime.commands` and
+  call it from any entry: `{"plugin": "<its own id>", "id": "treats", "value": 3}`. It sets only its
+  own values. A number that is not finite is refused; any finite number is kept clamped to plus or
+  minus a million.
+- **What they never touch.** Setting a value is not an edit: it never marks the design changed, never
+  adds to undo and is never saved in the design or in preferences. Values last for the session and are 0 again
+  when the app restarts, or the plugin is turned off or removed. A shader sees a change on the next
+  frame; where a treat lands needs nothing new: read `sc.pointer` that frame, or use the middle of the
+  view.
+- **Layout.** The values are the last 32 bytes of the overlay's host buffer, which is 544 bytes
+  (`ScHost.sc_values` at byte 512, after the edges); the 0.2 layout in the first 160 bytes and
+  everything after it is unchanged. They need no compute shader of their own: the browser build has no overlays.
+
 ### Worked example: pointer dot
 
 [`plugin-examples/pointer-dot/`](plugin-examples/pointer-dot/) contains two files.
@@ -509,7 +556,7 @@ No animation clock or state grid is needed: active overlays refresh for pointer 
 
 ## Versions
 
-`shaders@0.3` adds view overlays and their click counts. Overlays and backgrounds receive pointer and activity inputs, overlays also the edges of the host's panels, bars, menus and gizmo; every kind receives reduced motion.
+`shaders@0.3` adds view overlays and their click counts, `sc_value` and the plugin's values. Overlays and backgrounds receive pointer and activity inputs, overlays also the edges of the host's panels, bars, menus and gizmo; every kind receives reduced motion.
 Earlier 0.1 and 0.2 packages keep their existing uniform layout and behaviour. Hosts without
 0.3 refuse these packages with the existing unsupported-capability message.
 

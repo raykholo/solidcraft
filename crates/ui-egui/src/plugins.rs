@@ -124,6 +124,10 @@ pub struct Plugin {
     pub screen_shader: Option<(String, String)>,
     /// Its screen draws frames (`runtime.screen`); without them its shader draws it alone.
     pub screen_frames: bool,
+    /// The names of its entries that set a value for its overlay shaders (`"kind": "value"`,
+    /// `shaders@0.3`): they run straight away, with no dialog, and are listed in `entries` as read
+    /// commands.
+    pub value_entries: std::collections::BTreeSet<String>,
 }
 
 /// A folder under the plugins directory that is not a plugin.
@@ -205,6 +209,7 @@ fn check(m: Manifest, folder: &str) -> Result<Plugin, String> {
         screen: None,
         screen_shader: None,
         screen_frames: false,
+        value_entries: Default::default(),
     })
 }
 
@@ -315,6 +320,8 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
         plugin.ribbon_groups = runtime.ribbon_groups;
         plugin.groups = runtime.permissions.command_groups;
     }
+    plugin.value_entries = parsed.entries.iter().map(|entry| entry.name.clone()).collect();
+    plugin.entries.extend(parsed.entries.iter().map(solidcraft_engine::plugin::shader::values::ValueEntry::to_entry));
     plugin.images = crate::plugin_images::load_with_groups(dir, &plugin.id, &plugin.entries, &plugin.ribbon_groups);
     plugin.swatches = crate::plugin_images::load_swatches(dir, &plugin.entries);
     Ok((plugin, executable))
@@ -755,6 +762,7 @@ fn tick_at(app: &mut SolveApp, ctx: &egui::Context, wait: bool, now: web_time::I
                 }
             }
             if job.command == "plugin.remove" {
+                app.session.plugin_state.shader_values.clear(id);
                 crate::plugin_menu::forget_options(app, id);
                 #[cfg(not(target_arch = "wasm32"))]
                 crate::plugin_shaders::drop_pictures(app, id);
@@ -1155,6 +1163,8 @@ fn plugin_card(app: &mut SolveApp, ui: &mut egui::Ui, dir: &Path, plugin: &Plugi
         show(&Path::new(&plugin.path).join("plugin.json").display().to_string());
     }
     if was_on != on {
+        // Turned off or on again: what its commands set for its shaders goes back to 0.
+        app.session.plugin_state.shader_values.clear(&plugin.id);
         if on {
             app.preferences.disabled_plugins.remove(&plugin.id);
         } else if app.preferences.disabled_plugins.len() < MAX_DISABLED {
@@ -2729,6 +2739,7 @@ mod tests {
             screen: None,
             screen_shader: None,
             screen_frames: false,
+            value_entries: Default::default(),
             id: "ftc-frc-parts".into(),
             name: "FTC and FRC parts".into(),
             version: "0.1.0".into(),
