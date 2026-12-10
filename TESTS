@@ -1,0 +1,3 @@
+solidcore-ops boolean
+solidcore-kernel boolean::
+solidcraft-kernel-solidcore boolean
