@@ -1,0 +1,4 @@
+solidcraft-ui-kit overlay_edges
+solidcraft-ui-egui plugin_overlay
+solidcraft-ui-egui plugin_shaders
+solidcraft-viewport-gpu depth_picture
