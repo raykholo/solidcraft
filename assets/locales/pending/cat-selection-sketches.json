@@ -1,0 +1,10 @@
+{
+  "en": {
+    "cat.selection_empty": "Nothing selected. Click a face, edge or body. The cat can wait.",
+    "cat.sketches_empty": "No sketches yet. Draw a line and the cat will follow it."
+  },
+  "de": {
+    "cat.selection_empty": "Nichts ausgewählt. Klicke auf eine Fläche, Kante oder einen Körper. Die Katze kann warten.",
+    "cat.sketches_empty": "Noch keine Skizzen. Zeichne eine Linie, und die Katze folgt ihr."
+  }
+}

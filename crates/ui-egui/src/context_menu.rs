@@ -914,7 +914,18 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
                 .filter(|f| matches!(f.kind, FeatureKind::Sketch { .. }))
                 .map(|f| act("ui.editSketch", &f.name, "sketch").with(json!({"sketch": f.id})))
                 .collect();
-            if items.is_empty() { vec![act("ui.editSketch", tr!(app, "ui.edit_sketch_empty"), "sketch").on(false)] } else { items }
+            if items.is_empty() {
+                vec![
+                    act(
+                        "ui.editSketch",
+                        if crate::edition::SOLIDCAT { tr!(app, "cat.sketches_empty") } else { tr!(app, "ui.edit_sketch_empty") },
+                        "sketch",
+                    )
+                    .on(false),
+                ]
+            } else {
+                items
+            }
         }
         Target::RestoreView => crate::browser::STANDARD_VIEWS
             .iter()
