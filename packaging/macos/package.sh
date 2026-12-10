@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and package SolidCraft for macOS:
 #
-#   $DIST/solidcraft-<version>-macos-<arch>.dmg        SolidCraft.app (with solidcraft-cli and the
+#   $DIST/solidcraft-<version>-macos-<arch>.dmg        ${BUNDLE_NAME}.app (with solidcraft-cli and the
 #                                                      Quick Look extensions inside) on a
 #                                                      drag-to-Applications DMG with a drawn window
 #                                                      (assets/platforms/macos/dmg)
@@ -25,6 +25,12 @@
 set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
+BUNDLE_NAME=SolidCraft
+BUNDLE_ICON="$ROOT/assets/icons/app/macos/exports/icon.icns"
+if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
+  BUNDLE_NAME=SolidCat
+  BUNDLE_ICON="$ROOT/assets/icons/app/solidcat/solidcat.icns"
+fi
 # The same reverse-DNS id as the Linux APP_ID.
 MACOS_BUNDLE_ID=io.tangencylabs.solidcraft
 
@@ -155,7 +161,7 @@ export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="${CARGO_TARGET_AARCH64_APPLE_DA
 export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER="${CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER:-$MACOS_CLANG}"
 SHORT_VERSION="${VERSION%%-*}"
 WORK="$CARGO_TARGET_DIR/macos-package"
-APP="$WORK/SolidCraft.app"
+APP="$WORK/${BUNDLE_NAME}.app"
 DMG="$DIST/solidcraft-$VERSION-macos-$ARCH.dmg"
 CLI_ZIP="$DIST/solidcraft-cli-$VERSION-macos-$ARCH.zip"
 
@@ -220,7 +226,7 @@ done
 strip "$WORK/bin/solidcraft" "$WORK/bin/solidcraft-cli"
 codesign --force --sign - --timestamp=none "$WORK/bin/solidcraft-cli" # runnable here (Apple silicon) until signed for good below
 
-# ---- SolidCraft.app ----------------------------------------------------------------------------
+# ---- ${BUNDLE_NAME}.app ----------------------------------------------------------------------------
 echo "==> assembling $APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$WORK/bin/solidcraft" "$APP/Contents/MacOS/SolidCraft"
@@ -232,8 +238,10 @@ cp "$WORK/bin/solidcraft" "$APP/Contents/MacOS/SolidCraft"
 cp "$WORK/bin/solidcraft-cli-bundle" "$APP/Contents/MacOS/solidcraft-cli"
 # Apple-compiled layered icon and older-macOS fallback (regeneration: assets/README.md).
 # Keep compiled resources so packaging also works on runners with older Xcode versions.
-cp "$ROOT/assets/icons/app/macos/exports/Assets.car" "$APP/Contents/Resources/Assets.car"
-cp "$ROOT/assets/icons/app/macos/exports/icon.icns" "$APP/Contents/Resources/SolidCraft.icns"
+if [ "$BUNDLE_NAME" = SolidCraft ]; then
+  cp "$ROOT/assets/icons/app/macos/exports/Assets.car" "$APP/Contents/Resources/Assets.car"
+fi
+cp "$BUNDLE_ICON" "$APP/Contents/Resources/$BUNDLE_NAME.icns"
 # The file types' document icons (CFBundleTypeIconFile and UTTypeIconFile in Info.plist).
 for kind in part:Part assembly:Assembly drawing:Drawing drawing-template:DrawingTemplate; do
   cp "$ROOT/assets/icons/documents/macos/exports/${kind%%:*}.icns" "$APP/Contents/Resources/${kind#*:}.icns"
@@ -246,6 +254,13 @@ done
 mkdir -p "$APP/Contents/Resources/Licenses"
 copy_docs "$APP/Contents/Resources/Licenses"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHORT_VERSION@/$SHORT_VERSION/g" "$ROOT/assets/platforms/macos/Info.plist.in" >"$APP/Contents/Info.plist"
+if [ "$BUNDLE_NAME" = SolidCat ]; then
+  for key in CFBundleName CFBundleDisplayName CFBundleIconFile; do
+    /usr/libexec/PlistBuddy -c "Set :$key SolidCat" "$APP/Contents/Info.plist"
+  done
+  # No Composer catalog for this edition: resolve the ICNS via CFBundleIconFile.
+  /usr/libexec/PlistBuddy -c 'Delete :CFBundleIconName' "$APP/Contents/Info.plist"
+fi
 plutil -lint "$APP/Contents/Info.plist"
 printf 'APPL????' >"$APP/Contents/PkgInfo"
 # The Quick Look extensions: macOS registers them from Contents/PlugIns when the app is installed.
@@ -303,35 +318,40 @@ python3 -m venv "$VENV"
 rm -f "$DMG"
 "$VENV/bin/dmgbuild" -s "$DMG_ART/settings.py" \
   -D "here=$DMG_ART" -D "app=$APP" -D "readme=$ROOT/assets/platforms/macos/README.txt" \
-  -D "icns=$ROOT/assets/icons/app/macos/exports/icon.icns" \
-  SolidCraft "$DMG"
+  -D "icns=$BUNDLE_ICON" \
+  "$BUNDLE_NAME" "$DMG"
 
 # Check the image as a user gets it: mount it and look inside.
 MNT="$(mktemp -d)"
 hdiutil attach -readonly -nobrowse -mountpoint "$MNT" "$DMG"
-ls -la "$MNT" "$MNT/SolidCraft.app/Contents" "$MNT/SolidCraft.app/Contents/MacOS" "$MNT/SolidCraft.app/Contents/Resources"
+ls -la "$MNT" "$MNT/${BUNDLE_NAME}.app/Contents" "$MNT/${BUNDLE_NAME}.app/Contents/MacOS" "$MNT/${BUNDLE_NAME}.app/Contents/Resources"
 test -L "$MNT/Applications" && test "$(readlink "$MNT/Applications")" = /Applications
 # The window's look: Finder layout, background art and the volume icon.
 test -s "$MNT/.DS_Store" && test -s "$MNT/.VolumeIcon.icns"
 test -s "$MNT/.background.tiff"
-plutil -lint "$MNT/SolidCraft.app/Contents/Info.plist"
+plutil -lint "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist"
 # Check the names Finder/LaunchServices actually use, and the bundle identity.
-for key in CFBundleName CFBundleDisplayName CFBundleExecutable CFBundleIconFile CFBundleIconName; do
-  test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$MNT/SolidCraft.app/Contents/Info.plist")" = SolidCraft
+for key in CFBundleName CFBundleDisplayName CFBundleIconFile; do
+  test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = "$BUNDLE_NAME"
 done
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$MNT/SolidCraft.app/Contents/Info.plist")" = "$MACOS_BUNDLE_ID"
-test -s "$MNT/SolidCraft.app/Contents/Resources/SolidCraft.icns"
-cmp "$ROOT/assets/icons/app/macos/exports/icon.icns" "$MNT/SolidCraft.app/Contents/Resources/SolidCraft.icns"
-cmp "$ROOT/assets/icons/app/macos/exports/Assets.car" "$MNT/SolidCraft.app/Contents/Resources/Assets.car"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = SolidCraft
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = "$MACOS_BUNDLE_ID"
+cmp "$BUNDLE_ICON" "$MNT/${BUNDLE_NAME}.app/Contents/Resources/$BUNDLE_NAME.icns"
+if [ "$BUNDLE_NAME" = SolidCraft ]; then
+  test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = SolidCraft
+  cmp "$ROOT/assets/icons/app/macos/exports/Assets.car" "$MNT/${BUNDLE_NAME}.app/Contents/Resources/Assets.car"
+else
+  test ! -e "$MNT/${BUNDLE_NAME}.app/Contents/Resources/Assets.car"
+fi
 cmp "$ROOT/assets/platforms/macos/README.txt" "$MNT/README.txt"
 case "$ARCH" in universal) WANT=(arm64 x86_64) ;; aarch64) WANT=(arm64) ;; *) WANT=(x86_64) ;; esac
 for arch in "${WANT[@]}"; do
-  lipo "$MNT/SolidCraft.app/Contents/MacOS/SolidCraft" -verify_arch "$arch"
+  lipo "$MNT/${BUNDLE_NAME}.app/Contents/MacOS/SolidCraft" -verify_arch "$arch"
 done
-test -s "$MNT/SolidCraft.app/Contents/Resources/Licenses/THIRD-PARTY-LICENSES.txt"
+test -s "$MNT/${BUNDLE_NAME}.app/Contents/Resources/Licenses/THIRD-PARTY-LICENSES.txt"
 # Not --strict: the mounted HFS volume adds Finder info, which strict verification rejects.
-codesign --verify --deep --verbose=2 "$MNT/SolidCraft.app"
-"$MNT/SolidCraft.app/Contents/MacOS/SolidCraft" --version
+codesign --verify --deep --verbose=2 "$MNT/${BUNDLE_NAME}.app"
+"$MNT/${BUNDLE_NAME}.app/Contents/MacOS/SolidCraft" --version
 hdiutil detach "$MNT"
 
 if [ -n "$SIGN_IDENTITY" ]; then
@@ -347,7 +367,7 @@ if [ "$NOTARIZE" = 1 ]; then
   spctl -a -t open --context context:primary-signature -vv "$DMG"
   MNT="$(mktemp -d)"
   hdiutil attach -readonly -nobrowse -mountpoint "$MNT" "$DMG"
-  spctl --assess --type execute --verbose=4 "$MNT/SolidCraft.app"
+  spctl --assess --type execute --verbose=4 "$MNT/${BUNDLE_NAME}.app"
   hdiutil detach "$MNT"
 fi
 
