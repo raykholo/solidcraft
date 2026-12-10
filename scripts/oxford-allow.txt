@@ -1,0 +1,10 @@
+# Exact path<TAB>matched phrase<TAB>reason
+crates/ui-egui/src/cat_helper.rs	pressed, while the animation plays or lingers	Temporal clause followed by two alternative animation states.
+crates/ui-egui/src/cat_helper.rs	right, clear of the view's toasts and the	Position followed by a qualifier naming two obstacles.
+crates/ui-egui/src/cat_helper_tests.rs	nothing, comes when she may and never	Relative clause modifies comes; not three parallel items.
+crates/ui-egui/src/cat_pointer.rs	pointer, shared by native and web	Appositive naming two hosts.
+crates/ui-egui/src/cat_tree.rs	chosen, and any later change of style or body	Two coordinated clauses; style and body are two alternatives.
+crates/ui-egui/src/edition.rs	text, so links and the	Consequence clause with two subjects.
+crates/ui-egui/src/prefs/fields/general.rs	helper, may come now and then	Appositive followed by the idiom now and then.
+docs/control-protocol.md	run, after the window has been focused and left	Temporal clause containing two coordinated actions.
+docs/control-protocol.md	points, -1 none or not	Measurement unit followed by a sentinel description with two alternatives.

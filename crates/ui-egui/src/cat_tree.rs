@@ -12,9 +12,9 @@
 //! ([`choose`]).
 //!
 //! A click on a face of either looks along the nearest of the 26 directions to the face's normal
-//! ([`snap`]). Browser tests find the faces, edges and corners through `cat_nav:*` handles (and
+//! ([`snap`]). Browser tests find the faces, edges, and corners through `cat_nav:*` handles (and
 //! the same under `cat_tree:*` or `cat_cube:*` for that navigator), and the cat finds the
-//! perch, the door and the hook through [`Tree::anchors`].
+//! perch, the door, and the hook through [`Tree::anchors`].
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -335,7 +335,7 @@ mod tests {
         builtin(name).unwrap_or_else(|| panic!("the built-in {name} loads"))
     }
 
-    /// The view from the front, right and top.
+    /// The view from the front, right, and top.
     fn iso(h: &mut crate::scenario::Harness) {
         h.app.cam.yaw = -std::f64::consts::FRAC_PI_4;
         h.app.cam.pitch = 0.615_479_7;
@@ -486,7 +486,7 @@ mod tests {
             iso(&mut h);
             h.frames(3);
             assert_eq!(crate::scenario::count_of("cat_nav:on"), Some(1.0), "{name} drawn");
-            // The iso view shows the front, right and top faces, and no back one.
+            // The iso view shows the front, right, and top faces, and no back one.
             for face in ["front", "right", "top"] {
                 assert!(crate::scenario::handle_at(&format!("cat_nav:face:{face}")).is_some(), "{name}: {face} handle");
             }
@@ -512,7 +512,7 @@ mod tests {
             assert!(outer.contains(Pos2::new(x, y)), "({x}, {y}) in {outer:?}");
         }
         assert!(a[7] > 0.0 && a[7] < 10.0, "slot 7: view points per model millimetre, {a:?}");
-        // Seen from the front, right and top: the perch is above the door on screen, and the door shows.
+        // Seen from the front, right, and top: the perch is above the door on screen, and the door shows.
         assert!(a[1] < a[3], "the perch is above the door on screen: {a:?}");
         assert_eq!(a[4], 1.0, "the door faces the viewer in the iso view");
         assert!(crate::scenario::handle_at("cat_tree:anchor:perch").is_some());
