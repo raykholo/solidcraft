@@ -17051,7 +17051,14 @@ mod appearance_kit_tests {
         for key in FIELDS {
             let page = FIELD_PAGES.iter().find(|(field, _)| field == key).map(|(_, page)| *page);
             assert_eq!(page, Some(Some(PAGE_APPEARANCE)), "{key} is a preference of the Appearance page");
-            assert_eq!(saved.get(*key), kit.get(*key), "{key}: the kit's default is SolidCraft's, stored the same way");
+            // An edition with its own default themes (SolidCat) sets those three; the rest are the kit's.
+            let expected = match *key {
+                "theme" if crate::edition::SOLIDCAT => Some(serde_json::json!(crate::edition::DEFAULT_THEME)),
+                "theme_day" if crate::edition::SOLIDCAT => Some(serde_json::json!(crate::edition::DEFAULT_THEME_DAY)),
+                "theme_night" if crate::edition::SOLIDCAT => Some(serde_json::json!(crate::edition::DEFAULT_THEME_NIGHT)),
+                _ => kit.get(*key).cloned(),
+            };
+            assert_eq!(saved.get(*key).cloned(), expected, "{key}: the kit's default is SolidCraft's, stored the same way");
         }
         assert!(!saved.as_object().is_some_and(|o| o.contains_key("appearance")), "no nested key: the fields stay at the top level");
     }
