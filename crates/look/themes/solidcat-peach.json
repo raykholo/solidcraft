@@ -1,0 +1,21 @@
+{
+  "format": "solidcraft-theme/1",
+  "name": "SolidCat, soft peach",
+  "base": "light",
+  "colors": {
+    "panel": "#fde3c6",
+    "viewport_top": "#fff2e3",
+    "viewport_bottom": "#f8c592",
+    "text": "#3a2210",
+    "accent": "#b4520f"
+  },
+  "radii": {
+    "radius_sm": 5,
+    "radius_md": 8,
+    "radius_lg": 10,
+    "radius_xl": 12,
+    "control_radius": 8,
+    "sketch_mode_radius": 8
+  },
+  "provenance": "SolidCat day background palette."
+}

@@ -167,7 +167,47 @@ pub fn current(app: &SolveApp) -> [f32; SLOTS] {
     let now = crate::now_ms();
     let offset = app.cat_signals.utc_offset_minutes.or_else(machine_offset_minutes).unwrap_or(0);
     let hour = local_hour(now, offset);
-    values(&app.cat_tree.anchors, &app.cat_signals, now / 1000.0, hour, mask_of(app))
+    let mut v = values(&app.cat_tree.anchors, &app.cat_signals, now / 1000.0, hour, mask_of(app));
+    v[15] = effective_energy(app);
+    v
+}
+
+/// The single visual energy value shared by the overlay and sketch label paint.
+pub fn effective_energy(app: &crate::SolveApp) -> f32 {
+    let reduced = app.panel_runtime().is_some_and(|r| r.environment().motion == crate::panel_runtime::Motion::Reduced);
+    energy(&app.preferences.cat_energy, &app.preferences.theme, reduced)
+}
+
+pub fn energy(setting: &str, theme: &str, reduced: bool) -> f32 {
+    if reduced {
+        return 0.0;
+    }
+    match setting {
+        "playful" => 1.0,
+        "zoomies" => 2.0,
+        "chaos" => 3.0,
+        "background" => match theme {
+            "solidcat-peach" => 1.0,
+            "solidcat-apricot" => 2.0,
+            "solidcat-orange" => 3.0,
+            _ => 0.0,
+        },
+        _ => 0.0,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn cat_energy_levels_and_reduced_motion() {
+    for (theme, expected) in [("solidcat", 0.0), ("solidcat-peach", 1.0), ("solidcat-apricot", 2.0), ("solidcat-orange", 3.0), ("solidcat-dark", 0.0)]
+    {
+        assert_eq!(energy("background", theme, false), expected);
+        for (setting, level) in [("calm", 0.0), ("playful", 1.0), ("zoomies", 2.0), ("chaos", 3.0)] {
+            assert_eq!(energy(setting, theme, false), level);
+            assert_eq!(energy(setting, theme, true), 0.0);
+        }
+        assert_eq!(energy("background", theme, true), 0.0);
+    }
 }
 
 /// Every frame, where the navigator is drawn: the camera's yaw, and where the error message is.

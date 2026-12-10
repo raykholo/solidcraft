@@ -1,0 +1,21 @@
+{
+  "format": "solidcraft-theme/1",
+  "name": "SolidCat, apricot",
+  "base": "light",
+  "colors": {
+    "panel": "#fbcf9b",
+    "viewport_top": "#ffe3c2",
+    "viewport_bottom": "#f2a157",
+    "text": "#2e1a08",
+    "accent": "#8a3a05"
+  },
+  "radii": {
+    "radius_sm": 5,
+    "radius_md": 8,
+    "radius_lg": 10,
+    "radius_xl": 12,
+    "control_radius": 8,
+    "sketch_mode_radius": 8
+  },
+  "provenance": "SolidCat day background palette."
+}
