@@ -419,25 +419,25 @@ fn paint_signed_axes(p: &egui::Painter, rect: egui::Rect) {
 
 fn view(app: &mut SolveApp, ui: &mut egui::Ui, t: &Tokens) {
     ui_kit::settings_section(ui, "navigation_view", tr!(app, "ui.tab_view"), |ui| {
-        #[cfg_attr(not(feature = "sc3000"), allow(unused_mut))]
+        #[cfg_attr(not(feature = "cat"), allow(unused_mut))]
         let mut options = vec![
             ui_kit::PictureChoice { key: "Signed axes", label: tr!(app, "prefs.navigation.axes_signed"), figure: paint_signed_axes },
             ui_kit::PictureChoice { key: "Custom", label: solidcraft_ui_text::tr_label("Custom"), figure: ui_kit::paint_navigation_custom },
         ];
-        #[cfg_attr(not(feature = "sc3000"), allow(unused_mut))]
+        #[cfg_attr(not(feature = "cat"), allow(unused_mut))]
         let mut selected = NavigatorStyle::ALL.iter().position(|s| *s == app.preferences.navigator_style).unwrap_or_default();
-        // SolidCraft 3000: its own navigators are cards of their own, after Custom.
-        #[cfg(feature = "sc3000")]
+        // Cat edition: its own navigators are cards of their own, after Custom.
+        #[cfg(feature = "cat")]
         {
-            for b in &crate::sc3000_tree::BUILTINS {
+            for b in &crate::cat_tree::BUILTINS {
                 options.push(ui_kit::PictureChoice {
                     key: b.name,
                     label: solidcraft_ui_text::tr_by_id(b.label),
                     figure: ui_kit::paint_navigation_custom,
                 });
             }
-            if let Some(name) = crate::sc3000_tree::shown_builtin(app) {
-                selected = crate::sc3000_tree::BUILTINS.iter().position(|b| b.name == name).map_or(selected, |i| 2 + i);
+            if let Some(name) = crate::cat_tree::shown_builtin(app) {
+                selected = crate::cat_tree::BUILTINS.iter().position(|b| b.name == name).map_or(selected, |i| 2 + i);
             }
         }
         if let Some(index) = ui_kit::settings_picture_choices_sized(
@@ -449,16 +449,16 @@ fn view(app: &mut SolveApp, ui: &mut egui::Ui, t: &Tokens) {
             true,
             ui_kit::PictureChoiceSize { width: t.space_24 * 8.0 - t.space_2, aspect: 178.0 / 115.0, caption: true },
         ) {
-            #[cfg(feature = "sc3000")]
-            if let Some(b) = index.checked_sub(2).and_then(|i| crate::sc3000_tree::BUILTINS.get(i)) {
-                crate::sc3000_tree::choose(app, b.name);
-            } else if index == 1 && crate::sc3000_tree::builtin_shown(app) {
+            #[cfg(feature = "cat")]
+            if let Some(b) = index.checked_sub(2).and_then(|i| crate::cat_tree::BUILTINS.get(i)) {
+                crate::cat_tree::choose(app, b.name);
+            } else if index == 1 && crate::cat_tree::builtin_shown(app) {
                 // Custom again, from a built-in: pick the body in its panel.
                 crate::view_gizmo::pick_style(app, NavigatorStyle::Custom);
             } else {
                 app.preferences.navigator_style = NavigatorStyle::ALL.get(index).copied().unwrap_or_default();
             }
-            #[cfg(not(feature = "sc3000"))]
+            #[cfg(not(feature = "cat"))]
             {
                 app.preferences.navigator_style = NavigatorStyle::ALL.get(index).copied().unwrap_or_default();
             }

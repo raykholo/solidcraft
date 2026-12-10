@@ -67,8 +67,8 @@ impl State {
         self.stored = self.shape.as_ref().map(Shape::to_json);
     }
 
-    /// SolidCraft 3000: a built-in navigator's shape.
-    #[cfg(feature = "sc3000")]
+    /// Cat edition: a built-in navigator's shape.
+    #[cfg(feature = "cat")]
     pub(crate) fn set_shape(&mut self, shape: Shape) {
         self.set(Some(shape));
     }
@@ -92,9 +92,9 @@ pub struct Shape {
     pub colour: Option<[u8; 3]>,
     /// Faces with colours of their own (B-rep face index → colour).
     pub face_colours: BTreeMap<u32, [u8; 3]>,
-    /// SolidCraft 3000: the built-in navigator this is ([`crate::sc3000_tree`]). It is saved by
+    /// Cat edition: the built-in navigator this is ([`crate::cat_tree`]). It is saved by
     /// name, and read from the app's own snapshot.
-    #[cfg(feature = "sc3000")]
+    #[cfg(feature = "cat")]
     pub builtin: Option<&'static str>,
 }
 
@@ -121,9 +121,9 @@ impl Shape {
 
     /// The stored form, as [`Shape::from_json`] reads it.
     pub fn to_json(&self) -> Value {
-        #[cfg(feature = "sc3000")]
+        #[cfg(feature = "cat")]
         if let Some(name) = self.builtin {
-            return json!({ "sc3000_builtin": name });
+            return json!({ "cat_builtin": name });
         }
         snapshot(&self.name, &self.mesh, self.colour, &self.face_colours).unwrap_or(Value::Null)
     }
@@ -136,15 +136,15 @@ impl Shape {
     /// Read a stored snapshot ([`snapshot`] packs it); `None` for anything malformed or over the
     /// caps.
     pub fn from_json(v: &Value) -> Option<Shape> {
-        #[cfg(feature = "sc3000")]
-        if let Some(name) = v.get("sc3000_builtin").and_then(Value::as_str) {
-            return crate::sc3000_tree::builtin(name);
+        #[cfg(feature = "cat")]
+        if let Some(name) = v.get("cat_builtin").and_then(Value::as_str) {
+            return crate::cat_tree::builtin(name);
         }
         Shape::read(v, None)
     }
 
     /// A built-in navigator's own snapshot: read as any other (the same limits), and kept by name.
-    #[cfg(feature = "sc3000")]
+    #[cfg(feature = "cat")]
     pub(crate) fn from_builtin_json(v: &Value, builtin: &'static str) -> Option<Shape> {
         Shape::read(v, Some(builtin))
     }
@@ -227,7 +227,7 @@ impl Shape {
             mesh: Arc::new(mesh),
             colour,
             face_colours,
-            #[cfg(feature = "sc3000")]
+            #[cfg(feature = "cat")]
             builtin,
         };
         let _ = builtin;
@@ -406,9 +406,9 @@ pub(crate) fn menu_items(app: &SolveApp) -> Vec<Item> {
             )
         })
         .collect();
-    // SolidCraft 3000's own navigators beside Axes and Custom.
-    #[cfg(feature = "sc3000")]
-    items.extend(crate::sc3000_tree::menu_items(app));
+    // The cat edition's own navigators beside Axes and Custom.
+    #[cfg(feature = "cat")]
+    items.extend(crate::cat_tree::menu_items(app));
     // The design's own Home view (#19972): the camera as it is now, and back to the iso view.
     items.push(Item::sep());
     items.push(act("ui.setHome", "Set Current View as Home", "home"));
@@ -416,11 +416,11 @@ pub(crate) fn menu_items(app: &SolveApp) -> Vec<Item> {
     items
 }
 
-/// A built-in navigator of SolidCraft 3000 is the one drawn (never, in the stock build).
+/// A built-in navigator of the cat edition is the one drawn (never, in the stock build).
 fn builtin_shown(app: &SolveApp) -> bool {
-    #[cfg(feature = "sc3000")]
-    return crate::sc3000_tree::builtin_shown(app);
-    #[cfg(not(feature = "sc3000"))]
+    #[cfg(feature = "cat")]
+    return crate::cat_tree::builtin_shown(app);
+    #[cfg(not(feature = "cat"))]
     {
         let _ = app;
         false
@@ -870,7 +870,7 @@ mod tests {
             let rows = items(&h.app, &Target::ViewGizmo);
             let labels: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
             // Test change: Set as (#6455) and its separator now open the navigator's menu.
-            let wanted: &[&str] = if cfg!(feature = "sc3000") {
+            let wanted: &[&str] = if cfg!(feature = "cat") {
                 &["Set as", "", "Axes", "Custom", "Cat tree", "Cube", "", "Set Current View as Home", "Reset Home View"]
             } else {
                 &["Set as", "", "Axes", "Custom", "", "Set Current View as Home", "Reset Home View"]

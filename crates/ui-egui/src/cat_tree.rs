@@ -1,19 +1,19 @@
-//! SolidCraft 3000: the 3D view's navigator is a cat tree, or a cube.
+//! Cat edition: the 3D view's navigator is a cat tree, or a cube.
 //!
 //! Both are ordinary custom view navigators ([`crate::view_gizmo`]): the snapshot of one body each,
-//! kept in `assets/sc3000/` (the tree by `make_snapshot.py` from `cattree.sc`; the cube's is made
+//! kept in `assets/cat/` (the tree by `make_snapshot.py` from `cattree.sc`; the cube's is made
 //! from a simplified Viewcube design). Both meet the rule a picked body meets: at most
-//! 10,000 triangles. They are saved by name (`{"sc3000_builtin": "CatTree"}`), not as a mesh.
+//! 10,000 triangles. They are saved by name (`{"cat_builtin": "CatTree"}`), not as a mesh.
 //!
 //! The tree is the navigator until the person chooses another one: the default is applied at start
 //! ([`apply_default`]) only while nothing was ever chosen, and any later change of style or body
-//! ([`tick`]) is the person's choice, saved with the preferences (`sc3000_navigator`), so it wins
+//! ([`tick`]) is the person's choice, saved with the preferences (`cat_navigator`), so it wins
 //! from then on. The style menu and Preferences > Navigation offer "Cat tree" and "Cube"
 //! ([`choose`]).
 //!
 //! A click on a face of either looks along the nearest of the 26 directions to the face's normal
-//! ([`snap`]). Browser tests find the faces, edges and corners through `sc3000_nav:*` handles (and
-//! the same under `sc3000_tree:*` or `sc3000_cube:*` for that navigator), and the cat finds the
+//! ([`snap`]). Browser tests find the faces, edges and corners through `cat_nav:*` handles (and
+//! the same under `cat_tree:*` or `cat_cube:*` for that navigator), and the cat finds the
 //! perch, the door and the hook through [`Tree::anchors`].
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -46,8 +46,8 @@ pub struct Builtin {
 }
 
 pub static BUILTINS: [Builtin; 2] = [
-    Builtin { name: TREE, snapshot: include_str!("../assets/sc3000/cattree_navigator.json"), label: "sc3000.nav.cat_tree", tag: "sc3000_tree" },
-    Builtin { name: CUBE, snapshot: include_str!("../assets/sc3000/cube_navigator.json"), label: "sc3000.nav.cube", tag: "sc3000_cube" },
+    Builtin { name: TREE, snapshot: include_str!("../assets/cat/cattree_navigator.json"), label: "cat.nav.cat_tree", tag: "cat_tree" },
+    Builtin { name: CUBE, snapshot: include_str!("../assets/cat/cube_navigator.json"), label: "cat.nav.cube", tag: "cat_cube" },
 ];
 
 fn find(name: &str) -> Option<&'static Builtin> {
@@ -106,7 +106,7 @@ impl Tree {
     /// Read what the preferences file kept (a missing entry changes nothing), and take the
     /// navigator as it now stands as the baseline for [`tick`].
     pub fn loaded(&mut self, v: &Value, style: NavigatorStyle, shape: Option<u64>) {
-        if v.pointer("/sc3000_navigator/chosen").and_then(Value::as_bool) == Some(true) {
+        if v.pointer("/cat_navigator/chosen").and_then(Value::as_bool) == Some(true) {
             self.chosen = true;
         }
         self.last = Some((style, shape));
@@ -210,18 +210,18 @@ fn set_builtin(app: &mut SolveApp, name: &str) {
     app.preferences.navigator_style = NavigatorStyle::Custom;
     app.preferences.navigator_texture = NavigatorTexture::Modeled;
     let id = app.view_gizmo.shape.as_ref().map(|s| s.id);
-    app.sc3000_tree.last = Some((app.preferences.navigator_style, id));
+    app.cat_tree.last = Some((app.preferences.navigator_style, id));
 }
 
 /// Start: the tree is the navigator unless the person chose one (a saved style or body of their
 /// own). Call after the saved preferences are loaded, before the first frame.
 pub fn apply_default(app: &mut SolveApp) {
-    if app.sc3000_tree.chosen {
+    if app.cat_tree.chosen {
         return;
     }
     if app.view_gizmo.shape.is_some() {
         // A body of their own, saved before this existed.
-        app.sc3000_tree.chosen = true;
+        app.cat_tree.chosen = true;
         return;
     }
     set_builtin(app, TREE);
@@ -232,7 +232,7 @@ pub fn apply_default(app: &mut SolveApp) {
 /// The menu and Preferences pick a built-in navigator: the person's choice, kept from now on.
 pub fn choose(app: &mut SolveApp, name: &str) {
     set_builtin(app, name);
-    app.sc3000_tree.chosen = true;
+    app.cat_tree.chosen = true;
 }
 
 /// The built-in navigator drawn now, if one is.
@@ -269,33 +269,33 @@ pub fn menu_items(app: &SolveApp) -> Vec<Item> {
 /// person's choice; the anchors read -1 until the tree is drawn.
 pub fn tick(app: &mut SolveApp) {
     let now = (app.preferences.navigator_style, app.view_gizmo.shape.as_ref().map(|s| s.id));
-    let t = &mut app.sc3000_tree;
+    let t = &mut app.cat_tree;
     if t.last.is_some_and(|last| last != now) {
         t.chosen = true;
     }
     t.last = Some(now);
     t.anchors = [-1.0; 8];
-    crate::scenario::publish_count("sc3000_nav:on", 0.0);
+    crate::scenario::publish_count("cat_nav:on", 0.0);
     for b in &BUILTINS {
         crate::scenario::publish_count(&format!("{}:on", b.tag), 0.0);
     }
-    publish_anchors(&app.sc3000_tree.anchors);
+    publish_anchors(&app.cat_tree.anchors);
 }
 
 const ANCHOR_NAMES: [&str; 3] = ["perch", "door", "hook"];
 
-/// The anchors as counts (`sc3000_tree:anchor:<perch|door|hook>:<x|y>`, `sc3000_tree:anchor:door:visible`)
-/// and handles (`sc3000_tree:anchor:<perch|door|hook>`: where they are on screen).
+/// The anchors as counts (`cat_tree:anchor:<perch|door|hook>:<x|y>`, `cat_tree:anchor:door:visible`)
+/// and handles (`cat_tree:anchor:<perch|door|hook>`: where they are on screen).
 fn publish_anchors(a: &[f32; 8]) {
     for (name, slots) in ANCHOR_NAMES.into_iter().zip([[0, 1], [2, 3], [5, 6]]) {
         let [x, y] = slots.map(|i| a[i]);
-        crate::scenario::publish_count(&format!("sc3000_tree:anchor:{name}:x"), f64::from(x));
-        crate::scenario::publish_count(&format!("sc3000_tree:anchor:{name}:y"), f64::from(y));
+        crate::scenario::publish_count(&format!("cat_tree:anchor:{name}:x"), f64::from(x));
+        crate::scenario::publish_count(&format!("cat_tree:anchor:{name}:y"), f64::from(y));
         if x >= 0.0 && y >= 0.0 {
-            crate::scenario::publish_handle(&format!("sc3000_tree:anchor:{name}"), Pos2::new(x, y));
+            crate::scenario::publish_handle(&format!("cat_tree:anchor:{name}"), Pos2::new(x, y));
         }
     }
-    crate::scenario::publish_count("sc3000_tree:anchor:door:visible", f64::from(a[4]));
+    crate::scenario::publish_count("cat_tree:anchor:door:visible", f64::from(a[4]));
 }
 
 /// A built-in navigator was drawn: for the tree its anchors (view points, in slot order), and the
@@ -303,10 +303,10 @@ fn publish_anchors(a: &[f32; 8]) {
 pub fn drawn(app: &mut SolveApp, shape: &Shape, anchors: Option<[f32; 8]>, faces: &[(u32, Pos2)]) {
     let Some(builtin) = shape.builtin.and_then(find) else { return };
     if let Some(a) = anchors {
-        app.sc3000_tree.anchors = a;
+        app.cat_tree.anchors = a;
         publish_anchors(&a);
     }
-    let table = app.sc3000_tree.table(shape);
+    let table = app.cat_tree.table(shape);
     // One handle per direction: the visible face of it with the most area.
     let mut best: HashMap<String, (f64, Pos2)> = HashMap::new();
     for (face, at) in faces {
@@ -318,10 +318,10 @@ pub fn drawn(app: &mut SolveApp, shape: &Shape, anchors: Option<[f32; 8]>, faces
         }
     }
     for (name, (_, at)) in best {
-        crate::scenario::publish_handle(&format!("sc3000_nav:{name}"), at);
+        crate::scenario::publish_handle(&format!("cat_nav:{name}"), at);
         crate::scenario::publish_handle(&format!("{}:{name}", builtin.tag), at);
     }
-    crate::scenario::publish_count("sc3000_nav:on", 1.0);
+    crate::scenario::publish_count("cat_nav:on", 1.0);
     crate::scenario::publish_count(&format!("{}:on", builtin.tag), 1.0);
 }
 
@@ -341,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn sc3000_the_embedded_snapshots_parse_within_the_10000_triangle_limit() {
+    fn cat_the_embedded_snapshots_parse_within_the_10000_triangle_limit() {
         for b in &BUILTINS {
             let s = shape(b.name);
             assert_eq!(s.builtin, Some(b.name));
@@ -352,7 +352,7 @@ mod tests {
             }
             assert!(s.colour.is_some() && !s.face_colours.is_empty(), "{}: body and face colours", b.name);
             // Saved by name, and read back as the same built-in.
-            assert_eq!(s.to_json(), json!({ "sc3000_builtin": b.name }));
+            assert_eq!(s.to_json(), json!({ "cat_builtin": b.name }));
             assert_eq!(Shape::from_json(&s.to_json()).map(|a| a.mesh.triangles.len()), Some(n));
         }
         let tree = shape(TREE);
@@ -362,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn sc3000_a_body_over_the_picked_limit_is_still_refused() {
+    fn cat_a_body_over_the_picked_limit_is_still_refused() {
         let mut s = solidcraft_engine::Session::default();
         s.execute("solid.box", &json!({"length": 40, "width": 20, "height": 10})).unwrap();
         let mesh = s.world_state().unwrap().bodies[0].mesh();
@@ -380,28 +380,28 @@ mod tests {
     }
 
     #[test]
-    fn sc3000_the_default_navigator_is_the_tree_until_a_choice() {
+    fn cat_the_default_navigator_is_the_tree_until_a_choice() {
         let mut h = crate::scenario::Harness::new();
         assert_eq!(h.app.preferences.navigator_style, NavigatorStyle::Axes, "the harness starts stock");
         apply_default(&mut h.app);
-        assert!(is_tree(&h.app) && !h.app.sc3000_tree.chosen);
+        assert!(is_tree(&h.app) && !h.app.cat_tree.chosen);
         assert_eq!(h.app.preferences.navigator_texture, NavigatorTexture::Modeled);
         assert!(h.app.preferences.navigator_arrows && h.app.preferences.navigator_home);
         assert_eq!(crate::view_gizmo::style(&h.app), NavigatorStyle::Custom);
         h.frames(2);
-        assert!(!h.app.sc3000_tree.chosen, "applying the default is not a choice");
-        assert_eq!(crate::scenario::count_of("sc3000_tree:on"), Some(1.0), "the tree is drawn");
-        assert_eq!(crate::scenario::count_of("sc3000_nav:on"), Some(1.0));
+        assert!(!h.app.cat_tree.chosen, "applying the default is not a choice");
+        assert_eq!(crate::scenario::count_of("cat_tree:on"), Some(1.0), "the tree is drawn");
+        assert_eq!(crate::scenario::count_of("cat_nav:on"), Some(1.0));
     }
 
     #[test]
-    fn sc3000_a_users_choice_persists_and_wins() {
+    fn cat_a_users_choice_persists_and_wins() {
         let mut h = crate::scenario::Harness::new();
         apply_default(&mut h.app);
         h.frames(2);
         h.call("ui.prefs", json!({"navigator_style": "axes"}));
         h.frames(2);
-        assert!(h.app.sc3000_tree.chosen, "a style picked is a choice");
+        assert!(h.app.cat_tree.chosen, "a style picked is a choice");
         let saved = h.app.prefs();
         let mut other = crate::scenario::Harness::new();
         other.app.load_prefs(&saved);
@@ -413,7 +413,7 @@ mod tests {
         for name in [TREE, CUBE] {
             choose(&mut other.app, name);
             assert_eq!(shown_builtin(&other.app), Some(name));
-            assert!(other.app.sc3000_tree.chosen);
+            assert!(other.app.cat_tree.chosen);
             let mut third = crate::scenario::Harness::new();
             third.app.load_prefs(&other.app.prefs());
             apply_default(&mut third.app);
@@ -430,12 +430,12 @@ mod tests {
         choose(&mut cube.app, CUBE);
         cube.frames(2);
         assert_eq!(shown_builtin(&cube.app), Some(CUBE));
-        assert_eq!(crate::scenario::count_of("sc3000_cube:on"), Some(1.0));
-        assert_eq!(crate::scenario::count_of("sc3000_tree:on"), Some(0.0));
+        assert_eq!(crate::scenario::count_of("cat_cube:on"), Some(1.0));
+        assert_eq!(crate::scenario::count_of("cat_tree:on"), Some(0.0));
     }
 
     #[test]
-    fn sc3000_a_body_of_the_users_own_is_kept() {
+    fn cat_a_body_of_the_users_own_is_kept() {
         let mut h = crate::scenario::Harness::new();
         h.app.run("solid.box", json!({"length": 40, "width": 20, "height": 10})).unwrap();
         let name = h.app.session.world_state().unwrap().bodies[0].name.clone();
@@ -444,11 +444,11 @@ mod tests {
         other.app.load_prefs(&h.app.prefs());
         apply_default(&mut other.app);
         assert_eq!(other.app.view_gizmo.shape.as_ref().map(|s| s.name.clone()), Some(name));
-        assert!(!builtin_shown(&other.app) && other.app.sc3000_tree.chosen);
+        assert!(!builtin_shown(&other.app) && other.app.cat_tree.chosen);
     }
 
     #[test]
-    fn sc3000_clicks_snap_to_one_of_26_directions() {
+    fn cat_clicks_snap_to_one_of_26_directions() {
         assert_eq!(directions().len(), 26);
         let r = std::f64::consts::FRAC_1_SQRT_2;
         let t = 1.0 / 3.0_f64.sqrt();
@@ -476,20 +476,20 @@ mod tests {
     }
 
     #[test]
-    fn sc3000_clicking_a_face_looks_along_the_snapped_direction_and_publishes_handles() {
+    fn cat_clicking_a_face_looks_along_the_snapped_direction_and_publishes_handles() {
         for name in [TREE, CUBE] {
             let mut h = crate::scenario::Harness::new();
             h.app.preferences.look_at_anim = false;
             choose(&mut h.app, name);
             iso(&mut h);
             h.frames(3);
-            assert_eq!(crate::scenario::count_of("sc3000_nav:on"), Some(1.0), "{name} drawn");
+            assert_eq!(crate::scenario::count_of("cat_nav:on"), Some(1.0), "{name} drawn");
             // The iso view shows the front, right and top faces, and no back one.
             for face in ["front", "right", "top"] {
-                assert!(crate::scenario::handle_at(&format!("sc3000_nav:face:{face}")).is_some(), "{name}: {face} handle");
+                assert!(crate::scenario::handle_at(&format!("cat_nav:face:{face}")).is_some(), "{name}: {face} handle");
             }
-            assert!(crate::scenario::handle_at("sc3000_nav:face:back").is_none(), "{name}: hidden");
-            let front = crate::scenario::handle_at("sc3000_nav:face:front").unwrap();
+            assert!(crate::scenario::handle_at("cat_nav:face:back").is_none(), "{name}: hidden");
+            let front = crate::scenario::handle_at("cat_nav:face:front").unwrap();
             h.call("ui.click", json!({"x": front.x, "y": front.y}));
             h.frames(3);
             let cam = h.app.cam;
@@ -498,14 +498,14 @@ mod tests {
     }
 
     #[test]
-    fn sc3000_anchors_sit_inside_the_navigator_for_the_iso_view_and_are_minus_one_when_hidden() {
+    fn cat_anchors_sit_inside_the_navigator_for_the_iso_view_and_are_minus_one_when_hidden() {
         let mut h = crate::scenario::Harness::new();
-        assert_eq!(h.app.sc3000_tree.anchors, [-1.0; 8], "not drawn yet");
+        assert_eq!(h.app.cat_tree.anchors, [-1.0; 8], "not drawn yet");
         apply_default(&mut h.app);
         iso(&mut h);
         h.frames(3);
         let outer = crate::scenario::rect_of("axis_view:outer").expect("the navigator is shown");
-        let a = h.app.sc3000_tree.anchors;
+        let a = h.app.cat_tree.anchors;
         for (x, y) in [(a[0], a[1]), (a[2], a[3]), (a[5], a[6])] {
             assert!(outer.contains(Pos2::new(x, y)), "({x}, {y}) in {outer:?}");
         }
@@ -513,11 +513,11 @@ mod tests {
         // Seen from the front, right and top: the perch is above the door on screen, and the door shows.
         assert!(a[1] < a[3], "the perch is above the door on screen: {a:?}");
         assert_eq!(a[4], 1.0, "the door faces the viewer in the iso view");
-        assert!(crate::scenario::handle_at("sc3000_tree:anchor:perch").is_some());
+        assert!(crate::scenario::handle_at("cat_tree:anchor:perch").is_some());
         // From behind the door is out of sight.
         h.app.cam.yaw = std::f64::consts::PI;
         h.frames(3);
-        assert_eq!(h.app.sc3000_tree.anchors[4], 0.0, "the door is on the far side");
+        assert_eq!(h.app.cat_tree.anchors[4], 0.0, "the door is on the far side");
         // The cube has no cat anchors, and Axes draws nothing: every slot -1.
         for (style, name) in [("custom", Some(CUBE)), ("axes", None)] {
             if let Some(name) = name {
@@ -525,8 +525,8 @@ mod tests {
             }
             h.call("ui.prefs", json!({"navigator_style": style}));
             h.frames(2);
-            assert_eq!(h.app.sc3000_tree.anchors, [-1.0; 8], "{style}");
+            assert_eq!(h.app.cat_tree.anchors, [-1.0; 8], "{style}");
         }
-        assert_eq!(crate::scenario::count_of("sc3000_nav:on"), Some(0.0));
+        assert_eq!(crate::scenario::count_of("cat_nav:on"), Some(0.0));
     }
 }

@@ -181,14 +181,14 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
         }
         "ui.setHome" => crate::view_gizmo::set_home(app),
         "ui.navigatorStyle" => {
-            #[cfg(feature = "sc3000")]
+            #[cfg(feature = "cat")]
             let builtin = p.get("builtin").and_then(Value::as_str).map(str::to_owned);
-            #[cfg(not(feature = "sc3000"))]
+            #[cfg(not(feature = "cat"))]
             let builtin: Option<String> = None;
             if let Some(name) = builtin {
-                #[cfg(feature = "sc3000")]
-                crate::sc3000_tree::choose(app, &name);
-                #[cfg(not(feature = "sc3000"))]
+                #[cfg(feature = "cat")]
+                crate::cat_tree::choose(app, &name);
+                #[cfg(not(feature = "cat"))]
                 let _ = name;
             } else if let Some(style) = p.get("style").and_then(|s| serde_json::from_value(s.clone()).ok()) {
                 crate::view_gizmo::pick_style(app, style);
