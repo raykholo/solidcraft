@@ -903,5 +903,5 @@ fn placement_texels_round_trip() {
     let texels = pack_sprite(&Sprite { rect: [1.0, 2.0, 3.0, 4.0], show: true, clicks: true });
     assert_eq!(texels[0], [1.0_f32.to_bits(), 2.0_f32.to_bits(), 3.0_f32.to_bits(), 4.0_f32.to_bits()]);
     assert_eq!(texels[1], [1, 1, 0, 0]);
-    assert_eq!(unpack_sprite([[0; 4], [7, 0, 9, 9]]).show, true, "nonzero flags are true");
+    assert!(unpack_sprite([[0; 4], [7, 0, 9, 9]]).show, "nonzero flags are true");
 }
