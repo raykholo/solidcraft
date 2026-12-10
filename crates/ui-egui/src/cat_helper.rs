@@ -231,6 +231,12 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         blocked: blocked(app, ctx),
         enabled: app.preferences.cat_helper,
     };
+    // Preferences owns a transaction. Wait for fresh quiet time after it closes too,
+    // so Cancel cannot immediately be followed by an unrelated preference write.
+    if app.prefs_window.shell.open {
+        app.help.cat_helper.active = 0.0;
+        app.help.cat_helper.idle = 0.0;
+    }
     let mut greeted = app.preferences.cat_helper_greeted;
     app.help.cat_helper.tick(frame, &mut greeted);
     if greeted != app.preferences.cat_helper_greeted {
@@ -277,12 +283,7 @@ fn card(helper: &mut Helper, ctx: &egui::Context, now: f64) {
                         None if side * ctx.pixels_per_point() < 48.0 => &textures.face_32,
                         None => &textures.face_64,
                     };
-                    ui.painter().image(
-                        texture.id(),
-                        face,
-                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        egui::Color32::WHITE,
-                    );
+                    ui.painter().image(texture.id(), face, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), t.file_image_tint);
                     crate::scenario::publish_rect("cat_helper:face", face);
                     ui.vertical(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
