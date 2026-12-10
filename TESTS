@@ -1,0 +1,5 @@
+solidcraft-engine synthetic_spline_flare_cuts_panel_at_its_rim
+solidcraft-engine boolean
+solidcore-kernel boolean::
+solidcore-ops boolean
+solidcraft-kernel-solidcore boolean
