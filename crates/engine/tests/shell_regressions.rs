@@ -468,3 +468,15 @@ fn cut_into_shelled_spline_extrusion_void() {
     assert_eq!(state.bodies.len(), 1);
     assert!(state.bodies[0].body.validity().is_empty(), "{:?}", state.bodies[0].body.validity());
 }
+
+// Temporary comparison: use the same cone and a constant round.
+#[test]
+fn a_closed_shell_of_a_cone_with_a_variable_rim_round_diag_constant_comparison() {
+    eprintln!("DIAG29727 CONSTANT comparison begin");
+    let mut s = crate::session();
+    run(&mut s, "solid.cone", json!({"radius": 2, "top_radius": 1, "height": 3, "base": [0, 0, 0], "body_name": "Part"}));
+    run(&mut s, "solid.fillet", json!({"edges": [[0, -1, 3]], "radius": 0.14}));
+    let result = s.execute("solid.shell", &json!({"faces": [], "thickness": 0.12, "body": "Part"}));
+    eprintln!("DIAG29727 CONSTANT shell success={} error={:?}", result.is_ok(), result.err());
+    eprintln!("DIAG29727 CONSTANT comparison end");
+}

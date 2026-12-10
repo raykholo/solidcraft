@@ -2295,6 +2295,7 @@ pub fn filter_solution<O: SolutionObject>(
     t_conts: [ContinuityType; 2],
     solution: &Solution<O>,
 ) -> Result<bool> {
+    eprintln!("DIAG29727 filter-entry t={:?} u={:?} v={:?} residual={} domain={uv_domain:?} interval={interval:?} conts={u_conts:?}/{v_conts:?}/{t_conts:?}", solution.start.param(0), solution.start.param(1), solution.start.param(2), solution.start.solution_value);
     // keep answers good to Zero
     if solution.start.solution_value < EFF_ZERO {
         return Ok(true);
@@ -2314,6 +2315,7 @@ pub fn filter_solution<O: SolutionObject>(
     let scaled_zero =
         10.0 * EFF_ZERO * (1.0 + max2(curve_point.max_dimension(), random_point.max_dimension()));
 
+    eprintln!("DIAG29727 filter-scaled-zero={scaled_zero}");
     // keep answers good to scaledZero
     if solution.start.solution_value < scaled_zero {
         return Ok(true);
@@ -2332,6 +2334,7 @@ pub fn filter_solution<O: SolutionObject>(
 
     // get SurfacePoint to CurvePoint Gap Vector (the error)
     let diff = curve_point - surface_point;
+    eprintln!("DIAG29727 filter-geometry curve={curve_point:?} surface={surface_point:?} diff={diff:?} du={du:?} dv={dv:?} normal={norm:?} tangent={curve_tangent:?}");
 
     // see if solution lies on curve end-point boundaries
     let c0_curve_min = are_same(interval.min(), solution.start.param(0)?);
@@ -2412,6 +2415,7 @@ pub fn filter_solution<O: SolutionObject>(
     let surf_u_dot_diff = diff.dot(du);
     let surf_v_dot_diff = diff.dot(dv);
 
+    eprintln!("DIAG29727 filter-boundaries curve-min={c0_curve_min} curve-max={c0_curve_max} u-min={c0_surf_u_min} u-max={c0_surf_u_max} v-min={c0_surf_v_min} v-max={c0_surf_v_max} dots={curve_dot_diff}/{surf_u_dot_diff}/{surf_v_dot_diff}");
     let c0 = ct(ContinuityType::C0);
     let mut curve_save = (ct(t_conts[0]) <= c0 && c0_curve_min && curve_dot_diff > 0.0)
         || (ct(t_conts[1]) <= c0 && c0_curve_max && curve_dot_diff < 0.0);
@@ -2423,6 +2427,7 @@ pub fn filter_solution<O: SolutionObject>(
     // pass any boundary solution that works on a boundary
     let mut keep = curve_save || surf_u_save || surf_v_save;
 
+    eprintln!("DIAG29727 filter-before-seams keep={keep} curve-save={curve_save} u-save={surf_u_save} v-save={surf_v_save}");
     // Ok, now check seams, if we have to.
     if keep && curve_save {
         // Can't use passed-in interval, it's just a cache subset.
@@ -2453,6 +2458,7 @@ pub fn filter_solution<O: SolutionObject>(
         keep = curve_save || surf_u_save || surf_v_save;
     }
 
+    eprintln!("DIAG29727 filter-after-seams keep={keep} curve-save={curve_save} u-save={surf_u_save} v-save={surf_v_save}");
     Ok(keep)
 }
 
