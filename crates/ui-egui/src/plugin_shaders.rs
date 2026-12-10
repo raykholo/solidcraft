@@ -377,7 +377,11 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     } else {
         0.0
     };
-    let settings = settings(&app.preferences.shader_settings, &active.key, &active.shader);
+    let mut settings = settings(&app.preferences.shader_settings, &active.key, &active.shader);
+    #[cfg(feature = "cat")]
+    if active.key == "solidcat/pointer-cat" {
+        settings[1] = crate::cat_signals::effective_energy(app);
+    }
     // The input clock, not the frame: windows count their frames apart, and several views draw
     // in one frame.
     let now = ctx.input(|i| i.time);

@@ -22,6 +22,8 @@ macro_rules! general_preferences {
             /// Off (the default) keeps SolidCraft's own STEP and IGES writers, as before.
             cadmpeg_export: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_export");
             cadmpeg_import: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_import");
+            /// Visual activity of the cat, or activity chosen by the day background.
+            cat_energy: String = "calm".into(), PAGE_GENERAL;
             /// SolidCat: Purrcy, the cat helper, may come now and then ([`crate::cat_helper`]). On under
             /// SolidCat, off in SolidCraft, which has no such switch. Off removes the card for good.
             cat_helper: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.helper");
