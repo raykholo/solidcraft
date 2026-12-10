@@ -1,0 +1,6 @@
+solidcraft-engine a_rim_blend_beside
+solidcore a_rim_blend_beside
+solidcore-kernel orient
+solidcore stitch
+solidcore-ops blend
+solidcraft-engine robustness
