@@ -384,6 +384,9 @@ fn about(app: &mut SolveApp, ctx: &egui::Context) {
             ui_kit::text(ui, &tr!("help.build", version = version, commit = commit(), date = build_date()), ui_kit::Text::Report("version", false));
             #[cfg(feature = "sc3000")]
             ui_kit::text(ui, crate::tr!("sc3000.web.uptime"), ui_kit::Text::Note("sc3000_uptime"));
+            if let Some(line) = crate::edition::about_line(VERSION) {
+                ui_kit::text(ui, &line, ui_kit::Text::Note("edition"));
+            }
             ui_kit::text(
                 ui,
                 solidcraft_ui_text::tr_label("Open-source parametric 3D CAD in Rust. Licensed MIT OR Apache-2.0."),

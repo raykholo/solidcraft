@@ -1,0 +1,79 @@
+//! Which edition of the app this is: the name it goes by and the look it starts with.
+//!
+//! Stock SolidCraft is the default. The `solidcat` feature builds SolidCat, SolidCraft with a cat:
+//! the cat edition (the `cat` feature: [`crate::cat_tree`]) under its own name and with the orange
+//! cat theme. Every place that names the app, and every default that differs by edition, reads
+//! it here, so another edition is one more branch in this file and not a search through the UI.
+
+/// Whether this is the SolidCat build.
+pub const SOLIDCAT: bool = cfg!(feature = "solidcat");
+
+/// The app's name: the title bar's, the window title's, the start page's.
+pub const NAME: &str = if SOLIDCAT { "SolidCat" } else { "SolidCraft" };
+
+/// The `theme` preference's default: a theme file's id, or `dark`.
+pub const DEFAULT_THEME: &str = if SOLIDCAT { "solidcat-dark" } else { "dark" };
+/// The theme used when the operating system is light.
+pub const DEFAULT_THEME_DAY: &str = if SOLIDCAT { "solidcat" } else { "light" };
+/// The theme used when the operating system is dark.
+pub const DEFAULT_THEME_NIGHT: &str = if SOLIDCAT { "solidcat-dark" } else { "dark" };
+
+/// The line the About window adds for an edition of SolidCraft, built on `version`; none for
+/// SolidCraft itself.
+pub fn about_line(version: &str) -> Option<String> {
+    SOLIDCAT.then(|| format!("{NAME} is SolidCraft with a cat: a build of SolidCraft {version} with our cat navigator and theme."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme_files::{Base, find};
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn solidcat_is_named_solidcat_and_says_what_it_is() {
+        assert_eq!(NAME, "SolidCat");
+        assert_eq!(
+            about_line("0.59.0").as_deref(),
+            Some("SolidCat is SolidCraft with a cat: a build of SolidCraft 0.59.0 with our cat navigator and theme.")
+        );
+    }
+
+    #[cfg(not(feature = "solidcat"))]
+    #[test]
+    fn solidcraft_is_named_solidcraft_and_adds_no_line() {
+        assert_eq!(NAME, "SolidCraft");
+        assert_eq!(about_line("0.59.0"), None);
+        assert_eq!((DEFAULT_THEME, DEFAULT_THEME_DAY, DEFAULT_THEME_NIGHT), ("dark", "light", "dark"));
+    }
+
+    /// The default theme is the orange cat theme under `solidcat` and the stock Dark and Light
+    /// otherwise; whichever it is, the preferences start on it.
+    #[test]
+    fn the_default_theme_is_the_editions_and_the_preferences_start_on_it() {
+        let p = crate::prefs::Prefs::default();
+        assert_eq!((p.theme.as_str(), p.theme_day.as_str(), p.theme_night.as_str()), (DEFAULT_THEME, DEFAULT_THEME_DAY, DEFAULT_THEME_NIGHT));
+        #[cfg(feature = "solidcat")]
+        assert_eq!((DEFAULT_THEME, DEFAULT_THEME_DAY, DEFAULT_THEME_NIGHT), ("solidcat-dark", "solidcat", "solidcat-dark"));
+    }
+
+    /// Both SolidCat themes are built in (a light and a dark one), under any edition, so the
+    /// theme picker offers them and a saved choice survives a build without the feature.
+    #[test]
+    fn the_solidcat_themes_are_built_in_one_light_and_one_dark() {
+        crate::test_support::host_data();
+        let light = find("solidcat", &[]).expect("SolidCat is built in");
+        let dark = find("solidcat-dark", &[]).expect("SolidCat Dark is built in");
+        assert_eq!((light.name.as_str(), light.base), ("SolidCat", Base::Light));
+        assert_eq!((dark.name.as_str(), dark.base), ("SolidCat Dark", Base::Dark));
+        for theme in [light, dark] {
+            let t = crate::theme_files::resolve(theme);
+            // An orange accent (red high, blue low) that carries its own label ink; the accent is
+            // never text, so links and the focus colour (`form_primary`) are a shade that reads.
+            assert!(t.accent.r() > 200 && t.accent.b() < 100 && t.accent.g() > 100, "{}: {:?}", theme.id, t.accent);
+            assert!(solidcraft_theme::contrast_ratio(t.on_accent, t.accent) >= 4.5, "{}: label on accent", theme.id);
+            assert!(solidcraft_theme::contrast_ratio(t.form_primary, t.dialog_body) >= 4.5, "{}: link on background", theme.id);
+            assert!(solidcraft_theme::contrast_ratio(t.text, t.dialog_body) >= 7.0, "{}: text on background", theme.id);
+        }
+    }
+}
