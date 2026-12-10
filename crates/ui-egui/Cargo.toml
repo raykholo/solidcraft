@@ -27,7 +27,7 @@ usage-stats = ["dep:getrandom", "solidcraft-engine/usage-stats"]
 # update installs (App Review guideline 2.5.2). Never a default feature; every other build is
 # unchanged.
 mas = ["solidcraft-engine/mas"]
-sc3000 = []
+sc3000 = ["cat"]
 # The cat edition: the cat tree and cube navigators, the cat tree by default. SolidCat and
 # SolidCraft 3000 both build on it. Never a default feature; every other build is unchanged.
 cat = ["dep:chrono"]
