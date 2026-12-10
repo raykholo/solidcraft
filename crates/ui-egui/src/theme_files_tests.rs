@@ -932,6 +932,8 @@ const ORIGINAL_BUILTIN_IDS: &[&str] = &[
     "clay",
     "clay-dark",
     "cga",
+    "solidcat",
+    "solidcat-dark",
 ];
 
 #[test]
