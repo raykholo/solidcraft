@@ -1,0 +1,6 @@
+{"method": "ui.file", "params": {"path": "@FILES@/parts.zip"}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/zip-picker-light.png"}}
+{"method": "ui.set", "params": {"dark": true}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/zip-picker-dark.png"}}
