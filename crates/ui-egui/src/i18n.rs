@@ -1458,6 +1458,10 @@ mod tests {
     /// by design; keep this in step with `ENGLISH_AND_GERMAN_ONLY` in `xtask/src/i18n.rs`.
     const ENGLISH_AND_GERMAN_ONLY: &str = "sc3000.";
 
+    /// The cat edition's strings (the `cat` feature) ship in English and German only,
+    /// by design; keep this in step with `ENGLISH_AND_GERMAN_ONLY` in `xtask/src/i18n.rs`.
+    const ENGLISH_AND_GERMAN_ONLY: &str = "cat.";
+
     /// `text()` falls back to English silently, so a message a complete locale never received is
     /// shown in English inside an otherwise translated UI, with nothing in the build to say so.
     /// This is the guard against that: adding a key to `en.json` and forgetting a complete

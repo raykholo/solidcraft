@@ -31,6 +31,11 @@ const COMPLETE: &[&str] = &["ar", "he", "ja", "vi", "zh"];
 /// coverage check; keep this in step with `ENGLISH_AND_GERMAN_ONLY` in `ui-egui::i18n`.
 const ENGLISH_AND_GERMAN_ONLY: &str = "sc3000.";
 
+/// The cat edition's strings (the `cat` feature, off by default) ship in English and
+/// German only, by design: the complete catalogs show them in English. They are left out of the
+/// coverage check; keep this in step with `ENGLISH_AND_GERMAN_ONLY` in `ui-egui::i18n`.
+const ENGLISH_AND_GERMAN_ONLY: &str = "cat.";
+
 /// What `run` found.
 #[derive(Default)]
 struct Report {
@@ -334,6 +339,27 @@ mod tests {
         }
         // The prefix is exact: an id that merely mentions sc3000 is not exempt.
         std::fs::write(dir.join("en.json"), "{\"cmd.known\":\"Known\",\"help.sc3000\":\"About\"}\n").unwrap();
+        assert!(run_with_registry(&root, &["--check", "--no-registry"], || Ok(Vec::new())).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_cat_ids_may_be_missing_from_a_complete_catalog() {
+        let root = catalog_root();
+        let dir = root.join(DIR);
+        std::fs::write(dir.join("en.json"), "{\"cmd.known\":\"Known\",\"cat.joke\":\"Purr\"}\n").unwrap();
+        // The cat edition's own strings are English and German only: a complete catalog without them passes.
+        std::fs::write(dir.join("ar.json"), "{\"cmd.known\":\"معروف\"}\n").unwrap();
+        assert_eq!(run_with_registry(&root, &["--check", "--no-registry"], || Ok(Vec::new())), Ok(()));
+        // Any other id missing from a complete catalog still fails.
+        for complete in COMPLETE {
+            std::fs::write(dir.join(format!("{complete}.json")), "{\"cat.joke\":\"x\"}\n").unwrap();
+            let error = run_with_registry(&root, &["--check", "--no-registry"], || Ok(Vec::new())).unwrap_err();
+            assert!(error.starts_with("1 message(s) missing from a complete catalog"), "{complete}: {error}");
+            std::fs::write(dir.join(format!("{complete}.json")), "{\"cmd.known\":\"x\"}\n").unwrap();
+        }
+        // The prefix is exact: an id that merely mentions cat is not exempt.
+        std::fs::write(dir.join("en.json"), "{\"cmd.known\":\"Known\",\"help.cat\":\"About\"}\n").unwrap();
         assert!(run_with_registry(&root, &["--check", "--no-registry"], || Ok(Vec::new())).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
