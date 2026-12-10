@@ -11,10 +11,10 @@ jobs:
         include:
           - which: branch
             repo: raykholo/solidcraft
-            ref: 92b0f8fb4713916e20da1cb5369075ca5d9f758a
+            ref: 42e405f184329bd6be082b468c82c474f64ae6eb
           - which: main
             repo: tangency-labs/solidcraft
-            ref: 812d906c92d1dab25ab20a6b7855e2059c7a55ca
+            ref: c596e6921292a7661b532c98c2c0bed5ff7b5c82
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
