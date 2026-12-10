@@ -2594,11 +2594,16 @@ impl FilletSolver {
 
         // Solve equations with NewtonRaphson iteration
         let mut sol = ls.solve_it(&guess_t, approx_tol)?;
+        eprintln!("DIAG25066 generic-newton fixed found={} x={:?} guess={guess_t:?} periodic={periodicities:?} tol={approx_tol:?}", sol.found, sol.x);
 
         // Try it again and allow the plane to adjust as convergance happens
         if !sol.found {
             ls.evaluator().0.set_plane_adjusts(true);
             sol = ls.solve_it(&guess_t, approx_tol)?;
+            eprintln!(
+                "DIAG25066 generic-newton adjusting found={} x={:?}",
+                sol.found, sol.x
+            );
         }
 
         // when a solution point was found

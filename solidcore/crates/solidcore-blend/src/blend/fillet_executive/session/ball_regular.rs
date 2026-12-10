@@ -946,6 +946,10 @@ fn ball_section_solved(
         guess,
     );
     ops.solver_mut().seam_domain = saved;
+    eprintln!("DIAG25066 section t={t:?} point={point:?} domains={domains:?} seeded={seeded} dropped={dropped} guesses={guesses:?} continuation={} result={}", guess.is_some(), match &solved { Ok(Some(_)) => "found", Ok(None) => "not-found", Err(_) => "error" });
+    if let Err(error) = &solved {
+        eprintln!("DIAG25066 section-error {error}");
+    }
     solved
 }
 
@@ -1044,6 +1048,10 @@ fn seed_guesses(
                 ..DropPointOptions::default()
             },
         )?;
+        eprintln!(
+            "DIAG25066 drop rail={rail} point={:?} domain={domain:?} success={} uv={:?}",
+            seed.point, drop.success, drop.result_uv
+        );
         *dropped = drop.success;
         *g = drop.result_uv;
     }

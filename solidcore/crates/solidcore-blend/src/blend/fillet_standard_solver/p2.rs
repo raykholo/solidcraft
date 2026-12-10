@@ -1339,7 +1339,13 @@ pub fn point_on_plane_solve(
     if own.natural_uv_domain_with_nurb(k)? == domain_before {
         own.take_extension_of(&surface1.surface);
     }
+    if let Err(error) = &init {
+        eprintln!("DIAG25066 assisted-init-error {error}");
+    }
     let init = init?;
+    eprintln!(
+        "DIAG25066 assisted-init guess={guess_t:?} periodic={periodicities:?} size={jacobian_size}"
+    );
     let surf2_index = init.map_or(0, |v| v.surface2_index);
 
     // get plane equation for given PlanePt and PlaneNormal
@@ -1453,11 +1459,19 @@ fn fillet_sphere_solve(
 
     // Solve equations with NewtonRaphson iteration
     let mut sol = ls.solve_it(guess_t, approx_tol_3d)?;
+    eprintln!(
+        "DIAG25066 assisted-newton fixed found={} x={:?} guess={guess_t:?} tol={approx_tol_3d:?}",
+        sol.found, sol.x
+    );
 
     // Try it again and allow the plane to adjust as convergance happens
     if !sol.found {
         ls.evaluator().1.set_plane_adjusts(true);
         sol = ls.solve_it(guess_t, approx_tol_3d)?;
+        eprintln!(
+            "DIAG25066 assisted-newton adjusting found={} x={:?}",
+            sol.found, sol.x
+        );
     }
     Ok(sol)
 }
