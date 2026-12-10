@@ -27,6 +27,17 @@ macro_rules! general_preferences {
             cat_helper: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.helper");
             /// Purrcy has said hello on this computer before, so she waits for a quiet spell from now on.
             cat_helper_greeted: bool = false, 0;
+            /// SolidCat: the overlay cat sleeps at night (the local hour). The cat's behaviours are
+            /// bits of the host signal's slot 14 ([`crate::cat_signals`]).
+            cat_night_naps: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.night_naps");
+            /// SolidCat: paw prints (off by default, even in SolidCat).
+            cat_paw_prints: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_prints");
+            /// SolidCat: the overlay cat reacts where a command's refusal is shown.
+            cat_react_when_refused: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.react_when_refused");
+            /// SolidCat: the overlay cat stretches after a save.
+            cat_stretch_after_saving: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.stretch_after_saving");
+            /// SolidCat: the overlay cat watches the view turn.
+            cat_watch_view_turn: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.watch_view_turn");
             /// Check for updates at start and once a day (docs/updates.md).
             check_updates: bool = true, 0;
             /// With a dialog open, typing the first letter of a button's label presses it: O for OK,
