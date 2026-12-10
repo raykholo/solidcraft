@@ -8,6 +8,7 @@
 //! | Rust              | Upstream |
 //! |-------------------|----------|
 //! | [`bernstein`]     | none     |
+//! | [`folds`]        | none (S3 seam candidates with both UV preimages; no cell extraction) |
 //! | [`mitres`]        | none (S2 part (a): core types, S1 sheet prep, certified closedness) |
 //! | [`sheets`]        | none (S1; replaces `N_SrfOffset` and the fold check) |
 //!
@@ -26,6 +27,7 @@
 //!
 //! Deviations: not upstream.
 
+pub mod folds;
 pub mod mitres;
 
 pub use solidcore_kernel::offset::construction::bernstein;
