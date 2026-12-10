@@ -522,3 +522,31 @@ fn large_spheres_with_south_pole_at_origin_pass_validation_and_match_volume() {
         );
     }
 }
+
+#[test]
+fn large_spheres_with_bottom_at_origin_are_valid() {
+    use solidcore::mass::integrator::properties::brep_volume_default;
+    use solidcore::primitive::api_primitives::create_sphere;
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+    use solidcore::{math::Vec3, Kernel};
+    for radius in [
+        9500.0, 9900.0, 10000.0, 12345.0, 15000.0, 20000.0, 30000.0, 40000.0, 100000.0,
+    ] {
+        for offset in [
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, 0.01),
+            Vec3::new(0.1, 0.0, 0.0),
+        ] {
+            let k = &mut Kernel::default();
+            let center = Vec3::new(0.0, 0.0, radius) + offset;
+            let mut b = create_sphere(k, center, radius).unwrap();
+            let check = check_brep(k, &mut b, CheckLevel::Level2).unwrap();
+            assert!(check.is_valid(), "r={radius}, center={center:?}: {check:?}");
+            let volume = brep_volume_default(k, &mut b, 1e-10).unwrap();
+            let expected = 4.0 / 3.0 * std::f64::consts::PI * radius * radius * radius;
+            let relative = (volume - expected).abs() / expected;
+            eprintln!("r={radius} center={center:?} volume={volume:.15e} relative={relative:.3e}");
+            assert!(relative <= 1e-9);
+        }
+    }
+}
