@@ -221,6 +221,25 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         });
         #[cfg(feature = "cat")]
         ui_kit::settings_section(ui, "cat", tr!(app, "cat.prefs.group"), |ui| {
+            if crate::edition::SOLIDCAT {
+                ui.horizontal(|ui| {
+                    ui.label(app.tr("cat.prefs.energy"));
+                    let choices = [
+                        ("calm", "cat.energy.calm"),
+                        ("playful", "cat.energy.playful"),
+                        ("zoomies", "cat.energy.zoomies"),
+                        ("chaos", "cat.energy.chaos"),
+                        ("background", "cat.energy.background"),
+                    ];
+                    let key = choices.iter().find(|(id, _)| *id == app.preferences.cat_energy).map_or("cat.energy.calm", |(_, key)| *key);
+                    egui::ComboBox::from_id_salt("cat_energy").selected_text(app.tr(key)).show_ui(ui, |ui| {
+                        for (id, key) in choices {
+                            let label = app.tr(key).to_owned();
+                            ui.selectable_value(&mut app.preferences.cat_energy, id.into(), label);
+                        }
+                    });
+                });
+            }
             let helper = setting::cat_helper(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.helper_help"));
             crate::scenario::publish_target("prefs:cat_helper", helper.rect);
             let stretch = setting::cat_stretch_after_saving(app, ui);

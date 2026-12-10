@@ -1971,7 +1971,16 @@ pub fn show(app: &mut SolveApp, ui: &egui::Ui, painter: &egui::Painter, proj: &P
         }
         placed.push(r);
         painter.rect_filled(r, tk.radius_sm / 2, tk.viewport_top.gamma_multiply(0.85));
-        painter.galley(r.min + vec2(3.0, 1.0), galley, col);
+        // Only the glyph drawing tilts; layout, picking, and the sketch stay unchanged.
+        let mut text = egui::epaint::TextShape::new(r.min + vec2(3.0, 1.0), galley, col);
+        #[cfg(feature = "cat")]
+        if crate::cat_signals::effective_energy(app) >= 3.0 && placed.len() == 1 {
+            let phase = ui.input(|i| i.time).rem_euclid(23.0) as f32;
+            if phase < 1.5 {
+                text.angle = 0.14 * (std::f32::consts::PI * phase / 1.5).sin();
+            }
+        }
+        painter.add(Shape::Text(text));
         if matches!(frame, DimFrame::ArcLength { .. }) {
             // The arc-length mark over the value.
             let c0 = pos2_mid_top(r);
