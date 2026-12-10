@@ -89,6 +89,7 @@ fn defect(why: &'static str, status: i32) -> SolidError {
 /// The exact round's search for `what` at law corner `corner` found nothing
 /// ([`BlendFailure::LawCornerNotFound`], the fork's `NER`).
 fn not_found(corner: usize, what: LawCornerSearch) -> SolidError {
+    eprintln!("DIAGVF law corner={corner} missing={what:?}");
     SolidError::blend(OP, BlendFailure::LawCornerNotFound { corner, what })
 }
 
@@ -533,6 +534,7 @@ impl FilletSession<'_> {
                     Some(kept.tol_3d / 4.0),
                     Some(20.0_f64.to_radians()),
                 )?;
+                eprintln!("DIAGVF law corner={i} intersections={} start={start:?} end={end:?} tol={tol:?}", found.curves_3d.len());
                 let mut crossing = None;
                 for curve in &found.curves_3d {
                     if crossing.is_some() {

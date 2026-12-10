@@ -19531,3 +19531,135 @@ fn corner_rounds_far_from_origin_pass_pole_check_and_build() {
         );
     }
 }
+
+/// Command-shaped replays for #29649, #29648 and #29651. Equal control radii
+/// define a constant B-spline (partition of unity), so the constant round is
+/// the oracle, computed on a fresh copy, rather than a captured volume.
+#[test]
+fn variable_simple_rims_replay_equal_and_peaked_laws() {
+    use solidcore_ops::blend::fillet_variable_chain_from;
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::{make_sphere, BooleanOp};
+    all_fixes();
+    let sphere = boolean(
+        make_sphere([0.0; 3], 25.0).unwrap(),
+        make_box([-26.0, -26.0, 15.0], [52.0, 52.0, 25.0]).unwrap(),
+        BooleanOp::Subtract,
+    )
+    .unwrap()
+    .unwrap();
+    let notch = boolean(
+        make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap(),
+        make_box([-2.4, 17.6, 12.5], [4.8, 4.8, 12.5]).unwrap(),
+        BooleanOp::Subtract,
+    )
+    .unwrap()
+    .unwrap();
+    let cone = make_cone([0.0; 3], 25.0, 10.0, 50.0).unwrap();
+    let sphere_edges = tangent_chain(
+        &sphere,
+        None,
+        &[edge_at(&sphere, [20.0, 0.0, 15.0])],
+        &[],
+        2.0_f64.to_radians(),
+    )
+    .unwrap()
+    .members;
+    let notch_edges =
+        [[0.0, 17.6, 25.0], [-2.4, 18.8, 25.0], [2.4, 18.8, 25.0]].map(|p| edge_at(&notch, p));
+    let mut failures = Vec::new();
+    for (name, body, edges, start, radius) in [
+        ("29649", &sphere, sphere_edges, [20.0, 0.0, 15.0], 1.0),
+        (
+            "29651",
+            &notch,
+            notch_edges.to_vec(),
+            [-2.4, 20.0, 25.0],
+            0.28,
+        ),
+    ] {
+        let constant = body.copy().unwrap();
+        blend(
+            &constant,
+            Blend::Round,
+            &edges,
+            &[radius],
+            &[],
+            Corners::Filled,
+        )
+        .unwrap();
+        constant.check_solid().unwrap();
+        let expected = constant.volume(1e-9).unwrap();
+        let (k, brep) = kernel_copy(body);
+        let picks: Vec<_> = edges
+            .iter()
+            .map(|&i| {
+                let e = brep.edge(brep.edge_list()[i]).unwrap();
+                let p = e
+                    .curve
+                    .as_ref()
+                    .unwrap()
+                    .evaluate_point(&k, (e.interval.min() + e.interval.max()) / 2.0)
+                    .unwrap();
+                [p.x, p.y, p.z]
+            })
+            .collect();
+        // Both routes are recorded: the command can try a chain and then individual
+        // edges. Keep going after refusal so one CI run reports every case.
+        for chain in [true, false] {
+            let variable = body.copy().unwrap();
+            let result = if chain {
+                fillet_variable_chain_from(
+                    &variable,
+                    &edges,
+                    start,
+                    1,
+                    &[0.0, 0.0, 1.0, 1.0],
+                    &[radius, radius],
+                )
+            } else {
+                picks.iter().try_for_each(|&pick| {
+                    let e = edge_at(&variable, pick);
+                    fillet_variable_from(
+                        &variable,
+                        e,
+                        start,
+                        1,
+                        &[0.0, 0.0, 1.0, 1.0],
+                        &[radius, radius],
+                    )
+                })
+            };
+            eprintln!(
+                "DIAGVF replay {name} chain={chain} result={result:?} constant_volume={expected}"
+            );
+            match result {
+                Err(e) => failures.push(format!("{name} chain={chain}: {e:?}")),
+                Ok(()) => {
+                    variable.check_solid().unwrap();
+                    let actual = variable.volume(1e-9).unwrap();
+                    if (actual - expected).abs() > expected.abs() * 1e-8 {
+                        failures.push(format!(
+                            "{name} chain={chain}: volume {actual} != {expected}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let rim = edge_at(&cone, [0.0, -10.0, 50.0]);
+    let result = fillet_variable_from(
+        &cone,
+        rim,
+        [10.0, 0.0, 50.0],
+        1,
+        &[0.0, 0.0, 0.5, 1.0, 1.0],
+        &[0.14, 0.28, 0.14],
+    );
+    eprintln!("DIAGVF replay 29648 result={result:?}");
+    match result {
+        Ok(()) => cone.check_solid().unwrap(),
+        Err(e) => failures.push(format!("29648: {e:?}")),
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

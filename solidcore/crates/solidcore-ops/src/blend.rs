@@ -7527,6 +7527,7 @@ pub fn fillet_variable_chain_from(
     if start.iter().any(|x| !x.is_finite()) {
         return Err(Error::Argument);
     }
+    eprintln!("DIAGVF chain edges={edges:?} start={start:?} degree={degree} knots={knots:?} radii={radii:?}");
     with_body("fillet_variable_chain", body, |k, b| {
         let list = b.edge_list();
         let mut ids = Vec::new();
@@ -7539,10 +7540,12 @@ pub fn fillet_variable_chain_from(
             }
             ids.push(e);
         }
+        eprintln!("DIAGVF chain native_ids={ids:?}");
         let [x, y, z] = start;
         let Some(laws) =
             FilletLaw::chain_of_radii(k, b, &ids, Vec3::new(x, y, z), degree, knots, radii)?
         else {
+            eprintln!("DIAGVF chain rejected before pass: not one open tangent chain");
             return Ok(Err(Error::Unsupported(
                 "a radius law along edges that are not one open tangent chain",
             )));
@@ -7603,6 +7606,7 @@ fn fillet_variable_impl(
     if matches!(start, VariableStart::Point(p) if p.iter().any(|x| !x.is_finite())) {
         return Err(Error::Argument);
     }
+    eprintln!("DIAGVF single edge={edge} degree={degree} knots={knots:?} radii={radii:?}");
     with_body("fillet_variable", body, |k, b| {
         let edges = order.map_or_else(|| b.edge_list(), |o| o.edges.as_slice());
         let Some(&e) = edges.get(edge) else {
@@ -7635,6 +7639,7 @@ fn fillet_variable_impl(
         // a law wider than its band's room is no refusal of its own: the round overflows
         // across the cliff there (docs/generic-blend.md §3.4), and the construction's own
         // checks refuse what does not build (§3.3 to §3.5)
+        eprintln!("DIAGVF single native_id={e:?} reversed={reversed}");
         let law = FilletLaw::of_radii(degree, knots, radii, reversed)?;
         // (#24765) a closed edge whose law has a corner where the edge closes: the round's two
         // ends there are two circles of one ball, which the closed round joins only where they
@@ -7680,6 +7685,7 @@ fn fillet_variable_impl(
             trim: &ConcaveTrim::on(),
         };
         if let Err(e) = pass_or_refuse(k, b, p)? {
+            eprintln!("DIAGVF single pass refused: {e:?}");
             return Ok(Err(named(e)));
         }
         Ok(done(k, b, expect, contract)?.map_err(named))
