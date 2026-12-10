@@ -1,0 +1,4 @@
+craft-plugin shader
+solidcraft-viewport-gpu depth_picture
+solidcraft-ui-egui plugin_overlay
+solidcraft-ui-egui a_plugin_card_turns_one_overlay
