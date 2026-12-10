@@ -1829,6 +1829,15 @@ const FLOAT_DEPTH_BITS: u8 = 32;
 const STENCIL_BITS: u8 = 8;
 const MSAA: u16 = 4;
 
+/// The window icon's 64 by 64 pixels: the edition's own (SolidCat's cat-ear cube), else the mark.
+#[cfg(not(target_os = "macos"))]
+fn window_icon_rgba() -> Result<Vec<u8>, String> {
+    match solidcraft_ui_egui::edition::WINDOW_ICON_64 {
+        Some(own) => Ok(own.to_vec()),
+        None => app_icon::rgba(64),
+    }
+}
+
 /// `custom_titlebar`: no OS decorations, the application bar is the title bar.
 fn app_viewport(custom_titlebar: bool) -> Result<egui::ViewportBuilder, eframe::Error> {
     // Let macOS use the bundle's layered icon; eframe's default bitmap would replace it.
@@ -1836,8 +1845,8 @@ fn app_viewport(custom_titlebar: bool) -> Result<egui::ViewportBuilder, eframe::
     let icon = egui::IconData::default();
     #[cfg(not(target_os = "macos"))]
     let icon =
-        egui::IconData { rgba: app_icon::rgba(64).map_err(|e| eframe::Error::AppCreation(std::io::Error::other(e).into()))?, width: 64, height: 64 };
-    Ok(solidcraft_ui_egui::window_chrome::viewport("SolidCraft", APP_ID, custom_titlebar).with_icon(icon))
+        egui::IconData { rgba: window_icon_rgba().map_err(|e| eframe::Error::AppCreation(std::io::Error::other(e).into()))?, width: 64, height: 64 };
+    Ok(solidcraft_ui_egui::window_chrome::viewport(solidcraft_ui_egui::edition::NAME, APP_ID, custom_titlebar).with_icon(icon))
 }
 
 /// The window's app id: it names the desktop entry, so it is the packages' reverse-DNS id.
@@ -3735,6 +3744,8 @@ mod viewport_tests {
         let viewport = super::app_viewport(super::CUSTOM_TITLEBAR).expect("viewport");
         let icon = viewport.icon.expect("running window must have an icon");
         assert_eq!((icon.width, icon.height), (64, 64));
+        assert_eq!(icon.rgba, super::window_icon_rgba().expect("the edition's icon"));
+        #[cfg(not(feature = "solidcat"))]
         assert_eq!(icon.rgba, super::app_icon::rgba(64).expect("original mark"));
         assert_eq!(viewport.app_id.as_deref(), Some(super::APP_ID));
     }

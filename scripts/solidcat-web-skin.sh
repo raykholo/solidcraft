@@ -19,3 +19,9 @@ sed -i \
   -e 's|"short_name": "SolidCraft"|"short_name": "SolidCat"|' \
   -e 's|"description": "[^"]*"|"description": "SolidCraft with a cat: open-source parametric CAD built in Rust."|' \
   "$dir/manifest.webmanifest"
+
+# The icons the page and the manifest name: the cat-ear cube, in place of the mark.
+icons="$here/../assets/icons/app/solidcat"
+for size in 32 256 512; do
+  cp "$icons/solidcat-$size.png" "$dir/icons/${size}x${size}/io.tangencylabs.solidcraft.png"
+done
