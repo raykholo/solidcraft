@@ -30,6 +30,8 @@ macro_rules! general_preferences {
             /// SolidCat: the overlay cat sleeps at night (the local hour). The cat's behaviours are
             /// bits of the host signal's slot 14 ([`crate::cat_signals`]).
             cat_night_naps: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.night_naps");
+            /// SolidCat: optional paw pointer, off by default.
+            cat_paw_pointer: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_pointer");
             /// SolidCat: paw prints (off by default, even in SolidCat).
             cat_paw_prints: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_prints");
             /// SolidCat: the overlay cat reacts where a command's refusal is shown.
