@@ -122,6 +122,7 @@ pictures or state grid, as before). Each entry of `shaders`:
 | `settings` | no | 0.2: up to 4 sliders on the plugin's card, `{"id", "name", "min", "max", "default"}`; the shader reads their values, in order, as `sc.settings.x` to `.w`. |
 | `sprites` | overlays only | Required for overlays: 1 to 4 boxes. Refused on other kinds. |
 | `idle_turn` | overlays only | `true` asks the host to turn the view while nobody is at the app, from the overlay's `fn idle_turn() -> f32` (see "Turning the view while idle"). Default `false`; refused on other kinds. |
+| `depth` | no | Overlays only: `true` asks for `sc_depth`, a coarse picture of the model's depth (see "The shape of the model"). Refused on other kinds. |
 | `state` | no | Backgrounds (0.2) and overlays (0.3): `{"width": w, "height": h}`, 1 to 1024 texels a side: a grid the shader keeps from frame to frame. Needs `animated: true`, and then a `fn state` (below). |
 
 A plugin declares at most 8 shaders. A plugin with shaders and no `runtime` is fine.
@@ -522,6 +523,57 @@ If something that allowed the turn stops holding (the window loses focus, a menu
 put back at once and may turn again when it holds again. The turn never enters undo, never
 marks the design changed and never changes a saved or named view.
 
+### The shape of the model: `sc_depth`
+
+So that a character can hide behind the part or walk along its outline, an overlay may ask for a
+coarse depth picture of the model as it is on screen. It says nothing about what is a hole, a face
+or an edge; the shader finds what it wants in the picture.
+
+```wgsl
+var sc_depth: texture_2d<f32>;  // 1 texel per 4 points of the view; 0 where there is no model,
+                                // else 1/255..1 from the nearest to the farthest visible model point
+```
+
+- **Asking.** Only an `overlay` whose manifest entry has `"depth": true` declares `sc_depth` (binding
+  11, group 0). Without it the name is not there, and a shader that uses it is refused with a line
+  saying to add `"depth": true`.
+- **The person's switch.** Under the overlay's own switch in Preferences > Plugins a second one reads
+  "Let it see the shape of the model" (the `overlay_depth` preference, off by default). While it is
+  off, every texel of `sc_depth` is 0 (it is a 1 by 1 zero picture) and the host makes no picture.
+- **Size.** One texel per 4 by 4 points of the view, rounded up: a 1920 by 1080 point view gives
+  480 by 270. Read it with `textureLoad` (texel coordinates) or `textureSampleLevel(sc_depth,
+  sc_clamp, uv, 0.0)`. Point `p` of the view is texel `p / 4`, and the picture is at most one frame
+  old.
+- **Values.** 8 bits. 0 means no model: the background, the grid, sketches, other overlays and
+  every hidden body. A model texel is 1 (1/255) for the nearest visible model point of this frame up
+  to 255 (1.0) for the farthest, so the picture has no size or scale: the same part at 1x and
+  1000x, each zoomed to fit, gives the same bytes. Depth is the renderer's own (linear in an
+  orthographic view, nonlinear in a perspective one). A frame whose model is all at one depth is all
+  1s. It never holds colour, material, names, ids, edges, sketches, bodies hidden or anything behind
+  the nearest face.
+- **Where it comes from.** The host draws the model's own opaque triangles depth-only at one pixel
+  per texel after the view's frame, then reduces that with render passes (no compute shader, so the
+  web build can do the same): the nearest sample in each texel, the frame's nearest and farthest
+  depth, and the bytes in an R8Unorm picture. The view's clipping section is honoured; its cap is
+  not drawn.
+- **Never elsewhere.** The picture exists only for the window's overlay while the switch is on. It is
+  not made for renders, exported pictures or prints, and the plugin's own code never receives it: the
+  host binds it to the shader only, and a shader's output is pixels and its `state` grid, which stay
+  on the graphics card.
+- **Limits.** The picture follows the visible model, so a view that is not drawn (a hidden window)
+  keeps its last one. On the web build a multisampled view cannot be read, so `sc_depth` stays 0
+  there; the picture also needs render targets of two 32-bit floats (`EXT_color_buffer_float` on
+  WebGL2).
+
+```wgsl
+// Draw only where the model is not in front of this pixel.
+fn overlay(px: ScSpritePixel) -> vec4<f32> {
+    let texel = vec2<i32>(px.position / (4.0 * sc.scale));
+    let model = textureLoad(sc_depth, texel, 0).r;
+    return select(vec4<f32>(1.0, 0.0, 0.0, 1.0), vec4<f32>(0.0), model > 0.0);
+}
+```
+
 ### Worked example: pointer dot
 
 [`plugin-examples/pointer-dot/`](plugin-examples/pointer-dot/) contains two files.
@@ -556,7 +608,7 @@ No animation clock or state grid is needed: active overlays refresh for pointer 
 
 ## Versions
 
-`shaders@0.3` adds view overlays, their click counts and the optional idle view turn. Overlays and backgrounds receive pointer and activity inputs, overlays also the edges of the host's panels, bars, menus and gizmo; every kind receives reduced motion.
+`shaders@0.3` adds view overlays, their click counts, the optional idle view turn and an overlay's optional depth picture (`"depth": true`). Overlays and backgrounds receive pointer and activity inputs, overlays also the edges of the host's panels, bars, menus and gizmo; every kind receives reduced motion.
 Earlier 0.1 and 0.2 packages keep their existing uniform layout and behaviour. Hosts without
 0.3 refuse these packages with the existing unsupported-capability message.
 

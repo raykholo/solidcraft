@@ -78,6 +78,73 @@ pub(crate) struct Gpu {
     sim: Option<Sim>,
     /// The state grids, when the overlay has one: the step renders into the one not current.
     grid_views: Vec<wgpu::TextureView>,
+    /// What the bind groups are made of, to make them again when the depth picture changes.
+    binds: Binds,
+}
+
+/// The resources an overlay's bind groups name, besides the state grids.
+struct Binds {
+    layout: wgpu::BindGroupLayout,
+    clamp: wgpu::Sampler,
+    repeat: wgpu::Sampler,
+    pictures: Vec<wgpu::TextureView>,
+    atlas: wgpu::TextureView,
+    uniforms: wgpu::Buffer,
+    boxes: wgpu::Buffer,
+    /// `Some` when the manifest asked for `sc_depth`: the picture it holds.
+    depth: Option<Depth>,
+}
+
+struct Depth {
+    /// A 1 by 1 zero picture, held until the host has one to give (or the switch is off).
+    zero: wgpu::TextureView,
+    /// The host's picture the groups name, if any (else `zero`).
+    bound: Option<wgpu::TextureView>,
+}
+
+fn make_groups(device: &wgpu::Device, binds: &Binds, grids: &[wgpu::TextureView]) -> Vec<wgpu::BindGroup> {
+    let box_size = wgpu::BufferSize::new(SPRITE_BYTES as u64);
+    let group = |grid: Option<&wgpu::TextureView>| {
+        let mut bindings = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: binds.uniforms.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&binds.clamp) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&binds.repeat) },
+            wgpu::BindGroupEntry {
+                binding: SPRITE_BINDING,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &binds.boxes, offset: 0, size: box_size }),
+            },
+            wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&binds.atlas) },
+        ];
+        if let Some(depth) = &binds.depth {
+            bindings.push(wgpu::BindGroupEntry {
+                binding: shader::DEPTH_BINDING,
+                resource: wgpu::BindingResource::TextureView(depth.bound.as_ref().unwrap_or(&depth.zero)),
+            });
+        }
+        for (i, view) in binds.pictures.iter().enumerate() {
+            bindings.push(wgpu::BindGroupEntry { binding: shader::FIRST_TEXTURE_BINDING + i as u32, resource: wgpu::BindingResource::TextureView(view) });
+        }
+        if let Some(grid) = grid {
+            for binding in [STATE_BINDING, STATE_BINDING + 1] {
+                bindings.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(grid) });
+            }
+        }
+        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("sc_plugin_overlay"), layout: &binds.layout, entries: &bindings })
+    };
+    if grids.is_empty() { vec![group(None)] } else { grids.iter().map(|g| group(Some(g))).collect() }
+}
+
+impl Gpu {
+    /// Give the overlay the host's depth picture (`None`: the zero one), when its manifest asked
+    /// for `sc_depth`; the bind groups are made again only when the picture is another one.
+    fn set_depth(&mut self, device: &wgpu::Device, picture: Option<wgpu::TextureView>) {
+        let Some(depth) = self.binds.depth.as_mut() else { return };
+        if depth.bound == picture {
+            return;
+        }
+        depth.bound = picture;
+        self.groups = make_groups(device, &self.binds, &self.grid_views);
+    }
 }
 
 /// Where `place` runs and what it writes.
@@ -223,6 +290,17 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
             multisampled: false,
         },
     ));
+    if loaded.shader.depth {
+        entries.push(entry(
+            shader::DEPTH_BINDING,
+            shared,
+            wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+        ));
+    }
     if loaded.state.is_some() {
         for binding in [STATE_BINDING, STATE_BINDING + 1] {
             entries.push(entry(
@@ -326,29 +404,29 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
     let atlas = views.get(loaded.shader.textures.len()).unwrap_or(&fallback);
     let grids: Vec<wgpu::TextureView> =
         loaded.state.map_or_else(Vec::new, |size| (0..2).map(|_| crate::plugin_shaders::grid(device, size)).collect());
-    let group = |grid: Option<&wgpu::TextureView>| {
-        let mut bindings = vec![
-            wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&clamp) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&repeat) },
-            wgpu::BindGroupEntry {
-                binding: SPRITE_BINDING,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &boxes, offset: 0, size: box_size }),
-            },
-        ];
-        bindings.push(wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(atlas) });
-        for (i, view) in views.iter().take(loaded.shader.textures.len()).enumerate() {
-            bindings
-                .push(wgpu::BindGroupEntry { binding: shader::FIRST_TEXTURE_BINDING + i as u32, resource: wgpu::BindingResource::TextureView(view) });
-        }
-        if let Some(grid) = grid {
-            for binding in [STATE_BINDING, STATE_BINDING + 1] {
-                bindings.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(grid) });
-            }
-        }
-        device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("sc_plugin_overlay"), layout: &layout, entries: &bindings })
+    let zero_depth = device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("sc_plugin_overlay_depth_zero"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default());
+    let binds = Binds {
+        layout,
+        clamp,
+        repeat,
+        pictures: views.iter().take(loaded.shader.textures.len()).cloned().collect(),
+        atlas: atlas.clone(),
+        uniforms: uniforms.clone(),
+        boxes: boxes.clone(),
+        depth: loaded.shader.depth.then_some(Depth { zero: zero_depth, bound: None }),
     };
-    let groups: Vec<wgpu::BindGroup> = if grids.is_empty() { vec![group(None)] } else { grids.iter().map(|g| group(Some(g))).collect() };
+    let groups = make_groups(device, &binds, &grids);
     let mut error = None;
     for scope in scopes.into_iter().rev() {
         if let Some(Some(e)) = crate::plugin_shaders::settled(scope.pop()) {
@@ -362,7 +440,7 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         (Some(size), Some(pipeline)) => Some(Sim { pipeline, size, current: 0, frame: 0, stepped: None }),
         _ => None,
     };
-    Ok(Gpu { draw, place, groups, uniforms, boxes, stride, sprites, readback, sim, grid_views: grids })
+    Ok(Gpu { draw, place, groups, uniforms, boxes, stride, sprites, readback, sim, grid_views: grids, binds })
 }
 
 fn pipeline(
@@ -759,6 +837,21 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     }
     let place = active.in_flight.is_none();
     let points = [rect.width(), rect.height()];
+    // The coarse depth picture of the model, only for an overlay that asked in its manifest and
+    // only while the person's switch is on; else its `sc_depth` stays the 1 by 1 zero picture.
+    let mut depth = None;
+    if active.shader.depth {
+        let slot = key.1.unwrap_or(0);
+        if let Some(renderer) = rs.renderer.write().callback_resources.get_mut::<solidcraft_viewport_gpu::view::Renderer>() {
+            if app.preferences.overlay_depth {
+                renderer.request_depth_picture(slot, shader::depth_size(points, max));
+                depth = renderer.depth_picture(slot).map(|(view, _)| view);
+            } else {
+                renderer.drop_depth_picture(slot);
+            }
+        }
+    }
+    active.gpu.set_depth(&rs.device, depth);
     let Some(target) = active.targets.use_at(&key, now) else { return };
     let id = target.id;
     let flight = frame(&rs.device, &rs.queue, &mut active.gpu, &target.view, &uniforms, &sprites, points, stepping, place);
@@ -816,12 +909,18 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
 ";
 
     fn loaded(source: &str) -> Loaded {
-        loaded_by(source, PlacePath::Compute)
+        loaded_asking(source, false, PlacePath::Compute)
     }
 
     fn loaded_by(source: &str, place: PlacePath) -> Loaded {
-        let shader: shader::Shader =
-            serde_json::from_value(serde_json::json!({"id": "dot", "name": "Dot", "kind": "overlay", "source": "dot.wgsl", "sprites": 1})).unwrap();
+        loaded_asking(source, false, place)
+    }
+
+    fn loaded_asking(source: &str, depth: bool, place: PlacePath) -> Loaded {
+        let shader: shader::Shader = serde_json::from_value(
+            serde_json::json!({"id": "dot", "name": "Dot", "kind": "overlay", "source": "dot.wgsl", "sprites": 1, "depth": depth}),
+        )
+        .unwrap();
         let compiled = shader::compile_placed(&shader, source, place).unwrap();
         Loaded { wgsl: compiled.wgsl, animated: false, kind: ShaderKind::Overlay, shader, textures: Vec::new(), notes: Vec::new(), state: None, place }
     }
@@ -1021,6 +1120,46 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         assert!(check_caps(Some(all), &compute).is_ok() && check_caps(Some(gl), &render).is_ok() && check_caps(None, &render).is_ok());
         assert!(check_caps(Some(gl), &compute).unwrap_err().contains("compute"));
         assert!(check_caps(Some(Caps { place_target: false, ..gl }), &render).unwrap_err().contains("32-bit"));
+    }
+
+    /// `sc_depth` is the zero picture until the host gives one, and again when it takes it back
+    /// (the switch off); a given picture is what the shader reads.
+    #[test]
+    fn sc_depth_is_zero_until_the_host_gives_a_picture() {
+        let Some((_, device, queue)) = crate::gpu::offscreen_device() else { return };
+        let source = DOT.replace("vec4<f32>(1.0, 0.0, 0.0, 1.0)", "vec4<f32>(textureLoad(sc_depth, vec2<i32>(0, 0), 0).r, 0.0, 0.0, 1.0)");
+        let mut gpu = build(&device, &queue, &loaded_asking(&source, true, PlacePath::Compute)).unwrap();
+        let texture = target(&device);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let placed = vec![Sprite { rect: [10.0, 20.0, 30.0, 40.0], show: true, clicks: true }];
+        let red = |device: &wgpu::Device, queue: &wgpu::Queue| {
+            let bytes = pixels(device, queue, &texture);
+            bytes[30 * 256 + 20 * 4]
+        };
+        frame(&device, &queue, &mut gpu, &view, &uniforms(), &placed, [64.0, 64.0], false, false);
+        assert_eq!(red(&device, &queue), 0, "no picture yet: zero");
+        let picture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test depth picture"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            picture.as_image_copy(),
+            &[255],
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(1), rows_per_image: Some(1) },
+            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        );
+        gpu.set_depth(&device, Some(picture.create_view(&wgpu::TextureViewDescriptor::default())));
+        frame(&device, &queue, &mut gpu, &view, &uniforms(), &placed, [64.0, 64.0], false, false);
+        assert_eq!(red(&device, &queue), 255, "the host's picture");
+        gpu.set_depth(&device, None);
+        frame(&device, &queue, &mut gpu, &view, &uniforms(), &placed, [64.0, 64.0], false, false);
+        assert_eq!(red(&device, &queue), 0, "the switch off: zero again");
     }
 
     /// A box past the limits is refused as a whole, so it is neither drawn nor clicked.
