@@ -854,6 +854,7 @@ pub fn find_radial_sector_between(
         }
     }
 
+    eprintln!("DIAGGAPS radial edge={e:?} classify={classify_eu:?} region={region:?} orientation={required_orientation:?} candidates={cands:?}");
     // no work - no candidate edgeuses after culling
     if cands.is_empty() {
         return Err(SolidError::topology(OP, TopologyFailure::NoRadialCandidate));
@@ -914,6 +915,7 @@ pub fn find_radial_sector_between(
                 }
             };
 
+            eprintln!("DIAGGAPS radial_read edge={e:?} candidate={eu:?} param={param:.17e} class={class:?}");
             // branch on classification = in/out/coincident
             match class {
                 RadialSectorClass::Outside => {}

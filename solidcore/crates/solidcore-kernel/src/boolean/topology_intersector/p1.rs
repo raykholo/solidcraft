@@ -1304,6 +1304,12 @@ pub struct TopologyIntersector<O> {
     pub(super) coincident_line_edges: Vec<(O, O, f64)>,
 }
 
+fn diagnostic_rejected_growth(tolerance: f64, reach: &[(f64, f64)]) {
+    eprintln!(
+        "DIAGGAPS rejected tolerance={tolerance:.17e} reach_distance_and_grown_tolerance={reach:?}"
+    );
+}
+
 /// Not upstream: the tolerances vertex `v` and its edges need to cover the gaps between
 /// the vertex and the curve ends and planes incident to it or to `mates` (the other
 /// operand's vertex of the same definition, which the merge makes one with `v` at either
@@ -1360,6 +1366,7 @@ fn certified_vertex_gaps<O: ClassObject>(
                 min2(rounded(point, ends[0]), rounded(point, ends[1]))
             };
             if edge_gap > ed.tolerance {
+                eprintln!("DIAGGAPS endpoint vertex={vid:?} mate={ovid:?} edge={e:?} point={point:?} start={start:?} end={end:?} ends={ends:?} gap={edge_gap:.17e} edge_tolerance={:.17e}", ed.tolerance);
                 if let Some(h) = brep.topology_handle_in(ob, EntityRef::Edge(e)) {
                     out.push((h, edge_gap));
                     for x in [start, end].into_iter().flatten() {
@@ -1495,6 +1502,7 @@ pub(crate) fn first_reaching<K: Copy + PartialEq>(
             .iter()
             .all(|&(apart, far_tol)| g.tolerance + far_tol < apart)
         {
+            diagnostic_rejected_growth(g.tolerance, &reach);
             return Some((g.vertex, g.tolerance, room_left(&reach)));
         }
     }
@@ -2786,6 +2794,16 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         finals.push(v);
                     }
                 }
+                eprintln!(
+                    "DIAGGAPS definition exact={exact} sources={:?}/{:?} final_count={}",
+                    def.src_topo(1)
+                        .and_then(|o| ClassGeometry::topology_entity(&*brep, o))
+                        .map(|(_, e)| e),
+                    def.src_topo(2)
+                        .and_then(|o| ClassGeometry::topology_entity(&*brep, o))
+                        .map(|(_, e)| e),
+                    finals.len()
+                );
                 definitions.push((exact, finals));
             }
         }
