@@ -234,16 +234,18 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             let naps = setting::cat_night_naps(app, ui);
             crate::scenario::publish_target("prefs:cat_night_naps", naps.rect);
         });
-        ui_kit::settings_section(ui, "community", tr!(app, "prefs.community"), |ui| {
-            let locked = app.policy.locks("show_donate_button");
-            let donate = crate::policy::row(ui, locked, |ui| setting::show_donate_button(app, ui))
-                .backing_on_hover_text(tr!(app, "prefs.show_donate_button_help"));
-            crate::scenario::publish_target("prefs:show_donate_button", donate.rect);
-            let locked = app.policy.locks("show_discord_button");
-            let discord = crate::policy::row(ui, locked, |ui| setting::show_discord_button(app, ui))
-                .backing_on_hover_text(tr!(app, "prefs.show_discord_button_help"));
-            crate::scenario::publish_target("prefs:show_discord_button", discord.rect);
-        });
+        if !crate::edition::SOLIDCAT {
+            ui_kit::settings_section(ui, "community", tr!(app, "prefs.community"), |ui| {
+                let locked = app.policy.locks("show_donate_button");
+                let donate = crate::policy::row(ui, locked, |ui| setting::show_donate_button(app, ui))
+                    .backing_on_hover_text(tr!(app, "prefs.show_donate_button_help"));
+                crate::scenario::publish_target("prefs:show_donate_button", donate.rect);
+                let locked = app.policy.locks("show_discord_button");
+                let discord = crate::policy::row(ui, locked, |ui| setting::show_discord_button(app, ui))
+                    .backing_on_hover_text(tr!(app, "prefs.show_discord_button_help"));
+                crate::scenario::publish_target("prefs:show_discord_button", discord.rect);
+            });
+        }
         // The Mac App Store updates the store build itself: no Updates section there.
         if !crate::update::STORE_BUILD {
             ui_kit::settings_section(ui, "updates", tr!(app, "prefs.updates"), |ui| {
