@@ -8,3 +8,10 @@ crates/ui-egui/src/edition.rs	text, so links and the	Consequence clause with two
 crates/ui-egui/src/prefs/fields/general.rs	helper, may come now and then	Appositive followed by the idiom now and then.
 docs/control-protocol.md	run, after the window has been focused and left	Temporal clause containing two coordinated actions.
 docs/control-protocol.md	points, -1 none or not	Measurement unit followed by a sentinel description with two alternatives.
+README-SC3000.md	workspace, create a drawing and right-click	Introductory location followed by two actions.
+README-SC3000.md	gag, while SVG and PNG	Subordinate clause containing a pair of formats.
+README-SC3000.md	storage, the account lasts until the tab closes and the	Two clauses joined after an introductory condition.
+README-SC3000.md	click, and saving and exporting	Clause boundary followed by a pair of actions.
+README-SC3000.md	works, at every level and even	Two adverbial phrases, not three list items.
+README-SC3000.md	touched, and saving and exporting	Clause boundary followed by a pair of actions.
+assets/locales/pending/sc3000-support.json	it, please start a new thread and describe	Conditional clause followed by two actions.
