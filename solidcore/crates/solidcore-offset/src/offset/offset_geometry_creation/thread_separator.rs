@@ -10,7 +10,9 @@ use crate::math::Vec3;
 use crate::surface::procedural_sweep::meridian_separator::{
     build_meridian_separator, controls_in_meridian,
 };
-use crate::surface::procedural_sweep::section_order::coaxial_cylinder_radius;
+use crate::surface::procedural_sweep::section_order::{
+    coaxial_cylinder_radius, positive_radial_reference,
+};
 use crate::surface::procedural_sweep::ProceduralSweep;
 use crate::surface::surface::SurfaceKind;
 use solidcore_kernel::blend::fillet_section::interval::Ivl;
@@ -158,17 +160,13 @@ fn cylindrical_end<O: ClassObject + SolutionObject>(
         return Ok(None);
     };
     let point = brep.vertex_point(vertex)?;
-    let mut square = Ivl::from(0.0);
-    for ((p, o), k) in [point.x, point.y, point.z]
-        .into_iter()
-        .zip([origin.x, origin.y, origin.z])
-        .zip([axis.x, axis.y, axis.z])
-    {
-        if k == 0.0 {
-            let v = Ivl::from(p) - Ivl::from(o);
-            square = square + v * v;
-        }
-    }
+    use solidcore_kernel::blend::fillet_section::interval::box3::{
+        boxed, dot, norm_squared, subtract,
+    };
+    let a = boxed(axis.to_array());
+    let v = subtract(boxed(point.to_array()), boxed(origin.to_array()));
+    let height = dot(v, a) / dot(a, a);
+    let square = norm_squared(subtract(v, a.map(|x| x * height)));
     if (square.sqrt() - old_radius).mag() > brep.brep_tolerance(vertex)? * 0.5 {
         return Ok(None);
     }
@@ -220,23 +218,16 @@ impl OffsetGeometryCreation {
         let (origin, axis, pitch) = (motion.origin(), motion.axis(), motion.pitch());
         let source = a;
         let [p, q] = a.points;
-        let radial = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z]
-            .into_iter()
-            .find(|&r| {
-                let f = axis.cross(r);
-                axis.dot(r) == 0.0
-                    && [p, q].into_iter().all(|p| {
-                        (p - origin).dot(r) > 0.0
-                            && [p.x, p.y, p.z]
-                                .into_iter()
-                                .zip([origin.x, origin.y, origin.z])
-                                .zip([f.x, f.y, f.z])
-                                .all(|((p, o), f)| f == 0.0 || p == o)
-                    })
-            });
-        let Some(radial) = radial else {
+        let Some(radial) = positive_radial_reference(origin, axis, &[p, q])? else {
             return Ok(false);
         };
+        // Stored sources may have a nonzero phase after placement. Keep the
+        // authored station for trim ownership, and its physical meridian for geometry.
+        let source_phase = source
+            .section(motion)?
+            .meridian_bounds(0.0, 1.0, radial)?
+            .phase;
+        let world_station = station + source_phase.mid();
         let edge = brep
             .edgeuse_edge(left)?
             .ok_or(dangling("separator use without an edge"))?;
@@ -252,7 +243,7 @@ impl OffsetGeometryCreation {
                 brep,
                 edge,
                 [origin, axis, radial],
-                station,
+                world_station,
                 tolerance * 0.25,
             )?
         {
@@ -303,7 +294,7 @@ impl OffsetGeometryCreation {
             k,
             [left_new, right_new],
             radial,
-            station,
+            world_station,
             [a, b],
             tolerance * 0.5,
         )?

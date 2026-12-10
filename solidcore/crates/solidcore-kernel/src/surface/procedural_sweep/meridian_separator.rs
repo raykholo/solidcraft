@@ -91,14 +91,16 @@ pub fn controls_in_meridian(
     tolerance: f64,
 ) -> bool {
     let (sin, cos) = sin_cos_certified(Ivl::from(station));
-    let angular = axis.cross(radial);
+    let Ok((radial, angular, _)) = super::screw_offset::meridian_frame(axis, radial) else {
+        return false;
+    };
     !points.is_empty()
         && points.iter().all(|point| {
-            let dot = |e: Vec3| {
+            let dot = |e: [Ivl; 3]| {
                 coordinate(*point)
                     .into_iter()
                     .zip(coordinate(origin))
-                    .zip(coordinate(e))
+                    .zip(e)
                     .fold(Ivl::from(0.0), |sum, ((p, o), e)| sum + (p - o) * e)
             };
             let (x, y) = (dot(radial), dot(angular));
@@ -179,20 +181,16 @@ pub fn build_meridian_separator(
         return Ok(None);
     }
     let NormalOffsetSource {
-        points: [start, end],
         parameters: [w0, w1],
         distance,
+        ..
     } = sa;
     let axis = motion.axis();
     let origin = motion.origin();
     let lead =
         Ivl::from(motion.pitch()) / Ivl::checked(std::f64::consts::TAU, std::f64::consts::TAU);
-    // The operation's recognized source plane is cardinal. This also makes
-    // the phase/frame reconstruction a unit-axis orbit without a scale defect.
-    let cardinals = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z];
-    if !cardinals.contains(&axis) || !cardinals.contains(&radial) || axis.dot(radial) != 0.0 {
-        return Ok(None);
-    }
+    // Use the section certificate's orthonormal frame, including normalization
+    // rounding, rather than treating a stored axis as exactly unit.
     let section = sa.section(motion)?;
     let extent_a = a.profile().natural_interval();
     let extent_b = b.profile().natural_interval();
@@ -202,21 +200,16 @@ pub fn build_meridian_separator(
         x(extent_a.min().max(extent_b.min())).hi,
         x(extent_a.max().min(extent_b.max())).lo,
     );
-    let dot = |p: Vec3| {
-        coordinate(p)
-            .into_iter()
-            .zip(coordinate(radial))
-            .fold(Ivl::from(0.0), |sum, (x, y)| sum + x * y)
-    };
     let fixed = |value| Affine {
         origin: value,
         rate: Ivl::from(0.0),
     };
+    let [radial_origin, radial_rate] = section.source_radial_projection(radial)?;
     let flank = Flank {
         section,
         radius: Affine {
-            origin: dot(start) - dot(origin),
-            rate: dot(end) - dot(start),
+            origin: radial_origin,
+            rate: radial_rate,
         },
         distance: fixed(Ivl::from(distance)),
         radial,
@@ -239,11 +232,13 @@ pub fn build_meridian_separator(
     };
     let [span_a, span_b] = [a_chart, b_chart];
     let (s, c) = sin_cos_certified(Ivl::from(station));
-    let [rx, ry, rz] = coordinate(radial);
-    let [fx, fy, fz] = coordinate(axis.cross(radial));
+    let (radial_frame, angular_frame, axis_frame) =
+        super::screw_offset::meridian_frame(axis, radial)?;
+    let [rx, ry, rz] = radial_frame;
+    let [fx, fy, fz] = angular_frame;
     let [ex, ey, ez] = [rx * c + fx * s, ry * c + fy * s, rz * c + fz * s];
     let world = |radius: Ivl, height: Ivl| {
-        let [ax, ay, az] = coordinate(axis);
+        let [ax, ay, az] = axis_frame;
         let [ox, oy, oz] = coordinate(origin);
         let h = height + lead * Ivl::from(station);
         [
@@ -252,7 +247,20 @@ pub fn build_meridian_separator(
             oz + az * h + ez * radius,
         ]
     };
-    let stored_bound = Ivl::from(a.bound().max(b.bound())) + Ivl::from(a.floor()?.max(b.floor()?));
+    // For k=lambda*u, Rodrigues differs from the unit-axis orbit by at most
+    // (|lambda-1| + 2|lambda²-1|)*|v|, plus |lambda-1| times the axial lift.
+    // Account for that defect explicitly when reconstructing the world meridian.
+    let k2 = crate::blend::fillet_section::interval::box3::norm_squared(coordinate(axis));
+    let defect = (k2.sqrt() - Ivl::from(1.0)).mag();
+    let square_defect = (k2 - Ivl::from(1.0)).mag();
+    let section_range = flank.section.meridian_bounds(range.lo, range.hi, radial)?;
+    let orbit_error = (Ivl::from(defect) + Ivl::from(2.0) * Ivl::from(square_defect))
+        * (Ivl::from(section_range.radius.mag()) + Ivl::from(section_range.height.mag()))
+        + Ivl::from(defect)
+            * Ivl::from(lead.mag())
+            * (Ivl::from(station.abs()) + Ivl::from(phase.mag()));
+    let stored_bound =
+        Ivl::from(a.bound().max(b.bound())) + Ivl::from(a.floor()?.max(b.floor()?)) + orbit_error;
     let usable = (Ivl::from(tolerance) - stored_bound).lo;
     if !(usable > 0.0) {
         return Ok(None);

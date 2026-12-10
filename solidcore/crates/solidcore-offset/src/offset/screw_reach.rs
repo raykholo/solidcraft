@@ -9,7 +9,7 @@ use crate::math::Vec3;
 use crate::surface::procedural_sweep::screw_offset::ScrewOffsetSection;
 use crate::surface::procedural_sweep::section_order::{
     cap_axial_motion, cap_disk_parameters, cap_slab, parallel_cylinder_band, plane_clears_thread,
-    Affine, Band, Flank,
+    positive_radial_reference, Affine, Band, Flank,
 };
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::topology_traverser::face_edges;
@@ -170,6 +170,7 @@ struct Land {
     nominal: [f64; 2],
     radius: Affine,
     radius_by_angle: f64,
+    radius_by_height: f64,
 }
 
 struct LandGroup {
@@ -177,6 +178,7 @@ struct LandGroup {
     common_radius: Ivl,
     radius: Affine,
     radius_by_angle: f64,
+    radius_by_height: f64,
 }
 
 /// A stationary land may have been reconstructed as several almost identical
@@ -201,6 +203,7 @@ fn group_lands(mut lands: Vec<Land>) -> (Vec<LandGroup>, BTreeMap<FaceId, usize>
                 group.radius.origin = group.radius.origin.hull(land.radius.origin);
                 group.radius.rate = group.radius.rate.hull(land.radius.rate);
                 group.radius_by_angle = group.radius_by_angle.max(land.radius_by_angle);
+                group.radius_by_height = group.radius_by_height.max(land.radius_by_height);
                 labels.insert(land.face, label);
                 continue;
             }
@@ -211,6 +214,7 @@ fn group_lands(mut lands: Vec<Land>) -> (Vec<LandGroup>, BTreeMap<FaceId, usize>
             common_radius: land.radius.origin,
             radius: land.radius,
             radius_by_angle: land.radius_by_angle,
+            radius_by_height: land.radius_by_height,
         });
     }
     (groups, labels)
@@ -252,35 +256,15 @@ pub fn thread_extension_reach(
     }
     let origin = motion.origin();
     let axis = motion.axis();
-    let axes = [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z];
-    if !axes.contains(&axis) {
-        return Ok(None);
-    }
-    let radial = axes
-        .into_iter()
-        .find(|&e| {
-            if axis.dot(e) != 0.0 {
-                return false;
-            }
-            let f = axis.cross(e);
-            [first, second].into_iter().all(|wall| {
-                wall.2 .0.into_iter().all(|p| {
-                    let q = subtract(boxed(p.to_array()), boxed(origin.to_array()));
-                    dot(q, boxed(e.to_array())).lo > 0.0
-                        && [p.x, p.y, p.z]
-                            .into_iter()
-                            .zip([origin.x, origin.y, origin.z])
-                            .zip([f.x, f.y, f.z])
-                            .all(|((p, o), f)| f == 0.0 || p == o)
-                })
-            })
-        })
-        .ok_or_else(|| bad("thread sources have no common exact radial half-plane"))?;
+    let points: Vec<_> = first.2 .0.into_iter().chain(second.2 .0).collect();
+    let radial = positive_radial_reference(origin, axis, &points)?
+        .ok_or_else(|| bad("thread sources have no common positive radial reference"))?;
     let mut adjoining = BTreeSet::new();
     for wall in families.iter().flat_map(|family| &family.members) {
         adjoining.extend(face_edges(body, wall.0)?);
     }
     let mut lands = Vec::new();
+    let mut height_limit = f64::INFINITY;
     let mut planes = Vec::new();
     let mut outside_planes = Vec::new();
     let mut cap_ids = Vec::new();
@@ -325,6 +309,7 @@ pub fn thread_extension_reach(
                 ) else {
                     return Ok(None);
                 };
+                height_limit = height_limit.min(ra.height_limit).min(rb.height_limit);
                 let radius = Affine {
                     origin: ra
                         .radius
@@ -348,6 +333,7 @@ pub fn thread_extension_reach(
                         nominal: [a.radius, b.radius],
                         radius,
                         radius_by_angle: ra.radius_by_angle.max(rb.radius_by_angle),
+                        radius_by_height: ra.radius_by_height.max(rb.radius_by_height),
                     });
                 } else {
                     outside.push(radius);
@@ -397,17 +383,13 @@ pub fn thread_extension_reach(
     let flanks = [first, second].map(|wall| -> Result<Flank> {
         let ([a, b], _, d0) = wall.2;
         let d1 = wall.3 .2;
+        let section = ScrewOffsetSection::new(a, b, motion, d1)?;
+        let [radial_origin, radial_rate] = section.source_radial_projection(radial)?;
         Ok(Flank {
-            section: ScrewOffsetSection::new(a, b, motion, d1)?,
+            section,
             radius: Affine {
-                origin: dot(
-                    subtract(boxed(a.to_array()), boxed(origin.to_array())),
-                    boxed(radial.to_array()),
-                ),
-                rate: dot(
-                    subtract(boxed(b.to_array()), boxed(a.to_array())),
-                    boxed(radial.to_array()),
-                ),
+                origin: radial_origin,
+                rate: radial_rate,
             },
             distance: Affine {
                 origin: Ivl::from(d0),
@@ -475,7 +457,12 @@ pub fn thread_extension_reach(
         for group in &groups {
             let radius = group.radius;
             let root = flank.inverse(domain, radius, family)?;
-            reach = reach.max(root.height_rate.mag());
+            let divisor = Ivl::from(1.0)
+                - root.height_by_radius * Ivl::new(-group.radius_by_height, group.radius_by_height);
+            if divisor.lo <= 0.0 {
+                return Err(bad("thread radial-height coupling is not transverse"));
+            }
+            reach = reach.max((root.height_rate / divisor).mag());
             for plane in [cap_a, cap_b] {
                 reach = reach.max(cap_axial_motion(
                     plane.position(),
@@ -484,7 +471,7 @@ pub fn thread_extension_reach(
                     Ivl::from(radius_max),
                     &root,
                     radius.rate,
-                    group.radius_by_angle,
+                    [group.radius_by_angle, group.radius_by_height],
                 )?);
             }
         }
@@ -606,7 +593,7 @@ pub fn thread_extension_reach(
     // The executive uses this common length in both parametric directions.
     // Check the resulting full profile rectangle, not only the active band:
     // no support may cross the axis or acquire an offset fold on continuation.
-    for (wall, flank) in [first, second].into_iter().zip(&band.flanks) {
+    for ((wall, flank), family) in [first, second].into_iter().zip(&band.flanks).zip(&families) {
         let (_, [w0, w1], _) = wall.2;
         let support = wall.1.profile().natural_interval();
         let width = Ivl::from(w1) - Ivl::from(w0);
@@ -627,6 +614,27 @@ pub fn thread_extension_reach(
             flank.radial,
             flank.distance.at(Ivl::from(1.0)),
         )?;
+        // The finite cylinder bands must cover the entire continued support,
+        // not just their roots on the original faces. This closes the horizon
+        // proof after both profile and turn continuation have been derived.
+        let [start, end] = family.turns;
+        let angles = Ivl::new(
+            (Ivl::from(start) - Ivl::from(turns)).lo,
+            (Ivl::from(end) + Ivl::from(turns)).hi,
+        );
+        let h0 = bounds.section.height + rise * bounds.section.phase;
+        let k = boxed(axis.to_array());
+        let k2 = dot(k, k);
+        // The axial part of Rodrigues is h0*(1+(|k|²-1)*(1-cos(theta))).
+        // Bound its stored-axis defect as well as the axial lift.
+        let support_height = Ivl::from(h0.mag())
+            * (Ivl::from(1.0) + Ivl::from(2.0) * Ivl::from((k2 - Ivl::from(1.0)).mag()))
+            + k2.sqrt() * Ivl::from(rise.mag()) * Ivl::from(angles.mag());
+        if support_height.hi > height_limit {
+            return Err(bad(
+                "continued thread support exceeds the cylinder-axis certificate",
+            ));
+        }
         if bounds.oriented_area.lo <= 0.0 || bounds.section.radius_rate.mig() <= 0.0 {
             return Err(bad("continued thread support is not proved regular"));
         }

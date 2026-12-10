@@ -444,20 +444,52 @@ impl ScrewOffsetSection {
     /// the stored axis. Enclose every projection/normalization operation before
     /// using its result as a coefficient in a phase or section certificate.
     fn meridian_frame(&self, radial: Vec3) -> Result<(Box3, Box3, Box3)> {
-        let k = boxed(self.axis.to_array());
-        let axis_length = norm(k);
-        if axis_length.lo <= 0.0 || !axis_length.hi.is_finite() {
-            return Err(bad("a meridian frame needs a nonzero finite axis"));
+        meridian_frame(self.axis, radial)
+    }
+
+    /// Enclose the positive-radial branch of the affine source at the requested radii.
+    /// In the meridian frame, y = a*x+b, hence x <= rho <= sqrt(1+a²)*x+|b|.
+    /// This retains the source's phase instead of assuming y is exactly zero.
+    ///
+    /// # Errors
+    /// A nonfinite or degenerate meridian frame.
+    pub fn source_parameter_range_for_radius(
+        &self,
+        radial: Vec3,
+        radius: Ivl,
+    ) -> Result<Option<Ivl>> {
+        let [x0, y0, dx, dy] = self.source_meridian_projection(radial)?;
+        if dx.mig() <= 0.0 {
+            return Ok(None);
         }
-        let axis = scale(k, Ivl::from(1.0) / axis_length);
-        let radial = boxed(radial.to_array());
-        let reference = subtract(radial, scale(axis, dot(radial, axis)));
-        let length = norm(reference);
-        if length.lo <= 0.0 || !length.hi.is_finite() {
-            return Err(bad("a meridian reference cannot be proved off the axis"));
+        let a = dy / dx;
+        let b = y0 - a * x0;
+        let lower =
+            ((Ivl::from(radius.lo) - Ivl::from(b.mag())) / (Ivl::from(1.0) + a.square()).sqrt()).lo;
+        if lower <= 0.0 {
+            return Ok(None);
         }
-        let e = scale(reference, Ivl::from(1.0) / length);
-        Ok((e, cross(axis, e), axis))
+        Ok(Some((Ivl::new(lower, radius.hi) - x0) / dx))
+    }
+
+    /// The source's radial projection and its rate in the certified meridian frame.
+    ///
+    /// # Errors
+    /// A nonfinite or degenerate reference frame.
+    pub fn source_radial_projection(&self, radial: Vec3) -> Result<[Ivl; 2]> {
+        let [x, _, dx, _] = self.source_meridian_projection(radial)?;
+        Ok([x, dx])
+    }
+
+    fn source_meridian_projection(&self, radial: Vec3) -> Result<[Ivl; 4]> {
+        let (e, f, _) = self.meridian_frame(radial)?;
+        let relative = subtract(self.start_box, boxed(self.origin.to_array()));
+        Ok([
+            dot(relative, e),
+            dot(relative, f),
+            dot(self.tangent_box, e),
+            dot(self.tangent_box, f),
+        ])
     }
 
     fn normal_box(&self, parameter: Ivl) -> Box3 {
@@ -919,6 +951,30 @@ impl ScrewOffsetSection {
         }
         Ok(bound)
     }
+}
+
+/// Enclose the mathematical unit direction of a stored screw axis.
+pub(super) fn unit_axis(axis: Vec3) -> Result<Box3> {
+    let k = boxed(axis.to_array());
+    let axis_length = norm(k);
+    if axis_length.lo <= 0.0 || !axis_length.hi.is_finite() {
+        return Err(bad("a meridian frame needs a nonzero finite axis"));
+    }
+    let axis = scale(k, Ivl::from(1.0) / axis_length);
+    Ok(axis)
+}
+
+/// The shared certified orthonormal meridian frame about a stored screw axis.
+pub(super) fn meridian_frame(axis: Vec3, radial: Vec3) -> Result<(Box3, Box3, Box3)> {
+    let axis = unit_axis(axis)?;
+    let radial = boxed(radial.to_array());
+    let reference = subtract(radial, scale(axis, dot(radial, axis)));
+    let length = norm(reference);
+    if length.lo <= 0.0 || !length.hi.is_finite() {
+        return Err(bad("a meridian reference cannot be proved off the axis"));
+    }
+    let e = scale(reference, Ivl::from(1.0) / length);
+    Ok((e, cross(axis, e), axis))
 }
 
 #[cfg(test)]

@@ -5803,3 +5803,40 @@ fn scale_and_sketch_inserts_refuse_a_point_that_is_not_numbers() {
     run(&mut s, "solid.scale", json!({"bodies": ["A"], "factor": 2, "origin": null}));
     run(&mut s, "sketch.insert_svg", json!({"text": svg, "at": null}));
 }
+
+/// Rigid placement preserves the named face's offset volume.
+fn check_offset_thread_face_rotation(face: &str) {
+    let mut reference: Option<f64> = None;
+    for (axis, pick) in [([0., 0., 1.], [5., 0., 3.]), ([0., 1., 1.], [5., 2.1213203435596424, 2.1213203435596424])] {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"radius":5,"height":6,"axis":axis,"body_name":"Rod"}));
+        run(&mut s, "solid.thread", json!({"face":pick,"designation":"M10","modeled":true}));
+        {
+            let state = s.model.state();
+            let picked = solidcraft_doc::naming::locate_one(&state, Some("Rod"), face).unwrap().face;
+            let rod = &state.body("Rod").unwrap().body;
+            assert!(matches!(rod.record().faces[picked].surface, Surface::Sweep { .. }), "{face} must select a thread flank");
+        }
+        let before = exact_volume(&s, "Rod");
+        eprintln!("{face} axis={axis:?}: threaded={before}");
+        run(&mut s, "solid.offset_face", json!({"body":"Rod","faces":[face],"distance":"-0.05"}));
+        let after = exact_volume(&s, "Rod");
+        let state = s.model.state();
+        assert_eq!(state.bodies.len(), 1);
+        assert!(state.body("Rod").unwrap().body.validity().is_empty());
+        eprintln!("{face} axis={axis:?}: before={before}, after={after}");
+        if let Some(z) = reference {
+            assert!((after - z).abs() <= 1e-6 * z, "{face}: Z={z}, tilted={after}");
+        } else {
+            reference = Some(after);
+        }
+    }
+}
+
+#[test]
+fn offset_thread_flanks_preserve_volume_when_tilted() {
+    // On current main face 10 is a cylindrical land; the two retained flanks are 9 and 12.
+    for face in ["F2:face:9", "F2:face:12"] {
+        check_offset_thread_face_rotation(face);
+    }
+}
