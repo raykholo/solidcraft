@@ -691,13 +691,13 @@ fn overlay_place_is_budgeted_and_can_read_state() {
 #[cfg(not(target_arch = "wasm32"))]
 fn overlay_prelude_requires_each_patch_once() {
     let shader = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..background(&[]) };
-    overlay_prelude(&shader, PRELUDE).unwrap();
+    overlay_prelude(&shader, PRELUDE, PlacePath::Compute).unwrap();
     for &(name, anchor, _) in OVERLAY_PATCHES {
         let broken = PRELUDE.replace(anchor, "");
-        let error = overlay_prelude(&shader, &broken).unwrap_err().to_string();
+        let error = overlay_prelude(&shader, &broken, PlacePath::Compute).unwrap_err().to_string();
         assert!(error.contains(name), "{name}: {error}");
         let duplicate = format!("{PRELUDE}\n{anchor}");
-        assert!(overlay_prelude(&shader, &duplicate).is_err(), "{name}");
+        assert!(overlay_prelude(&shader, &duplicate, PlacePath::Compute).is_err(), "{name}");
     }
 }
 
