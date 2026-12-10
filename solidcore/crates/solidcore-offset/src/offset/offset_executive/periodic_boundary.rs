@@ -388,6 +388,7 @@ fn validate_plan(k: &Kernel, b: &Brep, plan: &Plan) -> Result<()> {
                 || !uv_gap.is_finite()
                 || uv_gap > uv_tolerance
             {
+                eprintln!("DIAG29697 periodic closure face={:?} sources={:?} end={end:?} start={start:?} gap={gap} tolerance={tolerance} uv_end={uv_end:?} uv_start={uv_start:?} uv_gap={uv_gap} uv_tolerance={uv_tolerance}", plan.face, plan.sources);
                 return Err(SolidError::invalid_input(
                     OP,
                     "periodic boundary arcs do not close in their prescribed order",

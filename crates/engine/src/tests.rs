@@ -4564,6 +4564,26 @@ fn offset_face_beside_a_boss_overhanging_the_rim() {
     assert!(rel(v, expected) < 1e-8, "{v} vs {expected}");
 }
 
+/// #29697: replay the reported seam placement without rotating or widening the wall.
+#[test]
+fn offset_face_above_a_hole_leaving_a_thin_wall_at_the_seam() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 20, "height": 60, "body_name": "Part"}));
+    run(&mut s, "solid.shell", json!({"faces": [], "thickness": 2.4, "body": "Part"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 2.4, "height": 20, "base": [17.59999, 0, 40], "operation": "cut", "targets": ["Part"]}));
+    run(&mut s, "solid.offset_face", json!({"faces": [[0, 0, 60]], "distance": 16, "body": "Part"}));
+    // Outer cylinder to z=76, closed cavity r=17.6 from z=2.4 to 57.6.
+    // Above the cavity the bore removes its full disc for 18.4 mm;
+    // below it (z=40..57.6) only the part outside the cavity removes material.
+    let bore = PI * 2.4 * 2.4;
+    let expected = PI * 400.0 * 76.0 - PI * 17.6 * 17.6 * 55.2 - bore * 18.4 - (bore - offset_rim_lens(17.6, 2.4, 17.59999)) * 17.6;
+    let m = run(&mut s, "inspect.measure", json!({"bodies": ["Part"]}));
+    assert_eq!(m["bodies"].as_array().unwrap().len(), 1, "{m}");
+    assert_eq!(m["bodies"][0]["closed"], json!(true), "{m}");
+    let v = m["total"]["volume_mm3"].as_f64().unwrap();
+    assert!(rel(v, expected) < 1e-8, "{v} vs {expected}");
+}
+
 #[test]
 fn pipe_scale_offset_bounding_and_materials() {
     let mut s = Session::default();

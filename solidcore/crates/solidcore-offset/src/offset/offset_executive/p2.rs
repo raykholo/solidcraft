@@ -2294,8 +2294,20 @@ impl OffsetExecutive {
             // offset's vertex where two consecutive edges' offsets run parallel), then split
             // the edges that run past a step wall's corner or a gap segment's end (after
             // WR-531's caps below, in the fork's order)
-            self.reconstruct_periodic_boundaries(kernel, original, notifications)?;
-            let gap_ends = self.close_loop_gaps(kernel, original, notifications)?;
+            if let Some(b) = self.offset_brep() {
+                diag29697("before periodic reconstruction", b);
+            }
+            self.reconstruct_periodic_boundaries(kernel, original, notifications)
+                .inspect_err(|e| eprintln!("DIAG29697 periodic reconstruction refused: {e:?}"))?;
+            if let Some(b) = self.offset_brep() {
+                diag29697("after periodic reconstruction", b);
+            }
+            let gap_ends = self
+                .close_loop_gaps(kernel, original, notifications)
+                .inspect_err(|e| eprintln!("DIAG29697 gap closing refused: {e:?}"))?;
+            if let Some(b) = self.offset_brep() {
+                diag29697("after gap closing", b);
+            }
 
             // Not upstream (WR-531; the fork's tangency-labs/smlib@d5dadaa): a vertex where
             // one face closes on itself to a point (a cone's apex, the tip of a drilled hole:
@@ -3940,10 +3952,34 @@ pub fn api_offset_brep_full(
 ///
 /// Those of [`validate_and_update_tolerances`](crate::topology::brep::validation::validate_and_update_tolerances)
 /// (broken topology links of the result).
+// Temporary diagnosis for #29697: preserve vertex identities and edge incidence,
+// so CI can locate the first stage that spans an entire seam piece.
+fn diag29697(stage: &str, b: &Brep) {
+    eprintln!("DIAG29697 {stage} body_tolerance={}", b.tolerance());
+    for (v, vertex) in b.vertices().iter() {
+        eprintln!(
+            "DIAG29697 vertex {v:?} point={:?} tolerance={}",
+            vertex.point, vertex.tolerance
+        );
+    }
+    for (e, edge) in b.edges().iter() {
+        eprintln!(
+            "DIAG29697 edge {e:?} vertices={:?} tolerance={}",
+            edge.vertices, edge.tolerance
+        );
+    }
+}
+
 fn update_result_tolerances(kernel: &mut Kernel, result: &mut Brep) -> Result<()> {
+    diag29697("before result tolerance update", result);
     crate::topology::brep::validation::validate_and_update_tolerances(
         kernel, result, false, None, 0,
-    )?;
+    )
+    .inspect_err(|e| {
+        diag29697("result tolerance update refused", result);
+        eprintln!("DIAG29697 result validation: {e:?}");
+    })?;
+    diag29697("after result tolerance update", result);
     Ok(())
 }
 
