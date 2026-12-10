@@ -3233,7 +3233,11 @@ fn draw_page(app: &mut SolveApp, ui: &mut egui::Ui, index: usize, t: &Tokens) {
             ui_kit::settings_page(ui, show);
         }
         PAGE_ASSISTANT => crate::agent_chat::settings::page(app, ui),
-        PAGE_PLUGINS => crate::plugins::page(app, ui),
+        PAGE_PLUGINS => {
+            #[cfg(all(feature = "cat", not(feature = "sc3000")))]
+            crate::cat_overlay::settings(app, ui);
+            crate::plugins::page(app, ui);
+        }
         #[cfg(feature = "sc3000")]
         PAGE_SC3000 => {
             ui.label(crate::tr!(app, "sc3000.preferences_hint"));
@@ -3243,7 +3247,7 @@ fn draw_page(app: &mut SolveApp, ui: &mut egui::Ui, index: usize, t: &Tokens) {
                 ui_kit::checkbox(ui, app.tr_by_id(key), &mut checked);
                 ui.ctx().data_mut(|d| d.insert_temp(id, checked));
             }
-            crate::sc3000_cat::settings(app, ui);
+            crate::cat_overlay::settings(app, ui);
         }
         PAGE_GENERAL => general::show(app, ui),
         PAGE_APPEARANCE => interface::appearance(app, ui),

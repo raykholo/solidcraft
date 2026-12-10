@@ -3,8 +3,8 @@
 Source: the `cat-chases-mouse` project at commit fb261f6, taken as a `git archive` export
 (no history, no remotes).
 
-The app compiles the package in `dist/pkg/` into the `sc3000` build (see
-`crates/ui-egui/src/sc3000_cat.rs`), so the web build needs no Python. `dist/pkg/` is generated
+The app compiles the package in `dist/pkg/` into every `cat` build (see
+`crates/ui-egui/src/cat_overlay.rs`), so the web build needs no Python. `dist/pkg/` is generated
 and committed.
 
 Regenerate after changing anything in `src/` (needs python3 and zip):

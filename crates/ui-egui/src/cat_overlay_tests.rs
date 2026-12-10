@@ -165,8 +165,8 @@ fn the_switch_is_on_the_page_and_turns_the_cat_on_and_off() {
         );
         output.textures_delta.clear();
     }
-    assert!(crate::scenario::rect_of("sc3000_cat:switch").is_some());
-    assert!(crate::scenario::rect_of("sc3000_cat:size").is_some(), "the size slider shows while the cat is on");
+    assert!(crate::scenario::rect_of("cat_overlay:switch").is_some());
+    assert!(crate::scenario::rect_of("cat_overlay:size").is_some(), "the size slider shows while the cat is on");
     set_on(&mut h.app, false, false);
     assert!(!is_on(&h.app));
     crate::scenario::clear_handles();
@@ -176,7 +176,7 @@ fn the_switch_is_on_the_page_and_turns_the_cat_on_and_off() {
         |ui| crate::ui_kit::scope(ui, |ui| settings(&mut h.app, ui)),
     );
     output.textures_delta.clear();
-    assert!(crate::scenario::rect_of("sc3000_cat:size").is_none());
+    assert!(crate::scenario::rect_of("cat_overlay:size").is_none());
 }
 
 #[test]

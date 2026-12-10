@@ -48,6 +48,8 @@ mod card_resize;
 #[cfg(feature = "cat")]
 pub mod cat_helper;
 #[cfg(feature = "cat")]
+pub mod cat_overlay;
+#[cfg(feature = "cat")]
 pub mod cat_signals;
 #[cfg(feature = "cat")]
 pub mod cat_tree;
@@ -412,8 +414,6 @@ pub mod safe_graphics;
 pub mod save_job;
 #[cfg(feature = "sc3000")]
 pub mod sc3000_account;
-#[cfg(feature = "sc3000")]
-pub mod sc3000_cat;
 #[cfg(feature = "sc3000")]
 pub mod sc3000_credits;
 #[cfg(feature = "sc3000")]
@@ -975,9 +975,9 @@ pub struct SolveApp {
     /// the overlay cat besides the anchors ([`cat_signals`]).
     #[cfg(feature = "cat")]
     pub cat_signals: cat_signals::CatSignals,
-    /// The built-in cat overlay's switch state (`sc3000_cat`).
-    #[cfg(feature = "sc3000")]
-    pub sc3000_cat: crate::sc3000_cat::State,
+    /// The built-in cat overlay's switch state (`cat_overlay`).
+    #[cfg(feature = "cat")]
+    pub cat_overlay: crate::cat_overlay::State,
     /// Common panel foundation, internal opt-in; stays on the app across document tabs.
     pub(crate) panel_runtime: Option<panel_runtime::AppPanelRuntime>,
     /// Current immutable geometry while production content borrows the app.
@@ -1541,8 +1541,8 @@ impl SolveApp {
         solidcraft_engine::slicer_files::clean_old();
         let tree = browser::TreeState::for_session(session.uid);
         // Tests of the app register it themselves, for their own thread only.
-        #[cfg(all(feature = "sc3000", not(test)))]
-        crate::sc3000_cat::register();
+        #[cfg(all(feature = "cat", not(test)))]
+        crate::cat_overlay::register();
         let mut app = SolveApp {
             #[cfg(feature = "sc3000")]
             sc3000_saves: 0,
@@ -1558,8 +1558,8 @@ impl SolveApp {
             cat_tree: Default::default(),
             #[cfg(feature = "cat")]
             cat_signals: Default::default(),
-            #[cfg(feature = "sc3000")]
-            sc3000_cat: Default::default(),
+            #[cfg(feature = "cat")]
+            cat_overlay: Default::default(),
             panel_runtime: None,
             ui_runtime: modules::runtime(),
             module_presentation: Default::default(),
