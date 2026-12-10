@@ -2345,6 +2345,10 @@ pub(crate) fn ray_fire_with_bbox_and_solver<'e>(
     ) -> Result<crate::geom::solution_array::SolutionArray<CacheObject>>,
 ) -> Result<RayFireResult> {
     let mut b = b.into();
+    eprintln!(
+        "DIAG29727 ray-entry start={start:?} direction={direction:?} bbox={bbox:?} infinite={:?}",
+        b.infinite_region()
+    );
     let sphere = bbox.sphere_bound();
     let radius = sphere.radius;
 
@@ -2369,6 +2373,7 @@ pub(crate) fn ray_fire_with_bbox_and_solver<'e>(
 
     let mut intersection = PointClassification::new(ray_zone_tol_3d);
 
+    eprintln!("DIAG29727 ray-solutions count={}", solutions.len());
     // when no intersections are found - set region = infiniteRegion
     let Some(first) = solutions.get(0) else {
         // But sometimes callers will set the infinite region to Null... [B111]

@@ -1712,7 +1712,12 @@ impl<'a> BrepQuery<'a> {
 
         // Check for special case where only one region exists then we
         // do not have to do any ray firing.
+        eprintln!(
+            "DIAG29727 classify-regions point={point:?} regions={regions:?} infinite={:?}",
+            target.shared().infinite_region()
+        );
         if let [region] = regions.as_slice() {
+            eprintln!("DIAG29727 classify-single-region shortcut");
             pc.set_class_object(PointClassType::Region, Some(EntityRef::Region(*region)));
             pc.set_gap_3d(0.0);
             pc.set_pre_snap_param(BIG_DOUBLE);
@@ -1749,6 +1754,9 @@ impl<'a> BrepQuery<'a> {
                     },
                 )
             });
+            eprintln!(
+                "DIAG29727 classify-ray point={point:?} direction={direction:?} fired={fired:?}"
+            );
             Ok(native_failure(fired)?.map(|r| r.region))
         };
         let mut region = None;

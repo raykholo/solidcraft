@@ -1202,12 +1202,14 @@ impl<'t, O: SolutionObject + 't> TopologySolver<'t, '_, O> {
             let mut vertices = LocalSolver::new(LocalSolverKind::PointVertex, false, None);
             vertices.set_point(point);
             ts.solve_trees(&query, trees.vertices, &mut vertices)?;
+            eprintln!("DIAG29727 point-pass stage=vertices operation={:?} point={point:?} vectors={:?} local_solves={} solutions={}", options.operation, options.opt_vectors, ts.local_solves, ts.base.solutions.len());
             if early_point_answer(&ts, options) {
                 return Ok(ts.base.solutions);
             }
             let mut edges = LocalSolver::new(LocalSolverKind::PointEdge, false, None);
             edges.set_point(point);
             ts.solve_trees(&query, trees.curves, &mut edges)?;
+            eprintln!("DIAG29727 point-pass stage=edges operation={:?} point={point:?} vectors={:?} local_solves={} solutions={}", options.operation, options.opt_vectors, ts.local_solves, ts.base.solutions.len());
             if early_point_answer(&ts, options) {
                 return Ok(ts.base.solutions);
             }
@@ -1215,6 +1217,7 @@ impl<'t, O: SolutionObject + 't> TopologySolver<'t, '_, O> {
         let mut faces = LocalSolver::new(LocalSolverKind::PointFace, false, None);
         faces.set_point(point);
         ts.solve_trees(&query, trees.surfaces, &mut faces)?;
+        eprintln!("DIAG29727 point-pass stage=faces operation={:?} point={point:?} vectors={:?} local_solves={} solutions={}", options.operation, options.opt_vectors, ts.local_solves, ts.base.solutions.len());
         Ok(ts.base.solutions)
     }
 
