@@ -1739,6 +1739,21 @@ left/right, top/bottom; Front is -Y, Right +X, Top +Z), one per view that has a 
 publishes `cat_tree:anchor:<perch|door|hook>` (handles, view points) with counts
 `cat_tree:anchor:<name>:x` / `:y` and `cat_tree:anchor:door:visible`, -1 when not drawn.
 
+The cat edition also has a helper, Purrcy (`cat_helper.rs`, the preference `cat_helper`, Preferences
+> General > Cat helper; on under SolidCat, off otherwise; `cat_helper_greeted` records that she has
+said hello on this computer). She is a card at the bottom right with a face, the text "Hi, I'm
+Purrcy, your cat helper! I can't do anything, but I can sit on your keyboard.", the buttons Pet me,
+Not now and Feed me, and the line "Parody: Purrcy knows nothing and sends nothing." She comes on
+the first launch and then at most once a run, after the window has been focused and left alone for
+about two minutes; never while a dialog or window is open, a command runs or a field has the
+keyboard; the switch off removes her. Pet me plays 15 frames of the face at 10 a second, once, and
+closes the card a second after the last one; Not now and Feed me close it at once, and she does not
+come back that run. Handles, while the card shows: `cat_helper` (the card), `cat_helper:face`,
+`cat_helper:text`, `cat_helper:pet`, `cat_helper:not_now` and `cat_helper:feed`; counts
+`cat_helper:on` (1 while shown, else 0) and `cat_helper:frame` (the pet animation's frame 0 to 14,
+-1 when not playing). The Preferences row is the handle `prefs:cat_helper` (`ui.prefs` takes
+`{"cat_helper": false}`). Purrcy keeps nothing, sends nothing and makes no request.
+
 Hold Shift during an orbit gesture to snap to the nearest standard or diagonal view. This applies to
 right-drag, the Orbit navigation tool, and dragging either view navigator. Under the default preset,
 Shift+middle also orbits with snapping; middle alone pans. The custom navigator's inward-pointing
