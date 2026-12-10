@@ -366,8 +366,24 @@ pub fn calc_corner_from_faces(k: &Kernel, b: &mut Brep, v: VertexId) -> Result<F
 
         // SmTemporaryChangeValue: the vertex point is the best point for the gap pass
         let saved = b.vertex(v)?.point;
+        diag19257_move(
+            k,
+            b,
+            v,
+            saved,
+            out.best_point,
+            "calc_corner_from_faces temporary",
+        );
         b.vertex_mut(v)?.point = out.best_point;
         let within = is_within_xsect_tol_3d_of_faces(k, b, v, true);
+        diag19257_move(
+            k,
+            b,
+            v,
+            out.best_point,
+            saved,
+            "calc_corner_from_faces restore",
+        );
         b.vertex_mut(v)?.point = saved;
         let (_, gap, face) = within?;
         out.max_gap_3d = gap;
@@ -689,5 +705,70 @@ mod tests {
         let (passed, gap, _) = assert_test_vertex1(&k, &mut b, v).unwrap();
         assert!(!passed);
         assert!((gap - 1.0e-7).abs() <= 1e-18, "{gap}");
+    }
+}
+
+/// Temporary observation only: errors from diagnostic projections never affect modelling.
+pub(crate) fn diag19257_move(
+    k: &Kernel,
+    b: &mut Brep,
+    v: VertexId,
+    before: Point3,
+    after: Point3,
+    mover: &str,
+) {
+    use crate::nurbs::b_spline_surface::SurfParamType;
+    if before == after || b.diag19257_lines >= 250 {
+        return;
+    }
+    let observe = |b: &Brep| -> Result<Vec<String>> {
+        let mut lines = Vec::new();
+        for f in super::faces(b, v)? {
+            let surface = face_surface(b, f)?;
+            let domain = surface.natural_uv_domain_with_nurb(k)?;
+            let u = surface.is_periodic(k, &domain, SurfParamType::U)?;
+            let w = surface.is_periodic(k, &domain, SurfParamType::V)?;
+            if !u && !w {
+                continue;
+            }
+            let opts = DropPointOptions::default();
+            let a = surface.drop_point::<NoObject>(k, before, &domain, &opts)?;
+            let z = surface.drop_point::<NoObject>(k, after, &domain, &opts)?;
+            if !a.success || !z.success {
+                continue;
+            }
+            for (axis, periodic, interval, x, y) in [
+                ("U", u, domain.u_interval(), a.result_uv.x, z.result_uv.x),
+                ("V", w, domain.v_interval(), a.result_uv.y, z.result_uv.y),
+            ] {
+                if !periodic {
+                    continue;
+                }
+                for seam in [interval.min(), interval.max()] {
+                    if (x - seam).abs().min((y - seam).abs()) <= 1e-3 {
+                        lines.push(format!("DIAG19257 {mover} face={f:?} vertex={v:?} seam={axis}:{seam:.17e} XYZ={before:?}->{after:?} UV={:?}->{:?}", a.result_uv, z.result_uv));
+                    }
+                }
+            }
+        }
+        Ok(lines)
+    };
+    match observe(b) {
+        Ok(lines) => {
+            for line in lines {
+                if b.diag19257_lines >= 250 {
+                    break;
+                }
+                eprintln!("{line}");
+                b.diag19257_lines += 1;
+                if b.diag19257_lines == 250 {
+                    eprintln!("DIAG19257 body trace budget exhausted");
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("DIAG19257 projection unavailable in {mover}: {e}");
+            b.diag19257_lines += 1;
+        }
     }
 }

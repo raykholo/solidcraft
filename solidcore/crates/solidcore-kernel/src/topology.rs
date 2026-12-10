@@ -675,6 +675,8 @@ pub fn scheme_owner_identity(
 ///   rollback, putting this B-rep back exactly as it was.
 #[derive(Debug)]
 pub struct Brep {
+    // Temporary diagnosis budget, local to this body (no global state).
+    pub(crate) diag19257_lines: usize,
     shells: Stamped<Arena<ShellId, Shell>>,
     faces: Stamped<Arena<FaceId, Face>>,
     loops: Stamped<Arena<LoopId, Loop>>,
@@ -1040,6 +1042,7 @@ impl Default for Brep {
     fn default() -> Self {
         let origin = Origin::new();
         Self {
+            diag19257_lines: 0,
             shells: Stamped::new(Arena::default(), &origin),
             faces: Stamped::new(Arena::default(), &origin),
             loops: Stamped::new(Arena::default(), &origin),

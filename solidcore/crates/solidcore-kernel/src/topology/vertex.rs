@@ -1953,6 +1953,7 @@ pub fn notify(
 /// # Errors
 ///
 /// Those of [`notify`].
+#[track_caller]
 pub fn set_point(
     b: &mut Brep,
     v: VertexId,
@@ -1974,6 +1975,18 @@ pub fn set_point(
         [None; 3],
         vertexuse_ref,
     )?;
+    let diagnostic_before = b.vertex(v)?.point;
+    corner::diag19257_move(
+        &crate::kernel::Kernel::default(),
+        b,
+        v,
+        diagnostic_before,
+        new_point,
+        &format!(
+            "vertex::set_point caller={}",
+            std::panic::Location::caller()
+        ),
+    );
     b.vertex_mut(v)?.point = new_point;
     Ok(())
 }

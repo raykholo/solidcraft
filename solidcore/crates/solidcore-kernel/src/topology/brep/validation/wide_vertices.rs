@@ -105,6 +105,15 @@ fn centre_vertex(k: &mut Kernel, b: &mut Brep, v: VertexId, limit: f64) -> Resul
     // the edges' ends stay where they are: their spread is the gap between the edges, which
     // the edges' tolerances must cover as well as the vertex's
     let spread = zone_tol3d(k, lo.distance(hi));
+    let diagnostic_before = b.vertex(v)?.point;
+    crate::topology::vertex::corner::diag19257_move(
+        k,
+        b,
+        v,
+        diagnostic_before,
+        (lo + hi) / 2.0,
+        "centre_wide_vertices candidate",
+    );
     b.vertex_mut(v)?.point = (lo + hi) / 2.0;
     let gap = largest_gap(k, b, v)?;
     let need = zone_tol3d(k, 2.0 * gap).max(spread);
@@ -225,6 +234,15 @@ impl Tolerances {
     fn restore(&self, b: &mut Brep) -> Result<()> {
         use crate::topology::vertex;
 
+        let diagnostic_before = b.vertex(self.vertex)?.point;
+        crate::topology::vertex::corner::diag19257_move(
+            &Kernel::default(),
+            b,
+            self.vertex,
+            diagnostic_before,
+            self.point,
+            "centre_wide_vertices restore",
+        );
         b.vertex_mut(self.vertex)?.point = self.point;
         for &(e, t) in &self.edges {
             b.edge_mut(e)?.tolerance = t;
