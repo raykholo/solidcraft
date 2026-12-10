@@ -1,5 +1,5 @@
 //! SolidCraft 3000: "SolidCredits". Some features now carry a price: an extrude costs so much per
-//! millimetre, a pattern so much per instance, fillets, and shells are "Pro", and a few appearances
+//! millimetre, a pattern so much per instance, fillets and shells are "Pro", and a few appearances
 //! are in the "Appearance Pack". After such a command a note says what it cost and that, as the
 //! balance is 0.00, it went on the free trial (0 days left). The Cloud Account shows the balance
 //! and a Top up button, whose page only says top-ups are paused.

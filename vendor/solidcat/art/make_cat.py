@@ -13,7 +13,7 @@ import json, math, os, subprocess, sys
 W, H, GROUND = 170.0, 110.0, 104.0
 S = 1.5  # atlas scale (px per point); keep in step with art/atlas-layout.json
 
-# palette: ginger tabby, white chest, and paws, green eyes, warm dark outline
+# palette: ginger tabby, white chest and paws, green eyes, warm dark outline
 LINE = "#4a2614"
 FUR_TOP, FUR_BOT = "#f3a052", "#df7a2c"
 FUR_FAR = "#c56a32"

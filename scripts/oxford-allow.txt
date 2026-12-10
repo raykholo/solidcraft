@@ -176,3 +176,5 @@ docs/rfcs/0015-plugin-ui-workspaces.md	renders, exported pictures or prints	Upst
 skills/solidcraft-plugins/reference.md	bars, menus and the	Upstream overlay runtime text (ov-cat-values), not ours to edit.
 skills/solidcraft-plugins/reference.md	quickstarts, read-only view inputs and sprite	Upstream overlay runtime text (ov-cat-values), not ours to edit.
 skills/solidcraft-plugins/SKILL.md	routing, reduced motion and the	Upstream overlay runtime text (ov-cat-values), not ours to edit.
+crates/ui-egui/src/sc3000_credits.rs	instance, fillets and shells	Clause, not a list item: "fillets and shells are Pro" follows two "costs so much" clauses.
+vendor/solidcat/art/make_cat.py	tabby, white chest and paws	Two-item phrase: "white chest and paws" is one palette entry.
