@@ -222,3 +222,25 @@ fn preferences_cancel_waits_for_fresh_quiet_time_before_greeting() {
     h.frames(4);
     assert!(h.app.help.cat_helper.open && h.app.preferences.cat_helper_greeted, "the greeting can still happen once Preferences has closed");
 }
+
+#[test]
+fn paw_pointer_only_replaces_the_arrow() {
+    assert!(!crate::prefs::Prefs::default().cat_paw_pointer);
+    for (enabled, icon, painted) in [
+        (false, egui::CursorIcon::Default, false),
+        (true, egui::CursorIcon::Default, true),
+        (true, egui::CursorIcon::Text, false),
+        (true, egui::CursorIcon::Crosshair, false),
+        (true, egui::CursorIcon::Grab, false),
+        (true, egui::CursorIcon::ResizeHorizontal, false),
+    ] {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { events: vec![egui::Event::PointerMoved(egui::pos2(100.0, 100.0))], ..Default::default() };
+        let out = ctx.run(raw, |ctx| {
+            ctx.output_mut(|o| o.cursor_icon = icon);
+            crate::cat_pointer::paint(ctx, enabled);
+        });
+        assert_eq!(out.platform_output.cursor_icon, if painted { egui::CursorIcon::None } else { icon });
+        assert_eq!(out.shapes.iter().any(|s| matches!(s.shape, egui::Shape::Mesh(_))), painted);
+    }
+}

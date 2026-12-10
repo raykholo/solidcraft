@@ -5330,6 +5330,14 @@ pub(crate) fn reveal_preference(h: &mut crate::scenario::Harness, handle: &str) 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paw_pointer_is_only_on_the_cat_general_page() {
+        let mut h = crate::scenario::Harness::new();
+        super::open_at(&mut h.app, super::PAGE_GENERAL);
+        h.frames(5);
+        assert_eq!(crate::scenario::rect_of("prefs:cat_paw_pointer").is_some(), cfg!(feature = "cat"));
+    }
+
     fn host_page(page: &prefs_window::Page<SolveApp>) -> &prefs_window::HostPage<SolveApp> {
         match page {
             prefs_window::Page::Host(page) => page,
