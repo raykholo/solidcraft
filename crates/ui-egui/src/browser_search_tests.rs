@@ -1085,7 +1085,8 @@ fn no_match_offers_to_end_the_search() {
     let mut h = assembly();
     open(&mut h);
     search(&mut h, "zzz");
-    assert!(h.widget("Nothing named “zzz”").is_some(), "it names the text");
+    let expected = if crate::edition::SOLIDCAT { "No match. The cat looked under the sofa too. Try fewer words." } else { "Nothing named “zzz”" };
+    assert!(h.widget(expected).is_some(), "the edition’s no-match line");
     assert!(handle_at("browser:search:end").is_some(), "End search is offered");
     click(&mut h, "browser:search:end");
     assert!(!h.app.tree.search.on() && h.app.tree.search.text.is_empty());

@@ -530,9 +530,10 @@ fn nothing_found(app: &mut SolveApp, ui: &mut egui::Ui) {
         ui.add_space(t.space_8);
         let text = app.tree.search.text.trim();
         // With kinds ticked, another kind may still have the name: say only that none matched.
-        let said = if text.is_empty() || !app.tree.search.kinds.is_empty() {
-            let none = if crate::edition::SOLIDCAT { tr!("cat.search_none") } else { tr!("ui.browser_search_none") };
-            none.to_string()
+        let said = if crate::edition::SOLIDCAT {
+            tr!("cat.search_none").to_string()
+        } else if text.is_empty() || !app.tree.search.kinds.is_empty() {
+            tr!("ui.browser_search_none").to_string()
         } else {
             tr!("ui.browser_search_nothing_named", text = text)
         };
