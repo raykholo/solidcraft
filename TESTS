@@ -1,0 +1,6 @@
+solidcore-ops near_face_plane_partitions_small_and_large_blocks
+solidcore-ops --test boolean
+solidcore-kernel boolean::
+solidcore-sweep prism::
+solidcraft-engine split
+solidcraft-engine extrude
