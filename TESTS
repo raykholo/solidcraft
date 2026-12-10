@@ -1,0 +1,6 @@
+solidcore-ops heal::a_degenerate_end_piece
+solidcore-ops heal::a_non_c0_internal_pole
+solidcore-ops heal
+solidcore-kernel b_spline_curve::p3
+solidcore-kernel assert_valid
+solidcraft-kernel-solidcore a_glyph
