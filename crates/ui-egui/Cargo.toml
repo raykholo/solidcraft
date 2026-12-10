@@ -29,13 +29,16 @@ usage-stats = ["dep:getrandom", "solidcraft-engine/usage-stats"]
 mas = ["solidcraft-engine/mas"]
 # The cat edition: the cat tree and cube navigators, the cat tree by default. SolidCat and
 # SolidCraft 3000 both build on it. Never a default feature; every other build is unchanged.
-cat = []
+cat = ["dep:chrono"]
 # SolidCat: SolidCraft with a cat. The cat edition under its own name and the orange cat theme.
 solidcat = ["cat"]
 
 [dependencies]
 # det: the transcendental functions, the same bits on every platform (#13866).
 cad-geom = { workspace = true }
+# The cat edition: the machine's local time of day (the cat naps in the evening); the browser
+# build reads the page's own clock instead.
+chrono = { version = "0.4.45", optional = true, default-features = false, features = ["clock"] }
 # Security-scoped bookmarks of opened files and linked designs (Mac App Store build, #26091);
 # does nothing in any other build.
 solidcraft-bookmarks = { workspace = true }
