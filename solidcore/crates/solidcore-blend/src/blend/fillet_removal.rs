@@ -523,6 +523,7 @@ impl FilletRemoval {
                         }
                     }
                     if !inside && !srf.is_kind_of(Plane::TYPE)? {
+                        eprintln!("DIAG18575 FaceGrowsPastDomain face={face:?} uv={face_uvs:?} domain={domain:?} slack={slack} surface={:?}", std::mem::discriminant(srf.kind()));
                         self.not_exact = true;
                         return Err(refused(R::FaceGrowsPastDomain));
                     }
@@ -1067,6 +1068,7 @@ impl FilletRemoval {
                 let decided = stat_ok && success;
                 // (an undecided drop proves no inexactness)
                 self.not_exact = decided;
+                eprintln!("DIAG18575 curved-side side={side:?} stat_ok={stat_ok} success={success} distance={crv_dist} tolerance={tol} decided={decided}");
                 return Err(curved_side_edge(decided, drop_err));
             }
             let curve_ivl = side_curve.natural_interval();

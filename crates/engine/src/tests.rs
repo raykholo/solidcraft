@@ -13335,3 +13335,39 @@ fn undo_superseded_payload_budget_evicts_oldest_and_respects_sharing_and_min_ste
     assert_eq!(s.undo.first().unwrap().label, "rec-2");
     assert_eq!(s.undo.last().unwrap().label, "rec-5");
 }
+
+/// Diagnostic replay for #18575. Keep the reported geometry intact while CI identifies
+/// the exact removal refusal; this does not bless the refusal as correct geometry.
+#[test]
+fn offset_rounded_spline_with_rim_notch_diagnostic_replay() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"name": "Outline", "plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}}));
+    run(
+        &mut s,
+        "sketch.spline.fit_point",
+        json!({"periodic": true, "points": [[30.0, 0.0], [22.7, 15.1], [0.0, 18.0], [-22.7, 15.1], [-30.0, 0.0], [-19.7, -13.1], [-0.0, -22.0], [19.7, -13.1]]}),
+    );
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "Outline", "distance": 25.0, "operation": "new", "body_name": "Part"}));
+    run(&mut s, "solid.fillet", json!({"edges": [[0.0, -22.0, 25.0]], "radius": 1.6}));
+    run(
+        &mut s,
+        "solid.box",
+        json!({"length": 3.8, "width": 3.8, "height": 12.5, "corner": [-1.9, 16.1, 12.5], "operation": "cut", "targets": ["Part"]}),
+    );
+    let before = run(&mut s, "inspect.measure", json!({}));
+    assert_eq!(before["bodies"][0]["closed"], json!(true), "{before}");
+    match s.execute("solid.offset_face", &json!({"faces": [[0, 0, 25]], "distance": 10})) {
+        Err(e) => {
+            eprintln!("DIAG18575 replay offset error={e:?}");
+            assert!(e.to_string().contains("blend on a moved face"), "{e}");
+        }
+        Ok(v) => {
+            eprintln!("DIAG18575 replay offset returned={v}");
+            let after = run(&mut s, "inspect.measure", json!({}));
+            assert_eq!(after["bodies"][0]["closed"], json!(true), "{after}");
+            assert!(volume(&mut s) > before["total"]["volume_mm3"].as_f64().unwrap());
+            assert!(s.model.results.last().is_some_and(|r| r.error.is_none()));
+        }
+    }
+}

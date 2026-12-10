@@ -2218,7 +2218,11 @@ impl OffsetFacesExecutive {
                     match r {
                         Ok(()) => Some(removal.sharp_edge()),
                         Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                        Err(_) => {
+                        Err(e) => {
+                            eprintln!(
+                                "DIAG18575 removal=ring blend={blend:?} not_exact={} error={e:?}",
+                                removal.not_exact()
+                            );
                             not_exact = not_exact || removal.not_exact();
                             None
                         }
@@ -2231,7 +2235,11 @@ impl OffsetFacesExecutive {
                     match r {
                         Ok(()) => Some(removal.sharp_edge()),
                         Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                        Err(_) => {
+                        Err(e) => {
+                            eprintln!(
+                                "DIAG18575 removal=open blend={blend:?} not_exact={} error={e:?}",
+                                removal.not_exact()
+                            );
                             not_exact = not_exact || removal.not_exact();
                             None
                         }
@@ -2334,6 +2342,7 @@ impl OffsetFacesExecutive {
                                 || failed(OffsetFailure::FaceHasNoSurface { face: across }),
                             )?;
                             if !grows_exactly(s)? {
+                                eprintln!("DIAG18575 group-growth blend={f:?} across={across:?} surface={:?}", std::mem::discriminant(s.kind()));
                                 exact = false;
                                 break 'faces;
                             }
@@ -2468,6 +2477,10 @@ impl OffsetFacesExecutive {
             }
         }
         if blends.iter().any(|x| !x.taken_off) {
+            eprintln!(
+                "DIAG18575 unresolved={} not_exact={not_exact}",
+                blends.iter().filter(|x| !x.taken_off).count()
+            );
             return Err(if not_exact {
                 self.refuse(
                     OffsetFacesRefusal::NotExact,
