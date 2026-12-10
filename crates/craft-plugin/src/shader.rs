@@ -689,7 +689,7 @@ pub fn compile_placed(shader: &Shader, source: &str, path: PlacePath) -> Result<
 }
 
 /// The `Rgba32Uint` texels a render-path placement takes per sprite: the box (four float bit
-/// patterns), then show, clicks and two zeros.
+/// patterns), then show, clicks, and two zeros.
 pub const PLACE_TEXELS_PER_SPRITE: usize = 2;
 
 /// The element of a render-path placement target that holds the answer to `idle_turn` (in the
@@ -790,7 +790,7 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool, path: PlacePath) ->
         prelude = prelude.replace("    activity:", "    sc_activity_unused:");
     }
     if frame && shader.kind != ShaderKind::Overlay {
-        // Only an overlay is told where the host's panels, bars and menus are.
+        // Only an overlay is told where the host's panels, bars, and menus are.
         prelude = prelude
             .replace("    edge_count:", "    sc_edge_count_unused:")
             .replace("    sc_edges:", "    sc_edges_unused:")

@@ -56,7 +56,7 @@ pub fn run_value_entry(session: &Session, id: &str) -> Result<Option<Value>> {
 /// `shaders.set-value`: puts `value` in the plugin's declared value `id`; returns what is kept.
 pub fn set_value(session: &Session, plugin: &str, id: &str, value: f64) -> Result<f32> {
     if !valid_id(plugin) || !valid_id(id) {
-        return Err(crate::params::bad(SET_VALUE, "`plugin` and `id` are lowercase letters, digits and dashes"));
+        return Err(crate::params::bad(SET_VALUE, "`plugin` and `id` are lowercase letters, digits, and dashes"));
     }
     // A plugin's own code reaches only its own values.
     if let Some(caller) = &session.plugin_state.ui_caller

@@ -3,8 +3,8 @@
 //! is put back exactly on the first input.
 //!
 //! The turn runs only while all of these hold: the person has switched it on under the overlay
-//! (`overlay_idle_turn`), its manifest asked, nothing was pressed, moved, scrolled or touched for
-//! [`IDLE_SECS`], the window is in front, no tool, command, dialog or menu is open, reduced
+//! (`overlay_idle_turn`), its manifest asked, nothing was pressed, moved, scrolled, or touched for
+//! [`IDLE_SECS`], the window is in front, no tool, command, dialog, or menu is open, reduced
 //! motion is off, and the overlay's `idle_turn()` answered something other than 0. The speed is
 //! clamped to [`MAX_DEGREES_PER_SECOND`] and the turn ends by itself after [`MAX_TOTAL_DEGREES`].
 //!
@@ -36,7 +36,7 @@ pub(crate) fn clamp_speed(degrees_per_second: f32) -> f32 {
 /// What a turn puts back: the camera as it was when the turn began.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Saved {
-    /// Position, target, up direction, projection and zoom all live in the camera.
+    /// Position, target, up direction, projection, and zoom all live in the camera.
     cam: Camera,
     perspective: bool,
     up_axis: UpAxis,
@@ -119,7 +119,7 @@ pub(crate) fn restore(app: &mut SolveApp) {
     }
 }
 
-/// A command ran (a person's, a script's or an agent's): the view is put back first. It is not
+/// A command ran (a person's, a script's, or an agent's): the view is put back first. It is not
 /// taken for someone being there, so a background command does not hold the turn off for good.
 pub(crate) fn before_command(app: &mut SolveApp) {
     if app.plugin_shaders.idle_turn.turning() {

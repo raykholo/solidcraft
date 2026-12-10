@@ -271,7 +271,7 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
 }
 
 /// A package built into the app, listed like an installed one but with no folder to read: its
-/// manifest comes from memory (`builtin_plugins`) and it has no component, images or approval.
+/// manifest comes from memory (`builtin_plugins`) and it has no component, images, or approval.
 fn built_in_plugin(package: &crate::builtin_plugins::Package) -> Result<(Plugin, bool), String> {
     let dir = std::path::PathBuf::from(crate::builtin_plugins::folder(package.id));
     plugin_of(crate::builtin_plugins::manifest(package.id)?, String::new(), &dir, package.id, false)

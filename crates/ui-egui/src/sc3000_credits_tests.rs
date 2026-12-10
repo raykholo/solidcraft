@@ -77,7 +77,7 @@ fn fillets_shells_and_pack_appearances_are_pro_and_still_work() {
     h.app.run("appearance.assign", json!({"bodies": ["Plate"], "appearance": "Brass - Polished"})).unwrap();
     assert_eq!(h.app.help.sc3000_credits.note.as_ref().unwrap().text, "Brass - Polished is in the Appearance Pack: 3.00 SolidCredits.");
     assert!(h.app.session.doc.to_json().to_string().contains("Brass - Polished"), "the appearance applied");
-    // A free appearance, a box and a save cost nothing.
+    // A free appearance, a box, and a save cost nothing.
     h.app.help.sc3000_credits.note = None;
     h.app.run("appearance.assign", json!({"bodies": ["Plate"], "appearance": "Aluminum - Satin"})).unwrap();
     assert_eq!(h.app.help.sc3000_credits.note, None);

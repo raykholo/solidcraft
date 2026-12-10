@@ -11,7 +11,7 @@
 //!
 //! - **Off** with the `usage_statistics` preference, `DO_NOT_TRACK=1` or
 //!   `SOLIDCRAFT_NO_TELEMETRY=1` ([`ENV_OFF`]), or the organization's `UsageStatistics` policy
-//!   (`policy`). Off, nothing is counted, kept or sent, and what was kept is deleted.
+//!   (`policy`). Off, nothing is counted, kept, or sent, and what was kept is deleted.
 //! - **Nothing before the notice.** Nothing is counted until the notice that says so has been
 //!   answered with OK ([`Store::notice_ok`]); until then the counter doesn't run at all.
 //! - **Sending** happens in the background through the host's HTTP ([`crate::Services::usage_http`]):
@@ -267,7 +267,7 @@ pub fn off(app: &SolveApp) -> Option<Off> {
 
 /// Usage statistics are on and the person has been told: count and send.
 pub fn active(app: &SolveApp) -> bool {
-    // SolidCraft 3000 parody: nothing is ever counted, kept or sent, whatever the switch shows.
+    // SolidCraft 3000 parody: nothing is ever counted, kept, or sent, whatever the switch shows.
     if cfg!(feature = "sc3000") {
         return false;
     }

@@ -88,3 +88,14 @@ fn every_round5_string_exists_in_both_languages() {
         assert!(!de[key].as_str().unwrap().is_empty(), "{key}");
     }
 }
+
+#[test]
+fn english_lists_use_serial_commas() {
+    for conj in ["and", "or"] {
+        assert_eq!(crate::edition::english_list(&[] as &[&str], conj), "");
+        assert_eq!(crate::edition::english_list(&["one"], conj), "one");
+        assert_eq!(crate::edition::english_list(&["one", "two"], conj), format!("one {conj} two"));
+        assert_eq!(crate::edition::english_list(&["one", "two", "three"], conj), format!("one, two, {conj} three"));
+        assert_eq!(crate::edition::english_list(&["one", "two", "three", "four"], conj), format!("one, two, three, {conj} four"));
+    }
+}

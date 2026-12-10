@@ -222,7 +222,7 @@ impl Riding {
     }
 }
 
-/// Whether `p` is on one of the panels, bars, menus or the gizmo painted last frame, their frames
+/// Whether `p` is on one of the panels, bars, menus, or the gizmo painted last frame, their frames
 /// included: such a click is theirs, whatever an overlay drew over the frame.
 pub(crate) fn on_host_edge(edges: &[solidcraft_ui_kit::overlay_edges::Edge], p: egui::Pos2) -> bool {
     edges.iter().any(|edge| edge.rect.contains(p))
@@ -287,7 +287,7 @@ pub(crate) struct State {
     render: Option<egui_wgpu::RenderState>,
     /// Last validated overlay placement; empty until the placement pipeline publishes a frame.
     pub(crate) overlay_input: OverlayInput,
-    /// The chosen view overlay, loading or drawn (`crate::plugin_overlay`).
+    /// The chosen view overlay, loading, or drawn (`crate::plugin_overlay`).
     pub(crate) overlay: crate::plugin_overlay::State,
     /// The view turning while nobody is at the app (`crate::idle_turn`).
     pub(crate) idle_turn: crate::idle_turn::IdleTurn,
@@ -651,7 +651,7 @@ pub(crate) fn view_frame_values(app: &SolveApp, ctx: &egui::Context, view: egui:
         | (u32::from(command_running(app)) << 1)
         | (u32::from(over_ui) << 2)
         | (u32::from(!over_ui && frame.pointer[0] >= 0.0 && app.viewport.hover.is_some()) << 3);
-    // Where the host's panels, bars, open menus and the view gizmo were painted last frame: outlines
+    // Where the host's panels, bars, open menus, and the view gizmo were painted last frame: outlines
     // and kinds only (`sc_edge`, `shaders@0.3`).
     let listed = solidcraft_ui_kit::overlay_edges::list(&solidcraft_ui_kit::overlay_edges::edges(ctx), view);
     for ((rect, kind), edge) in frame.edges.iter_mut().zip(frame.edge_kinds.iter_mut()).zip(&listed) {
@@ -1307,7 +1307,7 @@ mod tests {
         assert!(!riding.riding());
     }
 
-    /// A click on a panel, bar or menu, its frame included, is theirs, wherever a sprite is.
+    /// A click on a panel, bar, or menu, its frame included, is theirs, wherever a sprite is.
     #[test]
     fn a_click_on_a_listed_surface_is_not_the_sprites() {
         use solidcraft_ui_kit::overlay_edges::{Edge, kinds};
@@ -1353,7 +1353,7 @@ mod tests {
             ..Default::default()
         };
         let inside = egui::pos2(15.0, 25.0);
-        assert!(!input.click(inside, false, true), "drags, modifiers and other buttons pass through");
+        assert!(!input.click(inside, false, true), "drags, modifiers, and other buttons pass through");
         assert!(!input.click(inside, true, false), "tools retain their clicks");
         assert!(!input.click(egui::pos2(40.0, 25.0), true, true), "outside picks pass through");
         assert_eq!(input.clicks, 0);

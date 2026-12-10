@@ -200,7 +200,7 @@ impl Cloud {
         }
     }
 
-    /// A UI-only export choice. No engine command, file, network request or design is changed.
+    /// A UI-only export choice. No engine command, file, network request, or design is changed.
     pub(crate) fn drawing_pdf_export(&mut self) {
         self.scene = Some(Scene::DrawingPdf { reported: false });
     }
@@ -649,7 +649,7 @@ fn salmon_svg() -> String {
     svg
 }
 
-/// Original illustration: an analytic oval, forked tail, salmon fins, spots and a smile.
+/// Original illustration: an analytic oval, forked tail, salmon fins, spots, and a smile.
 /// Coordinates are local drawing proportions; colours follow the active theme.
 fn draw_salmon(painter: &egui::Painter, rect: egui::Rect) {
     let t = solidcraft_theme::Tokens::get();

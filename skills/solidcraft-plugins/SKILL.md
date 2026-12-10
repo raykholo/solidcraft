@@ -45,7 +45,7 @@ dry-run installation result before authorized installation or execution.
 
 For a small pointer-aware sprite, use `shaders@0.3` and kind `overlay`. Read
 [View overlays](../../docs/plugin-shaders.md#view-overlays-shaders03) for placement,
-premultiplied colour, click routing, reduced motion and the pointer-dot example.
+premultiplied colour, click routing, reduced motion, and the pointer-dot example.
 The person enables one overlay in Preferences > Plugins; a plugin cannot enable itself.
 The read-only inputs `sc.activity`, `sc.edge_count` and `sc_edge(i)`, and the sprite
 atlas rules (`"atlas"`, PNG, 4 MiB, 2048 × 2048, `sc_atlas_sample`), are in

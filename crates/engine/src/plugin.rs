@@ -130,7 +130,7 @@ pub struct AppState {
     /// `plugin.preview` answers to the plugin.
     pub preview: bool,
     /// What the plugins' commands set for their overlay shaders (`sc_value`): view state for this
-    /// session, shared by the copies the session makes, never in a design, undo or a saved file.
+    /// session, shared by the copies the session makes, never in a design, undo, or a saved file.
     pub shader_values: shader::values::ValueStore,
     /// Where `plugin.install` writes and `plugin.list` looks; `None`: the per-user
     /// `plugins` folder ([`crate::recovery::data_dir`]).

@@ -1,4 +1,4 @@
-//! SolidCraft 3000: the usage statistics notice is a joke. Nothing is counted, stored or sent.
+//! SolidCraft 3000: the usage statistics notice is a joke. Nothing is counted, stored, or sent.
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;

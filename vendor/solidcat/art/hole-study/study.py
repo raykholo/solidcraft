@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cat walks to a hole, peers, dives in head first, tail swishes, head peeks and blinks.
+"""Cat walks to a hole, peers, dives in head first, tail swishes, head peeks, and blinks.
 The cat's only knowledge of the part is depth.png (see hole.py); the only other inputs are the app screenshot
 (drawn under the cat) and the atlas.  No hole position is entered here."""
 import sys, os, json, math, subprocess

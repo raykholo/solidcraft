@@ -1,4 +1,4 @@
-//! Session-only Free Edition notices. No engine, storage or service access.
+//! Session-only Free Edition notices. No engine, storage, or service access.
 use crate::{SolveApp, ui_kit};
 use solidcraft_ui_text::tr_by_id;
 use std::collections::VecDeque;

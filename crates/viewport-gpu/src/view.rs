@@ -3659,7 +3659,7 @@ pub struct Renderer {
     hiz_slot: u64,
     frames: u64,
     /// The depth picture a plugin overlay asked for ([`Renderer::request_depth_picture`]): by view
-    /// slot, its size in texels and the frame count it was asked at. The compute pipelines (made
+    /// slot, its size in texels, and the frame count it was asked at. The compute pipelines (made
     /// the first time one is wanted; `depth_picture_failed` where the device cannot).
     depth_requests: std::collections::HashMap<u64, ([u32; 2], u64)>,
     depth_kernel: Option<depth_picture::Kernel>,

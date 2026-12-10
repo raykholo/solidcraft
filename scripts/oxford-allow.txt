@@ -1,0 +1,109 @@
+# Exact path<TAB>matched phrase<TAB>reason
+crates/ui-egui/src/cat_helper.rs	pressed, while the animation plays or lingers	Temporal clause followed by two alternative animation states.
+crates/ui-egui/src/cat_helper.rs	right, clear of the view's toasts and the	Position followed by a qualifier naming two obstacles.
+crates/ui-egui/src/cat_helper_tests.rs	nothing, comes when she may and never	Relative clause modifies comes; not three parallel items.
+crates/ui-egui/src/cat_pointer.rs	pointer, shared by native and web	Appositive naming two hosts.
+crates/ui-egui/src/cat_tree.rs	chosen, and any later change of style or body	Two coordinated clauses; style and body are two alternatives.
+crates/ui-egui/src/edition.rs	text, so links and the	Consequence clause with two subjects.
+crates/ui-egui/src/prefs/fields/general.rs	helper, may come now and then	Appositive followed by the idiom now and then.
+docs/control-protocol.md	run, after the window has been focused and left	Temporal clause containing two coordinated actions.
+docs/control-protocol.md	points, -1 none or not	Measurement unit followed by a sentinel description with two alternatives.
+README-SC3000.md	workspace, create a drawing and right-click	Introductory location followed by two actions.
+README-SC3000.md	gag, while SVG and PNG	Subordinate clause containing a pair of formats.
+README-SC3000.md	storage, the account lasts until the tab closes and the	Two clauses joined after an introductory condition.
+README-SC3000.md	click, and saving and exporting	Clause boundary followed by a pair of actions.
+README-SC3000.md	works, at every level and even	Two adverbial phrases, not three list items.
+README-SC3000.md	touched, and saving and exporting	Clause boundary followed by a pair of actions.
+assets/locales/pending/sc3000-support.json	it, please start a new thread and describe	Conditional clause followed by two actions.
+apps/solidcraft-web/src/sc3000.rs	ID, a password's length and when	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+apps/solidcraft-web/src/sc3000.rs	hour, with at most four timestamps and one	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+apps/solidcraft-web/src/sc3000.rs	it, reads as no account and keeps	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+apps/solidcraft-web/src/sc3000.rs	theatre, using the same kit and theme	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/craft-plugin/src/lib.rs	state, never saved in a design and never	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/craft-plugin/src/shader.rs	up, at least 1 and at	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/craft-plugin/src/shader/tests.rs	it, with or without	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/craft-plugin/src/shader/tests.rs	million, by set and by	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/engine/src/plugin/tests.rs	inputs, listed and described	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/engine/src/plugin/tools.rs	session, never in the design or undo	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/engine/src/schema/plugin.rs	finite, clamped to plus or minus	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/builtin_plugins.rs	manifest, read and checked	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/cat_overlay.rs	for, by the system or by	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/cat_overlay.rs	id, as its manifest and its	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/cat_overlay.rs	package, compiled into the app and always	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/cat_overlay.rs	settings, on the SolidCraft 3000 page or otherwise	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/idle_turn/tests.rs	document, its saved and named	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/plugin_overlay.rs	again, clipped to the frames and bands	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/plugin_overlay.rs	now, once it has loaded and built	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/plugin_overlay.rs	one, which placing and drawing	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/plugin_overlay.rs	running, a plain sprite click goes to the overlay and picks	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/plugin_shaders.rs	When, where the pointer was and where	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/sc3000_account.rs	ID, the password's length and when	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/sc3000_account.rs	action, with the same click-only hit area and stable	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/sc3000_account.rs	password, only its length and when	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/sc3000_account.rs	piece, never wrapped or squeezed	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/sc3000_account_tests.rs	real, page or no	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/sc3000_account_tests.rs	time, so each save asks where and writes	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/sc3000_credits.rs	one, on the trial and show	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/sc3000_helper.rs	moment, for Tell me more and commands	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/sc3000_helper.rs	notice, and between a Later and the	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/sc3000_helper.rs	right, clear of the view's toasts and the	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-egui/src/usage_stats.rs	made, in tests or otherwise	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-kit/src/menu_popup.rs	it, and may draw on its frame and just	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-kit/src/overlay_edges_tests.rs	frame, on the frame and at	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/ui-kit/src/panel_host.rs	panel, and may draw on its frame and just	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/viewport-gpu/src/view/depth_picture.rs	drawing, whether or not	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/viewport-gpu/src/view/depth_picture.rs	drawn, so a minimum over the red and a	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/viewport-gpu/src/view/depth_picture.rs	texel, the nearest and farthest	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+crates/viewport-gpu/src/view/depth_picture.rs	validate, with a multisampled and a	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/plugin-shaders.md	box, while no tool or command	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/plugin-shaders.md	example, a character can bat the view gizmo and set	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/plugin-shaders.md	farthest, so the picture has no size or scale	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/plugin-shaders.md	grid, then places and draws	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/plugin-shaders.md	on, and in renders and exports	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/plugin-shaders.md	only, and a shader's output is pixels and its	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/plugin-shaders.md	restarts, or the plugin is turned off or removed	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/plugin-shaders.md	shade, and uses only render passes and clip	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/plugin-shaders.md	texel, the frame's nearest and farthest	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/rfcs/0015-plugin-ui-workspaces.md	bits, no button identities or keys	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/rfcs/0015-plugin-ui-workspaces.md	box, while no tool or command	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/rfcs/0015-plugin-ui-workspaces.md	budget, disabling frees it and device	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/rfcs/0015-plugin-ui-workspaces.md	coordinates, negative width or height	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/rfcs/0015-plugin-ui-workspaces.md	placement, clear the stale click target and stop	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/rfcs/0015-plugin-ui-workspaces.md	points, never dialogs or popups	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+docs/rfcs/0015-plugin-ui-workspaces.md	view, chases the pointer now and then	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+skills/solidcraft-plugins/reference.md	PNG, at most 4 MiB and 2048	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+skills/solidcraft-plugins/reference.md	points, never dialogs or popups	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+skills/solidcraft-plugins/reference.md	world, implement the exported guest and export	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	0, the cat flicks its tail if it has time and trots	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	camera, every one -1 while the tree is hidden or off	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	it, bats it and then	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	it, head and paws	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	it, hops onto it and hangs	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	it, the cat drops to the floor and sits	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	overlay, above the grid and below	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	rest, still and in	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	set, no act starts and a	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	swing, hips and shoulders	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	there, steps to the toy and bats	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/README.md	top, walks to the middle and sits	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/GAIT.md	down, hips and chest	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/GAIT.md	frames, no other pet or character	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/GAIT.md	knee, shin back and down	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/GAIT.md	low, level with or slightly	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/GAIT.md	print, rather than short of it or well	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/GAIT.md	together, hips and shoulders	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/GAIT.md	walk, much slower and deeper	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/hole-study/hole.py	corners, for display and a	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/make_cat.py	2, played back and forth	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/make_cat.py	corner, head up and forward	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/make_cat.py	first, then the front legs and chest	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/make_cat.py	head, the nose and eyes	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/make_cat.py	legs, no visible knee or hock	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/make_cat.py	smile, the tail whips up and over	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/treat-study/studies.py	it, now and then	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/tree-study/studies.py	atlas, composites the cat and the	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+vendor/solidcat/art/tree-study/studies.py	bats, then turn the view while it does and put	Clause boundary or qualifier containing two coordinated items; not a three-item list.
+README-SC3000.md	plugin, walks over the view and chases	Parenthetical qualifier or pair of actions; not three parallel items.
+crates/ui-egui/src/plugin_overlay.rs	preferences, loading or drawn	Parenthetical qualifier or pair of actions; not three parallel items.
+crates/ui-egui/src/plugin_overlay.rs	overlay, drawn or loading	Parenthetical qualifier or pair of actions; not three parallel items.
+vendor/solidcat/README.md	strip, menus and bars	Parenthetical qualifier or pair of actions; not three parallel items.

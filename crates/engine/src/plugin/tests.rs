@@ -6775,7 +6775,7 @@ mod install_zip {
         }
     }
 
-    /// A plugin with an overlay, two values and three value entries, as a package.
+    /// A plugin with an overlay, two values, and three value entries, as a package.
     fn value_plugin() -> Vec<u8> {
         use serde_json::json;
         let manifest = json!({"id":"cat","name":"Cat","version":"1.0.0","capabilities":["shaders@0.3"],
@@ -6790,8 +6790,8 @@ mod install_zip {
         zip(&[("plugin.json", &text[..]), ("cat.wgsl", source)])
     }
 
-    /// A value entry runs with no window, no dialog and no grant; its value is view state that
-    /// stays out of the design, the undo history and the changed state, and a new session has none.
+    /// A value entry runs with no window, no dialog, and no grant; its value is view state that
+    /// stays out of the design, the undo history, and the changed state, and a new session has none.
     #[test]
     fn shader_values_run_headlessly_and_stay_out_of_the_design() {
         use serde_json::json;
@@ -6804,7 +6804,7 @@ mod install_zip {
         let (undo, redo, revision) = (s.undo.len(), s.redo.len(), s.revision);
         let values = |s: &Session| s.plugin_state.shader_values.get("cat");
 
-        // Set, add and time, by the entries alone: no approval, no params, nothing opened.
+        // Set, add, and time, by the entries alone: no approval, no params, nothing opened.
         assert_eq!(s.execute("cat.treat", &json!({})).unwrap()["result"], json!(1.0));
         assert_eq!(s.execute("cat.treat", &json!({})).unwrap()["result"], json!(2.0));
         s.plugin_state.shader_values.set_clock(7.5);
@@ -6864,7 +6864,7 @@ mod install_zip {
         let described = s.execute("engine.describe", &json!({"command":"cat.treat"})).unwrap();
         assert_eq!(described["effect"], json!("read"));
 
-        // Not an edit: the design, its history and its changed state are as they were.
+        // Not an edit: the design, its history, and its changed state are as they were.
         assert_eq!((s.undo.len(), s.redo.len(), s.revision), (undo, redo, revision));
         assert!(!s.is_dirty());
         assert_eq!(serde_json::to_value(&s.doc).unwrap(), design);

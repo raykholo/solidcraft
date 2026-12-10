@@ -30,6 +30,8 @@ macro_rules! general_preferences {
             /// SolidCat: the overlay cat sleeps at night (the local hour). The cat's behaviours are
             /// bits of the host signal's slot 14 ([`crate::cat_signals`]).
             cat_night_naps: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.night_naps");
+            /// SolidCat: optional paw pointer, off by default.
+            cat_paw_pointer: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_pointer");
             /// SolidCat: paw prints (off by default, even in SolidCat).
             cat_paw_prints: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_prints");
             /// SolidCat: the overlay cat reacts where a command's refusal is shown.
@@ -97,7 +99,7 @@ macro_rules! general_preferences {
             /// The Discord button at the status bar's right end; the × on it turns it off.
             show_discord_button: bool = true, PAGE_GENERAL => check_id("prefs.show_discord_button");
             /// The Donate button (Ko-fi) at the status bar's right end. The button's × turns it off; the Help
-            /// menu, About and the start page keep their link. Off and never drawn in SolidCraft 3000.
+            /// menu, About, and the start page keep their link. Off and never drawn in SolidCraft 3000.
             show_donate_button: bool = !cfg!(feature = "sc3000"), PAGE_GENERAL => check_id("prefs.show_donate_button");
             /// Show Home on an ordinary empty launch and after closing the last design.
             show_home_on_startup: bool = true, PAGE_GENERAL;

@@ -104,13 +104,13 @@ pub fn validate<'a>(values: &[ShaderValue], entries: &[ValueEntry], runtime_name
     let mut ids = BTreeSet::new();
     for value in values {
         if !valid_id(&value.id) || !ids.insert(value.id.as_str()) {
-            return Err(invalid("values", "each value needs a distinct lowercase id: letters, digits and dashes"));
+            return Err(invalid("values", "each value needs a distinct lowercase id: letters, digits, and dashes"));
         }
     }
     let mut names: BTreeSet<&str> = runtime_names.collect();
     let runtime = names.len();
     if runtime + entries.len() > 32 {
-        return Err(invalid("entries", "a plugin has at most 32 entries, runtime and value entries together"));
+        return Err(invalid("entries", "a plugin has at most 32 entries, runtime, and value entries together"));
     }
     if entries.len() > MAX_VALUE_ENTRIES {
         return Err(invalid("entries", format!("at most {MAX_VALUE_ENTRIES} value entries")));
@@ -118,7 +118,7 @@ pub fn validate<'a>(values: &[ShaderValue], entries: &[ValueEntry], runtime_name
     for entry in entries {
         let field = format!("entries.{}", entry.name);
         if !valid_id(&entry.name) || !names.insert(entry.name.as_str()) {
-            return Err(invalid("entries", "each entry needs a distinct name: 1 to 64 lowercase letters, digits and dashes"));
+            return Err(invalid("entries", "each entry needs a distinct name: 1 to 64 lowercase letters, digits, and dashes"));
         }
         if !entry.label.is_empty() && !plain(entry.label.trim(), 80) {
             return Err(invalid(format!("{field}.label"), "a label is 1..80 printable characters"));

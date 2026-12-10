@@ -1012,7 +1012,7 @@ fn shader_values_manifest_declares_up_to_sixteen_values_and_entries_that_set_the
     let with = |values: Vec<serde_json::Value>| manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],"values":values}));
     with(many(16)).unwrap();
     assert!(with(many(17)).is_err(), "a manifest declaring 17 values is refused");
-    // Names: lowercase letters, digits and dashes, distinct.
+    // Names: lowercase letters, digits, and dashes, distinct.
     for bad in [json!([{"id":"Treats"}]), json!([{"id":"a_b"}]), json!([{"id":""}]), json!([{"id":"-a"}]), json!([{"id":"a"},{"id":"a"}]), json!([{"id":"a","x":1}])] {
         assert!(manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],"values":bad})).is_err(), "{bad}");
     }
@@ -1096,7 +1096,7 @@ fn shader_values_uniform_offsets_keep_the_earlier_layouts() {
     let bytes = frame.uniforms(&[7; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
     assert_eq!(bytes.len(), 576);
     assert_eq!(&bytes[..160], &[7; 160]);
-    assert!(bytes[160..512].iter().all(|b| *b == 0), "the pointer, clicks, edges and kinds are where they were");
+    assert!(bytes[160..512].iter().all(|b| *b == 0), "the pointer, clicks, edges, and kinds are where they were");
     for (i, value) in values.iter().enumerate() {
         assert_eq!(&bytes[512 + i * 4..516 + i * 4], &value.to_le_bytes(), "value {i}");
     }

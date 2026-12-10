@@ -236,7 +236,7 @@ fn a_command_restores_the_view_before_it_runs() {
     two_steps(&mut h, t0, 400.0);
     assert_ne!(h.app.cam, camera);
     h.app.run("solid.box", json!({"length": 5, "width": 5, "height": 5})).unwrap();
-    assert_eq!(h.app.cam, camera, "a render, an export or a print would have seen the turned view");
+    assert_eq!(h.app.cam, camera, "a render, an export, or a print would have seen the turned view");
     assert!(!h.app.plugin_shaders.idle_turn.turning());
 }
 

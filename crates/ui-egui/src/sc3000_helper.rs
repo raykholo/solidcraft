@@ -8,9 +8,9 @@
 //! **Updates.** After a few minutes of use, "SolidCraft 3000 3000.0.1 is available". Each Later
 //! closes it, and the next time it asks a little more insistently, five levels in all. Later always
 //! works, at every level. Update now fills a progress bar and then reports that the update is
-//! installed and that nothing has changed, which is true: nothing is downloaded, installed or sent.
+//! installed and that nothing has changed, which is true: nothing is downloaded, installed, or sent.
 //!
-//! Neither touches the design, keeps anything or makes a request. Saving and exporting work with
+//! Neither touches the design, keeps anything, or makes a request. Saving and exporting work with
 //! either open.
 
 use solidcraft_ui_text::tr_by_id;

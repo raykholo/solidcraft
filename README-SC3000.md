@@ -1,7 +1,7 @@
 # SolidCraft 3000
 
 SolidCraft 3000 is a parody of generic cloud software, built on SolidCraft. The CAD app still works underneath its
-fictional maintenance notices, updates, expired sessions, cloud sync conflicts and outages; there is no cloud and no
+fictional maintenance notices, updates, expired sessions, cloud sync conflicts, and outages; there is no cloud and no
 account, and saving works as usual. The parody uses original wording and the existing SolidCraft icon, and it does not
 imitate or name another company or product. The real SolidCraft is at https://github.com/tangency-labs/solidcraft.
 
@@ -11,7 +11,7 @@ Phone number verification gag requested by: **oursland** (cadmpeg).
 
 Cloud Account requested by: **N3MI** and **brett19**.
 
-SolidCredits, Cumulo, the insistent updates, Free Edition, the opening paywall, the help loop and the loyal agent requested by: **MisterMaker**.
+SolidCredits, Cumulo, the insistent updates, Free Edition, the opening paywall, the help loop, and the loyal agent requested by: **MisterMaker**.
 
 ## Build
 
@@ -56,13 +56,13 @@ The parody note is English until the app starts, then follows the app's language
 ## Phone verification
 
 Three seconds after the first design opens, a fictional phone verification form queues once per browser session.
-It waits for other modals, file pickers and issue-report forms to close before appearing.
+It waits for other modals, file pickers, and issue-report forms to close before appearing.
 “Send code” discards the number without sending anything. Any six ASCII digits verify.
 Skip (including Escape or clicking outside) clears both fields and asks again after three minutes.
 Verification clears the fields and shows “Phone verified ✅ Expect a call between 2 AM and 4 AM”.
 The country and surprise-call checkbox are temporary props; no texts or calls happen.
 The footer says: “SolidCraft 3000 is a parody. Nothing you type here is sent or stored.”
-Phone and code input never enters network requests, browser storage, design data or logs.
+Phone and code input never enters network requests, browser storage, design data, or logs.
 
 ## Drawing PDF incident
 
@@ -75,7 +75,7 @@ The menu additions and incident state compile only with `sc3000`. The engine’s
 `drawing.export` command stays unchanged, including for programmatic callers.
 
 The incident desk uses original code-drawn paper/service artwork and theme tokens;
-it sends no report, launches no process and writes no PDF. Each PDF choice repeats
+it sends no report, launches no process, and writes no PDF. Each PDF choice repeats
 the gag, while SVG and PNG never trigger it.
 
 ## Easter eggs (spoilers)
@@ -142,7 +142,7 @@ and any password sign in, the first time.
    appears every fifteen seconds of use. Save now runs the real save; Ctrl+S (or any Save) and Not now dismiss it
    until the next fifteen seconds.
 5. **Recovery.** After thirty minutes of unsaved use, once per unsaved stretch, “SolidCraft 3000 has recovered 0 of 47
-   hours of work.” Restore 0 hours and Close both only close it: it never closes, clears or changes the design, which
+   hours of work.” Restore 0 hours and Close both only close it: it never closes, clears, or changes the design, which
    stays open and unsaved exactly as it was.
 
 Every account page ends with “Parody: there is no cloud account; nothing leaves this browser tab.” Nothing is sent
@@ -161,13 +161,13 @@ Some features now carry a price in SolidCredits, a made-up unit with no money be
   mm).");
 - a pattern costs 2.00 per instance (a 3 x 2 pattern: 12.00);
 - fillets (5.00) and shells (8.00) are "SolidCraft 3000 Pro" features;
-- Brass, Copper and Titanium appearances are in the "Appearance Pack" (3.00), and their library swatches carry a
+- Brass, Copper, and Titanium appearances are in the "Appearance Pack" (3.00), and their library swatches carry a
   small PRO tag.
 
 The price note comes **after** the command has run: “Your balance is 0.00, so it went on your free trial (0 days
-left). It worked anyway.” Nothing is ever refused, delayed or undone. OK closes the note; Top up opens a page that
+left). It worked anyway.” Nothing is ever refused, delayed, or undone. OK closes the note; Top up opens a page that
 says top-ups are paused while the credit vault moves to the cloud, and that there is nothing to buy. It has no
-fields, no prices in any currency and no payment of any kind. The Cloud Account's page shows the balance (always
+fields, no prices in any currency, and no payment of any kind. The Cloud Account's page shows the balance (always
 0.00) and what has gone on the trial this run. Saving and exporting are never priced and work with the note or the
 Top up page open. Nothing is kept or sent. The code is `crates/ui-egui/src/sc3000_credits.rs`; the tests are in
 `crates/ui-egui/src/sc3000_credits_tests.rs`.
@@ -185,13 +185,13 @@ Required is a strong word. We chose it on purpose.”). Later always works, at e
 Update now fills a progress bar in four seconds and reports “What’s new: this message.”; the next update is offered,
 politely again, fifteen minutes later.
 
-Neither comes while an account, recovery or Top up page is open. Nothing is downloaded, installed, kept or sent, the
+Neither comes while an account, recovery, or Top up page is open. Nothing is downloaded, installed, kept, or sent, the
 design is never touched, and saving and exporting work with both open. The code is
 `crates/ui-egui/src/sc3000_helper.rs`; the tests are in `crates/ui-egui/src/sc3000_helper_tests.rs`.
 
 ## The cloud is fictional
 
-The parody adds no telemetry, network calls, remote account or cloud storage.
+The parody adds no telemetry, network calls, remote account, or cloud storage.
 The Cloud Account's sign-in accepts any Cloud ID and password; the password is
 never sent or kept, only its length.
 The fake cloud sync choices refer to the same local design. Timed jokes can be
@@ -199,7 +199,7 @@ dismissed, and normal CAD work continues underneath.
 
 The once-per-day update and tip markers use browser `localStorage` with an `sc3000_`
 prefix. Clearing that marker allows the joke to appear again. With the Cloud
-Account's `sc3000_account` entry (a Cloud ID, a password length and a time),
+Account's `sc3000_account` entry (a Cloud ID, a password length, and a time),
 these are the only persistent state added by the parody; SolidCraft's existing
 browser design storage continues to work as usual.
 
@@ -217,7 +217,7 @@ The 3D viewport carries a faint Free Edition watermark. It passes clicks through
 
 ## Opening is Professional
 
-Existing designs open normally, then queue a fictional Professional notice. Buy only shows an acknowledgement; Continue, Escape and closing return to work. New designs do not trigger it.
+Existing designs open normally, then queue a fictional Professional notice. Buy only shows an acknowledgement; Continue, Escape, and closing return to work. New designs do not trigger it.
 
 ## The help loop
 
@@ -225,4 +225,4 @@ Help (?) > Help Center leads to the Community Forum and back, counting visits fo
 
 ## A loyal agent
 
-Help (?) > SolidCraft 3000 Agent opens the local chat, including in the web app. Its only agent answers with rotating advice and never runs commands. Use your own agent offers a fictional subscription. The token meter falls from 1000 to 610, 250, 40 and zero; the next message opens a dismissible upgrade notice, whose dismissal refills it. Nothing is sent or charged. All four additions use English and German and keep their state only in memory.
+Help (?) > SolidCraft 3000 Agent opens the local chat, including in the web app. Its only agent answers with rotating advice and never runs commands. Use your own agent offers a fictional subscription. The token meter falls from 1000 to 610, 250, 40, and zero; the next message opens a dismissible upgrade notice, whose dismissal refills it. Nothing is sent or charged. All four additions use English and German and keep their state only in memory.

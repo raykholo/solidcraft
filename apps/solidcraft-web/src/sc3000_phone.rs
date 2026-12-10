@@ -1,4 +1,4 @@
-//! Temporary parody form. Deliberately has no browser, persistence, logging or service APIs.
+//! Temporary parody form. Deliberately has no browser, persistence, logging, or service APIs.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 use solidcraft_ui_egui::ui_kit::{self, Container, Surface};
 use solidcraft_ui_text::tr_by_id;

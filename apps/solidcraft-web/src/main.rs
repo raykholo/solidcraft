@@ -2173,7 +2173,7 @@ mod tests {
     #[test]
     fn phone_module_has_no_network_storage_or_logging_capability() {
         // Guard the architectural boundary as well as exercising it in the browser:
-        // no browser handles, service objects, serialisation or effect APIs enter this module.
+        // no browser handles, service objects, serialisation, or effect APIs enter this module.
         let source = include_str!("sc3000_phone.rs");
         for forbidden in [
             "web_sys",

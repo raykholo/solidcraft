@@ -50,6 +50,8 @@ pub mod cat_helper;
 #[cfg(feature = "cat")]
 pub mod cat_overlay;
 #[cfg(feature = "cat")]
+mod cat_pointer;
+#[cfg(feature = "cat")]
 pub mod cat_signals;
 #[cfg(feature = "cat")]
 pub mod cat_tree;
@@ -6492,6 +6494,8 @@ impl SolveApp {
         view_tiles::placement_overlay(self, ui.ctx());
         self.resolve_fit(ui.ctx());
         panel_runtime::finish_app_host(self, ui);
+        #[cfg(feature = "cat")]
+        cat_pointer::paint(ui.ctx(), self.preferences.cat_paw_pointer);
         if view_tiles::focus_pressed(self) {
             ui.ctx().request_repaint();
         }
@@ -6888,7 +6892,7 @@ impl SolveApp {
 
     /// Run a control request here, now, and reply (or queue the screenshot it asks for).
     pub(crate) fn run_control(&mut self, ctx: &egui::Context, req: ControlRequest) {
-        // A picture, an export or a command from outside never sees an idle-turned view.
+        // A picture, an export, or a command from outside never sees an idle-turned view.
         #[cfg(not(target_arch = "wasm32"))]
         idle_turn::before_command(self);
         let was = frame_watch::request_begins(self, &req);

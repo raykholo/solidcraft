@@ -291,7 +291,7 @@ fn the_whole_first_exchange_shows_without_a_message_cut_off_under_the_header() {
         wait(&mut h, REPLY_SECONDS + COMMUNITY_SECONDS);
         h.frames(3);
         let lines = h.app.help.sc3000_support.lines.len();
-        assert_eq!(lines, 6, "greeting, two questions, two answers and a community reply");
+        assert_eq!(lines, 6, "greeting, two questions, two answers, and a community reply");
         let shown = rect_of("sc3000_support:lines").expect("the chat's lines");
         for index in 0..lines {
             let line = rect_of(&format!("sc3000_support:line:{index}")).unwrap();

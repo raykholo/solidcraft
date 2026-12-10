@@ -48,7 +48,7 @@ While a foot is down it does not move relative to the ground. In the sprite cell
 fixed in the frame, a planted paw therefore slides backward at exactly the walking speed. Stride per
 cycle divided by cycle time equals the ground speed the shader moves the cat at (42 pt/s at the default
 size), and the shader picks the frame from the distance travelled and snaps the sprite to whole
-frames, so no planted paw ever slides at any speed, size or frame rate.
+frames, so no planted paw ever slides at any speed, size, or frame rate.
 
 ## Body: hips and shoulders trade places
 

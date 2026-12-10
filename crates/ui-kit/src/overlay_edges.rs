@@ -1,9 +1,9 @@
-//! Where the host's panels, floating bars, open menus and the view gizmo are, for a plugin's view
+//! Where the host's panels, floating bars, open menus, and the view gizmo are, for a plugin's view
 //! overlay (`shaders@0.3`, `docs/plugin-shaders.md`, "Edges"), and the thin band of the overlay
 //! drawn just after each of them.
 //!
 //! Each surface that is one of those calls [`record`] right after it is painted. While an overlay
-//! is chosen ([`enable`]) the call keeps the outline, its kind and the layer it is painted on, and,
+//! is chosen ([`enable`]) the call keeps the outline, its kind, and the layer it is painted on, and,
 //! once the overlay has a picture ([`Band`]), paints that picture again into the same layer,
 //! clipped to four strips ([`strips`]): the 2-point frame inside the outline and the band up to
 //! 24 points outside it, never the inside. Layers painted later still cover it. With no overlay
@@ -19,7 +19,7 @@ pub const MAX_LISTED: usize = 16;
 pub const BAND: f32 = 24.0;
 /// How far inside an outline the overlay may draw, in points: the frame.
 pub const FRAME: f32 = 2.0;
-/// A panel, bar or menu that lies further than this from the view is not listed, in points.
+/// A panel, bar, or menu that lies further than this from the view is not listed, in points.
 pub const NEAR: f32 = 24.0;
 
 /// What a listed outline is (the `kind` of `ScEdge`).
@@ -28,7 +28,7 @@ pub mod kinds {
     pub const PANEL: u32 = 0;
     /// A floating bar.
     pub const BAR: u32 = 1;
-    /// An open menu: a menu-bar menu, a submenu or a context menu.
+    /// An open menu: a menu-bar menu, a submenu, or a context menu.
     pub const MENU: u32 = 2;
     /// The view gizmo: the orientation axes and the buttons above them.
     pub const GIZMO: u32 = 3;
@@ -44,7 +44,7 @@ pub struct Band {
     pub view: Rect,
 }
 
-/// One panel, bar, menu or gizmo, as painted.
+/// One panel, bar, menu, or gizmo, as painted.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Edge {
     pub rect: Rect,
@@ -181,7 +181,7 @@ pub fn list(edges: &[Edge], view: Rect) -> Vec<Listed> {
 }
 
 /// The four strips an overlay may draw in for an outline `rect`, cut to `view`: the [`FRAME`]
-/// inside the outline and the [`BAND`] outside it, top, bottom, left and right, never the
+/// inside the outline and the [`BAND`] outside it, top, bottom, left, and right, never the
 /// inside. They do not overlap. Empty ones are left out.
 pub fn strips(rect: Rect, view: Rect) -> Vec<Rect> {
     if !rect.is_positive() || !rect.is_finite() || !view.is_positive() || !view.is_finite() {

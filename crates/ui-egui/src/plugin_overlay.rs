@@ -689,7 +689,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         }
         return;
     }
-    // An overlay is chosen: the host keeps where its panels, bars and menus are painted from now on.
+    // An overlay is chosen: the host keeps where its panels, bars, and menus are painted from now on.
     solidcraft_ui_kit::overlay_edges::enable(painter.ctx(), None);
     let plugin = shader.split_once('/').map_or(shader.as_str(), |(id, _)| id).to_owned();
     if !crate::plugins::enabled(app, &plugin) {
@@ -872,7 +872,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         active.in_flight = flight;
     }
     painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
-    // The same picture is drawn again, clipped to the frames and bands of the panels, bars and menus
+    // The same picture is drawn again, clipped to the frames and bands of the panels, bars, and menus
     // painted after this (`overlay_edges::record`): it is shaded once, here.
     solidcraft_ui_kit::overlay_edges::enable(&ctx, Some(solidcraft_ui_kit::overlay_edges::Band { texture: id, view: rect }));
 }
@@ -886,7 +886,7 @@ fn fail(app: &mut SolveApp, key: &str, error: &str) {
     app.set_status(message, true);
 }
 
-/// Drops the overlay, drawn or loading, its pictures and its click target.
+/// Drops the overlay (drawn or loading), its pictures, and its click target.
 fn retire(app: &mut SolveApp) {
     let state = &mut app.plugin_shaders.overlay;
     state.loading = None;
@@ -1134,7 +1134,7 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         eprintln!("overlay atlas GPU readback verified");
     }
 
-    /// The render path (no compute, no storage buffers) places, reads back and draws what the
+    /// The render path (no compute, no storage buffers) places, reads back, and draws what the
     /// compute path does, for the same WGSL.
     #[test]
     fn the_render_path_places_and_draws_like_the_compute_path() {
@@ -1313,7 +1313,7 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         assert_eq!(values(&h), [0.0; shader::MAX_VALUES]);
     }
 
-    /// With no overlay chosen nothing is loaded, drawn or kept, and no click target is offered.
+    /// With no overlay chosen nothing is loaded, drawn, or kept, and no click target is offered.
     #[test]
     fn no_overlay_chosen_runs_nothing() {
         let mut h = crate::scenario::Harness::new();

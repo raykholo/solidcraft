@@ -2,7 +2,7 @@
 //! `docs/plugin-shaders.md`): one 8-bit value per 4 by 4 points of the view, 0 where no model is
 //! drawn, else 1 for the nearest visible model point of this frame to 255 for the farthest.
 //!
-//! The model's own triangles (not the grid, sketches, highlights or other overlays, and nothing a
+//! The model's own triangles (not the grid, sketches, highlights, or other overlays, and nothing a
 //! hidden body would add) are drawn depth-only into a target of one pixel per texel, after the
 //! frame's own pass; render passes (no compute, for WebGL2) then reduce that depth to the picture:
 //! the nearest sample of each texel, the nearest and farthest depth of the frame, and each texel
@@ -202,7 +202,7 @@ fn ladder(size: [u32; 2]) -> Vec<[u32; 2]> {
     sizes
 }
 
-/// The picture of one view at one size: its depth-only target, the ladder and the result.
+/// The picture of one view at one size: its depth-only target, the ladder, and the result.
 pub(super) struct Picture {
     pub(super) size: [u32; 2],
     /// The model is drawn into this colour target (never read) and depth.
@@ -405,7 +405,7 @@ impl Renderer {
     }
 
     /// The model's own opaque triangles, and nothing else: the scene without its grid, sketches,
-    /// highlights, preview, lines and see-through surfaces.
+    /// highlights, preview, lines, and see-through surfaces.
     fn draw_model_only(&self, cb: &Frame, pass: &mut wgpu::RenderPass<'static>) {
         let res = self;
         let tally = Tally::default();

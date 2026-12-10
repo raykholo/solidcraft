@@ -1,4 +1,4 @@
-# Plugin shaders: backgrounds, tints and view overlays (`shaders@0.3`)
+# Plugin shaders: backgrounds, tints, and view overlays (`shaders@0.3`)
 
 A plugin can draw the background behind the model in the 3D view: a sky, a picture that turns with
 the camera, a pattern that moves. It ships a small WGSL fragment shader as text. SolidCraft checks the
@@ -355,8 +355,8 @@ The picture is drawn on the graphics card when the frame changes, when a setting
 An `"overlay"` shader places 1 to 4 small sprites over the view. It is
 drawn after the 3D view (model, grid, selection tint) and before every piece of host UI.
 A sprite can cover the selection tint of faces under its box. Gizmos, dimensions,
-selection boxes, panels, bars, menus, dialogs, tooltips and the pointer stay above it.
-Overlays never appear in renders, exported pictures or prints. Overlays run on WebGL2 too: where
+selection boxes, panels, bars, menus, dialogs, tooltips, and the pointer stay above it.
+Overlays never appear in renders, exported pictures, or prints. Overlays run on WebGL2 too: where
 the graphics card has no compute shaders or storage buffers the host runs `place` in a render pass
 instead, from the same WGSL (plugins change nothing). Plugins themselves are desktop only for now.
 
@@ -392,7 +392,7 @@ Version 0.3 adds these host values:
 ### Edges (overlays only)
 
 `sc.edge_count: u32` and `fn sc_edge(i: u32) -> ScEdge` tell an overlay where the host's panels,
-floating bars, open menus and the view gizmo are, so a character can walk along the top of a menu or
+floating bars, open menus, and the view gizmo are, so a character can walk along the top of a menu or
 sit on a bar. `sc_edge` is declared by the host; a plugin cannot declare a function with that name.
 Backgrounds and the other kinds get neither.
 
@@ -404,9 +404,9 @@ struct ScEdge {
 ```
 
 - **What is listed.** Up to 16, topmost first, of the panels, floating bars, open menus (menu-bar
-  menus, submenus and context menus) and the view gizmo (the orientation axes and the buttons above
-  them) that lie within 24 points of the view. Dialogs, tooltips, notices, combo drop-downs and other
-  popups are never listed. An edge has an outline and a kind: no title, contents, name or id.
+  menus, submenus, and context menus) and the view gizmo (the orientation axes and the buttons above
+  them) that lie within 24 points of the view. Dialogs, tooltips, notices, combo drop-downs, and other
+  popups are never listed. An edge has an outline and a kind: no title, contents, name, or id.
 - **Cut rectangles.** Each rectangle is cut to the view grown by 24 points on every side, so a big
   panel's size beyond the view is not given away. For `i >= sc.edge_count`, `sc_edge(i)` is a zero
   rectangle and kind 0.
@@ -415,12 +415,12 @@ struct ScEdge {
 - **The band.** Besides the sprite boxes drawn under the host UI, an overlay may draw over each
   listed edge's frame (the outermost 2 points inside its outline) and in the band up to 24 points
   outside it, where the host draws its shadow. The host shades each box once and paints the same
-  pixels again just after each panel, bar, menu or gizmo, clipped to four strips around the inside:
+  pixels again just after each panel, bar, menu, or gizmo, clipped to four strips around the inside:
   never the inside (more than 2 points inside the outline). Anything the host paints later (a menu
   opened over a panel, dialogs, tooltips, popups, the pointer) still covers it. The band adds no
-  sprites, boxes or pixels to shade, and uses only render passes and clip rectangles (no extra
+  sprites, boxes, or pixels to shade, and uses only render passes and clip rectangles (no extra
   compute work or storage buffers).
-- **Clicks.** A click on a panel, bar or menu, its frame included, always goes to it, even where a
+- **Clicks.** A click on a panel, bar, or menu, its frame included, always goes to it, even where a
   sprite is drawn over the frame. A click in the band outside the frame is a click on the view, so
   the click-target rule below applies. A click target that has carried the pointer (over the last
   half second the pointer moved more than 16 points and stayed inside the box, which moved with it
@@ -429,7 +429,7 @@ struct ScEdge {
 At most one sprite may have `clicks` set, including hidden sprites. A plain left
 click in its visible box, while no tool or command is running and the pointer is not over the model, adds 1 to
 `sc.clicks` and picks nothing. The entire rectangle takes the click, including
-transparent pixels. Drags, other buttons, modified clicks and clicks during a tool
+transparent pixels. Drags, other buttons, modified clicks, and clicks during a tool
 pass through as before. Hidden or empty boxes take no clicks. A click target following
 the pointer can take plain clicks in empty view; switch clicks off while the
 sprite follows the pointer. `sc.activity` bit 8 (the pointer is over the model)
@@ -471,8 +471,8 @@ The `state` grid works here too. It requires `animated: true` and `fn state`, as
 for backgrounds. The host steps the grid, then places and draws from the new grid.
 Both grids start zeroed. A view resize keeps them; choosing the shader again or
 turning it off and on resets them. `place`, `overlay` and `state` have the same
-1024 loop/call budget as backgrounds. The usual source, texture and graphics-card
-checks apply. A failed load, build or readback stops the overlay with a status line.
+1024 loop/call budget as backgrounds. The usual source, texture, and graphics-card
+checks apply. A failed load, build, or readback stops the overlay with a status line.
 Device loss releases its resources; the overlay reloads on the replacement device.
 
 Install the zip, then use the overlay switch on its card in **Preferences > Plugins**.
@@ -503,9 +503,9 @@ The host turns the view only while all of these hold:
   **Preferences > Plugins** (`overlay_idle_turn`, off by default; the switch is shown only for an
   overlay that asks, once that overlay is on);
 - the overlay's manifest asked with `"idle_turn": true`;
-- nothing has been pressed, moved, scrolled or touched in the app for 5 minutes;
+- nothing has been pressed, moved, scrolled, or touched in the app for 5 minutes;
 - the window is in front;
-- no tool, command, dialog or menu is open;
+- no tool, command, dialog, or menu is open;
 - reduced motion is off;
 - `idle_turn()` answered something other than 0.
 
@@ -518,7 +518,7 @@ When a turn begins the host saves the exact camera: position, target, up directi
 zoom. On the first input of any kind, which includes a pointer move, a button, the wheel, a key,
 text and a touch, it puts that camera back bit for bit, before it handles the input as usual.
 A command run from anywhere (a script, the agent, the control channel) puts the camera back first
-too, so renders, exports and prints never see a turned view; nothing renders while the view is idle.
+too, so renders, exports, and prints never see a turned view; nothing renders while the view is idle.
 If something that allowed the turn stops holding (the window loses focus, a menu opens), the view is
 put back at once and may turn again when it holds again. The turn never enters undo, never
 marks the design changed and never changes a saved or named view.
@@ -549,7 +549,7 @@ var sc_depth: texture_2d<f32>;  // 1 texel per 4 points of the view; 0 where the
   to 255 (1.0) for the farthest, so the picture has no size or scale: the same part at 1x and
   1000x, each zoomed to fit, gives the same bytes. Depth is the renderer's own (linear in an
   orthographic view, nonlinear in a perspective one). A frame whose model is all at one depth is all
-  1s. It never holds colour, material, names, ids, edges, sketches, bodies hidden or anything behind
+  1s. It never holds colour, material, names, ids, edges, sketches, bodies hidden, or anything behind
   the nearest face.
 - **Where it comes from.** The host draws the model's own opaque triangles depth-only at one pixel
   per texel after the view's frame, then reduces that with render passes (no compute shader, so the
@@ -557,7 +557,7 @@ var sc_depth: texture_2d<f32>;  // 1 texel per 4 points of the view; 0 where the
   depth, and the bytes in an R8Unorm picture. The view's clipping section is honoured; its cap is
   not drawn.
 - **Never elsewhere.** The picture exists only for the window's overlay while the switch is on. It is
-  not made for renders, exported pictures or prints, and the plugin's own code never receives it: the
+  not made for renders, exported pictures, or prints, and the plugin's own code never receives it: the
   host binds it to the shader only, and a shader's output is pixels and its `state` grid, which stay
   on the graphics card.
 - **Limits.** The picture follows the visible model, so a view that is not drawn (a hidden window)
@@ -576,7 +576,7 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> {
 
 ### Values a plugin's commands set (overlays only)
 
-A shader reads the host's values, its pictures, its own state grid and the settings sliders, which
+A shader reads the host's values, its pictures, its own state grid, and the settings sliders, which
 only the person moves. Values let the plugin's commands tell the shader something: a button can say
 that a treat was given. `fn sc_value(i: u32) -> f32` is the plugin's `i`-th declared value, and 0 for
 any other `i` (past the sixteenth, or past the ones the manifest declares). `sc_value` is declared by
@@ -594,7 +594,7 @@ the other kinds do not have it.
 ]
 ```
 
-- **Values.** Up to 16 per plugin, named in `"values"` (lowercase letters, digits and dashes, each
+- **Values.** Up to 16 per plugin, named in `"values"` (lowercase letters, digits, and dashes, each
   once), all 0 at the start of a session. Only that plugin's own overlays read them, in the order
   declared. The values are never given to the plugin's code.
 - **Value entries.** `"kind": "value"` entries need no runtime. `"op": "set"` puts `by` in the value,
@@ -605,7 +605,7 @@ the other kinds do not have it.
   schema without properties, there for its icon (`x-solidcraft-icon`). Names are distinct from the
   runtime's entries, and a plugin has at most 32 entries all together.
 - **As commands.** A value entry is an ordinary plugin command, `<plugin>.<entry>`, with the `read`
-  effect: it is placed in `slots` like any other entry, with its icon, a ribbon button or a Plugins
+  effect: it is placed in `slots` like any other entry, with its icon, a ribbon button, or a Plugins
   menu item, and it is callable by agents over MCP. It needs no command group and no approval,
   runs no plugin code and opens no dialog, so it is the same from the menu, a script and `engine.execute`.
 - **From code.** A plugin with a runtime may add `"shaders.set-value"` to `runtime.commands` and
@@ -655,7 +655,7 @@ No animation clock or state grid is needed: active overlays refresh for pointer 
 
 ## Versions
 
-`shaders@0.3` adds view overlays, their click counts, the optional idle view turn, an overlay's optional depth picture (`"depth": true`), and `sc_value` and the plugin's values. Overlays and backgrounds receive pointer and activity inputs, overlays also the edges of the host's panels, bars, menus and gizmo; every kind receives reduced motion.
+`shaders@0.3` adds view overlays, their click counts, the optional idle view turn, an overlay's optional depth picture (`"depth": true`), and `sc_value` and the plugin's values. Overlays and backgrounds receive pointer and activity inputs, overlays also the edges of the host's panels, bars, menus, and gizmo; every kind receives reduced motion.
 Earlier 0.1 and 0.2 packages keep their existing uniform layout and behaviour. Hosts without
 0.3 refuse these packages with the existing unsupported-capability message.
 
