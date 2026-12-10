@@ -1092,3 +1092,53 @@ fn bench_fillet_edge_index_counts() {
         println!("| {what}: bodies' edges listed | {before} | {after} | {:.1}x |", before as f64 / after.max(1) as f64);
     }
 }
+
+/// Replay #25684: the front round ends on the drafted flange's parting fold.
+#[test]
+fn concave_round_over_convex_round_ending_on_draft_fold() {
+    let mut s = Session::default();
+    // Step 1.
+    run(&mut s, "sketch.create", json!({"plane":"YZ"}));
+    // Step 2.
+    run(&mut s, "sketch.line", json!({"points":[[0,0],[4,0],[4,20],[0,20]],"closed":true}));
+    // Step 3.
+    run(&mut s, "sketch.finish", json!({}));
+    // Step 4.
+    run(&mut s, "solid.extrude", json!({"distance":20,"direction":"positive","operation":"new_body","taper":"-2 deg"}));
+    // Step 5.
+    run(&mut s, "sketch.create", json!({"plane":"YZ"}));
+    // Step 6.
+    run(&mut s, "sketch.line", json!({"points":[[0,0],[4,0],[4,20],[0,20]],"closed":true}));
+    // Step 7.
+    run(&mut s, "sketch.finish", json!({}));
+    // Step 8.
+    run(&mut s, "solid.extrude", json!({"distance":20,"direction":"negative","operation":"join","taper":"-2 deg","targets":["Body1"]}));
+    // Step 9.
+    run(&mut s, "sketch.create", json!({"plane":"YZ"}));
+    // Step 10.
+    run(&mut s, "sketch.line", json!({"points":[[2,4],[10,4],[10,12],[2,12]],"closed":true}));
+    // Step 11.
+    run(&mut s, "sketch.finish", json!({}));
+    // Step 12.
+    run(&mut s, "solid.extrude", json!({"distance":10,"direction":"positive","operation":"join","taper":"-2 deg","targets":["Body1"]}));
+    // Step 13.
+    run(&mut s, "sketch.create", json!({"plane":"YZ"}));
+    // Step 14.
+    run(&mut s, "sketch.line", json!({"points":[[2,4],[10,4],[10,12],[2,12]],"closed":true}));
+    // Step 15.
+    run(&mut s, "sketch.finish", json!({}));
+    // Step 16.
+    run(&mut s, "solid.extrude", json!({"distance":0.5,"direction":"negative","operation":"join","taper":"-2 deg","targets":["Body1"]}));
+    // Step 17.
+    run(&mut s, "solid.fillet", json!({"body":"Body1","radius":0.5,"name":"ConvexFront","edges":[[-0.5,7,11.98254],[-0.5,9.98254,8]]}));
+    // Step 18.
+    run(&mut s, "solid.fillet", json!({"body":"Body1","radius":1,"name":"ConcaveJunction","edges":[[5,3.825396,11.825396],[-0.5,3.98254,7.5]]}));
+    let measure = run(&mut s, "inspect.measure", json!({}));
+    assert_eq!(measure["body_count"], 1);
+    let volume = valid_volume(&mut s, "Body1");
+    // The wall contains [-19,-2] × [1,3] × [1,19]: 612 mm³, away from
+    // both rounds. At |x| <= 19 the draft inset is at most
+    // 19 tan(2°) < 1 mm. Both rounds remain in the 40 × 10 × 20
+    // bounding box, whose volume is 8000 mm³.
+    assert!(volume > 612.0 && volume < 8000.0, "{volume} mm³");
+}
