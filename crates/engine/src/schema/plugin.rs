@@ -727,6 +727,29 @@ pub struct ScreenRunParams {
     pub action: ScreenAction,
 }
 
+/// Set one of a plugin's shader values (`shaders@0.3`).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetValueParams {
+    /// The plugin, by id. A plugin's own code sets only its own values.
+    pub plugin: String,
+    /// The value's id, as the plugin's manifest declares it in `values`.
+    pub id: String,
+    /// The number to keep: finite, clamped to plus or minus a million.
+    pub value: f64,
+}
+
+/// What `shaders.set-value` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SetValueResult {
+    pub plugin: String,
+    pub id: String,
+    /// The number kept, after clamping.
+    pub value: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
+}
+
 /// What `plugin.screen_run` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

@@ -4877,6 +4877,9 @@ impl Session {
     /// gesture's end (`sketch.drag_end`, or whatever runs next after an abandoned gesture) brings
     /// the model up to date before anything reads it.
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value> {
+        if let Some(done) = plugin::run_value_entry(self, id)? {
+            return Ok(done);
+        }
         if let Some(call) = plugin::resolve_call(self, id, params)? {
             return self.execute("plugin.run", &call);
         }
@@ -4919,6 +4922,9 @@ impl Session {
     }
 
     fn execute_command(&mut self, id: &str, params: &Value) -> Result<Value> {
+        if let Some(done) = plugin::run_value_entry(self, id)? {
+            return Ok(done);
+        }
         if let Some(call) = plugin::resolve_call(self, id, params)? {
             return self.execute("plugin.run", &call);
         }

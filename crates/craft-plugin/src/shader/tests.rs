@@ -770,7 +770,7 @@ fn shader_activity_and_edge_inputs() {
     let overlay = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..background(&[]) };
     let source = "fn place(i: u32) -> ScSprite { let e = sc_edge(0u); return ScSprite(e.rect, e.kind, sc.edge_count); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(f32(sc.activity)); }";
     let compiled = compile_with_frame(&overlay, source).unwrap();
-    assert!(compiled.bindings.contains(&(0, Resource::Uniform(512))));
+    assert!(compiled.bindings.contains(&(0, Resource::Uniform(FRAME_HOST_UNIFORM_BYTES as u64))));
     assert!(compile(&overlay, source).is_ok());
     // Only an overlay is told where the host's UI is: not a background, and no `sc.occupied` at all.
     let background_source = "fn background(px: ScPixel) -> vec4<f32> { return vec4<f32>(f32(sc.edge_count)); }";
@@ -973,4 +973,181 @@ fn depth_bytes_have_no_scale() {
 fn a_frame_with_no_model_is_all_zero() {
     assert_eq!(depth_bytes(&vec![None; 64]), vec![0; 64]);
     assert_eq!(depth_bytes(&[]), Vec::<u8>::new());
+}
+
+/// A manifest with the values `treats` and `bowl`, and the given value entries.
+fn values_manifest(entries: serde_json::Value) -> crate::Result<crate::Manifest> {
+    manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],
+        "values":[{"id":"treats"},{"id":"bowl"}],"entries":entries}))
+}
+
+fn value_entry(extra: serde_json::Value) -> serde_json::Value {
+    let mut entry = json!({"name":"treat","kind":"value","label":"Give a treat","value":"treats","op":"add","by":1,
+        "input_schema":{"type":"object","x-solidcraft-icon":"icons/treat.svg"}});
+    for (key, value) in extra.as_object().unwrap() {
+        if value.is_null() {
+            entry.as_object_mut().unwrap().remove(key);
+        } else {
+            entry[key] = value.clone();
+        }
+    }
+    entry
+}
+
+#[test]
+fn shader_values_manifest_declares_up_to_sixteen_values_and_entries_that_set_them() {
+    let fill = json!({"name":"fill","kind":"value","label":"Fill the food bowl","value":"bowl","op":"time"});
+    let reset = json!({"name":"reset","kind":"value","value":"treats","op":"set","by":0});
+    let parsed = values_manifest(json!([value_entry(json!({})), fill, reset])).unwrap();
+    assert_eq!(parsed.values.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["treats", "bowl"]);
+    assert_eq!((parsed.value_index("bowl"), parsed.value_index("nope")), (Some(1), None));
+    let listed = parsed.value_entry("treat").unwrap().to_entry();
+    assert_eq!((listed.kind, listed.effect, listed.label.as_str()), (crate::EntryKind::Command, crate::Effect::Read, "Give a treat"));
+    assert_eq!(listed.input_schema["x-solidcraft-icon"], "icons/treat.svg", "the icon is read from the schema like any entry's");
+    // The manifest round-trips, so the app can list it.
+    let text = serde_json::to_vec(&parsed).unwrap();
+    assert_eq!(crate::parse_manifest(&text, "sky").unwrap().entries, parsed.entries);
+    // Sixteen values are the most.
+    let many = |n: usize| (0..n).map(|i| json!({"id": format!("v{i}")})).collect::<Vec<_>>();
+    let with = |values: Vec<serde_json::Value>| manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],"values":values}));
+    with(many(16)).unwrap();
+    assert!(with(many(17)).is_err(), "a manifest declaring 17 values is refused");
+    // Names: lowercase letters, digits and dashes, distinct.
+    for bad in [json!([{"id":"Treats"}]), json!([{"id":"a_b"}]), json!([{"id":""}]), json!([{"id":"-a"}]), json!([{"id":"a"},{"id":"a"}]), json!([{"id":"a","x":1}])] {
+        assert!(manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],"values":bad})).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn shader_values_manifest_refuses_bad_value_entries() {
+    let refused = |entries: serde_json::Value| values_manifest(entries).unwrap_err().to_string();
+    // A value entry naming a value the plugin does not declare.
+    let undeclared = refused(json!([value_entry(json!({"value":"hunger"}))]));
+    assert!(undeclared.contains("entries.treat.value") && undeclared.contains("hunger"), "{undeclared}");
+    // `by` is needed by set and add, refused for time, and within a million.
+    assert!(refused(json!([value_entry(json!({"by":null}))])).contains("by"));
+    assert!(refused(json!([value_entry(json!({"op":"time"}))])).contains("by"));
+    assert!(refused(json!([value_entry(json!({"by":2_000_000}))])).contains("by"));
+    values_manifest(json!([value_entry(json!({"by":-1_000_000}))])).unwrap();
+    // Names: valid, distinct, and the other fields known.
+    for entry in [
+        value_entry(json!({"name":"Treat"})),
+        value_entry(json!({"name":"a_b"})),
+        value_entry(json!({"kind":"command"})),
+        value_entry(json!({"op":"multiply"})),
+        value_entry(json!({"label":"\u{7}"})),
+        value_entry(json!({"colour":"red"})),
+    ] {
+        assert!(values_manifest(json!([entry])).is_err(), "{entry}");
+    }
+    assert!(values_manifest(json!([value_entry(json!({})), value_entry(json!({"value":"bowl"}))])).is_err(), "a name is used once");
+    // A value entry takes no inputs.
+    assert!(values_manifest(json!([value_entry(json!({"input_schema":{"type":"object","properties":{"n":{"type":"number"}}}}))])).is_err());
+    assert!(values_manifest(json!([value_entry(json!({"input_schema":{"type":"object","required":["n"]}}))])).is_err());
+    assert!(values_manifest(json!([value_entry(json!({"input_schema":{"type":"array"}}))])).is_err());
+    // Needs `shaders@0.3`, and no more than 32 entries.
+    for cap in ["shaders@0.1", "shaders@0.2"] {
+        let old = manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":[cap],"values":[{"id":"treats"}]}));
+        assert!(old.unwrap_err().to_string().contains("shaders@0.3"));
+    }
+    let many: Vec<_> = (0..33).map(|i| value_entry(json!({"name": format!("e{i}")}))).collect();
+    assert!(values_manifest(json!(many)).is_err());
+}
+
+#[test]
+fn shader_values_prelude_declares_sc_value_for_overlays_only() {
+    let overlay = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..background(&[]) };
+    let source = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(sc_value(0u), sc_value(15u), sc_value(99u), 1.0), 1u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(sc_value(1u)); }";
+    let compiled = compile_with_frame(&overlay, source).unwrap();
+    assert!(compiled.wgsl.contains("fn sc_value(i: u32) -> f32"));
+    assert!(compile(&overlay, source).is_ok());
+    // The host's own function: a plugin cannot declare one with its name, and costs no loop budget.
+    let own = "fn sc_value(i: u32) -> f32 { return 1.0; } fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(0.0), 0u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(0.0); }";
+    assert!(compile_with_frame(&overlay, own).is_err());
+    // No other kind has it, with or without the frame values.
+    for (shader, source) in [
+        (background(&[]), "fn background(px: ScPixel) -> vec4<f32> { return vec4<f32>(sc_value(0u)); }"),
+        (tint_shader(), "fn tint(r: ScRegion) -> vec4<f32> { return vec4<f32>(sc_value(0u)); }"),
+        (panel(&[]), "fn panel(px: ScPanel) -> vec4<f32> { return vec4<f32>(sc_value(0u)); }"),
+        (screen_shader(), "fn screen(px: ScScreen) -> vec4<f32> { return vec4<f32>(sc_value(0u)); }"),
+    ] {
+        assert!(compile_with_frame(&shader, source).is_err(), "{:?}", shader.kind);
+        assert!(compile(&shader, source).is_err(), "{:?}", shader.kind);
+        assert!(!compile_with_frame(&shader, &source.replace("sc_value(0u)", "0.0")).unwrap().wgsl.contains("fn sc_value"));
+    }
+    assert!(compile_with_frame(&background(&[]), "fn background(px: ScPixel) -> vec4<f32> { return vec4<f32>(sc.sc_values[0]); }").is_err());
+}
+
+#[test]
+fn shader_values_uniform_offsets_keep_the_earlier_layouts() {
+    assert_eq!(FRAME_HOST_UNIFORM_BYTES, 576, "the sixteen values follow the edges, after the 0.2 layout and the 0.3 frame inputs");
+    let overlay = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..background(&[]) };
+    let source = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(sc_value(0u)), 1u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(0.0); }";
+    let compiled = compile_with_frame(&overlay, source).unwrap();
+    let module = naga::front::wgsl::parse_str(&compiled.wgsl).unwrap();
+    let (_, host) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("ScHost")).unwrap();
+    let naga::TypeInner::Struct { members, span } = &host.inner else { panic!("ScHost is a struct") };
+    let at = |name: &str| members.iter().find(|m| m.name.as_deref() == Some(name)).map(|m| m.offset);
+    assert_eq!((at("settings"), at("pointer"), at("sc_edges"), at("sc_edge_kinds"), at("sc_values")), (Some(144), Some(160), Some(192), Some(448), Some(512)));
+    assert_eq!(*span as usize, FRAME_HOST_UNIFORM_BYTES);
+    // The bytes: the first 160 are the caller's, and the values are at 512, in order.
+    let values = [1.0, -2.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0];
+    let frame = FrameValues { values, ..Default::default() };
+    let bytes = frame.uniforms(&[7; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
+    assert_eq!(bytes.len(), 576);
+    assert_eq!(&bytes[..160], &[7; 160]);
+    assert!(bytes[160..512].iter().all(|b| *b == 0), "the pointer, clicks, edges and kinds are where they were");
+    for (i, value) in values.iter().enumerate() {
+        assert_eq!(&bytes[512 + i * 4..516 + i * 4], &value.to_le_bytes(), "value {i}");
+    }
+    // Only finite numbers within a million are passed on.
+    let hostile = FrameValues { values: [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 2.0e9, -2.0e9, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.5], ..Default::default() };
+    let bytes = hostile.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
+    let read = |i: usize| f32::from_le_bytes(bytes[512 + i * 4..516 + i * 4].try_into().unwrap());
+    assert_eq!([read(0), read(1), read(2), read(3), read(4), read(5), read(7), read(15)], [0.0, 0.0, 0.0, 1.0e6, -1.0e6, 0.5, 1.0, 2.5]);
+    // Another kind is told none of them.
+    for kind in [ShaderKind::Background, ShaderKind::Tint, ShaderKind::Panel, ShaderKind::Screen] {
+        assert!(frame.uniforms(&[0; HOST_UNIFORM_BYTES], kind).unwrap()[512..].iter().all(|b| *b == 0), "{kind:?}");
+    }
+}
+
+#[test]
+fn shader_values_store_sets_adds_stamps_and_clamps() {
+    use super::values::ValueStore;
+    let store = ValueStore::default();
+    assert_eq!(store.get("cat"), [0.0; MAX_VALUES], "all start at 0");
+    assert_eq!(store.set("cat", 0, 2.5).unwrap(), 2.5);
+    assert_eq!(store.add("cat", 0, 1.0).unwrap(), 3.5);
+    assert_eq!(store.add("cat", 0, -0.5).unwrap(), 3.0);
+    store.set_clock(12.5);
+    assert_eq!(store.stamp("cat", 1).unwrap(), 12.5, "time puts the app's clock in the value");
+    store.set_clock(20.0);
+    assert_eq!(store.get("cat")[1], 12.5, "and keeps it");
+    // Clamped to plus or minus a million, by set and by add.
+    assert_eq!(store.set("cat", 2, 1.0e9).unwrap(), 1.0e6);
+    assert_eq!(store.set("cat", 2, -1.0e9).unwrap(), -1.0e6);
+    store.set("cat", 3, 999_999.0).unwrap();
+    assert_eq!(store.add("cat", 3, 5.0).unwrap(), 1.0e6);
+    assert_eq!(store.add("cat", 3, f64::MAX / 2.0).unwrap(), 1.0e6);
+    // A number that is not finite is refused and changes nothing.
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(store.set("cat", 0, bad).is_err());
+        assert!(store.add("cat", 0, bad).is_err());
+    }
+    store.set_clock(f32::NAN);
+    assert_eq!(store.stamp("cat", 4).unwrap(), 0.0, "a clock that is not a number reads 0");
+    assert_eq!(store.get("cat")[0], 3.0);
+    // Sixteen values, no more.
+    assert!(store.set("cat", MAX_VALUES, 1.0).is_err());
+    // Another plugin reads 0; a copy of the store is the same store; clearing takes them back.
+    assert_eq!(store.get("dog"), [0.0; MAX_VALUES]);
+    let copy = store.clone();
+    copy.set("dog", 0, 9.0).unwrap();
+    assert_eq!(store.get("dog")[0], 9.0);
+    assert_eq!(store.get("cat")[0], 3.0);
+    store.clear("cat");
+    assert_eq!(store.get("cat"), [0.0; MAX_VALUES]);
+    assert!(!store.any("cat") && store.any("dog"));
+    // A new session's store has nothing in it.
+    assert_eq!(ValueStore::default().get("dog"), [0.0; MAX_VALUES]);
 }

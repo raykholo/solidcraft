@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{HostError, Result, invalid, valid_id};
 
+pub mod values;
+pub use values::{MAX_VALUES, VALUE_LIMIT};
+
 pub const MAX_SHADERS: usize = 8;
 /// The largest shader source, in bytes.
 pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
@@ -643,7 +646,7 @@ fn bindings(module: &naga::Module) -> Vec<(u32, Resource)> {
 fn host_functions(kind: ShaderKind) -> &'static [&'static str] {
     match kind {
         ShaderKind::Background | ShaderKind::Tint => &["sc_encode"],
-        ShaderKind::Overlay => &["sc_encode", "sc_atlas_sample", "sc_edge"],
+        ShaderKind::Overlay => &["sc_encode", "sc_atlas_sample", "sc_edge", "sc_value"],
         ShaderKind::Panel => &["sc_linear", "sc_gamma", "sc_backdrop", "sc_blurred"],
         ShaderKind::Screen => &["sc_frame", "sc_frame_texel"],
     }
@@ -781,7 +784,7 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool, path: PlacePath) ->
     if frame {
         let pointer = if matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) { "pointer" } else { "sc_pointer_unused" };
         prelude = prelude
-            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,\n    activity: u32,\n    edge_count: u32,\n    sc_padding: vec2<u32>,\n    sc_edges: array<vec4<f32>, 16>,\n    sc_edge_kinds: array<vec4<u32>, 4>,"));
+            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,\n    activity: u32,\n    edge_count: u32,\n    sc_padding: vec2<u32>,\n    sc_edges: array<vec4<f32>, 16>,\n    sc_edge_kinds: array<vec4<u32>, 4>,\n    sc_values: array<vec4<f32>, 4>,"));
     }
     if frame && !matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) {
         prelude = prelude.replace("    activity:", "    sc_activity_unused:");
@@ -791,7 +794,8 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool, path: PlacePath) ->
         prelude = prelude
             .replace("    edge_count:", "    sc_edge_count_unused:")
             .replace("    sc_edges:", "    sc_edges_unused:")
-            .replace("    sc_edge_kinds:", "    sc_edge_kinds_unused:");
+            .replace("    sc_edge_kinds:", "    sc_edge_kinds_unused:")
+            .replace("    sc_values:", "    sc_values_unused:");
     }
     let (function, needs) = (shader.kind.function(), shader.kind.signature());
     let full = format!(
@@ -1018,8 +1022,9 @@ mod tests;
 /// Appended frame data follows the legacy 160 bytes: pointer (two floats), clicks (u32),
 /// reduced_motion (f32), activity and edge count (u32), then eight padding bytes, sixteen edge
 /// rectangles in points aligned at byte 192 and sixteen edge kinds (u32, four to a 16-byte row)
-/// at byte 448. Use (-1,-1) outside/unfocused. Never upload view inputs for other kinds.
-pub const FRAME_HOST_UNIFORM_BYTES: usize = 512;
+/// at byte 448, then the plugin's sixteen values (f32, four 16-byte rows) at byte 512. Use (-1,-1)
+/// outside/unfocused. Never upload view inputs for other kinds.
+pub const FRAME_HOST_UNIFORM_BYTES: usize = 576;
 
 /// The most host UI outlines (`sc_edge`) an overlay is told about.
 pub const MAX_EDGES: usize = 16;
@@ -1060,6 +1065,10 @@ struct ScEdge { rect: vec4<f32>, kind: u32, }
 fn sc_edge(i: u32) -> ScEdge {
     if i >= min(sc.edge_count, 16u) { return ScEdge(vec4<f32>(0.0), 0u); }
     return ScEdge(sc.sc_edges[i], sc.sc_edge_kinds[i / 4u][i % 4u]);
+}
+fn sc_value(i: u32) -> f32 {
+    if i >= 16u { return 0.0; }
+    return sc.sc_values[i / 4u][i % 4u];
 }
 ";
 
@@ -1144,6 +1153,8 @@ pub struct FrameValues {
     pub edge_kinds: [u32; MAX_EDGES],
     /// How many of `edges` are listed (at most [`MAX_EDGES`]); overlays only.
     pub edge_count: u32,
+    /// The plugin's values, in the order its manifest declares them (`sc_value`); overlays only.
+    pub values: [f32; MAX_VALUES],
 }
 
 impl FrameValues {
@@ -1176,6 +1187,10 @@ impl FrameValues {
         }
         for (index, edge_kind) in self.edge_kinds.into_iter().enumerate() {
             out.extend_from_slice(&(if index < listed { edge_kind.min(3) } else { 0 }).to_le_bytes());
+        }
+        for value in self.values {
+            let value = if kind == ShaderKind::Overlay && value.is_finite() { value.clamp(-VALUE_LIMIT, VALUE_LIMIT) } else { 0.0 };
+            out.extend_from_slice(&value.to_le_bytes());
         }
         Ok(out)
     }

@@ -1800,6 +1800,13 @@ fn open_entry_at(app: &mut SolveApp, p: usize, e: usize, source: Option<String>)
     if !shown(app, &plugin) {
         return;
     }
+    // A value entry (`shaders@0.3`) takes no options and opens nothing: it sets its value at once.
+    if plugin.value_entries.contains(&entry.name) {
+        if let Err(error) = app.run(&format!("{}.{}", plugin.id, entry.name), json!({})) {
+            app.set_status(error, true);
+        }
+        return;
+    }
     // The entry's dialog is already open on this design: it keeps its values, and stays where it
     // is. Another design's dialog for the same entry belongs to that design.
     let session = app.session.uid;

@@ -3247,6 +3247,7 @@ mod tests {
                 screen: None,
                 screen_shader: None,
                 screen_frames: false,
+                value_entries: Default::default(),
             }];
             h.app.plugin_menu.loaded = true;
             crate::plugin_menu::open_entry(&mut h.app, 0, 0);

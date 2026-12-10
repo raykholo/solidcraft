@@ -685,7 +685,8 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     solidcraft_ui_kit::overlay_edges::enable(painter.ctx(), None);
     let plugin = shader.split_once('/').map_or(shader.as_str(), |(id, _)| id).to_owned();
     if !crate::plugins::enabled(app, &plugin) {
-        // Its plugin was turned off or removed: it stops at once.
+        // Its plugin was turned off or removed: it stops at once, and what its commands set goes back to 0.
+        app.session.plugin_state.shader_values.clear(&plugin);
         retire(app);
         return;
     }
@@ -800,7 +801,11 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let target = sprites.iter().find(|s| s.show && s.clicks).map(|s| s.rect);
     app.plugin_shaders.overlay_input.riding.track(now, pointer, target);
     let key = (ctx.viewport_id(), app.viewport.scene_slot());
+    // The clock a `time` value entry stamps is the one `sc.time` counts, and the plugin's values
+    // reach only its own overlay shader (never plugin code).
+    app.session.plugin_state.shader_values.set_clock((now % 3600.0) as f32);
     let mut frame_values = crate::plugin_shaders::view_frame_values(app, &ctx, rect);
+    frame_values.values = app.session.plugin_state.shader_values.get(&plugin);
     let Some(active) = app.plugin_shaders.overlay.active.as_mut() else { return };
     // An overlay follows the pointer: it is drawn again while one is on, slower behind another window.
     ctx.request_repaint_after(std::time::Duration::from_millis(if focused { 33 } else { 100 }));
@@ -995,6 +1000,21 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
             .unwrap()
     }
 
+    /// The host's values as `uniforms` has them, with the plugin's `values` after the edges.
+    fn uniforms_valued(values: [f32; shader::MAX_VALUES]) -> Vec<u8> {
+        let tokens = solidcraft_theme::Tokens::get();
+        let legacy = crate::plugin_shaders::host_uniforms(
+            [64, 64],
+            0.0,
+            1.0,
+            &solidcraft_viewport::Camera::default(),
+            &tokens,
+            (0.0, [0.0, 0.0]),
+            [0.0; shader::MAX_SETTINGS],
+        );
+        shader::FrameValues { pointer: [-1.0; 2], values, ..Default::default() }.uniforms(&legacy, ShaderKind::Overlay).unwrap()
+    }
+
     /// The placement's readback, once it lands. The tests share one device, so another test's
     /// poll may run this one's callback: poll until the flag is set, not once.
     fn wait(device: &wgpu::Device, gpu: &Gpu, flight: &Arc<Mutex<Option<bool>>>) -> Option<Vec<Sprite>> {
@@ -1063,6 +1083,28 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
             let (sprites, idle) = read.expect("read back").expect("readable");
             assert_eq!(sprites.len(), 1, "the idle answer is not a sprite");
             assert_eq!(idle, expected);
+        }
+    }
+
+    /// `sc_value(i)` is the plugin's i-th value on the GPU: the shader places its sprite by two of them,
+    /// and reads 0 for a place past the sixteenth.
+    #[test]
+    fn plugin_overlay_reads_its_values_in_declared_order() {
+        let Some((_, device, queue)) = crate::gpu::offscreen_device() else { return };
+        let source = DOT.replace("vec4<f32>(10.0, 20.0, 30.0, 40.0)", "vec4<f32>(sc_value(0u), sc_value(15u) + sc_value(1u), 30.0 + sc_value(16u), 40.0 + sc_value(99u))");
+        let mut gpu = build(&device, &queue, &loaded(&source)).unwrap();
+        let texture = target(&device);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        for (values, expect) in [
+            ([0.0; shader::MAX_VALUES], [0.0, 0.0, 30.0, 40.0]),
+            ([5.0, 6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5], [5.0, 6.5, 30.0, 40.0]),
+            ([1.0e9, -1.0e9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [1.0e6, -1.0e6, 30.0, 40.0]),
+            ([f32::NAN, f32::INFINITY, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 30.0, 40.0]),
+        ] {
+            let flight = frame(&device, &queue, &mut gpu, &view, &uniforms_valued(values), &[], [64.0, 64.0], false, true).expect("a placement started");
+            let placed = wait(&device, &gpu, &flight).unwrap();
+            assert_eq!(placed.len(), 1);
+            assert_eq!(placed[0].rect, expect, "{values:?}");
         }
     }
 
@@ -1219,6 +1261,48 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
             vec![Sprite { rect: [1.0, 2.0, 3.0, 4.0], show: true, clicks: false }, Sprite { rect: [5.0, 6.0, 7.0, 8.0], show: false, clicks: true }]
         );
         assert_eq!(&sprite_draw([1.0, 2.0, 3.0, 4.0], 2)[16..20], &2_u32.to_le_bytes());
+    }
+
+    /// A value entry in a menu or on the ribbon sets its value at once: no dialog, no edit, no
+    /// changed design, and nothing in undo; a plugin turned off is not run.
+    #[test]
+    fn plugin_overlay_value_entry_sets_its_value_without_opening_anything() {
+        let mut h = crate::scenario::Harness::new();
+        let root = h.dir.join("value-plugins");
+        let dir = root.join("cat");
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({"id":"cat","name":"Cat","version":"1.0.0","capabilities":["shaders@0.3"],
+            "shaders":[{"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1}],
+            "values":[{"id":"treats"}],
+            "entries":[{"name":"treat","kind":"value","label":"Give a treat","value":"treats","op":"add","by":2,
+                "slots":[{"kind":"menu","name":"Cat"}]}]});
+        std::fs::write(dir.join("plugin.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        std::fs::write(dir.join("cat.wgsl"), DOT).unwrap();
+        h.app.session.plugin_state.plugins_dir = Some(root);
+        crate::plugin_menu::refresh(&mut h.app);
+        let p = h.app.plugin_menu.listed.iter().position(|p| p.id == "cat").expect("the plugin is listed");
+        let plugin = h.app.plugin_menu.listed[p].clone();
+        assert!(plugin.value_entries.contains("treat"));
+        let e = plugin.entries.iter().position(|entry| entry.name == "treat").expect("its value entry is listed as an entry");
+        assert_eq!(plugin.entries[e].effect, solidcraft_engine::plugin::Effect::Read);
+        let before = (h.app.session.undo.len(), h.app.session.revision, h.app.session.is_dirty());
+        let values = |h: &crate::scenario::Harness| h.app.session.plugin_state.shader_values.get("cat");
+
+        crate::plugin_menu::open_entry(&mut h.app, p, e);
+        crate::plugin_menu::open_entry(&mut h.app, p, e);
+        assert_eq!(values(&h)[0], 4.0);
+        assert!(h.app.plugin_menu.dialogs.is_empty() && h.app.dialog.is_none(), "nothing opens");
+        assert_eq!((h.app.session.undo.len(), h.app.session.revision, h.app.session.is_dirty()), before, "it is not an edit");
+        // The shader's own frame reads them; another plugin's reads 0.
+        assert_eq!(h.app.session.plugin_state.shader_values.get("dog"), [0.0; shader::MAX_VALUES]);
+
+        // Turned off, the entry does nothing; its values go back to 0 when it is turned on again.
+        h.app.preferences.disabled_plugins.insert("cat".into());
+        crate::plugin_menu::open_entry(&mut h.app, p, e);
+        assert_eq!(values(&h)[0], 4.0);
+        h.app.session.plugin_state.shader_values.clear("cat");
+        h.app.preferences.disabled_plugins.remove("cat");
+        assert_eq!(values(&h), [0.0; shader::MAX_VALUES]);
     }
 
     /// With no overlay chosen nothing is loaded, drawn or kept, and no click target is offered.
