@@ -3546,6 +3546,25 @@ pub fn certify_regular_on(
             && (inside || face.contains(um, vm))
         {
             // a point of the face where the offset folds, proved
+            eprintln!("DIAG24642 fold uv=({um:?},{vm:?}) patch={range:?} inside={inside} contains={} examined={examined}", face.contains(um, vm));
+            if let Some(n) = net.as_ref() {
+                for (u, v) in [
+                    (u0, v0),
+                    (um, v0),
+                    (u1, v0),
+                    (u0, vm),
+                    (um, vm),
+                    (u1, vm),
+                    (u0, v1),
+                    (um, v1),
+                    (u1, v1),
+                ] {
+                    eprintln!(
+                        "DIAG24642 neighborhood uv=({u:?},{v:?}) xyz={:?}",
+                        surface_point(n, u, v)
+                    );
+                }
+            }
             fold = Some([um, vm]);
             break;
         }
@@ -3693,6 +3712,9 @@ fn proved_fold(net: &Nurbs, d: f64, u: f64, v: f64) -> bool {
     let k = l * nn - m * m;
     let di = Ivl::from(d);
     let q = x2 * x2 - di * x2.sqrt() * h + di * di * k;
+    if q.hi < 0.0 {
+        eprintln!("DIAG24642 witness uv=({u:?},{v:?}) d={d:?} normal_squared=[{:?},{:?}] determinant=[{:?},{:?}]", x2.lo, x2.hi, q.lo, q.hi);
+    }
     q.hi < 0.0
 }
 

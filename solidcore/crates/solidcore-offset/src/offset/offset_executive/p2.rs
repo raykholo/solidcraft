@@ -397,6 +397,14 @@ fn prove_offset_neither_collapses_nor_folds(
             .into_error());
         }
     }
+    eprintln!(
+        "DIAG24642 face={face:?} kind={:?} definition={} fitted={} degrees={:?} net_size={:?} uv_box={uv_box:?} distance={distance} least={least:?}",
+        std::mem::discriminant(offset.base_surface().kind()),
+        offset.base_surface().procedural_definition().is_some(),
+        offset.base_surface().net_is_fitted(),
+        base.degrees(),
+        (base.n(), base.m())
+    );
     match face_regularity(kernel, original, face, base, distance, uv_box, least)? {
         Regularity::Regular => Ok(()),
         Regularity::Folds { largest, at } => Err(Failure::new(
