@@ -10,11 +10,15 @@ jobs:
       matrix:
         include:
           - which: branch
-            ref: bb396e8bbbc6aa361ac25eaaeda50814c90846f4
+            repo: raykholo/solidcraft
+            ref: 92b0f8fb4713916e20da1cb5369075ca5d9f758a
+          - which: main
+            repo: tangency-labs/solidcraft
+            ref: 812d906c92d1dab25ab20a6b7855e2059c7a55ca
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: raykholo/solidcraft
+          repository: ${{ matrix.repo }}
           ref: ${{ matrix.ref }}
       - uses: dtolnay/rust-toolchain@1.99.1
       - run: scripts/ci/build-jobs.sh
@@ -22,7 +26,7 @@ jobs:
       - run: ./target/release/solidcraft-cli --version && echo "${{ matrix.ref }}" > target/release/SOURCE_COMMIT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: solidcraft-stp-${{ matrix.which }}-linux
+          name: solidcraft-27935-${{ matrix.which }}-linux
           path: |
             target/release/solidcraft-cli
             target/release/SOURCE_COMMIT
