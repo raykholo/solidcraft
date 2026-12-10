@@ -1722,6 +1722,9 @@ fn restore_preferences(app: &mut SolveApp, stored_ui: Option<&str>, saved_graphi
     if let Some(p) = stored_ui.filter(|_| !safe_mode) {
         app.load_prefs(p);
     }
+    // The cat edition's navigator is the cat tree until the person chooses another one.
+    #[cfg(feature = "cat")]
+    solidcraft_ui_egui::cat_tree::apply_default(app);
     // Even safe mode edits the real graphics.json. Keep its choices in Preferences so an
     // anti-aliasing change cannot erase them; safe mode's renderer still uses its own defaults.
     restore_graphics_preferences(app, saved_graphics);
