@@ -9205,3 +9205,26 @@ fn a_pattern_of_a_first_placement_with_a_turned_component_active_copies_along_th
         }
     }
 }
+
+/// Command-built fins share only the Z-axis edge: area 10*1/2, height 2.
+#[test]
+fn diag_edge_contact_circular_combine() {
+    for join in [true, false] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane":"XY", "name":"Fin"}));
+        run(&mut s, "sketch.line", json!({"points":[[0,0],[10,0],[10,1]],"closed":true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch":"Fin","distance":2,"operation":"new","body_name":"Fin"}));
+        eprintln!("DIAG25484 pattern.begin join={join} expected_copies=16 expected_volume=160");
+        run(&mut s, "solid.pattern.circular", json!({"bodies":["Fin"],"axis":"Z","count":16,"join":join}));
+        eprintln!("DIAG25484 pattern.end bodies={}", s.model.state().bodies.len());
+        if !join {
+            let names: Vec<String> = s.model.state().bodies.iter().map(|b| b.name.clone()).collect();
+            eprintln!("DIAG25484 combine.begin");
+            run(&mut s, "solid.combine", json!({"target":names[0],"tools":names[1..],"operation":"join"}));
+            eprintln!("DIAG25484 combine.end bodies={}", s.model.state().bodies.len());
+        }
+        assert_eq!(s.model.state().bodies.len(), 16);
+        assert!(rel(volume(&mut s), 160.0) < 1e-6);
+    }
+}

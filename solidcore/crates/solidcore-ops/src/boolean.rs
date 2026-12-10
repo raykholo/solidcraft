@@ -587,7 +587,14 @@ fn union_step(
         Apart::United(r) => *r,
         Apart::NotProved(a, b) => {
             booleans.store(true, Ordering::Relaxed);
-            sm::boolean_union_constrained(k, *a, *b)?
+            eprintln!("DIAG25484 union_step.boolean.begin");
+            let r = sm::boolean_union_constrained(k, *a, *b)?;
+            eprintln!(
+                "DIAG25484 union_step.boolean.end booleans={} face_pairs={}",
+                k.work_counters.booleans(),
+                k.work_counters.face_pairs()
+            );
+            r
         }
     };
     after_boolean(k, &mut r)?;

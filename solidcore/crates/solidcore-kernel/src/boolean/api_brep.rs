@@ -1494,7 +1494,16 @@ fn union_two_breps_serial(k: &mut Kernel, mut a: Brep, mut b: Brep) -> Result<Br
     crate::boolean::operand_tolerances::matched_tolerances(k, &mut a, &mut b)?;
     let mut brep = match union_if_apart(k, a, b)? {
         Apart::United(r) => *r,
-        Apart::NotProved(ba, bb) => boolean(k, *ba, *bb, BooleanOperation::Union)?.result,
+        Apart::NotProved(ba, bb) => {
+            eprintln!("DIAG25484 serial.boolean.begin");
+            let r = boolean(k, *ba, *bb, BooleanOperation::Union)?.result;
+            eprintln!(
+                "DIAG25484 serial.boolean.end booleans={} face_pairs={}",
+                k.work_counters.booleans(),
+                k.work_counters.face_pairs()
+            );
+            r
+        }
     };
     let _ = crate::topology::brep::validation::update_tolerances_after_boolean(k, &mut brep)?;
     Ok(brep)

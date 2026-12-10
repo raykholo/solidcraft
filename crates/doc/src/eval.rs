@@ -13975,6 +13975,7 @@ fn join(state: &mut ModelState, tools: Vec<Traced>, target_idx: &[usize]) -> Res
 /// are; groups that touch nothing stay in the joined body, which keeps its name. How
 /// the pieces split off touched, when any were (a sheet metal or mesh body keeps its pieces).
 fn separate_touching(state: &mut ModelState, name: &str) -> Result<Option<KeptSeparate>> {
+    eprintln!("DIAG25484 separate.begin");
     let Some(i) = state.bodies.iter().position(|b| b.name == name) else { return Ok(None) };
     let Some(mb) = state.bodies.get(i).filter(|b| !b.body.is_mesh() && !state.surface_sheets.iter().any(|s| s.body == name)) else { return Ok(None) };
     let n = mb.body.material_region_count();
@@ -13983,6 +13984,7 @@ fn separate_touching(state: &mut ModelState, name: &str) -> Result<Option<KeptSe
     }
     // Pieces sharing a face are one solid: each group is listed under its least piece.
     let contacts = mb.body.region_contacts()?;
+    eprintln!("DIAG25484 separate.contacts regions={} contacts={}", n, contacts.len());
     let mut root: Vec<usize> = (0..n).collect();
     let find = |root: &[usize], mut k: usize| {
         while let Some(&r) = root.get(k).filter(|&&r| r != k) {

@@ -78,9 +78,16 @@ pub fn union_if_apart(k: &mut Kernel, mut a: Brep, mut b: Brep) -> Result<Apart>
     k.check_cancelled(OP)?;
     crate::boolean::api_brep::glue_self_touching_edges(k, &mut a)?;
     crate::boolean::api_brep::glue_self_touching_edges(k, &mut b)?;
+    eprintln!(
+        "DIAG25484 apart.begin faces={},{}",
+        a.face_list().len(),
+        b.face_list().len()
+    );
     if !proved_apart(k, &a, &b)? {
+        eprintln!("DIAG25484 apart.not_proved");
         return Ok(Apart::NotProved(Box::new(a), Box::new(b)));
     }
+    eprintln!("DIAG25484 apart.proved");
     k.work_counters.add_apart_union();
     side_by_side(k, &mut a, &b)?;
     Ok(Apart::United(Box::new(a)))
