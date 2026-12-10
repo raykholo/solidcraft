@@ -4817,3 +4817,67 @@ fn cutting_revolved_band_with_debossed_pocket_chamfer_meeting_rim() {
         assert!((m.centroid.z - 7.0).abs() < 1e-6, "chamfer={chamfer} Band centroid not centered at z = 7: {:?}", m.centroid);
     }
 }
+
+/// Four cubic Bezier spans meet with matching tangents. In the first quadrant,
+/// x/R = 1 - 3t²/2 + t³/2 and y/R = 3t/2 - t³/2; integrating x dy round
+/// the outline gives area 61R²/20. The pocket is wholly inside the outline.
+#[test]
+fn spline_edge_pocket_in_a_tangent_outline_has_analytic_volume() {
+    let mut s = crate::session();
+    exec(&mut s, "sketch.create", json!({"plane": "XY", "name": "Outline"}));
+    for points in [
+        [[50, 0], [50, 25], [25, 50], [0, 50]],
+        [[0, 50], [-25, 50], [-50, 25], [-50, 0]],
+        [[-50, 0], [-50, -25], [-25, -50], [0, -50]],
+        [[0, -50], [25, -50], [50, -25], [50, 0]],
+    ] {
+        exec(&mut s, "sketch.spline.control_point", json!({"points": points}));
+    }
+    exec(&mut s, "sketch.finish", json!({}));
+    exec(&mut s, "solid.extrude", json!({"distance": 1, "operation": "new", "body_name": "Body1"}));
+    blind_cut(&mut s, "Pocket", (49.87499, 0.0, 0.5), 0.125, 0.5);
+    let state = s.model.state();
+    assert_eq!(state.bodies.len(), 1);
+    let body = &state.body("Body1").unwrap().body;
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    assert_eq!(body.shell_count(), 1);
+    let expected = 61.0 / 20.0 * 50.0 * 50.0 - std::f64::consts::PI * 0.015625 * 0.5;
+    let measured = volume(&s, "Body1");
+    assert!((measured - expected).abs() < 1e-8 * expected, "{measured} expected {expected}");
+}
+
+/// Four cubic Bezier spans meet with matching tangents. In the first quadrant,
+/// x/R = 1 - 3t²/2 + t³/2 and y/R = 3t/2 - t³/2; integrating x dy round
+/// the outline gives area 61R²/20. A shear makes the pocket cross the wall near the vertex.
+#[test]
+fn spline_edge_pocket_across_a_tangent_spline_wall_has_bounded_volume() {
+    let mut s = crate::session();
+    exec(&mut s, "sketch.create", json!({"plane": "XY", "name": "Outline"}));
+    for points in [
+        [[50, 0], [50, 25], [25, 50], [0, 50]],
+        [[0, 50], [-25, 50], [-50, 25], [-50, 0]],
+        [[-50, 0], [-50, -25], [-25, -50], [0, -50]],
+        [[0, -50], [25, -50], [50, -25], [50, 0]],
+    ] {
+        exec(&mut s, "sketch.spline.control_point", json!({"points": points.map(|[x, y]| [x - y, y])}));
+    }
+    exec(&mut s, "sketch.finish", json!({}));
+    exec(&mut s, "solid.extrude", json!({"distance": 1, "operation": "new", "body_name": "Body1"}));
+    blind_cut(&mut s, "Pocket", (49.87499, 0.0, 0.5), 0.125, 0.5);
+    let state = s.model.state();
+    assert_eq!(state.bodies.len(), 1);
+    let body = &state.body("Body1").unwrap().body;
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    assert_eq!(body.shell_count(), 1);
+    // The shear has determinant one. Near the vertex the spline's X coordinate
+    // differs from its tangent by at most 75*(0.125/50)^2 = 0.00046875 mm.
+    // The circle/tangent segment therefore overestimates removed volume by at
+    // most 2*r*0.00046875/sqrt(2)*depth < 0.000042 mm³.
+    let r = 0.125;
+    let d = 0.12501 / 2.0_f64.sqrt();
+    let outside = r * r * (d / r).det_acos() - d * (r * r - d * d).sqrt();
+    let tangent_removed = (std::f64::consts::PI * r * r - outside) * 0.5;
+    let expected = 61.0 / 20.0 * 50.0 * 50.0 - tangent_removed + 0.000021;
+    let measured = volume(&s, "Body1");
+    assert!((measured - expected).abs() < 0.0001, "{measured} expected {expected}");
+}
