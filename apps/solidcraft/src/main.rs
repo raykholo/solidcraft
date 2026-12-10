@@ -1686,7 +1686,20 @@ impl solidcraft_ui_egui::agent_chat::backend::Secrets for Keychain {
 /// The per-user settings folder: eframe's storage (`app.ron`) and the anti-aliasing preference.
 fn settings_dir() -> Result<Option<std::path::PathBuf>, String> {
     let selected = std::env::var_os("SOLIDCRAFT_SETTINGS_DIR");
-    startup::settings_directory(selected.as_deref(), eframe::storage_dir("SolidCraft"))
+    startup::settings_directory(selected.as_deref(), edition_settings_dir())
+}
+
+fn edition_settings_dir() -> Option<std::path::PathBuf> {
+    eframe::storage_dir(solidcraft_ui_egui::edition::NAME)
+}
+
+#[cfg(all(test, feature = "solidcat"))]
+#[test]
+fn solidcat_settings_do_not_use_the_stock_profile() {
+    assert_eq!(edition_settings_dir(), eframe::storage_dir("SolidCat"));
+    if let Some(own) = edition_settings_dir() {
+        assert_ne!(Some(own), eframe::storage_dir("SolidCraft"));
+    }
 }
 
 /// The anti-aliasing preference, kept next to eframe's storage (it is needed before the
@@ -1700,6 +1713,9 @@ fn graphics_path() -> Option<std::path::PathBuf> {
 /// kept everything under an old app id's `~/.var/app` folder; those copies come first, newest
 /// first. The old folders are never changed.
 fn adopt_legacy_settings() {
+    if solidcraft_ui_egui::edition::SOLIDCAT {
+        return;
+    }
     let Some(current) = settings_dir().ok().flatten() else { return };
     if let Err(e) = adopt_settings(&current, &solidcraft_engine::io::legacy_flatpak_paths(&current)) {
         log::warn!("settings: could not copy the previous release's settings into {}: {e}", current.display());

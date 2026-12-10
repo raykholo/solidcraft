@@ -15,6 +15,9 @@ pub const DEFAULT_APP: &str = "solidcraft";
 
 /// The server to talk to: [`SERVER`], or `SOLIDCRAFT_TICKETS_URL` on the desktop (a test server).
 pub fn server() -> String {
+    if crate::edition::SOLIDCAT {
+        return String::new();
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if let Ok(url) = std::env::var("SOLIDCRAFT_TICKETS_URL")
         && allowed_url(&url)
@@ -64,7 +67,7 @@ fn local(host: &str) -> bool {
 
 /// Whether the app may send a request to `url`: HTTPS, or plain HTTP to this computer only.
 pub fn allowed_url(url: &str) -> bool {
-    origin(url).is_some_and(|o| o.scheme == "https" || local(&o.host))
+    !crate::edition::SOLIDCAT && origin(url).is_some_and(|o| o.scheme == "https" || local(&o.host))
 }
 
 /// Whether `url` is a page of the ticket server itself under `path` (a page the app opens in the
@@ -77,6 +80,9 @@ pub fn on_server(url: &str, path: &str) -> bool {
 }
 
 fn request(method: &'static str, path: &str, token: Option<&str>, body: Option<Value>) -> Request {
+    if crate::edition::SOLIDCAT {
+        return Request { method, url: String::new(), headers: Vec::new(), body: None, timeout_s: 0 };
+    }
     let mut headers = vec![("Accept".to_string(), "application/json".to_string())];
     if let Some(token) = token {
         headers.push(("Authorization".into(), format!("Bearer {token}")));
@@ -240,6 +246,9 @@ pub fn parse_upload(v: &Value) -> Result<Upload, Failure> {
 /// Part `n` (from 1) of an upload: `bytes` is that part of the file.
 pub fn upload_part(token: &str, upload: &str, n: usize, bytes: &[u8]) -> Request {
     let mut r = request("PUT", &format!("/api/uploads/{upload}/parts/{n}"), Some(token), None);
+    if crate::edition::SOLIDCAT {
+        return r;
+    }
     r.headers.push(("Content-Type".into(), "application/octet-stream".into()));
     r.body = Some(bytes.to_vec());
     r.timeout_s = 600;

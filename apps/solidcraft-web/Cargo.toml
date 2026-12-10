@@ -37,7 +37,7 @@ mesh-convert = ["solidcraft-engine/mesh-convert"]
 cadir = ["solidcraft-engine/cadir"]
 # The cat edition (see `solidcraft-ui-egui`'s `cat`), and SolidCat, which is that edition by name.
 cat = ["solidcraft-ui-egui/cat"]
-solidcat = ["cat", "solidcraft-ui-egui/solidcat"]
+solidcat = ["cat", "solidcraft-ui-egui/solidcat", "eframe/solidcat"]
 
 [dependencies]
 solidcraft-engine = { workspace = true }

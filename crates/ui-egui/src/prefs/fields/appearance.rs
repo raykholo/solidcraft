@@ -23,7 +23,6 @@ macro_rules! appearance_preferences {
             /// built-in one (`gruvbox-dark`, …) or one of `custom_themes` (#2255).
             theme: String = crate::edition::DEFAULT_THEME.into(), PAGE_APPEARANCE;
             /// Theme used when the operating system is light; unknown ids resolve to Light.
-            cat_energy: String = "calm".into(), PAGE_APPEARANCE;
             theme_day: String = crate::edition::DEFAULT_THEME_DAY.into(), PAGE_APPEARANCE;
             /// Desktop: a `solidcraft-theme/1` file another tool writes, followed as the theme and
             /// reloaded when it changes (#7573). Empty (the default): no file is followed.

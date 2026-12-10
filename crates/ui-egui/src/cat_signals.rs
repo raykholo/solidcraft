@@ -175,7 +175,12 @@ pub fn current(app: &SolveApp) -> [f32; SLOTS] {
 /// The single visual energy value shared by the overlay and sketch label paint.
 pub fn effective_energy(app: &crate::SolveApp) -> f32 {
     let reduced = app.panel_runtime().is_some_and(|r| r.environment().motion == crate::panel_runtime::Motion::Reduced);
-    energy(&app.preferences.cat_energy, &app.preferences.theme, reduced)
+    let theme = if app.preferences.theme == "system" {
+        if app.ui.dark { &app.preferences.theme_night } else { &app.preferences.theme_day }
+    } else {
+        &app.preferences.theme
+    };
+    energy(&app.preferences.cat_energy, theme, reduced)
 }
 
 pub fn energy(setting: &str, theme: &str, reduced: bool) -> f32 {

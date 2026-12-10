@@ -1,21 +1,279 @@
 {
-  "format": "solidcraft-theme/1",
-  "name": "SolidCat, soft peach",
+  "order": 271,
+  "provenance": "SolidCat day background palette.",
   "base": "light",
   "colors": {
+    "accent": "#b4520f",
+    "accent_soft": "#F8D8BC",
+    "agent_busy": "#A4470A",
+    "agent_ok": "#257231",
+    "app_bar": "#F2E7DA",
+    "app_bar_hover": "#14110d14",
+    "app_bar_hover_button": "#14110d18",
+    "app_bar_hover_strong": "#14110d22",
+    "app_bar_hover_subtle": "#14110d0c",
+    "app_bar_icon": [
+      "#423e36",
+      "#b7b1a7",
+      "#E8792B"
+    ],
+    "app_bar_separator": "#9A8268",
+    "app_bar_tab_active": "#FBF6F0",
+    "app_bar_text": "#2A1C10",
+    "axis_x": "#c71529",
+    "axis_y": "#257231",
+    "axis_z": "#015ba6",
+    "bend_down": "#705e91",
+    "bend_up": "#257231",
+    "body": "#c8c0b3",
+    "body_edge": "#423e36",
+    "isoparm": "#857f75",
+    "body_selected": "#e2967a",
+    "border": "#9A8268",
+    "box_crossing": "#257231",
+    "box_window": "#A4470A",
+    "chip": "#E8792B",
+    "construction_geom": "#7d6535",
+    "construction_plane": "#7d653540",
+    "continuity": [
+      "#257231",
+      "#015ba6",
+      "#c08a1a",
+      "#b14578"
+    ],
+    "control_border": "#9A8268",
+    "control_fill": "#fdfaf3",
+    "navigator_border": "#9A8268",
+    "navigator_face": "#fdfaf3",
+    "navigator_hover": "#dcd3c2",
+    "navigator_text": "#2A1C10",
+    "dialog_bg": "#faf7f1",
+    "dialog_body": "#FBF6F0",
+    "dialog_border": "#9A8268",
+    "dialog_footer": "#f4eee3",
+    "dialog_label": "#423e36",
+    "dialog_rule": "#e0d8c9",
+    "dimension": "#006a70",
+    "dimension_driven": "#4a8688",
+    "error": "#c71529",
+    "field": "#FFFBF6",
+    "form_accent": "#A4470A",
+    "form_dim": "#6E5A49",
+    "form_error": "#c71529",
+    "form_error_fill": "#f4e0de",
+    "form_fill": "#A4470A",
+    "form_ink": "#2A1C10",
+    "form_primary": "#A4470A",
+    "form_soft": "#e4e0e5",
+    "form_success": "#257231",
+    "form_success_fill": "#e4e9df",
+    "form_tab_ink": "#A4470A",
+    "gizmo": [
+      "#b00018",
+      "#096125",
+      "#004c9b"
+    ],
+    "glyph_bg": "#fdfaf3",
+    "glyph_edge": "#dcd3c2",
+    "glyph_text": "#A4470A",
+    "grid": "#f3ecdf",
+    "grid_major": "#e6dfd3",
+    "heading_bg": "#f2e9db",
+    "hover": "#EBDCCB",
+    "hover_edge": "#14110d",
+    "hover_edge_halo": "#fefdfb",
+    "hover_profile": "#14110d22",
+    "hover_profile_edge": "#423e36",
+    "icon": "#423e36",
+    "icon_fill": "#dcd3c2",
+    "icons.access": [
+      "#257231",
+      "#c71529"
+    ],
+    "icons.agent": "#A4470A",
+    "icons.axes": [
+      "#c71529",
+      "#257231",
+      "#015ba6"
+    ],
+    "icons.curvature": [
+      "#015ba6",
+      "#257231",
+      "#c71529"
+    ],
+    "icons.draft": [
+      "#257231",
+      "#e6af2b"
+    ],
+    "icons.floor": "#726a5d",
+    "icons.fold": "#938b7c",
+    "icons.folder": "#c9a96a",
+    "icons.glint": "#ffffffa0",
+    "icons.highlight": "#fefdfb",
+    "icons.interference": "#c71529",
+    "icons.marker_halo": "#14110d96",
+    "icons.paint": [
+      "#c71529",
+      "#015ba6",
+      "#e6af2b"
+    ],
+    "icons.plane": "#e3cf9f",
+    "icons.sheet": "#b9cde2",
+    "icons.sheet_2": "#a5bfd9",
+    "icons.sheet_light": "#f1e9da",
+    "icons.sheet_line": "#A4470A",
+    "icons.sky": "#b9cde2",
+    "icons.stripe": "#14110d",
+    "icons.warning": "#e6af2b",
+    "interference": "#c71529",
+    "logo": [
+      "#d0704b",
+      "#E8792B",
+      "#92411f"
+    ],
+    "manipulator": "#A4470A",
+    "mesh_accent": "#7e6900",
+    "mesh_fill": "#7e6900",
+    "mesh_ink": "#6b5903",
+    "mesh_soft": "#e7e3d8",
+    "on_accent": "#1E1107",
+    "origin_plane": "#726a5d38",
+    "origin_plane_edge": "#726a5dc8",
+    "origin_plane_hover": "#A4470A70",
+    "origin_point": "#423e36",
+    "overlay": "#fefdfbeb",
     "panel": "#fde3c6",
-    "viewport_top": "#fff2e3",
-    "viewport_bottom": "#f8c592",
+    "panel_header": "#F2E7DA",
+    "preview_add": "#A4470A",
+    "preview_cut": "#c715296e",
+    "preview_new": "#e6af2b",
+    "preview_sketch": "#2d713b",
+    "profile_fill": "#A4470A14",
+    "render_accent": "#ac1f6a",
+    "render_fill": "#ac1f6a",
+    "render_ink": "#ac1f6a",
+    "render_soft": "#eadedf",
+    "rubber_band": "#A4470A",
+    "section_cap": "#7d6535",
+    "sel_edge": "#E8792B",
+    "sel_edge_rim": "#e8a98b",
+    "sel_face": "#d4714c",
+    "sel_profile": "#E8792Ba0",
+    "sel_profile_edge": "#E8792B",
+    "sel_vertex": "#E8792B",
+    "selected_bg": "#F8D8BC",
+    "selected_ink": "#2A1C10",
+    "sheet_fill": "#A4470A",
+    "sheet_ink": "#A4470A",
+    "sheet_soft": "#dee2e3",
+    "sketch": "#A4470A",
+    "sketch_accent": "#2d713b",
+    "sketch_group": "#5844bc",
+    "sketch_centerline": "#423e36",
+    "sketch_construction": "#7d6535",
+    "sketch_fixed": "#14110d",
+    "sketch_ink": "#2d713b",
+    "sketch_locked": "#257231",
+    "sketch_lost": "#c71529",
+    "sketch_point": "#14110d",
+    "sketch_point_free": "#A4470A",
+    "sketch_projected": "#705e91",
+    "sketch_soft": "#e1e3dc",
+    "subheading_bg": "#f4eee3",
+    "surface_accent": "#7d6535",
+    "surface_fill": "#7d6535",
+    "surface_ink": "#6a562e",
+    "surface_soft": "#e7e3db",
+    "tab_on_fill_dark": "#14110d",
     "text": "#3a2210",
-    "accent": "#b4520f"
+    "text_dim": "#6E5A49",
+    "timeline": "#f4eee3",
+    "timeline_item": "#fdfaf3",
+    "timeline_item_error": "#f2c5c8",
+    "timeline_marker": "#E8792B",
+    "toolbar": "#F2E7DA",
+    "triad": [
+      "#c71529",
+      "#257231",
+      "#015ba6"
+    ],
+    "viewport_bottom": "#f8c592",
+    "viewport_top": "#fff2e3",
+    "warning": "#956000"
   },
+  "format": "solidcraft-theme/1",
+  "name": "SolidCat, soft peach",
   "radii": {
-    "radius_sm": 5,
-    "radius_md": 8,
-    "radius_lg": 10,
-    "radius_xl": 12,
-    "control_radius": 8,
-    "sketch_mode_radius": 8
+    "radius_sm": 6,
+    "radius_md": 9,
+    "radius_lg": 13,
+    "radius_xl": 18,
+    "control_radius": 9,
+    "sketch_mode_radius": 10
   },
-  "provenance": "SolidCat day background palette."
+  "borders": {
+    "primary": {
+      "width": 1,
+      "color": "#9A8268"
+    },
+    "secondary": {
+      "width": 1,
+      "color": "#9A8268"
+    },
+    "tertiary": {
+      "width": 1,
+      "color": "#9A8268"
+    },
+    "container": {
+      "width": 1,
+      "color": "#9A8268"
+    },
+    "control": {
+      "width": 1,
+      "color": "#9A8268"
+    }
+  },
+  "icon_palette": {
+    "ink": "#2a251f",
+    "line": "#4b4338",
+    "passive-1": "#e6e0d4",
+    "passive-2": "#b9b0a0",
+    "passive-3": "#8a8272",
+    "guide": "#7a7263",
+    "solid": [
+      "#F8D8BC",
+      "#E8792B",
+      "#92411F"
+    ],
+    "surface": [
+      "#fde3c4",
+      "#daa662",
+      "#a06f28"
+    ],
+    "mesh": [
+      "#fee7a2",
+      "#d1ad37",
+      "#937717"
+    ],
+    "form": [
+      "#ede2ff",
+      "#c39afc",
+      "#8b62bf"
+    ],
+    "sketch": [
+      "#b1fdc5",
+      "#72c78b",
+      "#388e56"
+    ],
+    "constraint": [
+      "#fee0dd",
+      "#f98e87",
+      "#d73339"
+    ],
+    "construction": [
+      "#fde3c4",
+      "#daa662",
+      "#a06f28"
+    ]
+  }
 }

@@ -40,42 +40,46 @@ pub struct Link {
     pub pref: &'static str,
 }
 
-pub const LINKS: &[Link] = &[
-    Link {
-        id: "kofi",
-        url: KOFI_URL,
-        icon: "kofi",
-        menu: "links.kofi_menu",
-        button: "links.kofi_button",
-        label: "links.kofi_label",
-        tip: "links.kofi_tip",
-        hide_tip: "links.kofi_hide",
-        name: "links.kofi_name",
-        hide_name: "links.kofi_hide_name",
-        named: true,
-        fill: solidcraft_ui_kit::app_bar::brand::KOFI,
-        shown: |p| p.show_donate_button,
-        hide: |p| p.show_donate_button = false,
-        pref: "show_donate_button",
-    },
-    Link {
-        id: "discord",
-        url: DISCORD_URL,
-        icon: "discord",
-        menu: "links.discord_menu",
-        button: "links.discord_button",
-        label: "links.discord_label",
-        tip: "links.discord_tip",
-        hide_tip: "links.discord_hide",
-        name: "links.discord_name",
-        hide_name: "links.discord_hide_name",
-        named: false,
-        fill: solidcraft_ui_kit::app_bar::brand::DISCORD,
-        shown: |p| p.show_discord_button,
-        hide: |p| p.show_discord_button = false,
-        pref: "show_discord_button",
-    },
-];
+pub const LINKS: &[Link] = if crate::edition::SOLIDCAT {
+    &[]
+} else {
+    &[
+        Link {
+            id: "kofi",
+            url: KOFI_URL,
+            icon: "kofi",
+            menu: "links.kofi_menu",
+            button: "links.kofi_button",
+            label: "links.kofi_label",
+            tip: "links.kofi_tip",
+            hide_tip: "links.kofi_hide",
+            name: "links.kofi_name",
+            hide_name: "links.kofi_hide_name",
+            named: true,
+            fill: solidcraft_ui_kit::app_bar::brand::KOFI,
+            shown: |p| p.show_donate_button,
+            hide: |p| p.show_donate_button = false,
+            pref: "show_donate_button",
+        },
+        Link {
+            id: "discord",
+            url: DISCORD_URL,
+            icon: "discord",
+            menu: "links.discord_menu",
+            button: "links.discord_button",
+            label: "links.discord_label",
+            tip: "links.discord_tip",
+            hide_tip: "links.discord_hide",
+            name: "links.discord_name",
+            hide_name: "links.discord_hide_name",
+            named: false,
+            fill: solidcraft_ui_kit::app_bar::brand::DISCORD,
+            shown: |p| p.show_discord_button,
+            hide: |p| p.show_discord_button = false,
+            pref: "show_discord_button",
+        },
+    ]
+};
 
 pub fn by_id(id: &str) -> Option<&'static Link> {
     LINKS.iter().find(|l| l.id == id)
@@ -114,7 +118,7 @@ pub fn pills(app: &SolveApp, wide: bool) -> Vec<solidcraft_ui_kit::app_bar::Pill
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "solidcat")))]
 mod tests {
     use super::*;
 
@@ -163,5 +167,69 @@ mod tests {
         assert_eq!(title_bar(&app).count(), 0);
         // The links themselves stay: the Help menu, About and the start page list all of LINKS.
         assert_eq!(LINKS.len(), 2);
+    }
+}
+
+#[cfg(all(test, feature = "solidcat"))]
+mod solidcat_tests {
+    use super::*;
+
+    #[test]
+    fn solidcat_never_offers_community_or_report_links() {
+        let mut app = SolveApp::new(Default::default(), Default::default());
+        app.preferences.show_donate_button = true;
+        app.preferences.show_discord_button = true;
+        assert!(LINKS.is_empty());
+        assert_eq!(title_bar(&app).count(), 0);
+        let ctx = egui::Context::default();
+        for id in ["kofi", "discord", "report"] {
+            assert!(!crate::help::listed(id));
+            assert!(!crate::help::available(&app, id));
+            crate::help::run(&mut app, &ctx, id);
+        }
+        assert!(!run(&ctx, "kofi"));
+        assert!(!run(&ctx, "discord"));
+        assert!(app.issue_report.draft.is_none());
+        assert!(!crate::issue_report::toast_offers_report(&app));
+        crate::issue_report::begin(&mut app, &ctx, None, None);
+        crate::issue_report::begin_crash(&mut app, &ctx, &serde_json::json!({}));
+        assert!(app.issue_report.draft.is_none());
+    }
+
+    #[test]
+    fn solidcat_pages_hide_upstream_controls_even_with_saved_preferences() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.preferences.show_donate_button = true;
+        h.app.preferences.show_discord_button = true;
+        for page in [crate::prefs::PAGE_GENERAL, crate::prefs::PAGE_PRIVACY] {
+            crate::prefs::open_at(&mut h.app, page);
+            h.frames(3);
+            for target in ["prefs:show_donate_button", "prefs:show_discord_button", "prefs:usage_statistics"] {
+                assert!(crate::scenario::rect_of(target).is_none(), "{target}");
+            }
+        }
+        let layout = crate::app_bar_custom::preview(&h.app, &h.ctx);
+        for item in layout.items.iter().filter(|item| matches!(item.id.as_str(), "report" | "donate" | "discord")) {
+            assert!(!item.shown);
+        }
+    }
+
+    #[test]
+    fn solidcat_cannot_construct_ticket_requests() {
+        use crate::tickets::api;
+        assert!(api::server().is_empty());
+        assert!(!api::allowed_url(api::SERVER));
+        let requests = [
+            api::create_draft(&serde_json::json!({})),
+            api::create_upload("token", "design.sc", b"data", "application/octet-stream", "design"),
+            api::upload_part("token", "upload", 0, b"data"),
+            api::upload_status("token", "upload"),
+            api::finish_upload("token", "upload"),
+        ];
+        for request in requests {
+            assert!(request.url.is_empty());
+            assert!(request.headers.is_empty());
+            assert!(request.body.is_none());
+        }
     }
 }
