@@ -36,6 +36,9 @@ mesh-convert = ["solidcraft-engine/mesh-convert"]
 # left out of the kernel stub build.
 cadir = ["solidcraft-engine/cadir"]
 sc3000 = ["dep:solidcraft-theme", "solidcraft-ui-egui/sc3000"]
+# The cat edition (see `solidcraft-ui-egui`'s `cat`), and SolidCat, which is that edition by name.
+cat = ["solidcraft-ui-egui/cat"]
+solidcat = ["cat", "solidcraft-ui-egui/solidcat"]
 
 [dependencies]
 solidcraft-engine = { workspace = true }
