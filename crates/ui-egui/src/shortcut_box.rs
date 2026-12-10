@@ -610,14 +610,12 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                         ui.add_space(t.space_8);
                                     }
                                     if empty {
-                                        ui_kit::text(
-                                            ui,
-                                            &tr!("search.try", example = r#"solid.extrude {"distance": 20}"#),
-                                            ui_kit::Text::Note("search_try"),
-                                        );
-                                        if crate::edition::SOLIDCAT {
-                                            ui_kit::text(ui, tr!("cat.tip_search"), ui_kit::Text::Note("cat_tip_search"));
-                                        }
+                                        let tip = if crate::edition::SOLIDCAT {
+                                            tr!("cat.tip_search").to_string()
+                                        } else {
+                                            tr!("search.try", example = r#"solid.extrude {"distance": 20}"#)
+                                        };
+                                        ui_kit::text(ui, &tip, ui_kit::Text::Note("search_try"));
                                     }
                                 }
                             });
@@ -718,6 +716,20 @@ mod tests {
 
     fn ids(rows: &[Row]) -> Vec<&'static str> {
         rows.iter().map(|r| r.0).collect()
+    }
+
+    #[test]
+    fn empty_command_search_shows_the_editions_tip() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.call("ui.palette", serde_json::json!({}));
+        h.settle();
+        let expected = if crate::edition::SOLIDCAT {
+            "Tip: press S to search commands. Quicker than chasing a laser dot.".to_owned()
+        } else {
+            tr!("search.try", example = r#"solid.extrude {"distance": 20}"#)
+        };
+        assert!(h.widget(&expected).is_some());
     }
 
     /// #9734: commands for scripts and agents (no ribbon place, no dialog or tool, values needed)
