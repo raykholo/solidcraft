@@ -1071,7 +1071,7 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
         actions_title: app.tr_label("New").into(),
         actions: start_page::Tiles { grid: "home_new", tiles },
         recent_title: tr!(app, "home.recent").into(),
-        recent_empty: tr!(app, "home.recent_empty").into(),
+        recent_empty: if crate::edition::SOLIDCAT { tr!(app, "cat.recent_empty") } else { tr!(app, "home.recent_empty") }.into(),
         recent,
         samples_title: tr!(app, "home.samples").into(),
         samples,

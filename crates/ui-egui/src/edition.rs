@@ -95,4 +95,15 @@ mod tests {
             assert!(solidcraft_theme::contrast_ratio(t.text, t.dialog_body) >= 7.0, "{}: text on background", theme.id);
         }
     }
+
+    /// SolidCat's empty-state and tip lines are in the catalog (English here; German in the
+    /// pending file) and say what the approved mock-ups say.
+    #[test]
+    fn the_cat_lines_are_in_the_catalog() {
+        crate::test_support::host_data();
+        let say = |id| solidcraft_ui_text::tr_by_id(id).to_string();
+        assert_eq!(say("cat.recent_empty"), "No recent designs. Clean paws, fresh start.");
+        assert_eq!(say("cat.search_none"), "No match. The cat looked under the sofa too. Try fewer words.");
+        assert_eq!(say("cat.tip_search"), "Tip: press S to search commands. Quicker than chasing a laser dot.");
+    }
 }
