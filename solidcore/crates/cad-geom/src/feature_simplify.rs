@@ -493,11 +493,11 @@ impl FaceChains {
     #[must_use]
     pub fn new(mesh: &FaceMesh<'_>) -> Option<FaceChains> {
         if mesh.triangles.len() != mesh.tri_face.len() || mesh.triangles.is_empty() {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         let raw: Vec<P3> = mesh.positions.iter().map(|p| [p.x, p.y, p.z]).collect();
         if raw.is_empty() || raw.iter().flatten().any(|c| !c.is_finite()) {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         let first = *raw.first()?;
         let (lo, hi) = raw.iter().fold((first, first), |(lo, hi), p| {
@@ -509,7 +509,7 @@ impl FaceChains {
         let span = sub(hi, lo);
         let size = span[0].max(span[1]).max(span[2]);
         if !(size > 0.0 && size.is_finite()) {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         let centre = scale(add(lo, hi), 0.5);
         // Weld: one vertex per place, whatever the faces that meet there called it.
@@ -543,7 +543,7 @@ impl FaceChains {
             faces.entry(*f).or_default().push([a, b, c]);
         }
         if !closed_and_wound(&tris) {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         // Each face's boundary, and the feature graph.
         let mut boundary: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
@@ -585,10 +585,10 @@ impl FaceChains {
                 if closed {
                     seq.pop();
                     if seq.len() < 3 {
-                        return None;
+                        { eprintln!("feature_simplify: none at line {}", line!()); return None; }
                     }
                 } else if !junction.contains(seq.last()?) {
-                    return None;
+                    { eprintln!("feature_simplify: none at line {}", line!()); return None; }
                 }
                 let pinned = closed && junction.contains(seq.first()?);
                 chains.push(Chain {
@@ -616,7 +616,7 @@ impl FaceChains {
                 let forward = *chains.get(ci)?.seq.get(i)? == *a;
                 // A chain a face runs along both ways is not a face boundary.
                 if mine.insert(ci, forward).is_some_and(|old| old != forward) {
-                    return None;
+                    { eprintln!("feature_simplify: none at line {}", line!()); return None; }
                 }
             }
             by_face.insert(*f, mine.into_iter().collect());
@@ -652,7 +652,7 @@ impl FaceChains {
         fill: &Fill<'_>,
     ) -> Option<Simplified> {
         if !tolerance.is_finite() {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         let tol = tolerance.max(self.size * 1e-9);
         let mut dps: Vec<Vec<u32>> = Vec::with_capacity(self.chains.len());
@@ -753,7 +753,7 @@ impl FaceChains {
         }
         // Every vertex must have one way on: a boundary pinched at a vertex is not rebuilt.
         if next.values().any(|n| n.len() != 1) {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         let total = next.len();
         let mut loops = Vec::new();
@@ -767,7 +767,7 @@ impl FaceChains {
             let mut cur = *next.get(start)?.first()?;
             while cur != *start {
                 if !seen.insert(cur) || lp.len() > total {
-                    return None;
+                    { eprintln!("feature_simplify: none at line {}", line!()); return None; }
                 }
                 lp.push(cur);
                 cur = *next.get(&cur)?.first()?;
@@ -863,20 +863,20 @@ impl FaceChains {
         let rings: Vec<Vec<P2>> = loops.iter().map(|l| project(l)).collect::<Option<_>>()?;
         let eps = self.size * 1e-12;
         if !loops_clear(&rings, 0.0, eps) {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         // The loops of each other face may not come within twice the tolerance of one another
         // before they were thinned, or thinning could carry one across another.
         if before.len() > 1 {
             let was: Vec<Vec<P2>> = before.iter().map(|l| project(l)).collect::<Option<_>>()?;
             if !loops_clear(&was, 2.0 * tol, eps) {
-                return None;
+                { eprintln!("feature_simplify: none at line {}", line!()); return None; }
             }
         }
         let areas: Vec<f64> = rings.iter().map(|r| ring_area(r)).collect();
         let tiny = self.size * self.size * 1e-12;
         if areas.iter().any(|a| a.abs() <= tiny) {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         let was_area = dot(n_dir, n) * 0.5;
         let now_area: f64 = areas.iter().sum();
@@ -892,7 +892,7 @@ impl FaceChains {
             })
             .sum();
         if (now_area - was_area).abs() > 2.0 * tol * perimeter + self.size * self.size * 1e-9 {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         // Group: each outline (positive area) with the holes inside it.
         let outers: Vec<usize> = (0..rings.len())
@@ -901,7 +901,7 @@ impl FaceChains {
         let mut groups: Vec<(usize, Vec<usize>)> =
             outers.iter().map(|o| (*o, Vec::new())).collect();
         if groups.is_empty() {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         for (h, a) in areas.iter().enumerate() {
             if *a > 0.0 {
@@ -938,7 +938,7 @@ impl FaceChains {
                 .collect();
             let (pts, tr) = fill(&polys)?;
             if pts.len() != ids.len() {
-                return None;
+                { eprintln!("feature_simplify: none at line {}", line!()); return None; }
             }
             let want: f64 = members.iter().filter_map(|m| areas.get(*m)).sum();
             let mut got = 0.0;
@@ -950,7 +950,7 @@ impl FaceChains {
                 );
                 let area = orient(a, b, c) * 0.5;
                 if area < -tiny {
-                    return None;
+                    { eprintln!("feature_simplify: none at line {}", line!()); return None; }
                 }
                 got += area;
                 out.push([
@@ -960,7 +960,7 @@ impl FaceChains {
                 ]);
             }
             if (got - want).abs() > 1e-6 * want.abs() + tiny {
-                return None;
+                { eprintln!("feature_simplify: none at line {}", line!()); return None; }
             }
         }
         Some(out)
@@ -986,7 +986,7 @@ impl FaceChains {
             .collect();
         let all: BTreeSet<u32> = old.iter().flatten().copied().collect();
         if all != on_boundary {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         let mut row: HashMap<u32, bool> = HashMap::new();
         for start in &all {
@@ -1028,7 +1028,7 @@ impl FaceChains {
                     || rest.len() < 2
                     || rest.iter().any(|v| row.get(v).copied() == Some(first))
                 {
-                    return None;
+                    { eprintln!("feature_simplify: none at line {}", line!()); return None; }
                 }
                 let bottom: Vec<u32> = rest.iter().rev().copied().collect();
                 zip_strip(points, top, &bottom)
@@ -1041,7 +1041,7 @@ impl FaceChains {
                         .then_some(r)
                 };
                 if one(a)? == one(b)? {
-                    return None;
+                    { eprintln!("feature_simplify: none at line {}", line!()); return None; }
                 }
                 let anchor = self.point(*a.first()?)?;
                 let near = (0..b.len())
@@ -1074,7 +1074,7 @@ impl FaceChains {
         for (f, old) in &self.faces {
             let now = rebuilt.get(f).unwrap_or(old);
             if now.is_empty() {
-                return None;
+                { eprintln!("feature_simplify: none at line {}", line!()); return None; }
             }
             tris.extend(now.iter().copied());
             tri_face.extend(std::iter::repeat_n(*f, now.len()));
@@ -1084,7 +1084,7 @@ impl FaceChains {
             .any(|t| t[0] == t[1] || t[1] == t[2] || t[0] == t[2])
             || !closed_and_wound(&tris)
         {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         let volume = |ts: &[[u32; 3]]| -> Option<(f64, f64)> {
             let (mut v, mut a) = (0.0, 0.0);
@@ -1100,7 +1100,7 @@ impl FaceChains {
         let (v0, area) = volume(&self.tris)?;
         let (v1, _) = volume(&tris)?;
         if (v1 - v0).abs() > 2.0 * tol * area + self.size * self.size * self.size * 1e-9 {
-            return None;
+            { eprintln!("feature_simplify: none at line {}", line!()); return None; }
         }
         let used: BTreeSet<u32> = tris.iter().flatten().copied().collect();
         let index: HashMap<u32, u32> = used

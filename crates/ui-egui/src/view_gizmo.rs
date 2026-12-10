@@ -287,12 +287,15 @@ fn fitted<'a>(mesh: &'a Mesh, planar: &dyn Fn(u32) -> Option<bool>) -> Result<Co
 /// [`MAX_TRIANGLES`] triangles, by the least of [`THINNING`] that gets there (`None`: none does).
 /// The faces, their colours' keys and the edges' faces are the ones the body has.
 fn thinned(mesh: &Mesh, planar: &dyn Fn(u32) -> Option<bool>) -> Option<Mesh> {
-    let chains = FaceChains::new(&FaceMesh { positions: &mesh.positions, triangles: &mesh.triangles, tri_face: &mesh.tri_face })?;
+    let chains = FaceChains::new(&FaceMesh { positions: &mesh.positions, triangles: &mesh.triangles, tri_face: &mesh.tri_face });
+    eprintln!("thinned: {} triangles, chains {}", mesh.triangles.len(), chains.is_some());
+    let chains = chains?;
     let size = chains.size();
     let fill = |loops: &[Vec<[f64; 2]>]| solidcraft_kernel::tessellate::triangulate_planar(loops).ok();
     for part in THINNING {
         let tolerance = (part * size).max(size * 1e-9);
-        let Some(thin) = chains.simplify(tolerance, planar, &fill) else { continue };
+        let Some(thin) = chains.simplify(tolerance, planar, &fill) else { eprintln!("thinned: part {part}: simplify None"); continue };
+        eprintln!("thinned: part {part}: {} triangles", thin.triangles.len());
         if thin.triangles.len() > MAX_TRIANGLES {
             continue;
         }
@@ -309,6 +312,7 @@ fn thinned(mesh: &Mesh, planar: &dyn Fn(u32) -> Option<bool>) -> Option<Mesh> {
             sharp_edges: mesh.sharp_edges.clone(),
             edge_faces: mesh.edge_faces.clone(),
         };
+        eprintln!("thinned: part {part}: refusal {:?}", refusal(&candidate));
         if refusal(&candidate).is_none() {
             return Some(candidate);
         }
