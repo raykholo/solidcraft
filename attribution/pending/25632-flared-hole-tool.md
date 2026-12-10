@@ -1,1 +1,0 @@
-| `crates/engine/tests/fixtures/flared-hole-tool.step` | Arnwald | Generated flared-tube STEP reproduction from tangency-labs/solidcraft#25632 | Shared by its author in the public issue for reproducing this bug |
