@@ -1,4 +1,4 @@
-//! SolidCat: what the host tells the overlay cat, as 16 numbers.
+//! SolidCAT: what the host tells the overlay cat, as 16 numbers.
 //!
 //! The overlay cat (a separate runtime, not in this build yet) reads one `[f32; 16]` a frame.
 //! This file only makes the numbers; nothing here sends them.

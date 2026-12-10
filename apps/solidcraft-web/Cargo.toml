@@ -35,7 +35,7 @@ mesh-convert = ["solidcraft-engine/mesh-convert"]
 # FreeCAD, Rhino, OpenUSD and IGES bodies as exact shapes, which need solidcore-cadir (RFC 0021);
 # left out of the kernel stub build.
 cadir = ["solidcraft-engine/cadir"]
-# The cat edition (see `solidcraft-ui-egui`'s `cat`), and SolidCat, which is that edition by name.
+# The cat edition (see `solidcraft-ui-egui`'s `cat`), and SolidCAT, which is that edition by name.
 cat = ["solidcraft-ui-egui/cat"]
 solidcat = ["cat", "solidcraft-ui-egui/solidcat"]
 

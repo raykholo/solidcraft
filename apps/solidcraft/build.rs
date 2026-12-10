@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // SolidCat's cat-ear cube replaces the mark in the executable's icon.
+    // SolidCAT's cat-ear cube replaces the mark in the executable's icon.
     let icon_file =
         if std::env::var_os("CARGO_FEATURE_SOLIDCAT").is_some() { "solidcat/solidcat.ico" } else { "windows/exports/solidcraft-executable.ico" };
     let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/app").join(icon_file);

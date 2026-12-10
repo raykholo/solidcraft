@@ -1737,7 +1737,7 @@ publishes `cat_tree:anchor:<perch|door|hook>` (handles, view points) with counts
 `cat_tree:anchor:<name>:x` / `:y` and `cat_tree:anchor:door:visible`, -1 when not drawn.
 
 The cat edition also has a helper, Purrcy (`cat_helper.rs`, the preference `cat_helper`, Preferences
-> General > Cat helper; on under SolidCat, off otherwise; `cat_helper_greeted` records that she has
+> General > Cat helper; on under SolidCAT, off otherwise; `cat_helper_greeted` records that she has
 said hello on this computer). She is a card at the bottom right with a face, the text "Hi, I'm
 Purrcy, your cat helper! I can't do anything, but I can sit on your keyboard.", the buttons Pet me,
 Not now and Feed me, and the line "Parody: Purrcy knows nothing and sends nothing." She comes on
@@ -1763,7 +1763,7 @@ rect) in view points, -1 none or not yet seen. 12 `orbit_spin`: the camera's yaw
 local-time source and gives UTC). 14: the bit mask of the cat's behaviours that are on, set by five
 Preferences > General > Cat switches (also `ui.prefs` keys): `cat_stretch_after_saving` (1),
 `cat_react_when_refused` (2), `cat_watch_view_turn` (4), `cat_paw_prints` (8) and `cat_night_naps`
-(16); under SolidCat all on but `cat_paw_prints`, so 23, and under SolidCraft all off. 15: 0. The
+(16); under SolidCAT all on but `cat_paw_prints`, so 23, and under SolidCraft all off. 15: 0. The
 handles of the five rows are `prefs:<key>`.
 
 Hold Shift during an orbit gesture to snap to the nearest standard or diagonal view. This applies to
