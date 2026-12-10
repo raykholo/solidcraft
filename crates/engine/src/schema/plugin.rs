@@ -425,6 +425,9 @@ pub struct InstallResult {
     /// Its panel shaders (`shaders@0.2`), as `id/shader`, checked the same way.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panel_shaders: Vec<String>,
+    /// View overlays (`shaders@0.3`), as `id/shader`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlay_shaders: Vec<String>,
     /// For a plugin with `themes@0.1`: the colour themes it adds to the theme picker.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<craft_plugin::theme::ThemeDecl>,
@@ -722,6 +725,29 @@ pub struct ScreenRunParams {
     /// `play`: run it on the face `plugin.screen` marked and give it the keys (it goes on where it
     /// was paused); `pause`: take the keys back and pause it; `stop`: stop it and forget its face.
     pub action: ScreenAction,
+}
+
+/// Set one of a plugin's shader values (`shaders@0.3`).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetValueParams {
+    /// The plugin, by id. A plugin's own code sets only its own values.
+    pub plugin: String,
+    /// The value's id, as the plugin's manifest declares it in `values`.
+    pub id: String,
+    /// The number to keep: finite, clamped to plus or minus a million.
+    pub value: f64,
+}
+
+/// What `shaders.set-value` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SetValueResult {
+    pub plugin: String,
+    pub id: String,
+    /// The number kept, after clamping.
+    pub value: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub param_warnings: Vec<String>,
 }
 
 /// What `plugin.screen_run` does.

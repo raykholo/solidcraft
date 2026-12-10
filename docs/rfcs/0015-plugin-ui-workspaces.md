@@ -762,3 +762,93 @@ only after the user starts it, and always gives them back on Escape.
 
 A docked panel showing a screen (the same frames in a plugin panel, with the pointer) builds on the
 same worker and contract, as its own small step.
+
+## Amendment 5: view overlays
+
+| | |
+|---|---|
+| Status | Draft, open for comment |
+| Started | 2026-12-07 |
+| Implements | `shaders@0.3` |
+
+Grows the plugin API: one new shader kind (`overlay`), three new values in `sc` (`pointer`,
+`clicks`, `reduced_motion`) and one new preference (`overlay_shader`). It needs the owner's yes, as
+every addition does.
+
+A background (amendment 1) is drawn behind everything, so a plugin character there is covered by
+the model, the grid and the floating bars. It can't see where the pointer is, and it can't react
+when someone clicks it. The plugin that asks for this has a cartoon cat that naps along the bottom
+of the view, chases the pointer now and then, and walks off when it is clicked. That needs a few
+small pictures drawn over the model, the pointer's position, and one click target. Like amendments
+1 and 3, this is additive: nothing that loads today changes, and a host without `shaders@0.3`
+refuses it with the existing message.
+
+`sc.activity: u32` is a read-only bit set for overlays and backgrounds: 1 means a mouse button is held or a drag/orbit/pan is in progress; 2 means a tool or command is running; 4 means the pointer is over host UI rather than the bare view; 8 means the pointer is over the model, using the host's existing hover pick. No other input is passed.
+
+`sc.edge_count: u32` and `sc_edge(i)` (overlays only) give the outlines and kinds (0 docked panel, 1 floating bar, 2 open menu, 3 view gizmo) of up to 16 host panels, bars, menus and the gizmo within 24 points of the view, topmost first, cut to the view grown by 24 points, never dialogs or popups. An overlay may also draw on their 2-point frames and in the 24-point band outside them, never inside. A click on them goes to them; a click target that has been riding the pointer takes no clicks until the pointer leaves it. See `docs/plugin-shaders.md`.
+
+### The contract
+
+A shader of kind `overlay` writes two functions:
+
+```wgsl
+fn place(i: u32) -> ScSprite          // where sprite i is this frame
+fn overlay(px: ScSpritePixel) -> vec4<f32>   // its colour, inside that box only
+```
+
+The host declares both types, as it declares `ScPixel` for a background. Flags are `u32`, 1 or 0.
+
+```wgsl
+struct ScSprite {
+    rect: vec4<f32>,  // the box: left, top, width, height, in points from the view's top left;
+                      // each side at most 256
+    show: u32,        // 1 to draw this sprite this frame, 0 to skip it
+    clicks: u32,      // 1 if this sprite takes clicks, 0 if not
+}
+
+struct ScSpritePixel {
+    uv: vec2<f32>,        // 0..1 across the box, from its top left
+    position: vec2<f32>,  // pixels from the box's top left
+    index: u32,           // which sprite this pixel belongs to, as `place(i)` was called
+}
+```
+
+`position` is in physical pixels and `uv` is its share of the box. One point is `sc.scale` pixels
+(the display's scaling), so a box `rect.z` points wide is `rect.z * sc.scale` pixels wide.
+`ScSprite.clicks` says whether the sprite can be clicked; `sc.clicks` counts the clicks the click target has had.
+
+```json
+"capabilities": ["shaders@0.3"],
+"shaders": [
+  {"id": "cat", "name": "Cat", "kind": "overlay", "source": "cat.wgsl", "animated": true,
+   "sprites": 2, "state": {"width": 8, "height": 1}}
+]
+```
+
+| | |
+|---|---|
+| Sprites | Require 1 to 4 per shader (`sprites`); other counts and `sprites` on another kind are refused. `place(i)` returns a box (left, top, width, height in points, each side at most 256), `show` and `clicks` as `u32` flags (0 false, nonzero true). Zero size is allowed. The host runs `place` once per sprite when no readback is pending, and then `overlay` only for pixels inside the boxes that show. Nothing is drawn outside them. |
+| Where it draws | Drawn after the 3D view (model, grid, selection tint) and before every piece of host UI: gizmos, dimensions, selection boxes, panels, bars, menus, dialogs, tooltips and the pointer. A sprite can cover the selection tint of faces under its box; it never covers anything the host draws on top. Never in renders, exported pictures or prints. |
+| Pointer | `sc.pointer`: the pointer's position in the view in pixels, or (-1, -1) when it is outside the view or the window is unfocused. Read-only. Only `overlay` and `background` shaders get it, and only while one of them is switched on. Apart from the activity bits, no button identities or keys are passed. |
+| One click target | At most one sprite per shader has its clicks flag set, including hidden sprites. Only visible, non-empty boxes take clicks, including their transparent pixels. A plain left click inside that box, while no tool or command is running and the pointer is not over the model, goes to the sprite instead of the model: the host adds 1 to `sc.clicks` and picks nothing. Drags, other buttons, modifier keys and clicks while a tool runs pass through to the view as before. The boxes are read back a frame late, as a tint's answers are (longer if readback is pending). Drawing and clicks use only the last checked placement; neither happens before the first answer. |
+| Memory | The `state` grid from `shaders@0.2` works the same way here, so a sprite can remember where it is, and `sc.clicks` lets the state step react to a click. |
+| Reduced motion | `sc.reduced_motion` is 1 when the app's existing motion signal requests no motion, else 0. This is not a separate OS query. Every 0.3 shader kind gets it. The host does not freeze the shader for it: the shader reads the flag and stops moving, and a plugin can then drop its separate still version. |
+| Turning it on | One overlay at a time, with a switch under its plugin's card in Preferences › Plugins (`overlay_shader`, `"<plugin>/<shader>"`, empty by default). A plugin never turns itself on. Turning the plugin off or removing it stops the overlay at once. |
+| Fallback and limits | The same checks as amendment 1, except that an overlay must define `place` and `overlay` instead of `background`. The per-pixel budget, device-loss handling and status line are the same. `place` is budgeted the same way. All boxes are checked together, including hidden ones: nonfinite coordinates, negative width or height, either dimension above 256 points, or more than one click flag refuse the whole placement, clear the stale click target and stop the overlay with a status line. Boxes are not clamped. |
+| Not in 0.3 | Text, sprites that take keys, more than one click target, the pointer outside the view, sound, and the web build (plugins are desktop only today). |
+
+Why a shader again, and not data: characters come from an image the plugin ships.
+The shader places them and picks frames from that sprite atlas according to state.
+An overlay may name one `atlas` PNG (at most 2048 × 2048 pixels and 4 MiB),
+decoded and checked at installation. `sc_atlas_sample(cell, uv)` samples a cell
+in atlas pixels with linear filtering and returns premultiplied colour. Without
+an atlas the binding is a transparent pixel. Boxes stay in points, atlas memory
+counts towards the GPU budget, disabling frees it and device loss reloads it.
+
+`ScSpritePixel` supplies local `uv` (0 to 1), `position` in physical view pixels and
+`index` (the sprite number). `overlay` returns linear, premultiplied colour. Pointer
+coordinates are physical pixels; divide by `sc.scale` for placement in points.
+`sc.clicks` is a wrapping `u32` counter, reset when the overlay is loaded again.
+The state step runs before placement and drawing. Legacy packages keep their uniform
+ABI; 0.3 compilation appends the frame values in a 320-byte uniform. See
+[View overlays](../plugin-shaders.md#view-overlays-shaders03) for the working example.

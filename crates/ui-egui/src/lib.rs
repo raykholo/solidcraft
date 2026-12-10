@@ -163,6 +163,8 @@ mod i18n_painted_tests;
 mod i18n_ui_tests;
 pub mod icon_svg;
 pub mod icons;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod idle_turn;
 pub mod import_options;
 pub mod inference;
 pub mod input_sources;
@@ -342,6 +344,8 @@ mod plugin_events;
 mod plugin_images;
 pub mod plugin_install;
 pub(crate) mod plugin_menu;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod plugin_overlay;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_panels;
 #[cfg(not(target_arch = "wasm32"))]
@@ -2233,6 +2237,9 @@ impl SolveApp {
 
     /// Run a command programmatically (JSON parameters, no dialogs).
     pub fn run(&mut self, id: &str, mut params: Value) -> Result<Value, String> {
+        // A command (a render, an export, a print) never sees a view the idle turn has turned.
+        #[cfg(not(target_arch = "wasm32"))]
+        idle_turn::before_command(self);
         // The rules below name registered ids; a command spelled in another case is the same
         // command (the engine runs it), so it meets the same rules.
         let id = solidcraft_engine_app::find_command(id).map_or(id, |spec| spec.id);
@@ -5666,6 +5673,9 @@ impl SolveApp {
 
     /// Per-frame logic before layout.
     pub fn logic(&mut self, ctx: &egui::Context) {
+        // Before anything reads this frame's input: the first touch puts an idle-turned view back.
+        #[cfg(not(target_arch = "wasm32"))]
+        idle_turn::begin_frame(self, ctx);
         let fresh_input = take_fresh_pass_input(ctx);
         self.control_click.enabled = ctx.os() == egui::os::OperatingSystem::Mac;
         pattern_skip::update(self, ctx);
@@ -6771,6 +6781,9 @@ impl SolveApp {
 
     /// Run a control request here, now, and reply (or queue the screenshot it asks for).
     pub(crate) fn run_control(&mut self, ctx: &egui::Context, req: ControlRequest) {
+        // A picture, an export or a command from outside never sees an idle-turned view.
+        #[cfg(not(target_arch = "wasm32"))]
+        idle_turn::before_command(self);
         let was = frame_watch::request_begins(self, &req);
         self.run_control_now(ctx, req);
         frame_watch::request_ends(self, was);
