@@ -5,7 +5,7 @@
 //! ([`folder`]). With nothing registered, which is every build but a host's own, none of it does
 //! anything.
 //!
-//! A package here has no runtime component: it offers shaders, themes and pictures.
+//! A package here has no runtime component: it offers shaders, themes, and pictures.
 
 use std::path::Path;
 #[cfg(not(test))]

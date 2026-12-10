@@ -1,11 +1,11 @@
 //! SolidCraft 3000: "SolidCredits". Some features now carry a price: an extrude costs so much per
-//! millimetre, a pattern so much per instance, fillets and shells are "Pro", and a few appearances
+//! millimetre, a pattern so much per instance, fillets, and shells are "Pro", and a few appearances
 //! are in the "Appearance Pack". After such a command a note says what it cost and that, as the
 //! balance is 0.00, it went on the free trial (0 days left). The Cloud Account shows the balance
 //! and a Top up button, whose page only says top-ups are paused.
 //!
 //! None of it is real and none of it gets in the way. The note comes after the command has run:
-//! nothing is ever refused, delayed or undone, and there is nothing to buy: no prices in money, no
+//! nothing is ever refused, delayed, or undone, and there is nothing to buy: no prices in money, no
 //! payment fields, no request leaves the page. Saving and exporting are never charged.
 
 use serde_json::Value;
@@ -44,7 +44,7 @@ pub struct Charge {
 pub struct Credits {
     /// Everything "charged to the free trial" this run.
     pub charged: f64,
-    /// The note after the last priced command, until OK, Top up or its close.
+    /// The note after the last priced command, until OK, Top up, or its close.
     pub note: Option<Charge>,
     /// The Top up page is open.
     pub top_up: bool,
