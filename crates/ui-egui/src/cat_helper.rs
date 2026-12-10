@@ -191,7 +191,7 @@ pub fn blocked(app: &SolveApp, ctx: &egui::Context) -> bool {
         || app.help.about
         || ui_kit::Container::modal_input_blocked(ctx)
         || ctx.memory(|memory| memory.top_modal_layer().is_some())
-        || ctx.wants_keyboard_input()
+        || ctx.egui_wants_keyboard_input()
 }
 
 fn decode(bytes: &[u8]) -> egui::ColorImage {

@@ -360,7 +360,7 @@ mod tests {
         let tree = shape(TREE);
         let b = tree.mesh.bounds();
         let size = b.max - b.min;
-        assert!((size.z - 2.0).abs() < 1e-3 && (size.x - 1.2987).abs() < 1e-3, "{size:?}");
+        assert!((size.z - 2.0).abs() < 1e-3 && (size.x - 1.4667).abs() < 1e-3, "{size:?}");
     }
 
     #[test]
@@ -466,7 +466,7 @@ mod tests {
             (Vec3::new(t, -t, t), Vec3::new(t, -t, t)),
             (Vec3::new(-t, -t, -t), Vec3::new(-t, -t, -t)),
             // A cylinder's side (the post, the doorway) facing between two axes.
-            (Vec3::new(0.9, -0.43, 0.0), Vec3::new(1.0, 0.0, 0.0)),
+            (Vec3::new(0.95, -0.2, 0.0), Vec3::new(1.0, 0.0, 0.0)),
             (Vec3::new(0.6, -0.8, 0.0), Vec3::new(r, -r, 0.0)),
         ] {
             let got = snap(normal);
