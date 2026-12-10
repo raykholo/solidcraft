@@ -1,0 +1,6 @@
+solidcraft-kernel-solidcore circular_seam_end_cuts
+solidcraft-kernel-solidcore step_in
+solidcore-kernel topology::face
+solidcore-kernel query::curve_surface_gap
+solidcore-step
+solidcraft-engine step_import
