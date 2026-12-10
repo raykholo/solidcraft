@@ -81,6 +81,8 @@ return -1.0;
 fn cell(n: u32) -> vec4<f32> {
 return vec4<f32>(vec2<f32>(f32(n % COLS), f32(n / COLS))*CELL, CELL);
 }
+fn behaviour(bit: u32) -> bool { return (u32(clamp(sc_value(14u),0.0,31.0)) & bit) != 0u; }
+fn night_nap() -> bool { return behaviour(16u) && (sc_value(13u) >= 22.0 || sc_value(13u) < 6.0); }
 fn place(i: u32) -> ScSprite {
 let x = free_spot(false); let s = cat_size();
 return ScSprite(vec4<f32>(x-s.x*0.5,cat_y(),s),u32(x >= 0.0),0u);
