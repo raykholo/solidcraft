@@ -1723,18 +1723,18 @@ diagonals, its thinnest width must be at least a fifth of its widest. The body i
 snapshot with the preferences and in settings profiles (`settings.profile.*`, as `view_gizmo`), so
 it stays across runs and designs and travels with an exported profile.
 
-SolidCraft 3000 (the `sc3000` feature) has two navigators of its own beside Axes and Custom: the
+The cat edition (the `cat` feature) has two navigators of its own beside Axes and Custom: the
 cat tree (`CatTree`, the default until a navigator is chosen) and the Cube (`Cube`), in the
 navigator's menu and Preferences > Navigation. They are custom navigators saved by name
-(`view_gizmo: {"sc3000_builtin": "CatTree"}`) and obey the same 10,000-triangle limit. A click on
+(`view_gizmo: {"cat_builtin": "CatTree"}`) and obey the same 10,000-triangle limit. A click on
 a face of either looks along the nearest of the 26 views (6 faces, 12 edges, 8 corners) to the
-face's normal. Handles, drawn while it shows: `sc3000_nav:face:<front|back|left|right|top|bottom>`,
-`sc3000_nav:edge:<a>-<b>` and `sc3000_nav:corner:<a>-<b>-<c>` (words in the order front/back,
+face's normal. Handles, drawn while it shows: `cat_nav:face:<front|back|left|right|top|bottom>`,
+`cat_nav:edge:<a>-<b>` and `cat_nav:corner:<a>-<b>-<c>` (words in the order front/back,
 left/right, top/bottom; Front is -Y, Right +X, Top +Z), one per view that has a visible flat face
-(the largest), the same under `sc3000_tree:` or `sc3000_cube:` for that navigator alone; counts
-`sc3000_nav:on`, `sc3000_tree:on` and `sc3000_cube:on` (1 while drawn, else 0). The cat tree also
-publishes `sc3000_tree:anchor:<perch|door|hook>` (handles, view points) with counts
-`sc3000_tree:anchor:<name>:x` / `:y` and `sc3000_tree:anchor:door:visible`, -1 when not drawn.
+(the largest), the same under `cat_tree:` or `cat_cube:` for that navigator alone; counts
+`cat_nav:on`, `cat_tree:on` and `cat_cube:on` (1 while drawn, else 0). The cat tree also
+publishes `cat_tree:anchor:<perch|door|hook>` (handles, view points) with counts
+`cat_tree:anchor:<name>:x` / `:y` and `cat_tree:anchor:door:visible`, -1 when not drawn.
 
 Hold Shift during an orbit gesture to snap to the nearest standard or diagonal view. This applies to
 right-drag, the Orbit navigation tool, and dragging either view navigator. Under the default preset,
