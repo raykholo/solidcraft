@@ -6695,7 +6695,7 @@ mod install_zip {
         s.execute("cat.treat", &json!({})).unwrap();
         assert_eq!(&values(&s)[..2], &[1.0, 7.5]);
         // Another plugin's shader reads 0.
-        assert_eq!(s.plugin_state.shader_values.get("dog"), [0.0; 8]);
+        assert_eq!(s.plugin_state.shader_values.get("dog"), [0.0; 16]);
 
         // The runtime command: finite numbers only, clamped, declared values only, installed plugins only.
         let set = |s: &mut Session, params: Value| s.execute("shaders.set-value", &params);
@@ -6751,7 +6751,7 @@ mod install_zip {
         // A new session starts with all of them 0.
         let mut fresh = Session::default();
         fresh.plugin_state.plugins_dir = Some(root.join("plugins"));
-        assert_eq!(fresh.plugin_state.shader_values.get("cat"), [0.0; 8]);
+        assert_eq!(fresh.plugin_state.shader_values.get("cat"), [0.0; 16]);
         assert_eq!(fresh.execute("cat.treat", &json!({})).unwrap()["result"], json!(1.0));
         let _ = std::fs::remove_dir_all(root);
     }

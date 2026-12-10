@@ -1,5 +1,5 @@
 //! Values a plugin's commands set and its overlay shaders read (`shaders@0.3`, RFC 0015
-//! amendment 6): up to eight named numbers per plugin, declared in the manifest, all 0 at the
+//! amendment 6): up to sixteen named numbers per plugin, declared in the manifest, all 0 at the
 //! start of a session. A value entry (`"kind": "value"`) changes one without any plugin code, and
 //! the host command `shaders.set-value` changes one from anywhere.
 //!
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::{Effect, Entry, EntryKind, ExportOutput, HostError, Result, UiSlot, invalid, plain, valid_id};
 
 /// The most values one plugin declares.
-pub const MAX_VALUES: usize = 8;
+pub const MAX_VALUES: usize = 16;
 /// A value is kept within plus or minus this.
 pub const VALUE_LIMIT: f32 = 1_000_000.0;
 /// The most value entries one plugin declares.

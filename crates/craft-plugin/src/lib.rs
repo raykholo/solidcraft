@@ -940,7 +940,7 @@ pub struct Manifest {
     /// View backgrounds and tints (`shaders@0.2`); a plugin may ship shaders and no runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shaders: Vec<shader::Shader>,
-    /// Up to eight named numbers the plugin's overlay shaders read as `sc_value(i)`, in this
+    /// Up to sixteen named numbers the plugin's overlay shaders read as `sc_value(i)`, in this
     /// order (`shaders@0.3`). Set by `"kind": "value"` entries and the `shaders.set-value` command;
     /// view state, never saved in a design and never given to plugin code.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

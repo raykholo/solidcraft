@@ -809,19 +809,19 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
     }
 
     /// `sc_value(i)` is the plugin's i-th value on the GPU: the shader places its sprite by two of them,
-    /// and reads 0 for a place past the eighth.
+    /// and reads 0 for a place past the sixteenth.
     #[test]
     fn plugin_overlay_reads_its_values_in_declared_order() {
         let Some((_, device, queue)) = crate::gpu::offscreen_device() else { return };
-        let source = DOT.replace("vec4<f32>(10.0, 20.0, 30.0, 40.0)", "vec4<f32>(sc_value(0u), sc_value(7u) + sc_value(1u), 30.0 + sc_value(8u), 40.0 + sc_value(99u))");
+        let source = DOT.replace("vec4<f32>(10.0, 20.0, 30.0, 40.0)", "vec4<f32>(sc_value(0u), sc_value(15u) + sc_value(1u), 30.0 + sc_value(16u), 40.0 + sc_value(99u))");
         let mut gpu = build(&device, &queue, &loaded(&source)).unwrap();
         let texture = target(&device);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         for (values, expect) in [
             ([0.0; shader::MAX_VALUES], [0.0, 0.0, 30.0, 40.0]),
-            ([5.0, 6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5], [5.0, 6.5, 30.0, 40.0]),
-            ([1.0e9, -1.0e9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [1.0e6, -1.0e6, 30.0, 40.0]),
-            ([f32::NAN, f32::INFINITY, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 30.0, 40.0]),
+            ([5.0, 6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5], [5.0, 6.5, 30.0, 40.0]),
+            ([1.0e9, -1.0e9, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [1.0e6, -1.0e6, 30.0, 40.0]),
+            ([f32::NAN, f32::INFINITY, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 30.0, 40.0]),
         ] {
             let flight = frame(&device, &queue, &mut gpu, &view, &uniforms_valued(values), &[], [64.0, 64.0], false, true).expect("a placement started");
             let placed = wait(&device, &gpu, &flight).unwrap();

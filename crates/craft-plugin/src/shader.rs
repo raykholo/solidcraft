@@ -726,7 +726,7 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool) -> Result<Compiled>
     if frame {
         let pointer = if matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) { "pointer" } else { "sc_pointer_unused" };
         prelude = prelude
-            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,\n    activity: u32,\n    edge_count: u32,\n    sc_padding: vec2<u32>,\n    sc_edges: array<vec4<f32>, 16>,\n    sc_edge_kinds: array<vec4<u32>, 4>,\n    sc_values: array<vec4<f32>, 2>,"));
+            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,\n    activity: u32,\n    edge_count: u32,\n    sc_padding: vec2<u32>,\n    sc_edges: array<vec4<f32>, 16>,\n    sc_edge_kinds: array<vec4<u32>, 4>,\n    sc_values: array<vec4<f32>, 4>,"));
     }
     if frame && !matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) {
         prelude = prelude.replace("    activity:", "    sc_activity_unused:");
@@ -946,9 +946,9 @@ mod tests;
 /// Appended frame data follows the legacy 160 bytes: pointer (two floats), clicks (u32),
 /// reduced_motion (f32), activity and edge count (u32), then eight padding bytes, sixteen edge
 /// rectangles in points aligned at byte 192 and sixteen edge kinds (u32, four to a 16-byte row)
-/// at byte 448, then the plugin's eight values (f32, two 16-byte rows) at byte 512. Use (-1,-1)
+/// at byte 448, then the plugin's sixteen values (f32, four 16-byte rows) at byte 512. Use (-1,-1)
 /// outside/unfocused. Never upload view inputs for other kinds.
-pub const FRAME_HOST_UNIFORM_BYTES: usize = 544;
+pub const FRAME_HOST_UNIFORM_BYTES: usize = 576;
 
 /// The most host UI outlines (`sc_edge`) an overlay is told about.
 pub const MAX_EDGES: usize = 16;
@@ -992,7 +992,7 @@ fn sc_edge(i: u32) -> ScEdge {
     return ScEdge(sc.sc_edges[i], sc.sc_edge_kinds[i / 4u][i % 4u]);
 }
 fn sc_value(i: u32) -> f32 {
-    if i >= 8u { return 0.0; }
+    if i >= 16u { return 0.0; }
     return sc.sc_values[i / 4u][i % 4u];
 }
 @group(1) @binding(0) var<storage, read_write> sc_sprites: array<ScSprite>;

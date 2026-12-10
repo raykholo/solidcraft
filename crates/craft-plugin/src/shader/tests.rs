@@ -811,7 +811,7 @@ fn value_entry(extra: serde_json::Value) -> serde_json::Value {
 }
 
 #[test]
-fn shader_values_manifest_declares_up_to_eight_values_and_entries_that_set_them() {
+fn shader_values_manifest_declares_up_to_sixteen_values_and_entries_that_set_them() {
     let fill = json!({"name":"fill","kind":"value","label":"Fill the food bowl","value":"bowl","op":"time"});
     let reset = json!({"name":"reset","kind":"value","value":"treats","op":"set","by":0});
     let parsed = values_manifest(json!([value_entry(json!({})), fill, reset])).unwrap();
@@ -823,11 +823,11 @@ fn shader_values_manifest_declares_up_to_eight_values_and_entries_that_set_them(
     // The manifest round-trips, so the app can list it.
     let text = serde_json::to_vec(&parsed).unwrap();
     assert_eq!(crate::parse_manifest(&text, "sky").unwrap().entries, parsed.entries);
-    // Eight values are the most.
+    // Sixteen values are the most.
     let many = |n: usize| (0..n).map(|i| json!({"id": format!("v{i}")})).collect::<Vec<_>>();
     let with = |values: Vec<serde_json::Value>| manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],"values":values}));
-    with(many(8)).unwrap();
-    assert!(with(many(9)).is_err());
+    with(many(16)).unwrap();
+    assert!(with(many(17)).is_err(), "a manifest declaring 17 values is refused");
     // Names: lowercase letters, digits and dashes, distinct.
     for bad in [json!([{"id":"Treats"}]), json!([{"id":"a_b"}]), json!([{"id":""}]), json!([{"id":"-a"}]), json!([{"id":"a"},{"id":"a"}]), json!([{"id":"a","x":1}])] {
         assert!(manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],"values":bad})).is_err(), "{bad}");
@@ -873,7 +873,7 @@ fn shader_values_manifest_refuses_bad_value_entries() {
 #[test]
 fn shader_values_prelude_declares_sc_value_for_overlays_only() {
     let overlay = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..background(&[]) };
-    let source = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(sc_value(0u), sc_value(7u), sc_value(99u), 1.0), 1u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(sc_value(1u)); }";
+    let source = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(sc_value(0u), sc_value(15u), sc_value(99u), 1.0), 1u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(sc_value(1u)); }";
     let compiled = compile_with_frame(&overlay, source).unwrap();
     assert!(compiled.wgsl.contains("fn sc_value(i: u32) -> f32"));
     assert!(compile(&overlay, source).is_ok());
@@ -896,7 +896,7 @@ fn shader_values_prelude_declares_sc_value_for_overlays_only() {
 
 #[test]
 fn shader_values_uniform_offsets_keep_the_earlier_layouts() {
-    assert_eq!(FRAME_HOST_UNIFORM_BYTES, 544, "the eight values follow the edges, after the 0.2 layout and the 0.3 frame inputs");
+    assert_eq!(FRAME_HOST_UNIFORM_BYTES, 576, "the sixteen values follow the edges, after the 0.2 layout and the 0.3 frame inputs");
     let overlay = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..background(&[]) };
     let source = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(sc_value(0u)), 1u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(0.0); }";
     let compiled = compile_with_frame(&overlay, source).unwrap();
@@ -907,20 +907,20 @@ fn shader_values_uniform_offsets_keep_the_earlier_layouts() {
     assert_eq!((at("settings"), at("pointer"), at("sc_edges"), at("sc_edge_kinds"), at("sc_values")), (Some(144), Some(160), Some(192), Some(448), Some(512)));
     assert_eq!(*span as usize, FRAME_HOST_UNIFORM_BYTES);
     // The bytes: the first 160 are the caller's, and the values are at 512, in order.
-    let values = [1.0, -2.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0];
+    let values = [1.0, -2.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0];
     let frame = FrameValues { values, ..Default::default() };
     let bytes = frame.uniforms(&[7; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
-    assert_eq!(bytes.len(), 544);
+    assert_eq!(bytes.len(), 576);
     assert_eq!(&bytes[..160], &[7; 160]);
     assert!(bytes[160..512].iter().all(|b| *b == 0), "the pointer, clicks, edges and kinds are where they were");
     for (i, value) in values.iter().enumerate() {
         assert_eq!(&bytes[512 + i * 4..516 + i * 4], &value.to_le_bytes(), "value {i}");
     }
     // Only finite numbers within a million are passed on.
-    let hostile = FrameValues { values: [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 2.0e9, -2.0e9, 0.5, 0.0, 1.0], ..Default::default() };
+    let hostile = FrameValues { values: [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 2.0e9, -2.0e9, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.5], ..Default::default() };
     let bytes = hostile.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
     let read = |i: usize| f32::from_le_bytes(bytes[512 + i * 4..516 + i * 4].try_into().unwrap());
-    assert_eq!([read(0), read(1), read(2), read(3), read(4), read(5), read(7)], [0.0, 0.0, 0.0, 1.0e6, -1.0e6, 0.5, 1.0]);
+    assert_eq!([read(0), read(1), read(2), read(3), read(4), read(5), read(7), read(15)], [0.0, 0.0, 0.0, 1.0e6, -1.0e6, 0.5, 1.0, 2.5]);
     // Another kind is told none of them.
     for kind in [ShaderKind::Background, ShaderKind::Tint, ShaderKind::Panel, ShaderKind::Screen] {
         assert!(frame.uniforms(&[0; HOST_UNIFORM_BYTES], kind).unwrap()[512..].iter().all(|b| *b == 0), "{kind:?}");
@@ -953,7 +953,7 @@ fn shader_values_store_sets_adds_stamps_and_clamps() {
     store.set_clock(f32::NAN);
     assert_eq!(store.stamp("cat", 4).unwrap(), 0.0, "a clock that is not a number reads 0");
     assert_eq!(store.get("cat")[0], 3.0);
-    // Eight values, no more.
+    // Sixteen values, no more.
     assert!(store.set("cat", MAX_VALUES, 1.0).is_err());
     // Another plugin reads 0; a copy of the store is the same store; clearing takes them back.
     assert_eq!(store.get("dog"), [0.0; MAX_VALUES]);

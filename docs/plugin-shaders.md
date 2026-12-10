@@ -480,7 +480,7 @@ nothing runs: no overlay pass and no pointer read for an overlay.
 A shader reads the host's values, its pictures, its own state grid and the settings sliders, which
 only the person moves. Values let the plugin's commands tell the shader something: a button can say
 that a treat was given. `fn sc_value(i: u32) -> f32` is the plugin's `i`-th declared value, and 0 for
-any other `i` (past the eighth, or past the ones the manifest declares). `sc_value` is declared by
+any other `i` (past the sixteenth, or past the ones the manifest declares). `sc_value` is declared by
 the host, only for overlays; a plugin cannot declare a function with that name, and backgrounds and
 the other kinds do not have it.
 
@@ -495,7 +495,7 @@ the other kinds do not have it.
 ]
 ```
 
-- **Values.** Up to 8 per plugin, named in `"values"` (lowercase letters, digits and dashes, each
+- **Values.** Up to 16 per plugin, named in `"values"` (lowercase letters, digits and dashes, each
   once), all 0 at the start of a session. Only that plugin's own overlays read them, in the order
   declared. The values are never given to the plugin's code.
 - **Value entries.** `"kind": "value"` entries need no runtime. `"op": "set"` puts `by` in the value,
@@ -518,7 +518,7 @@ the other kinds do not have it.
   when the app restarts, or the plugin is turned off or removed. A shader sees a change on the next
   frame; where a treat lands needs nothing new: read `sc.pointer` that frame, or use the middle of the
   view.
-- **Layout.** The values are the last 32 bytes of the overlay's host buffer, which is 544 bytes
+- **Layout.** The values are the last 64 bytes of the overlay's host buffer, which is 576 bytes
   (`ScHost.sc_values` at byte 512, after the edges); the 0.2 layout in the first 160 bytes and
   everything after it is unchanged. They need no compute shader of their own: the browser build has no overlays.
 
