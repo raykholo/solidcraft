@@ -1094,7 +1094,8 @@ fn no_match_offers_to_end_the_search() {
     search(&mut h, "washer");
     pick_kind(&mut h, "sketch");
     assert_eq!(total(&h), 0);
-    assert!(h.widget(solidcraft_ui_text::tr_by_id("ui.browser_search_none")).is_some(), "it says no matches");
+    let none = if crate::edition::SOLIDCAT { "cat.search_none" } else { "ui.browser_search_none" };
+    assert!(h.widget(solidcraft_ui_text::tr_by_id(none)).is_some(), "it says no matches");
     assert!(h.widget("Nothing named “washer”").is_none());
 }
 
