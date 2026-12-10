@@ -1,4 +1,3 @@
-// Generated from art/atlas-layout.json by build.sh; do not edit.
 const CELL = vec2<f32>(255.0, 165.0);
 const COLS = 8u;
 const WALK = vec3<f32>(0.0, 16.0, 32.0);
@@ -35,52 +34,57 @@ const PEEK = vec3<f32>(152.0, 5.0, 4.0);
 const BAT = vec3<f32>(157.0, 4.0, 8.0);
 const WATCH = vec3<f32>(161.0, 3.0, 3.0);
 const FLICK = vec3<f32>(164.0, 3.0, 6.0);
-// Shared by animated and still overlays. Occupied rects are xy/width/height, points.
+const EAT = vec3<f32>(167.0, 3.0, 4.0);
+const HAPPY = vec3<f32>(170.0, 2.0, 2.0);
+const LOOKUP = vec3<f32>(172.0, 3.0, 3.0);
+const TREAT = vec3<f32>(175.0, 3.0, 4.0);
+const BOWL = vec3<f32>(178.0, 3.0, 1.0);
+const NOOK = vec3<f32>(181.0, 3.0, 3.0);
+const TBAT = vec3<f32>(184.0, 4.0, 8.0);
+const TOY = vec3<f32>(188.0, 2.0, 1.0);
 fn view_pt() -> vec2<f32> { return max(sc.size / max(sc.scale, 0.01), vec2<f32>(1.0)); }
 fn cat_size() -> vec2<f32> { return vec2<f32>(170.0, 110.0)*clamp(sc.settings.x, 0.25, 1.5); }
 fn cat_y() -> f32 { return max(0.0, view_pt().y-cat_size().y-8.0); }
 fn free_at(x: f32) -> bool {
-    let s = cat_size(); let v = view_pt(); let y = cat_y();
-    if (x-s.x*0.5 < 0.0 || x+s.x*0.5 > v.x || s.y+8.0 > v.y) { return false; }
-    for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
-        let r = sc.occupied[j];
-        if (x+s.x*0.5 > r.x-8.0 && x-s.x*0.5 < r.x+r.z+8.0 && y+s.y > r.y-8.0 && y < r.y+r.w+8.0) { return false; }
-    }
-    return true;
+let s = cat_size(); let v = view_pt(); let y = cat_y();
+if (x-s.x*0.5 < 0.0 || x+s.x*0.5 > v.x || s.y+8.0 > v.y) { return false; }
+for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
+let r = sc.occupied[j];
+if (x+s.x*0.5 > r.x-8.0 && x-s.x*0.5 < r.x+r.z+8.0 && y+s.y > r.y-8.0 && y < r.y+r.w+8.0) { return false; }
 }
-// Every interval has a candidate at a view edge or an inflated rectangle edge.  With `beside` set, the spot
-// next to a panel that reaches into the strip (a toolbar edge, say) comes first, when one is free.
+return true;
+}
 fn free_spot(beside: bool) -> f32 {
-    let half = cat_size().x*0.5;
-    let y = cat_y(); let sy = cat_size().y;
-    if (beside) {
-        for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
-            let r = sc.occupied[j];
-            if (r.y < y+sy && r.y+r.w > y) {
-                let left = r.x-8.0-half; let right = r.x+r.z+8.0+half;
-                if (free_at(left)) { return left; }
-                if (free_at(right)) { return right; }
-            }
-        }
-    }
-    if (free_at(view_pt().x*0.5)) { return view_pt().x*0.5; }
-    if (free_at(half)) { return half; }
-    if (free_at(view_pt().x-half)) { return view_pt().x-half; }
-    for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
-        let r = sc.occupied[j];
-        let left = r.x-8.0-half; let right = r.x+r.z+8.0+half;
-        if (free_at(left)) { return left; }
-        if (free_at(right)) { return right; }
-    }
-    return -1.0;
+let half = cat_size().x*0.5;
+let y = cat_y(); let sy = cat_size().y;
+if (beside) {
+for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
+let r = sc.occupied[j];
+if (r.y < y+sy && r.y+r.w > y) {
+let left = r.x-8.0-half; let right = r.x+r.z+8.0+half;
+if (free_at(left)) { return left; }
+if (free_at(right)) { return right; }
+}
+}
+}
+if (free_at(view_pt().x*0.5)) { return view_pt().x*0.5; }
+if (free_at(half)) { return half; }
+if (free_at(view_pt().x-half)) { return view_pt().x-half; }
+for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
+let r = sc.occupied[j];
+let left = r.x-8.0-half; let right = r.x+r.z+8.0+half;
+if (free_at(left)) { return left; }
+if (free_at(right)) { return right; }
+}
+return -1.0;
 }
 fn cell(n: u32) -> vec4<f32> {
-    return vec4<f32>(vec2<f32>(f32(n % COLS), f32(n / COLS))*CELL, CELL);
+return vec4<f32>(vec2<f32>(f32(n % COLS), f32(n / COLS))*CELL, CELL);
 }
 fn place(i: u32) -> ScSprite {
-    let x = free_spot(false); let s = cat_size();
-    return ScSprite(vec4<f32>(x-s.x*0.5,cat_y(),s),u32(x >= 0.0),0u);
+let x = free_spot(false); let s = cat_size();
+return ScSprite(vec4<f32>(x-s.x*0.5,cat_y(),s),u32(x >= 0.0),0u);
 }
 fn overlay(px: ScSpritePixel) -> vec4<f32> {
-    return sc_atlas_sample(cell(u32(NAP.x+2.0)),px.uv);
+return sc_atlas_sample(cell(u32(NAP.x+2.0)),px.uv);
 }
