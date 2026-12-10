@@ -240,7 +240,7 @@ fn visible_edges(mesh: &Mesh, view: &View, r: &Raster) -> Vec<(usize, [f64; 2], 
     out
 }
 
-/// Cat edition: where the cat tree's perch, door and hook are on screen (view points), as the
+/// Cat edition: where the cat tree's perch, door, and hook are on screen (view points), as the
 /// raster maps the body: slots 0 perch.x, 1 perch.y, 2 door.x, 3 door.y, 4 door visible (the door's
 /// normal faces the eye), 5 hook.x, 6 hook.y, 7 spare.
 #[cfg(feature = "cat")]
@@ -583,7 +583,7 @@ mod tests {
         // A face at 45 degrees to the eye: diff 0.58583, fill 0.70711, no highlight.
         let (k, spec) = model_light(unit(1.0, 0.0, 1.0), Vec3::Z);
         assert!((k - 0.801_227).abs() < 1e-5 && spec < 1e-6, "at 45 degrees: {k} {spec}");
-        // The front face seen from front, right and top: the grey the model view shows for a white face (167).
+        // The front face seen from front, right, and top: the grey the model view shows for a white face (167).
         let (k, spec) = model_light(unit(0.0, -1.0, 0.0), unit(1.0, -1.0, 1.0));
         assert!((k - 0.654_346).abs() < 1e-5 && spec < 1e-9, "iso front: {k} {spec}");
         assert_eq!((255.0 * k) as u8, 166);

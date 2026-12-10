@@ -2,7 +2,7 @@
 """Hand-build a view_gizmo `snapshot()` JSON (crates/ui-egui/src/view_gizmo.rs:297) from export-snapshot output.
 Edges (e/en/ef) are crease lines worked out from the snapshot's own triangles: a mesh edge between two triangles of
 different B-rep faces whose normals differ by more than 20 degrees, chained into polylines per face pair (snapshot()
-skips seam and smooth edges the same way). Quantisation, key names and u16/i16 ranges match view_gizmo.rs snapshot()."""
+skips seam and smooth edges the same way). Quantisation, key names, and u16/i16 ranges match view_gizmo.rs snapshot()."""
 import math, collections
 import json
 d = json.load(open("meshes/exchange.json")); b = d["bodies"][0]

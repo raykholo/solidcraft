@@ -25,7 +25,7 @@ Linux installs the cat PNGs under the existing `io.tangencylabs.solidcraft` icon
 name and sets the desktop Name (including the Russian Name) to SolidCat. Icon,
 desktop id and StartupWMClass keep that id because the window's app id remains
 unchanged. AppImage's root desktop entry and `.DirIcon` use these same staged
-resources. The shared Linux staging also gives deb, rpm and tar packages the cat
+resources. The shared Linux staging also gives deb, rpm, and tar packages the cat
 icon and desktop name.
 
 macOS produces `SolidCat.app`, with SolidCat as CFBundleName and

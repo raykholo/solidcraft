@@ -36,9 +36,42 @@ pub fn about_line(version: &str) -> Option<String> {
     SOLIDCAT.then(|| format!("{NAME} is SolidCraft with a cat: a build of SolidCraft {version} with our cat navigator and theme."))
 }
 
+/// Join English items with a serial comma for lists of three or more.
+pub fn english_list(items: &[&str], conj: &str) -> String {
+    match items {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [first, last] => format!("{first} {conj} {last}"),
+        [first, middle @ .., last] => {
+            let mut text = (*first).to_owned();
+            for item in middle {
+                text.push_str(", ");
+                text.push_str(item);
+            }
+            text.push_str(", ");
+            text.push_str(conj);
+            text.push(' ');
+            text.push_str(last);
+            text
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn english_lists_use_serial_commas() {
+        for conj in ["and", "or"] {
+            assert_eq!(english_list(&[], conj), "");
+            assert_eq!(english_list(&["cat"], conj), "cat");
+            assert_eq!(english_list(&["cat", "dog"], conj), format!("cat {conj} dog"));
+            assert_eq!(english_list(&["cat", "dog", "bird"], conj), format!("cat, dog, {conj} bird"));
+            assert_eq!(english_list(&["cat", "dog", "bird", "fish"], conj), format!("cat, dog, bird, {conj} fish"));
+        }
+    }
+
     use crate::theme_files::{Base, find};
 
     #[cfg(feature = "solidcat")]
