@@ -76,7 +76,8 @@ pub(crate) fn diagnostics_for_session(
     let renderer = if has_gpu { "GPU" } else { "CPU" };
     let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     format!(
-        "SolidCraft {VERSION} ({}, built {})\nOS: {} {}\nRenderer: {renderer}{}\n{}\nWindow: {}\nDesign: {} ({}, {}){}",
+        "SolidCraft {VERSION}{} ({}, built {})\nOS: {} {}\nRenderer: {renderer}{}\n{}\nWindow: {}\nDesign: {} ({}, {}){}",
+        crate::edition::BUILD_NOTE,
         commit(),
         build_date(),
         std::env::consts::OS,
@@ -315,7 +316,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
         }
         for (id, label, icon) in [
             ("docs", "Documentation", "library"),
-            ("about", "About SolidCraft", "help"),
+            ("about", crate::edition::about_label(), "help"),
             ("updates", tr!("update.check_for_updates"), "update"),
             ("shortcuts", "Keyboard Shortcuts", "list"),
             ("messages", "Messages…", "list"),
@@ -377,7 +378,7 @@ fn about(app: &mut SolveApp, ctx: &egui::Context) {
     let version = VERSION;
     #[cfg(feature = "sc3000")]
     let version = if app.sc3000_odd_version { crate::tr!("sc3000.web.version") } else { version };
-    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_about"), "help", solidcraft_ui_text::tr_label("About SolidCraft"))
+    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_about"), "help", crate::edition::about_label())
         .cards(2.0)
         .actions("", "ui.close", None)
         .show(ctx, true, |ui| {
