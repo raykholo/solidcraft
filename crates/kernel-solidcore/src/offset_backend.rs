@@ -282,7 +282,12 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
     // alone (the plain call's contract), so this check is the one the result gets.
     let attempt = |t: f64| {
         crate::validation::validating(crate::Validation::EachStep, || {
-            let result = tagged.shell_faces(&opened, -t).map_err(|e| {
+            #[cfg(not(target_arch = "wasm32"))]
+            let started = std::time::Instant::now();
+            let result = tagged.shell_faces(&opened, -t);
+            #[cfg(not(target_arch = "wasm32"))]
+            eprintln!("DIAG21873 shell wall={t} kernel={:?} refusal={:?}", started.elapsed(), result.as_ref().err());
+            let result = result.map_err(|e| {
                 *seen.borrow_mut() = Some(e.clone());
                 refused("shell", Some(t), e)
             })?;

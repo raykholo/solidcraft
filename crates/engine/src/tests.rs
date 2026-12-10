@@ -2825,6 +2825,23 @@ fn step_insert_matrix_translation_follows_its_parameters() {
     }
 }
 
+/// Replay S0711 from #21873: time belongs to the shell, not thread creation.
+/// Diagnostic coverage until the stage totals identify a proven early refusal.
+#[test]
+fn shell_modelled_thread_diagnostic_replay() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius":20,"height":60,"body_name":"Part"}));
+    run(&mut s, "solid.cylinder", json!({"radius":6,"height":14,"base":[0,0,60],"operation":"join","targets":["Part"]}));
+    run(&mut s, "solid.chamfer", json!({"edges":[[0,-6,74]],"distance":1.75}));
+    run(&mut s, "solid.thread", json!({"face":[0,-6,67],"designation":"M12x1.75","modeled":true}));
+    let before = s.doc.clone();
+    let started = std::time::Instant::now();
+    let error = s.execute("solid.shell", &json!({"faces":[],"thickness":2.4,"body":"Part"})).unwrap_err();
+    eprintln!("DIAG21873 replay shell={:?} refusal={error}", started.elapsed());
+    assert!(error.to_string().contains("shell"), "{error}");
+    assert_eq!(s.doc, before, "a refused shell must keep the design");
+}
+
 /// Shell an imported body; insert STEP into an existing design; extension case; bad files.
 #[test]
 fn step_insert_shell_and_errors() {

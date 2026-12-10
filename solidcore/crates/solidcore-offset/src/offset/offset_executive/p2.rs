@@ -430,6 +430,8 @@ fn face_regularity(
     uv_box: [f64; 4],
     least: Option<f64>,
 ) -> Result<crate::offset::construction::sheets::Regularity> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _diag21873 = ShellStageTimer::new("face regularity proof");
     use crate::offset::construction::sheets::{certify_regular_knowing, certify_regular_on};
     Ok(match TrimmedFace::of(kernel, original, face, uv_box)? {
         Some(region) => certify_regular_on(kernel, base, distance, Some(uv_box), &region, None)?,
@@ -1472,6 +1474,8 @@ impl OffsetExecutive {
         faces: &[FaceId],
         notifications: &mut OffsetNotifications<'_>,
     ) -> ShellOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag21873 = ShellStageTimer::new("shell total");
         let original_key = original.key();
         // the input while the shell holds it: put in place first, so no step finds it gone
         let mut input: Option<Brep> = None;
@@ -1909,6 +1913,8 @@ impl OffsetExecutive {
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Brep> {
         let original = given(original, OP_EXTENDED, SM_ERR_NULL_POINTER)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag21873 = ShellStageTimer::new("extended offset total");
         self.check_resolvable(OP_EXTENDED, original)?;
         // (not upstream, solidcraft#18301) a local operation's moved face whose loops touch
         // at a vertex has that vertex split into one per fan first: the moved surface meets
@@ -1929,6 +1935,8 @@ impl OffsetExecutive {
             && self.operation() != OffsetOperation::LocalOperation
             && brep_is_manifold_solid(original)?
         {
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag21873 = ShellStageTimer::new("planar meeting preflight");
             settle_planar_trims(kernel, original, OP_EXTENDED)?;
             let wall = self.offset_distance();
             let open = self.shell_faces().to_vec();
@@ -1945,6 +1953,10 @@ impl OffsetExecutive {
             self.find_covered_recesses(kernel, original)?;
         }
         let faces = bp1::faces(original, None)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("DIAG21873 extended faces={}", faces.len());
+        #[cfg(not(target_arch = "wasm32"))]
+        let face_timer = ShellStageTimer::new("extended face loop");
         for id in faces {
             kernel.check_cancelled(OP_EXTENDED)?;
             if self.shell_faces().contains(&id) {
@@ -1954,6 +1966,8 @@ impl OffsetExecutive {
                 self.offset_face_prefix(kernel, original, id, true, notifications)?;
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        drop(face_timer);
         // Not upstream (solidcraft#13704): the tangent edges of open faces whose wall's
         // offset, run straight on, crosses the open face are mated, not bridged
         self.record_open_face_crossings(kernel, original)?;
@@ -3000,7 +3014,11 @@ impl OffsetExecutive {
         let faceuse = select_offset_faceuse(original, id, extended, self.inset(), operation)?;
         // Not upstream: the margin this face's surface is extended by, from its edges'
         // sector angles and the offset (upstream extends by five offsets).
-        self.record_extension_reach(kernel, original, id, faceuse)?;
+        {
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag21873 = ShellStageTimer::new("face extension reach");
+            self.record_extension_reach(kernel, original, id, faceuse)?;
+        }
         // Not upstream (solidcraft#17130): a plane strip between two plane faces (a chamfer)
         // whose inset is empty between its rails gets no offset face either: the faces
         // beside it are mated across it, as across a collapsed round below
@@ -4324,6 +4342,35 @@ pub(super) fn configured_shell_executive(
     executive
 }
 
+// Temporary native-only stage totals for the slow threaded-shell replay (#21873).
+// Drop reports error exits too; wasm keeps the same construction without clocks.
+#[cfg(not(target_arch = "wasm32"))]
+struct ShellStageTimer {
+    stage: &'static str,
+    start: std::time::Instant,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ShellStageTimer {
+    fn new(stage: &'static str) -> Self {
+        Self {
+            stage,
+            start: std::time::Instant::now(),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for ShellStageTimer {
+    fn drop(&mut self) {
+        eprintln!(
+            "DIAG21873 stage={} elapsed={:?}",
+            self.stage,
+            self.start.elapsed()
+        );
+    }
+}
+
 fn run_shell_offset(
     kernel: &mut Kernel,
     original: &mut Brep,
@@ -4344,9 +4391,15 @@ fn run_shell_offset(
             notifications.original_key_of,
             notifications.attributes,
         )?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag21873 = ShellStageTimer::new("consumed regularize");
         let clipped = super::consumed::regularize(kernel, &attributed, faces, t)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        drop(_diag21873);
         let was_clipped = clipped.is_some();
         let (mut source, open) = clipped.unwrap_or_else(|| (attributed, faces.to_vec()));
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag21873 = ShellStageTimer::new("spline seams");
         let recharted = super::spline_seams::clear_crossed_seams(kernel, &mut source, &open, t)?;
         (was_clipped || recharted).then_some((source, open))
     } else {
