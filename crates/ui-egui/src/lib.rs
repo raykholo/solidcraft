@@ -45,6 +45,8 @@ mod browser_search_tests;
 mod brush_3d;
 pub mod canvas;
 mod card_resize;
+#[cfg(feature = "cat")]
+pub mod cat_tree;
 pub mod cli_link;
 #[cfg(test)]
 mod colour_tokens_tests;
@@ -129,6 +131,7 @@ pub mod drag_snap;
 pub mod easyprint_ui;
 pub mod edit_clipboard;
 pub mod edit_in_place;
+pub mod edition;
 pub mod end_plate_canvas;
 mod end_plate_geom;
 mod feature_edit;
@@ -408,8 +411,6 @@ mod rule_editor;
 mod rule_editor_tests;
 pub mod safe_graphics;
 pub mod save_job;
-#[cfg(feature = "cat")]
-pub mod cat_tree;
 mod scale_bar;
 pub mod scenario;
 pub(crate) mod scene_palette;

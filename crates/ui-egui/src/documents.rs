@@ -3913,9 +3913,9 @@ impl WindowTitle {
         Some(match name {
             Some(name) => {
                 let name = solidcraft_ui_text::Locale::for_language(language).given_name(name);
-                format!("{name}{} — SolidCraft", if dirty { " *" } else { "" })
+                format!("{name}{} — {}", if dirty { " *" } else { "" }, crate::edition::NAME)
             }
-            None => "SolidCraft".into(),
+            None => crate::edition::NAME.into(),
         })
     }
 }
@@ -5771,7 +5771,7 @@ mod tests {
         assert_eq!(title_commands(&mut a), [format!("{initial} — SolidCraft")]);
         assert!(title_commands(&mut a).is_empty(), "unchanged frames send no command");
         a.session.execute("component.rename", &json!({"component": 0, "name": "Bracket"})).unwrap();
-        assert_eq!(title_commands(&mut a), ["Bracket * — SolidCraft"]);
+        assert_eq!(title_commands(&mut a), [format!("Bracket * — {}", crate::edition::NAME)]);
         let path = solidcraft_engine::io::vfs::temp_dir().join(format!("solidcraft-window-title-{}.solidcraft", std::process::id()));
         let path = path.to_string_lossy().into_owned();
         a.session.execute("file.save", &json!({"path": path})).unwrap();
@@ -5806,11 +5806,11 @@ mod tests {
     fn window_title_respects_home_and_embedded_hosts() {
         let mut a = app();
         a.home.open = true;
-        assert_eq!(title_commands(&mut a), ["SolidCraft"]);
+        assert_eq!(title_commands(&mut a), [crate::edition::NAME]);
         assert!(title_commands(&mut a).is_empty());
         a.home.open = false;
         let name = a.session.doc.name.clone();
-        assert_eq!(title_commands(&mut a), [format!("{name} — SolidCraft")]);
+        assert_eq!(title_commands(&mut a), [format!("{name} — {}", crate::edition::NAME)]);
         for editor in [false, true] {
             let mut embedded = app();
             embedded.home.open = false;
@@ -5829,16 +5829,16 @@ mod tests {
         a.home.open = true;
         assert!(title_commands(&mut a).is_empty(), "opening the start page does not close the design");
         close(&mut a, 0, true);
-        assert_eq!(title_commands(&mut a), ["SolidCraft"], "closing the last design leaves only the blank placeholder");
+        assert_eq!(title_commands(&mut a), [crate::edition::NAME], "closing the last design leaves only the blank placeholder");
     }
 
     #[test]
     fn window_title_formats_dirty_state_and_suppresses_unchanged_titles() {
         let mut title = WindowTitle::default();
-        assert_eq!(title.update(Some("Plate"), false, "en").as_deref(), Some("Plate — SolidCraft"));
+        assert_eq!(title.update(Some("Plate"), false, "en").as_deref(), Some(format!("Plate — {}", crate::edition::NAME).as_str()));
         assert!(title.update(Some("Plate"), false, "en").is_none());
-        assert_eq!(title.update(Some("Plate"), true, "en").as_deref(), Some("Plate * — SolidCraft"));
-        assert_eq!(title.update(None, true, "en").as_deref(), Some("SolidCraft"));
+        assert_eq!(title.update(Some("Plate"), true, "en").as_deref(), Some(format!("Plate * — {}", crate::edition::NAME).as_str()));
+        assert_eq!(title.update(None, true, "en").as_deref(), Some(crate::edition::NAME));
         assert!(title.update(None, false, "fr").is_none());
     }
 
