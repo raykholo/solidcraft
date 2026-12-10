@@ -14,6 +14,10 @@ pub const NAME: &str = if SOLIDCAT { "SolidCat" } else { "SolidCraft" };
 /// What a bug report's first line adds after "SolidCraft <version>": nothing for SolidCraft itself.
 pub const BUILD_NOTE: &str = if SOLIDCAT { " (SolidCat build)" } else { "" };
 
+/// The window icon, 64 by 64 pixels of straight-alpha RGBA: the cat-ear cube, under `solidcat`
+/// (`assets/icons/app/solidcat`); none for SolidCraft itself, whose icon is drawn by the viewport crate.
+pub const WINDOW_ICON_64: Option<&[u8]> = if SOLIDCAT { Some(include_bytes!("../../../assets/icons/app/solidcat/solidcat-64.rgba")) } else { None };
+
 /// The label of the About command and the About window's title.
 pub fn about_label() -> &'static str {
     if SOLIDCAT { "About SolidCat" } else { solidcraft_ui_text::tr_label("About SolidCraft") }
@@ -43,6 +47,9 @@ mod tests {
         assert_eq!(NAME, "SolidCat");
         assert_eq!(about_label(), "About SolidCat");
         assert_eq!(BUILD_NOTE, " (SolidCat build)");
+        let icon = WINDOW_ICON_64.expect("SolidCat has its own window icon");
+        assert_eq!(icon.len(), 64 * 64 * 4);
+        assert!(icon.chunks(4).any(|p| p[3] == 0) && icon.chunks(4).any(|p| p[3] == 255), "a transparent corner and a solid cube");
         assert_eq!(
             about_line("0.59.0").as_deref(),
             Some("SolidCat is SolidCraft with a cat: a build of SolidCraft 0.59.0 with our cat navigator and theme.")
@@ -54,6 +61,7 @@ mod tests {
     fn solidcraft_is_named_solidcraft_and_adds_no_line() {
         assert_eq!(NAME, "SolidCraft");
         assert_eq!((about_label(), BUILD_NOTE), ("About SolidCraft", ""));
+        assert_eq!(WINDOW_ICON_64, None);
         assert_eq!(about_line("0.59.0"), None);
         assert_eq!((DEFAULT_THEME, DEFAULT_THEME_DAY, DEFAULT_THEME_NIGHT), ("dark", "light", "dark"));
     }
