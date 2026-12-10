@@ -51,3 +51,9 @@ payload = b''.join(chunks)
 (root / 'solidcat.icns').write_bytes(b'icns' + struct.pack('>I', len(payload) + 8) + payload)
 PY
 ```
+
+## Optional paw pointer
+
+`cursor-32.png` is the approved original SolidCat paw pointer, copied unchanged
+from the SolidCat cursor mock-up. Its hot spot is (5, 9) on the 32 px grid.
+Preferences > General > Pointer enables it; it is off by default.

@@ -215,6 +215,11 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::scenario::publish_target("prefs:dialog_first_letter_buttons", first_letter.rect);
         });
         #[cfg(feature = "cat")]
+        ui_kit::settings_section(ui, "pointer", tr!(app, "cat.prefs.pointer"), |ui| {
+            let pointer = setting::cat_paw_pointer(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.paw_pointer_help"));
+            crate::scenario::publish_target("prefs:cat_paw_pointer", pointer.rect);
+        });
+        #[cfg(feature = "cat")]
         ui_kit::settings_section(ui, "cat", tr!(app, "cat.prefs.group"), |ui| {
             let helper = setting::cat_helper(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.helper_help"));
             crate::scenario::publish_target("prefs:cat_helper", helper.rect);
