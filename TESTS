@@ -1,0 +1,5 @@
+solidcraft-engine plugin::associations
+solidcraft-ui-egui plugin_menu
+solidcraft-ui-egui plugin_install
+solidcraft-ui-egui plugin_associations
+solidcraft-io process
