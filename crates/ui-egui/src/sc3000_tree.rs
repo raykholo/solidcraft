@@ -327,6 +327,8 @@ pub fn drawn(app: &mut SolveApp, shape: &Shape, anchors: Option<[f32; 8]>, faces
 
 #[cfg(test)]
 mod tests {
+    use solidcraft_engine::geom::MeshGeom;
+
     use super::*;
 
     fn shape(name: &str) -> Shape {
