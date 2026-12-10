@@ -24549,7 +24549,7 @@ fn pattern_total_extent(
         for src in replayed_sources(doc, features).into_iter().filter(|src| !src.suppressed) {
             let _frames = ToolFrames::install(doc, src, st);
             let tools = if matches!(src.kind, FeatureKind::Hole { .. }) {
-                hole_feature_tools(doc, vals, st, src, &mut StartReport::default())?.0.into_iter().map(|t| t.traced).collect()
+                hole_feature_tools(doc, vals, st, src, &mut StartReport::default(), None)?.0.into_iter().map(|t| t.traced).collect()
             } else {
                 let moved = pattern_source_at_faces(doc, vals, st, st, src)?;
                 feature_tools_with_constructor(
