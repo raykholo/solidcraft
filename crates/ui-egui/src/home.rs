@@ -897,6 +897,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         }),
         rail: rail(app),
         title: match app.home.section {
+            Section::Start if crate::edition::SOLIDCAT => crate::edition::NAME.into(),
             Section::Start => {
                 #[cfg(feature = "sc3000")]
                 {

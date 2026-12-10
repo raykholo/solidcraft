@@ -139,7 +139,7 @@ impl<T> Starting<T> {
             }
             let painter = ui.painter();
             let c = rect.center();
-            let title = if cfg!(feature = "sc3000") { crate::tr!("sc3000.title") } else { "SolidCraft" };
+            let title = if cfg!(feature = "sc3000") { crate::tr!("sc3000.title") } else { crate::edition::NAME };
             painter.text(c - vec2(0.0, 28.0), Align2::CENTER_BOTTOM, title, FontId::proportional(t.font_display), t.text);
             #[cfg(feature = "sc3000")]
             painter.text(c - vec2(0.0, 12.0), Align2::CENTER_BOTTOM, crate::tr!("sc3000.tagline"), FontId::proportional(t.font_small), t.text_dim);
@@ -285,7 +285,7 @@ mod tests {
         let (still, painted) = frame(&ctx, &mut starting, &mut log);
         assert!(still);
         assert!(log.is_empty(), "no step ran before the first frame: {log:?}");
-        assert!(painted.iter().any(|t| t == if cfg!(feature = "sc3000") { "SolidCraft 3000" } else { "SolidCraft" }), "{painted:?}");
+        assert!(painted.iter().any(|t| t == if cfg!(feature = "sc3000") { "SolidCraft 3000" } else { crate::edition::NAME }), "{painted:?}");
         assert!(ctx.has_requested_repaint(), "the next frame comes without input");
 
         let (still, painted) = frame(&ctx, &mut starting, &mut log);
