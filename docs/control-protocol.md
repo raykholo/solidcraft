@@ -1742,14 +1742,14 @@ said hello on this computer). She is a card at the bottom right with a face, the
 Purrcy, your cat helper! I can't do anything, but I can sit on your keyboard.", the buttons Pet me,
 Not now and Feed me, and the line "Parody: Purrcy knows nothing and sends nothing." She comes on
 the first launch and then at most once a run, after the window has been focused and left alone for
-about two minutes; never while a dialog or window is open, a command runs or a field has the
+about two minutes; never while a dialog or window is open, a command runs, or a field has the
 keyboard; the switch off removes her. Pet me plays 15 frames of the face at 10 a second, once, and
 closes the card a second after the last one; Not now and Feed me close it at once, and she does not
 come back that run. Handles, while the card shows: `cat_helper` (the card), `cat_helper:face`,
 `cat_helper:text`, `cat_helper:pet`, `cat_helper:not_now` and `cat_helper:feed`; counts
 `cat_helper:on` (1 while shown, else 0) and `cat_helper:frame` (the pet animation's frame 0 to 14,
 -1 when not playing). The Preferences row is the handle `prefs:cat_helper` (`ui.prefs` takes
-`{"cat_helper": false}`). Purrcy keeps nothing, sends nothing and makes no request.
+`{"cat_helper": false}`). Purrcy keeps nothing, sends nothing, and makes no request.
 
 Host signals for the overlay cat (`cat_signals.rs`, the `cat` feature; data only, nothing sends
 them yet): sixteen numbers, `cat_signals::current(app)`. Slots 0 to 7 are the cat tree's anchors

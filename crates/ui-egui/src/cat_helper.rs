@@ -9,7 +9,7 @@
 //! When she comes: on the very first launch, a few seconds in; after that at most once a run, once
 //! the window has been focused and left alone for about two minutes. Never over a dialog or window,
 //! never while a command runs or a field is being typed in, and not at all with the off switch
-//! (Preferences > General > "Cat helper") off. She keeps nothing, sends nothing and makes no request.
+//! (Preferences > General > "Cat helper") off. She keeps nothing, sends nothing, and makes no request.
 //!
 //! Control protocol handles, while the card is shown: `cat_helper` (the card), `cat_helper:face`,
 //! `cat_helper:text`, `cat_helper:pet`, `cat_helper:not_now` and `cat_helper:feed`; counts
@@ -56,9 +56,9 @@ pub struct Frame {
     pub now: f64,
     /// The window has focus.
     pub focused: bool,
-    /// The person pressed, clicked or moved something this frame.
+    /// The person pressed, clicked, or moved something this frame.
     pub input: bool,
-    /// A dialog or window is open, a command runs or a field is being typed in.
+    /// A dialog or window is open, a command runs, or a field is being typed in.
     pub blocked: bool,
     /// The off switch is on.
     pub enabled: bool,
