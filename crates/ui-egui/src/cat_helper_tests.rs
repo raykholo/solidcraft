@@ -1,4 +1,4 @@
-//! SolidCat: Purrcy helps with nothing, comes when she may and never gets in the way.
+//! SolidCAT: Purrcy helps with nothing, comes when she may and never gets in the way.
 use serde_json::json;
 
 use super::*;

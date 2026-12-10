@@ -1,4 +1,4 @@
-//! SolidCat: the host's numbers for the overlay cat, slot by slot.
+//! SolidCAT: the host's numbers for the overlay cat, slot by slot.
 use super::*;
 
 const NONE: [f32; 8] = [-1.0; 8];

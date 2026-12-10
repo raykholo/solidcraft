@@ -1,4 +1,4 @@
-# SolidCat's browser build: the same site under its own name (and icon).
+# SolidCAT's browser build: the same site under its own name (and icon).
 #   trunk --config Trunk.solidcat.toml build --release --features solidcat   (from apps/solidcraft-web)
 # The stock Trunk.toml and index.html are the stock build's; this one writes the edition's names
 # onto the built site (scripts/solidcat-web-skin.sh) and then does what the stock build does.

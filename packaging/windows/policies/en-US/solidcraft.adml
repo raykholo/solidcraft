@@ -354,8 +354,8 @@ In the export dialog the setting shows as set by the organization. The person's 
       <string id="Theme_cga">CGA</string>
       <string id="Theme_clay-dark">Clay Dark</string>
       <string id="Theme_clay">Clay</string>
-      <string id="Theme_solidcat-dark">SolidCat Dark</string>
-      <string id="Theme_solidcat">SolidCat</string>
+      <string id="Theme_solidcat-dark">SolidCAT, night</string>
+      <string id="Theme_solidcat">SolidCAT, day</string>
       <string id="Theme_cupertino">Cupertino</string>
       <string id="Theme_graphite">Graphite</string>
       <string id="Theme_green-phosphor">Green Phosphor</string>

@@ -1829,7 +1829,7 @@ const FLOAT_DEPTH_BITS: u8 = 32;
 const STENCIL_BITS: u8 = 8;
 const MSAA: u16 = 4;
 
-/// The window icon's 64 by 64 pixels: the edition's own (SolidCat's cat-ear cube), else the mark.
+/// The window icon's 64 by 64 pixels: the edition's own (SolidCAT's cat-ear cube), else the mark.
 #[cfg(not(target_os = "macos"))]
 fn window_icon_rgba() -> Result<Vec<u8>, String> {
     match solidcraft_ui_egui::edition::WINDOW_ICON_64 {

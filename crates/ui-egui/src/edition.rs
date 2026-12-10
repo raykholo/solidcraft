@@ -1,18 +1,18 @@
 //! Which edition of the app this is: the name it goes by and the look it starts with.
 //!
-//! Stock SolidCraft is the default. The `solidcat` feature builds SolidCat, SolidCraft with a cat:
+//! Stock SolidCraft is the default. The `solidcat` feature builds SolidCAT, SolidCraft with a cat:
 //! the cat edition (the `cat` feature: [`crate::cat_tree`]) under its own name and with the orange
 //! cat theme. Every place that names the app, and every default that differs by edition, reads
 //! it here, so another edition is one more branch in this file and not a search through the UI.
 
-/// Whether this is the SolidCat build.
+/// Whether this is the SolidCAT build.
 pub const SOLIDCAT: bool = cfg!(feature = "solidcat");
 
 /// The app's name: the title bar's, the window title's, the start page's.
-pub const NAME: &str = if SOLIDCAT { "SolidCat" } else { "SolidCraft" };
+pub const NAME: &str = if SOLIDCAT { "SolidCAT" } else { "SolidCraft" };
 
 /// What a bug report's first line adds after "SolidCraft <version>": nothing for SolidCraft itself.
-pub const BUILD_NOTE: &str = if SOLIDCAT { " (SolidCat build)" } else { "" };
+pub const BUILD_NOTE: &str = if SOLIDCAT { " (SolidCAT build)" } else { "" };
 
 /// The window icon, 64 by 64 pixels of straight-alpha RGBA: the cat-ear cube, under `solidcat`
 /// (`assets/icons/app/solidcat`); none for SolidCraft itself, whose icon is drawn by the viewport crate.
@@ -20,7 +20,7 @@ pub const WINDOW_ICON_64: Option<&[u8]> = if SOLIDCAT { Some(include_bytes!("../
 
 /// The label of the About command and the About window's title.
 pub fn about_label() -> &'static str {
-    if SOLIDCAT { "About SolidCat" } else { solidcraft_ui_text::tr_label("About SolidCraft") }
+    if SOLIDCAT { "About SolidCAT" } else { solidcraft_ui_text::tr_label("About SolidCraft") }
 }
 
 /// The `theme` preference's default: a theme file's id, or `dark`.
@@ -77,15 +77,15 @@ mod tests {
     #[cfg(feature = "solidcat")]
     #[test]
     fn solidcat_is_named_solidcat_and_says_what_it_is() {
-        assert_eq!(NAME, "SolidCat");
-        assert_eq!(about_label(), "About SolidCat");
-        assert_eq!(BUILD_NOTE, " (SolidCat build)");
-        let icon = WINDOW_ICON_64.expect("SolidCat has its own window icon");
+        assert_eq!(NAME, "SolidCAT");
+        assert_eq!(about_label(), "About SolidCAT");
+        assert_eq!(BUILD_NOTE, " (SolidCAT build)");
+        let icon = WINDOW_ICON_64.expect("SolidCAT has its own window icon");
         assert_eq!(icon.len(), 64 * 64 * 4);
         assert!(icon.chunks(4).any(|p| p[3] == 0) && icon.chunks(4).any(|p| p[3] == 255), "a transparent corner and a solid cube");
         assert_eq!(
             about_line("0.59.0").as_deref(),
-            Some("SolidCat is SolidCraft with a cat: a build of SolidCraft 0.59.0 with our cat navigator and theme.")
+            Some("SolidCAT is SolidCraft with a cat: a build of SolidCraft 0.59.0 with our cat navigator and theme.")
         );
     }
 
@@ -109,15 +109,15 @@ mod tests {
         assert_eq!((DEFAULT_THEME, DEFAULT_THEME_DAY, DEFAULT_THEME_NIGHT), ("solidcat-dark", "solidcat", "solidcat-dark"));
     }
 
-    /// Both SolidCat themes are built in (a light and a dark one), under any edition, so the
+    /// Both SolidCAT themes are built in (a light and a dark one), under any edition, so the
     /// theme picker offers them and a saved choice survives a build without the feature.
     #[test]
     fn the_solidcat_themes_are_built_in_one_light_and_one_dark() {
         crate::test_support::host_data();
-        let light = find("solidcat", &[]).expect("SolidCat is built in");
-        let dark = find("solidcat-dark", &[]).expect("SolidCat Dark is built in");
-        assert_eq!((light.name.as_str(), light.base), ("SolidCat", Base::Light));
-        assert_eq!((dark.name.as_str(), dark.base), ("SolidCat Dark", Base::Dark));
+        let light = find("solidcat", &[]).expect("SolidCAT is built in");
+        let dark = find("solidcat-dark", &[]).expect("SolidCAT, night is built in");
+        assert_eq!((light.name.as_str(), light.base), ("SolidCAT, day", Base::Light));
+        assert_eq!((dark.name.as_str(), dark.base), ("SolidCAT, night", Base::Dark));
         for theme in [light, dark] {
             let t = crate::theme_files::resolve(theme);
             // An orange accent (red high, blue low) that carries its own label ink; the accent is
@@ -129,7 +129,7 @@ mod tests {
         }
     }
 
-    /// SolidCat's empty-state and tip lines are in the catalog (English here; German in the
+    /// SolidCAT's empty-state and tip lines are in the catalog (English here; German in the
     /// pending file) and say what the approved mock-ups say.
     #[test]
     fn the_cat_lines_are_in_the_catalog() {

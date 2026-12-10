@@ -19,7 +19,7 @@ usage-stats = ["solidcraft-ui-egui/usage-stats"]
 # other changes the App Sandbox and App Review need. Never a default feature: the DMG and every
 # other package build without it.
 mas = ["solidcraft-ui-egui/mas", "solidcraft-bookmarks/mas"]
-# The cat edition (see `solidcraft-ui-egui`'s `cat`), and SolidCat, which is that edition by name.
+# The cat edition (see `solidcraft-ui-egui`'s `cat`), and SolidCAT, which is that edition by name.
 cat = ["solidcraft-ui-egui/cat"]
 solidcat = ["cat", "solidcraft-ui-egui/solidcat"]
 bundled-render-library = ["solidcraft-engine/bundled-render-library"]

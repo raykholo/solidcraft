@@ -1,4 +1,4 @@
-//! SolidCat: Purrcy, the cat helper.
+//! SolidCAT: Purrcy, the cat helper.
 //!
 //! **Purrcy** is a small ginger cat in a card at the bottom right who says hello, offers to sit on
 //! the keyboard and can do nothing else. The card has the layout of SolidCraft 3000's Cumulo (a

@@ -81,7 +81,7 @@ install -Dm644 "$WORK/index/SolidCraft.sym.gz" "$STAGE/usr/lib/solidcraft/SolidC
 install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.desktop"
 # Keep the desktop id and WM class aligned with the binary's unchanged APP_ID.
 if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
-  sed -i -e 's/^Name=SolidCraft$/Name=SolidCat/' -e 's/^Name\[ru\]=SolidCraft$/Name[ru]=SolidCat/' \
+  sed -i -e 's/^Name=SolidCraft$/Name=SolidCAT/' -e 's/^Name\[ru\]=SolidCraft$/Name[ru]=SolidCAT/' \
     "$STAGE/usr/share/applications/$APP_ID.desktop"
 fi
 # solidcraft:// links: a hidden entry of their own, so the visible one opens files as it always has.

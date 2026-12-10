@@ -255,9 +255,10 @@ mkdir -p "$APP/Contents/Resources/Licenses"
 copy_docs "$APP/Contents/Resources/Licenses"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@SHORT_VERSION@/$SHORT_VERSION/g" "$ROOT/assets/platforms/macos/Info.plist.in" >"$APP/Contents/Info.plist"
 if [ "$BUNDLE_NAME" = SolidCat ]; then
-  for key in CFBundleName CFBundleDisplayName CFBundleIconFile; do
-    /usr/libexec/PlistBuddy -c "Set :$key SolidCat" "$APP/Contents/Info.plist"
+  for key in CFBundleName CFBundleDisplayName; do
+    /usr/libexec/PlistBuddy -c "Set :$key SolidCAT" "$APP/Contents/Info.plist"
   done
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile SolidCat" "$APP/Contents/Info.plist"
   # No Composer catalog for this edition: resolve the ICNS via CFBundleIconFile.
   /usr/libexec/PlistBuddy -c 'Delete :CFBundleIconName' "$APP/Contents/Info.plist"
 fi
@@ -331,9 +332,12 @@ test -s "$MNT/.DS_Store" && test -s "$MNT/.VolumeIcon.icns"
 test -s "$MNT/.background.tiff"
 plutil -lint "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist"
 # Check the names Finder/LaunchServices actually use, and the bundle identity.
-for key in CFBundleName CFBundleDisplayName CFBundleIconFile; do
-  test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = "$BUNDLE_NAME"
+DISPLAY_NAME="$BUNDLE_NAME"
+if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then DISPLAY_NAME=SolidCAT; fi
+for key in CFBundleName CFBundleDisplayName; do
+  test "$(/usr/libexec/PlistBuddy -c "Print :$key" "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = "$DISPLAY_NAME"
 done
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = "$BUNDLE_NAME"
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = SolidCraft
 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$MNT/${BUNDLE_NAME}.app/Contents/Info.plist")" = "$MACOS_BUNDLE_ID"
 cmp "$BUNDLE_ICON" "$MNT/${BUNDLE_NAME}.app/Contents/Resources/$BUNDLE_NAME.icns"

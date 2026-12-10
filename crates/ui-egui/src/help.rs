@@ -41,7 +41,7 @@ pub struct HelpState {
     pub connect: Option<ConnectView>,
     /// The GPU the window renders with (set by the host).
     pub gpu: Option<String>,
-    /// SolidCat: Purrcy, the cat helper.
+    /// SolidCAT: Purrcy, the cat helper.
     #[cfg(feature = "cat")]
     pub cat_helper: crate::cat_helper::Helper,
 }

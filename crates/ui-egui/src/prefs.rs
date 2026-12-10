@@ -5549,7 +5549,7 @@ mod tests {
         crate::theme_files::add(&mut app.preferences.custom_themes, file).unwrap();
         let entries = theme_picker::entries(&app);
         let state = theme_picker::State { tone: Some(true), high: Some(false), imported: false, ..Default::default() };
-        // The bundled SolidCat light/dark pair adds one Standard theme per tone in every edition.
+        // The bundled SolidCAT light/dark pair adds one Standard theme per tone in every edition.
         assert_eq!((state.count(&entries, "tone", false), state.count(&entries, "tone", true)), (9, 16));
         assert_eq!((state.count(&entries, "contrast", false), state.count(&entries, "contrast", true)), (16, 4));
         assert_eq!(state.count(&entries, "imported", true), 0);
@@ -17020,7 +17020,7 @@ mod appearance_kit_tests {
         for key in FIELDS {
             let page = FIELD_PAGES.iter().find(|(field, _)| field == key).map(|(_, page)| *page);
             assert_eq!(page, Some(Some(PAGE_APPEARANCE)), "{key} is a preference of the Appearance page");
-            // An edition with its own default themes (SolidCat) sets those three; the rest are the kit's.
+            // An edition with its own default themes (SolidCAT) sets those three; the rest are the kit's.
             let expected = match *key {
                 "theme" if crate::edition::SOLIDCAT => Some(serde_json::json!(crate::edition::DEFAULT_THEME)),
                 "theme_day" if crate::edition::SOLIDCAT => Some(serde_json::json!(crate::edition::DEFAULT_THEME_DAY)),
