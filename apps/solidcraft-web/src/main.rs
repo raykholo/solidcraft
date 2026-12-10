@@ -1871,6 +1871,11 @@ mod web {
                         // The cat edition's navigator is the cat tree until the person chooses another one.
                         #[cfg(feature = "cat")]
                         solidcraft_ui_egui::cat_tree::apply_default(&mut app);
+                        // The overlay cat's local hour: the page's own zone (`getTimezoneOffset` is minutes west of UTC).
+                        #[cfg(feature = "cat")]
+                        {
+                            app.cat_signals.utc_offset_minutes = Some(-(js_sys::Date::new_0().get_timezone_offset().round() as i32));
+                        }
                         // Before any design opens: it may get its remembered views back (#23271).
                         if launch.persists() {
                             let saved = window.local_storage().ok().flatten().and_then(|s| s.get_item(&crate::view_memory_key()).ok().flatten());
