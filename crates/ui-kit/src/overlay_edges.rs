@@ -66,6 +66,8 @@ struct Ledger {
     previous_frame: u64,
 }
 
+/// The ledger's id. Take it before `ctx.data`/`ctx.data_mut`: it reads the context, which is
+/// locked inside them (a call from within deadlocks).
 fn key(ctx: &Context) -> Id {
     Id::unique(("solidcraft_overlay_edges", ctx.viewport_id()))
 }
@@ -78,8 +80,9 @@ fn recent(seen: u64, frame: u64) -> bool {
 /// `band` is given, drawn again after each surface. Both lapse a frame after the last call.
 pub fn enable(ctx: &Context, band: Option<Band>) {
     let frame = ctx.cumulative_frame_nr();
+    let id = key(ctx);
     ctx.data_mut(|data| {
-        let ledger = data.get_temp_mut_or_default::<Ledger>(key(ctx));
+        let ledger = data.get_temp_mut_or_default::<Ledger>(id);
         ledger.enabled = Some(frame);
         match band {
             Some(band) => ledger.band = Some((band, frame)),
@@ -96,8 +99,9 @@ pub fn record(ctx: &Context, layer: LayerId, rect: Rect, kind: u32) {
     }
     let frame = ctx.cumulative_frame_nr();
     let pass = ctx.cumulative_pass_nr();
+    let id = key(ctx);
     let band = ctx.data_mut(|data| {
-        let ledger = data.get_temp_mut_or_default::<Ledger>(key(ctx));
+        let ledger = data.get_temp_mut_or_default::<Ledger>(id);
         if !ledger.enabled.is_some_and(|seen| recent(seen, frame)) {
             return None;
         }
@@ -128,18 +132,20 @@ pub fn record(ctx: &Context, layer: LayerId, rect: Rect, kind: u32) {
 /// The outlines painted in the last frame, topmost first.
 pub fn edges(ctx: &Context) -> Vec<Edge> {
     let frame = ctx.cumulative_frame_nr();
-    let mut found = ctx.data(|data| {
-        let ledger = data.get_temp::<Ledger>(key(ctx))?;
-        if !ledger.enabled.is_some_and(|seen| recent(seen, frame)) {
-            return None;
-        }
-        // Later in this frame the ledger already holds this frame's; the last whole one is then
-        // the previous. Either way it must be the frame just before this one: a frame that painted
-        // none leaves nothing behind.
-        let (list, seen) = if ledger.frame == frame { (&ledger.previous, ledger.previous_frame) } else { (&ledger.current, ledger.frame) };
-        (frame > 0 && seen + 1 == frame).then(|| list.clone())
-    })
-    .unwrap_or_default();
+    let id = key(ctx);
+    let mut found = ctx
+        .data(|data| {
+            let ledger = data.get_temp::<Ledger>(id)?;
+            if !ledger.enabled.is_some_and(|seen| recent(seen, frame)) {
+                return None;
+            }
+            // Later in this frame the ledger already holds this frame's; the last whole one is then
+            // the previous. Either way it must be the frame just before this one: a frame that painted
+            // none leaves nothing behind.
+            let (list, seen) = if ledger.frame == frame { (&ledger.previous, ledger.previous_frame) } else { (&ledger.current, ledger.frame) };
+            (frame > 0 && seen + 1 == frame).then(|| list.clone())
+        })
+        .unwrap_or_default();
     let order: Vec<LayerId> = ctx.memory(|memory| memory.layer_ids().collect());
     let rank = |layer: &LayerId| order.iter().position(|other| other == layer).map_or(0, |at| at + 1);
     // Later painted is higher within a layer, and a higher layer is above all of a lower one.
