@@ -104,6 +104,12 @@ pub struct Plugin {
     pub(crate) swatches: crate::plugin_images::Swatches,
     /// Its view backgrounds (`shaders@0.1`): the preference's key, `id/shader`, and the name.
     pub shaders: Vec<(String, String)>,
+    /// Its optional view overlays (shaders@0.3).
+    pub overlays: Vec<(String, String)>,
+    /// The keys (as in `overlays`) of the overlays whose manifest asks to turn the view while idle.
+    pub idle_turn_overlays: std::collections::BTreeSet<String>,
+    /// The keys of its overlays whose manifest asks for the depth picture (`"depth": true`).
+    pub depth_overlays: Vec<String>,
     /// Its tints for the ribbon and panels (`shaders@0.2`), as `shaders`.
     pub tints: Vec<(String, String)>,
     /// Its panel shaders (`shaders@0.2`), as `shaders`.
@@ -122,6 +128,10 @@ pub struct Plugin {
     pub screen_shader: Option<(String, String)>,
     /// Its screen draws frames (`runtime.screen`); without them its shader draws it alone.
     pub screen_frames: bool,
+    /// The names of its entries that set a value for its overlay shaders (`"kind": "value"`,
+    /// `shaders@0.3`): they run straight away, with no dialog, and are listed in `entries` as read
+    /// commands.
+    pub value_entries: std::collections::BTreeSet<String>,
 }
 
 /// A folder under the plugins directory that is not a plugin.
@@ -193,6 +203,9 @@ fn check(m: Manifest, folder: &str) -> Result<Plugin, String> {
         declarations: Default::default(),
         swatches: Default::default(),
         shaders: Vec::new(),
+        overlays: Vec::new(),
+        idle_turn_overlays: Default::default(),
+        depth_overlays: Vec::new(),
         tints: Vec::new(),
         panels: Vec::new(),
         shader_settings: Default::default(),
@@ -202,6 +215,7 @@ fn check(m: Manifest, folder: &str) -> Result<Plugin, String> {
         screen: None,
         screen_shader: None,
         screen_frames: false,
+        value_entries: Default::default(),
     })
 }
 
@@ -257,6 +271,13 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
         parsed.shaders.iter().filter(|s| s.kind == kind).map(|shader| (format!("{}/{}", parsed.id, shader.id), shader.name.clone())).collect()
     };
     let (shaders, tints) = (of(solidcraft_engine::plugin::shader::ShaderKind::Background), of(solidcraft_engine::plugin::shader::ShaderKind::Tint));
+    let overlays = of(solidcraft_engine::plugin::shader::ShaderKind::Overlay);
+    let depth_overlays = parsed
+        .shaders
+        .iter()
+        .filter(|s| s.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay && s.depth)
+        .map(|s| format!("{}/{}", parsed.id, s.id))
+        .collect();
     let panels = of(solidcraft_engine::plugin::shader::ShaderKind::Panel);
     let screen_shader = parsed
         .screen
@@ -290,6 +311,14 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
     plugin.path = dir.to_string_lossy().into_owned();
     plugin.approval = approval;
     plugin.shaders = shaders;
+    plugin.overlays = overlays;
+    plugin.idle_turn_overlays = parsed
+        .shaders
+        .iter()
+        .filter(|s| s.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay && s.idle_turn)
+        .map(|s| format!("{}/{}", plugin.id, s.id))
+        .collect();
+    plugin.depth_overlays = depth_overlays;
     plugin.tints = tints;
     plugin.panels = panels;
     plugin.shader_settings = shader_settings;
@@ -310,6 +339,8 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
         plugin.ribbon_groups = runtime.ribbon_groups;
         plugin.groups = runtime.permissions.command_groups;
     }
+    plugin.value_entries = parsed.entries.iter().map(|entry| entry.name.clone()).collect();
+    plugin.entries.extend(parsed.entries.iter().map(solidcraft_engine::plugin::shader::values::ValueEntry::to_entry));
     plugin.images = crate::plugin_images::load_with_groups(dir, &plugin.id, &plugin.entries, &plugin.ribbon_groups);
     plugin.swatches = crate::plugin_images::load_swatches(dir, &plugin.entries);
     Ok((plugin, executable))
@@ -750,6 +781,7 @@ fn tick_at(app: &mut SolveApp, ctx: &egui::Context, wait: bool, now: web_time::I
                 }
             }
             if job.command == "plugin.remove" {
+                app.session.plugin_state.shader_values.clear(id);
                 crate::plugin_menu::forget_options(app, id);
                 #[cfg(not(target_arch = "wasm32"))]
                 crate::plugin_shaders::drop_pictures(app, id);
@@ -1150,6 +1182,8 @@ fn plugin_card(app: &mut SolveApp, ui: &mut egui::Ui, dir: &Path, plugin: &Plugi
         show(&Path::new(&plugin.path).join("plugin.json").display().to_string());
     }
     if was_on != on {
+        // Turned off or on again: what its commands set for its shaders goes back to 0.
+        app.session.plugin_state.shader_values.clear(&plugin.id);
         if on {
             app.preferences.disabled_plugins.remove(&plugin.id);
         } else if app.preferences.disabled_plugins.len() < MAX_DISABLED {
@@ -1177,15 +1211,22 @@ fn plugin_card(app: &mut SolveApp, ui: &mut egui::Ui, dir: &Path, plugin: &Plugi
     }
 }
 
-/// The plugin's own settings, inside its card above Remove. A background and a tint (`shaders@0.2`)
-/// each have a switch, and the one switched on its sliders; one of each is on at a time, and only
-/// while its plugin is on.
+/// The plugin's own settings, inside its card above Remove. Backgrounds, overlays, tints and
+/// panels each have a switch, and the one switched on its sliders; one of each is chosen at a
+/// time. Disabled plugin cards cannot change those choices.
 #[cfg(not(target_arch = "wasm32"))]
 fn plugin_settings(app: &mut SolveApp, ui: &mut egui::Ui, plugin: &Plugin, on: bool) {
-    if plugin.shaders.is_empty() && plugin.tints.is_empty() && plugin.panels.is_empty() && plugin.screen_shader.is_none() {
+    if plugin.shaders.is_empty()
+        && plugin.overlays.is_empty()
+        && plugin.tints.is_empty()
+        && plugin.panels.is_empty()
+        && plugin.screen_shader.is_none()
+    {
         return;
     }
     let label = tr!(app, "prefs.background_shader").to_owned();
+    let overlay_label = tr!(app, "prefs.overlay_shader").to_owned();
+    let idle_label = tr!(app, "prefs.overlay_idle_turn").to_owned();
     let tint_label = tr!(app, "prefs.tint_shader").to_owned();
     let panel_label = tr!(app, "prefs.panel_shader").to_owned();
     ui.indent(("plugin_settings", &plugin.id), |ui| {
@@ -1205,6 +1246,27 @@ fn plugin_settings(app: &mut SolveApp, ui: &mut egui::Ui, plugin: &Plugin, on: b
                     plugin.pictures.iter().filter(|(p, _)| p.strip_prefix(key.as_str()).is_some_and(|rest| rest.starts_with('/')))
                 {
                     picture_row(app, ui, picture, choose);
+                }
+            }
+            for (key, name) in &plugin.overlays {
+                let active = on && app.preferences.overlay_shader == *key;
+                let mut value = active;
+                let response = crate::ui_kit::checkbox(ui, &format!("{overlay_label}: {name}"), &mut value);
+                crate::scenario::publish_target(&format!("prefs:overlay:{key}"), response.rect);
+                if value != active {
+                    app.preferences.overlay_shader = if value { key.clone() } else { String::new() };
+                }
+                if active {
+                    if plugin.depth_overlays.contains(key) {
+                        let depth_label = tr!(app, "prefs.overlay_depth").to_owned();
+                        let response = crate::ui_kit::checkbox(ui, &depth_label, &mut app.preferences.overlay_depth);
+                        crate::scenario::publish_target(&format!("prefs:overlay_depth:{key}"), response.rect);
+                    }
+                    shader_sliders(app, ui, plugin, key);
+                    if plugin.idle_turn_overlays.contains(key) {
+                        let response = crate::ui_kit::checkbox(ui, &idle_label, &mut app.preferences.overlay_idle_turn);
+                        crate::scenario::publish_target(&format!("prefs:overlay_idle_turn:{key}"), response.rect);
+                    }
                 }
             }
             for (key, name) in &plugin.tints {
@@ -2181,6 +2243,53 @@ mod tests {
         assert_eq!(h.app.preferences.background_shader, "", "Restore Defaults on Plugins turns it off");
     }
 
+    #[test]
+    fn a_plugin_card_turns_one_overlay_on_at_a_time() {
+        let mut h = crate::scenario::Harness::new();
+        assert!(h.app.preferences.overlay_shader.is_empty(), "new installations have no overlay");
+        let saved = serde_json::to_value(&h.app.preferences).unwrap();
+        assert_eq!(saved["overlay_shader"], "");
+        let restored: crate::prefs::Prefs = serde_json::from_value(saved).unwrap();
+        assert!(restored.overlay_shader.is_empty());
+        let dir = h.dir.join("public-plugins");
+        let sky = |id: &str, shaders: &str| {
+            format!(r#"{{"id":"{id}","name":"{id}","version":"1","description":"","capabilities":["shaders@0.3"],"shaders":[{shaders}]}}"#)
+        };
+        let shader = |id: &str| format!(r#"{{"id":"{id}","name":"{id}","kind":"overlay","sprites":1,"source":"{id}.wgsl"}}"#);
+        write(&dir, "skies", &sky("skies", &format!("{},{}", shader("dusk"), shader("dawn"))));
+        write(&dir, "ripple", &sky("ripple", &shader("ripple")));
+        crate::prefs::control(&mut h.app, &serde_json::json!({"open":"Plugins"})).unwrap();
+        let ctx = crate::fonts::test_context();
+        for _ in 0..3 {
+            page_frame(&mut h.app, &ctx, &dir, vec![]);
+        }
+        click_page(&mut h.app, &ctx, &dir, "prefs:overlay:skies/dusk");
+        assert_eq!(crate::prefs::control(&mut h.app, &serde_json::json!({})).unwrap()["overlay_shader"], "skies/dusk");
+        click_page(&mut h.app, &ctx, &dir, "prefs:overlay:ripple/ripple");
+        assert_eq!(
+            crate::prefs::control(&mut h.app, &serde_json::json!({})).unwrap()["overlay_shader"],
+            "ripple/ripple",
+            "turning one on turns the other off"
+        );
+        click_page(&mut h.app, &ctx, &dir, "prefs:overlay:ripple/ripple");
+        assert_eq!(crate::prefs::control(&mut h.app, &serde_json::json!({})).unwrap()["overlay_shader"], "", "and off again");
+        click_page(&mut h.app, &ctx, &dir, "prefs:overlay:skies/dawn");
+        click_page(&mut h.app, &ctx, &dir, "prefs:plugin:skies");
+        assert!(!enabled(&h.app, "skies"));
+        click_page(&mut h.app, &ctx, &dir, "prefs:overlay:skies/dusk");
+        assert_eq!(
+            crate::prefs::control(&mut h.app, &serde_json::json!({})).unwrap()["overlay_shader"],
+            "skies/dawn",
+            "a turned-off plugin's switches do nothing"
+        );
+        crate::prefs::control(&mut h.app, &serde_json::json!({"button":"defaults"})).unwrap();
+        assert_eq!(
+            crate::prefs::control(&mut h.app, &serde_json::json!({})).unwrap()["overlay_shader"],
+            "",
+            "Restore Defaults on Plugins turns it off"
+        );
+    }
+
     /// A chosen texture has a row under its background's switch: Choose… stores the picked file
     /// for it, and Clear takes it back to the shipped picture.
     #[test]
@@ -2649,6 +2758,9 @@ mod tests {
             declarations: Default::default(),
             swatches: Default::default(),
             shaders: Vec::new(),
+            overlays: Vec::new(),
+            idle_turn_overlays: Default::default(),
+            depth_overlays: Vec::new(),
             tints: Vec::new(),
             panels: Vec::new(),
             shader_settings: Default::default(),
@@ -2658,6 +2770,7 @@ mod tests {
             screen: None,
             screen_shader: None,
             screen_frames: false,
+            value_entries: Default::default(),
             id: "ftc-frc-parts".into(),
             name: "FTC and FRC parts".into(),
             version: "0.1.0".into(),

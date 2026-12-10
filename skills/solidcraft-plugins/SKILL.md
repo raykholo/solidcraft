@@ -12,44 +12,11 @@ Use the current [WIT](../../crates/craft-plugin/wit/plugin.wit) and generated co
 from `solidcraft-cli commands` or `engine.describe`. Keep plugin algorithms and packages outside
 the SolidCraft host repository.
 
-## Rust quickstart
+## Quickstarts
 
-Create a `cdylib` crate with `wit-bindgen` and copy the current WIT into its `wit` folder.
-Generate the `command-plugin` world, implement the exported guest and export it:
-
-```rust
-wit_bindgen::generate!({ path: "wit", world: "command-plugin" });
-struct Plugin;
-impl exports::craft::plugin::entry::Guest for Plugin {
-    fn execute(_: String, _: String) -> Result<String, craft::plugin::types::PluginError> {
-        craft::plugin::commands::run("solid.box", r#"{"length":20,"width":10,"height":3}"#)?;
-        Ok("{}".into())
-    }
-}
-export!(Plugin);
-```
-
-Build for `wasm32-unknown-unknown`, then wrap the module with `wasm-tools component new`.
-Use the book's manifest and build steps; build no WASI dependency.
-
-## TypeScript quickstart
-
-Generate bindings with `jco types` from the same WIT. Compile this entry module to JavaScript:
-
-```typescript
-import { run } from 'craft:plugin/commands@0.2.0';
-export const entry = {
-  execute(_entry: string, _params: string): string {
-    run('solid.box', JSON.stringify({ length: 20, width: 10, height: 3 }));
-    return '{}';
-  }
-};
-```
-
-Use `jco componentize` with world `command-plugin` and the current WIT; disable its `stdio`,
-`random`, `clocks`, `http` and `fetch-event` WASI features. Run the host's package check to
-verify the resulting imports. The component contains its JavaScript engine; the host permits
-no network imports.
+The Rust (`cdylib`, `wit-bindgen`, world `command-plugin`) and TypeScript (`jco`) entry
+examples are in [the reference](reference.md). Build no WASI dependency; the host permits no
+network imports.
 
 ## Manifest, budgets and consent
 
@@ -73,3 +40,13 @@ raised ceiling for larger requests. An `over_ceiling` names host policy; `exhaus
 the manifest budget. Follow each error's named limit instead of raising unrelated budgets.
 Ship a zip containing the manifest and component, without source or tests. Review its
 dry-run installation result before authorized installation or execution.
+
+## View overlays
+
+For a small pointer-aware sprite, use `shaders@0.3` and kind `overlay`. Read
+[View overlays](../../docs/plugin-shaders.md#view-overlays-shaders03) for placement,
+premultiplied colour, click routing, reduced motion and the pointer-dot example.
+The person enables one overlay in Preferences > Plugins; a plugin cannot enable itself.
+The read-only inputs `sc.activity`, `sc.edge_count` and `sc_edge(i)`, and the sprite
+atlas rules (`"atlas"`, PNG, 4 MiB, 2048 × 2048, `sc_atlas_sample`), are in
+[the reference](reference.md).

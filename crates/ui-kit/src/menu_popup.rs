@@ -1145,6 +1145,10 @@ impl Menu {
                 let owner_key = layer.id.with(("shared_menu_owner", ctx.viewport_id()));
                 ctx.data_mut(|data| data.insert_temp(owner_key, (id, layer, frame)));
                 state.visible_rects.push(response.response.interact_rect);
+                // A plugin's view overlay is told of it, and may draw on its frame and just outside it.
+                if !(depth == 0 && inline.is_some()) {
+                    crate::overlay_edges::record(ctx, layer, response.response.rect, crate::overlay_edges::kinds::MENU);
+                }
             }
             if depth == 0 {
                 output.sizing = response.inner.sizing;

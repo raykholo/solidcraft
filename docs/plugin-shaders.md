@@ -1,4 +1,4 @@
-# Plugin shaders: view backgrounds and tints (`shaders@0.2`)
+# Plugin shaders: backgrounds, tints and view overlays (`shaders@0.3`)
 
 A plugin can draw the background behind the model in the 3D view: a sky, a picture that turns with
 the camera, a pattern that moves. It ships a small WGSL fragment shader as text. SolidCraft checks the
@@ -108,19 +108,22 @@ most 8192 pixels on a side (or the graphics card's limit), and builds its mipmap
 
 ## The manifest
 
-`capabilities` must list `"shaders@0.2"` (or `"shaders@0.1"`, for backgrounds with no settings, chosen
+`capabilities` must list `"shaders@0.3"` for overlays, or `"shaders@0.2"` for earlier kinds (or `"shaders@0.1"`, for backgrounds with no settings, chosen
 pictures or state grid, as before). Each entry of `shaders`:
 
 | Field | Required | Meaning |
 |---|---|---|
 | `id` | yes | Lowercase letters, digits and `-`, unique in the plugin. The preference names it `<plugin-id>/<id>`. |
 | `name` | yes | What people pick it by, 1 to 80 characters. |
-| `kind` | yes | `"background"`, or `"tint"` ([Tints](#tints), 0.2). |
+| `kind` | yes | `"background"`, `"tint"`, `"panel"`, `"screen"` (0.2), or `"overlay"` (0.3). |
 | `source` | yes | A `.wgsl` file name in the plugin's folder (lowercase, no folders). |
 | `textures` | no | Up to 4 pictures: `{"name": "<wgsl name>", "file": "<file>.png"}` or `.jpg`, and/or `"choose": "<label>"` for a picture the person picks (see below). |
-| `animated` | no | `true`: redrawn about 30 times a second while shown (10 behind another window), with `sc.time` running. `false` (the default): drawn again only when the view turns or resizes or the theme changes; `sc.time` is 0. |
+| `animated` | no | `true`: redrawn about 30 times a second while shown (10 behind another window), with `sc.time` running. `false` (the default): drawn again only when the view turns or resizes or the theme changes; `sc.time` is 0. Active overlays still refresh for pointer input. |
 | `settings` | no | 0.2: up to 4 sliders on the plugin's card, `{"id", "name", "min", "max", "default"}`; the shader reads their values, in order, as `sc.settings.x` to `.w`. |
-| `state` | no | 0.2, backgrounds: `{"width": w, "height": h}`, 1 to 1024 texels a side: a grid the shader keeps from frame to frame. Needs `animated: true`, and then a `fn state` (below). |
+| `sprites` | overlays only | Required for overlays: 1 to 4 boxes. Refused on other kinds. |
+| `idle_turn` | overlays only | `true` asks the host to turn the view while nobody is at the app, from the overlay's `fn idle_turn() -> f32` (see "Turning the view while idle"). Default `false`; refused on other kinds. |
+| `depth` | no | Overlays only: `true` asks for `sc_depth`, a coarse picture of the model's depth (see "The shape of the model"). Refused on other kinds. |
+| `state` | no | Backgrounds (0.2) and overlays (0.3): `{"width": w, "height": h}`, 1 to 1024 texels a side: a grid the shader keeps from frame to frame. Needs `animated: true`, and then a `fn state` (below). |
 
 A plugin declares at most 8 shaders. A plugin with shaders and no `runtime` is fine.
 
@@ -195,7 +198,7 @@ starting with `sc` and `Sc` belong to the host.
 The host refuses a shader, at install and at draw time, that:
 
 - is over 64 KiB, or is not UTF-8 WGSL that parses and validates;
-- has no `fn background`;
+- lacks the functions required by its kind;
 - declares an entry point (`@vertex`, `@fragment`, `@compute`): the host supplies them;
 - declares a binding or a `uniform`, `storage` or `workgroup` variable: it reads only `sc`, the two
   samplers and its own textures;
@@ -347,7 +350,314 @@ The picture is drawn on the graphics card when the frame changes, when a setting
 (`"animated": true`) at the screen's rate; it is read back for the face and for ray-traced renders.
 [`plugin-examples/plasma`](plugin-examples/plasma) is a screen drawn by its shader alone.
 
+## View overlays (`shaders@0.3`)
+
+An `"overlay"` shader places 1 to 4 small sprites over the view. It is
+drawn after the 3D view (model, grid, selection tint) and before every piece of host UI.
+A sprite can cover the selection tint of faces under its box. Gizmos, dimensions,
+selection boxes, panels, bars, menus, dialogs, tooltips and the pointer stay above it.
+Overlays never appear in renders, exported pictures or prints. Overlays run on WebGL2 too: where
+the graphics card has no compute shaders or storage buffers the host runs `place` in a render pass
+instead, from the same WGSL (plugins change nothing). Plugins themselves are desktop only for now.
+
+Declare `"shaders@0.3"` and `"sprites": 1` (up to 4) in the manifest. Other counts
+are refused, as is `sprites` on any other kind. Write both functions:
+
+```wgsl
+fn place(i: u32) -> ScSprite
+fn overlay(px: ScSpritePixel) -> vec4<f32>
+```
+
+`place` receives the sprite number, starting at 0. Return
+`ScSprite(rect, show, clicks)`. `rect` is `vec4<f32>(left, top, width, height)`
+in points from the view's top left. Width and height must each be 0 to 256.
+Zero size is allowed and draws nothing. Coordinates must be finite; left and top may
+be negative. `show` and `clicks` are `u32`: 0 means false, any other value means true.
+
+`overlay` runs only inside visible, non-empty boxes. Return a linear, premultiplied
+colour: multiply RGB by alpha before returning it. `px.uv` is local to the box,
+0 to 1 from its top left. `px.position` is in physical view pixels from the view's
+top left. `px.index` is the sprite number (`u32`).
+
+Version 0.3 adds these host values:
+
+| Value | Meaning |
+|---|---|
+| `sc.pointer` | `vec2<f32>`, physical view pixels, or (-1, -1) outside the view or while the window is unfocused. Only backgrounds and overlays expose it, while switched on. Divide by `sc.scale` to get points. |
+| `sc.clicks` | `u32`, the overlay's click count, initially 0; wraps at the integer limit. Other kinds receive 0. |
+| `sc.reduced_motion` | `f32`, 1 when the app's existing motion signal requests no motion, else 0. Available to every 0.3 kind. The host keeps running the shader; the shader must honour it. This is not a separate OS query. |
+
+`sc.activity: u32` is a read-only bit set for overlays and backgrounds: 1 means a mouse button is held or a drag/orbit/pan is in progress; 2 means a tool or command is running; 4 means the pointer is over host UI rather than the bare view; 8 means the pointer is over the model, using the host's existing hover pick. No other input is passed.
+
+### Edges (overlays only)
+
+`sc.edge_count: u32` and `fn sc_edge(i: u32) -> ScEdge` tell an overlay where the host's panels,
+floating bars, open menus and the view gizmo are, so a character can walk along the top of a menu or
+sit on a bar. `sc_edge` is declared by the host; a plugin cannot declare a function with that name.
+Backgrounds and the other kinds get neither.
+
+```wgsl
+struct ScEdge {
+    rect: vec4<f32>,  // left, top, width, height, in points from the view's top left
+    kind: u32,        // 0 a docked panel, 1 a floating bar, 2 an open menu, 3 the view gizmo
+}
+```
+
+- **What is listed.** Up to 16, topmost first, of the panels, floating bars, open menus (menu-bar
+  menus, submenus and context menus) and the view gizmo (the orientation axes and the buttons above
+  them) that lie within 24 points of the view. Dialogs, tooltips, notices, combo drop-downs and other
+  popups are never listed. An edge has an outline and a kind: no title, contents, name or id.
+- **Cut rectangles.** Each rectangle is cut to the view grown by 24 points on every side, so a big
+  panel's size beyond the view is not given away. For `i >= sc.edge_count`, `sc_edge(i)` is a zero
+  rectangle and kind 0.
+- **When.** Updated every frame from what the host painted in the previous frame. `sc.edge_count`
+  is 0 while no overlay is switched on, and in renders and exports. It does not depend on reduced motion.
+- **The band.** Besides the sprite boxes drawn under the host UI, an overlay may draw over each
+  listed edge's frame (the outermost 2 points inside its outline) and in the band up to 24 points
+  outside it, where the host draws its shadow. The host shades each box once and paints the same
+  pixels again just after each panel, bar, menu or gizmo, clipped to four strips around the inside:
+  never the inside (more than 2 points inside the outline). Anything the host paints later (a menu
+  opened over a panel, dialogs, tooltips, popups, the pointer) still covers it. The band adds no
+  sprites, boxes or pixels to shade, and uses only render passes and clip rectangles (no extra
+  compute work or storage buffers).
+- **Clicks.** A click on a panel, bar or menu, its frame included, always goes to it, even where a
+  sprite is drawn over the frame. A click in the band outside the frame is a click on the view, so
+  the click-target rule below applies. A click target that has carried the pointer (over the last
+  half second the pointer moved more than 16 points and stayed inside the box, which moved with it
+  to within 4 points) takes no clicks until the pointer has left the box.
+
+At most one sprite may have `clicks` set, including hidden sprites. A plain left
+click in its visible box, while no tool or command is running and the pointer is not over the model, adds 1 to
+`sc.clicks` and picks nothing. The entire rectangle takes the click, including
+transparent pixels. Drags, other buttons, modified clicks and clicks during a tool
+pass through as before. Hidden or empty boxes take no clicks. A click target following
+the pointer can take plain clicks in empty view; switch clicks off while the
+sprite follows the pointer. `sc.activity` bit 8 (the pointer is over the model)
+is how an overlay keeps its click target off the model: switch clicks off while that bit is set.
+
+Placement is read back a frame late, like tint answers; it may take longer while
+the GPU readback is pending. Drawing and click routing use the last checked boxes.
+Nothing is drawn or clicked before the first checked placement. All boxes are
+checked together, including hidden ones. Nonfinite coordinates, negative or
+oversized dimensions, or two click targets turn the whole overlay off with a status
+line and clear its old click target. Boxes are refused, not clamped.
+
+An overlay may name one shipped image with `"atlas": "cat-atlas.png"`.
+Only overlays accept this field. Installation decodes the PNG and refuses missing,
+invalid or oversized files: at most 4 MiB encoded and 8192 × 8192 pixels, or the graphics
+card's largest picture if that is smaller (a card that cannot hold the atlas turns the overlay
+off with a status line; the host never rescales it, since cells are in atlas pixels). The file
+must be a plain package filename; paths and links outside the package are refused.
+
+`sc_atlas: texture_2d<f32>` uses the linear `sc_clamp` sampler.
+`sc_atlas_sample(cell, uv)` takes a cell `(x, y, width, height)` in atlas
+pixels and UV coordinates inside that cell, returning premultiplied linear colour.
+Samples clamp to cell texel centres to avoid neighbouring frames bleeding in.
+Without an atlas the same binding holds a transparent 1 × 1 image.
+
+```wgsl
+fn overlay(px: ScSpritePixel) -> vec4<f32> {
+    return sc_atlas_sample(vec4<f32>(0.0, 0.0, 64.0, 64.0), px.uv);
+}
+```
+
+The shader chooses cells by state and positions sprites with `place`. Sprite boxes
+remain in points: a 64-pixel cell can fill a 32-point box and stay crisp at 200 %.
+The atlas counts alongside pictures and state grids towards the overlay's 256 MiB
+GPU resource budget. Turning the plugin off or removing it frees the bindings;
+after device loss the selected overlay reloads its package image.
+
+The `state` grid works here too. It requires `animated: true` and `fn state`, as
+for backgrounds. The host steps the grid, then places and draws from the new grid.
+Both grids start zeroed. A view resize keeps them; choosing the shader again or
+turning it off and on resets them. `place`, `overlay` and `state` have the same
+1024 loop/call budget as backgrounds. The usual source, texture and graphics-card
+checks apply. A failed load, build or readback stops the overlay with a status line.
+Device loss releases its resources; the overlay reloads on the replacement device.
+
+Install the zip, then use the overlay switch on its card in **Preferences > Plugins**.
+Only one overlay is on at a time. The `overlay_shader` preference is
+`"<plugin>/<shader>"`, empty by default. A plugin cannot switch itself on.
+Turning the plugin off or removing it stops its overlay. With none chosen,
+nothing runs: no overlay pass and no pointer read for an overlay.
+
+### Turning the view while idle
+
+An overlay may ask for the view to turn slowly while nobody is using the app, so that, for
+example, a character can bat the view gizmo and set the view spinning. Set `"idle_turn": true` on
+the overlay's manifest entry and define one more function:
+
+```wgsl
+fn idle_turn() -> f32  // degrees per second about the view's vertical axis; 0 for none
+```
+
+The function is required when the manifest asks (the plugin is refused without it) and is never
+called when it does not. It is read back a frame late with the placement, the same way: the
+answer comes from the last `place` frame, and is not part of the sprite check. It may read any
+host value, including `sc.activity` and `sc.time`. It has the same loop and call budget as
+`place`.
+
+The host turns the view only while all of these hold:
+
+- the person has switched on **Let it turn the view when I'm away** under the overlay's switch in
+  **Preferences > Plugins** (`overlay_idle_turn`, off by default; the switch is shown only for an
+  overlay that asks, once that overlay is on);
+- the overlay's manifest asked with `"idle_turn": true`;
+- nothing has been pressed, moved, scrolled or touched in the app for 5 minutes;
+- the window is in front;
+- no tool, command, dialog or menu is open;
+- reduced motion is off;
+- `idle_turn()` answered something other than 0.
+
+The speed is clamped to 30 degrees per second (either direction; a non-finite answer counts as
+0), and the turn stops by itself after 720 degrees, two full turns. The host turns the camera
+about the view's vertical axis through its orbit centre, through the one camera path
+(`navigation::handle`), as an orbit with the pointer would. The plugin never moves the camera.
+
+When a turn begins the host saves the exact camera: position, target, up direction, projection and
+zoom. On the first input of any kind, which includes a pointer move, a button, the wheel, a key,
+text and a touch, it puts that camera back bit for bit, before it handles the input as usual.
+A command run from anywhere (a script, the agent, the control channel) puts the camera back first
+too, so renders, exports and prints never see a turned view; nothing renders while the view is idle.
+If something that allowed the turn stops holding (the window loses focus, a menu opens), the view is
+put back at once and may turn again when it holds again. The turn never enters undo, never
+marks the design changed and never changes a saved or named view.
+
+### The shape of the model: `sc_depth`
+
+So that a character can hide behind the part or walk along its outline, an overlay may ask for a
+coarse depth picture of the model as it is on screen. It says nothing about what is a hole, a face
+or an edge; the shader finds what it wants in the picture.
+
+```wgsl
+var sc_depth: texture_2d<f32>;  // 1 texel per 4 points of the view; 0 where there is no model,
+                                // else 1/255..1 from the nearest to the farthest visible model point
+```
+
+- **Asking.** Only an `overlay` whose manifest entry has `"depth": true` declares `sc_depth` (binding
+  11, group 0). Without it the name is not there, and a shader that uses it is refused with a line
+  saying to add `"depth": true`.
+- **The person's switch.** Under the overlay's own switch in Preferences > Plugins a second one reads
+  "Let it see the shape of the model" (the `overlay_depth` preference, off by default). While it is
+  off, every texel of `sc_depth` is 0 (it is a 1 by 1 zero picture) and the host makes no picture.
+- **Size.** One texel per 4 by 4 points of the view, rounded up: a 1920 by 1080 point view gives
+  480 by 270. Read it with `textureLoad` (texel coordinates) or `textureSampleLevel(sc_depth,
+  sc_clamp, uv, 0.0)`. Point `p` of the view is texel `p / 4`, and the picture is at most one frame
+  old.
+- **Values.** 8 bits. 0 means no model: the background, the grid, sketches, other overlays and
+  every hidden body. A model texel is 1 (1/255) for the nearest visible model point of this frame up
+  to 255 (1.0) for the farthest, so the picture has no size or scale: the same part at 1x and
+  1000x, each zoomed to fit, gives the same bytes. Depth is the renderer's own (linear in an
+  orthographic view, nonlinear in a perspective one). A frame whose model is all at one depth is all
+  1s. It never holds colour, material, names, ids, edges, sketches, bodies hidden or anything behind
+  the nearest face.
+- **Where it comes from.** The host draws the model's own opaque triangles depth-only at one pixel
+  per texel after the view's frame, then reduces that with render passes (no compute shader, so the
+  web build can do the same): the nearest sample in each texel, the frame's nearest and farthest
+  depth, and the bytes in an R8Unorm picture. The view's clipping section is honoured; its cap is
+  not drawn.
+- **Never elsewhere.** The picture exists only for the window's overlay while the switch is on. It is
+  not made for renders, exported pictures or prints, and the plugin's own code never receives it: the
+  host binds it to the shader only, and a shader's output is pixels and its `state` grid, which stay
+  on the graphics card.
+- **Limits.** The picture follows the visible model, so a view that is not drawn (a hidden window)
+  keeps its last one. On the web build a multisampled view cannot be read, so `sc_depth` stays 0
+  there; the picture also needs render targets of two 32-bit floats (`EXT_color_buffer_float` on
+  WebGL2).
+
+```wgsl
+// Draw only where the model is not in front of this pixel.
+fn overlay(px: ScSpritePixel) -> vec4<f32> {
+    let texel = vec2<i32>(px.position / (4.0 * sc.scale));
+    let model = textureLoad(sc_depth, texel, 0).r;
+    return select(vec4<f32>(1.0, 0.0, 0.0, 1.0), vec4<f32>(0.0), model > 0.0);
+}
+```
+
+### Values a plugin's commands set (overlays only)
+
+A shader reads the host's values, its pictures, its own state grid and the settings sliders, which
+only the person moves. Values let the plugin's commands tell the shader something: a button can say
+that a treat was given. `fn sc_value(i: u32) -> f32` is the plugin's `i`-th declared value, and 0 for
+any other `i` (past the sixteenth, or past the ones the manifest declares). `sc_value` is declared by
+the host, only for overlays; a plugin cannot declare a function with that name, and backgrounds and
+the other kinds do not have it.
+
+```json
+"capabilities": ["shaders@0.3"],
+"values": [{"id": "treats"}, {"id": "bowl"}],
+"entries": [
+  {"name": "treat", "kind": "value", "label": "Give a treat", "value": "treats", "op": "add", "by": 1,
+   "input_schema": {"type": "object", "x-solidcraft-icon": "icons/treat.svg"}},
+  {"name": "fill", "kind": "value", "label": "Fill the food bowl", "value": "bowl", "op": "time",
+   "input_schema": {"type": "object", "x-solidcraft-icon": "icons/bowl.svg"}}
+]
+```
+
+- **Values.** Up to 16 per plugin, named in `"values"` (lowercase letters, digits and dashes, each
+  once), all 0 at the start of a session. Only that plugin's own overlays read them, in the order
+  declared. The values are never given to the plugin's code.
+- **Value entries.** `"kind": "value"` entries need no runtime. `"op": "set"` puts `by` in the value,
+  `"add"` adds `by`, and `"time"` puts the app's clock in it, the same clock `sc.time` counts (seconds,
+  back to 0 each hour; a shader that wants to know how long ago it was pressed must be `"animated"`,
+  as `sc.time` stays 0 otherwise). `by` is needed by `set` and `add` (a finite number within plus or minus a
+  million) and not allowed for `time`. A value entry takes no inputs: `input_schema` is an object
+  schema without properties, there for its icon (`x-solidcraft-icon`). Names are distinct from the
+  runtime's entries, and a plugin has at most 32 entries all together.
+- **As commands.** A value entry is an ordinary plugin command, `<plugin>.<entry>`, with the `read`
+  effect: it is placed in `slots` like any other entry, with its icon, a ribbon button or a Plugins
+  menu item, and it is callable by agents over MCP. It needs no command group and no approval,
+  runs no plugin code and opens no dialog, so it is the same from the menu, a script and `engine.execute`.
+- **From code.** A plugin with a runtime may add `"shaders.set-value"` to `runtime.commands` and
+  call it from any entry: `{"plugin": "<its own id>", "id": "treats", "value": 3}`. It sets only its
+  own values. A number that is not finite is refused; any finite number is kept clamped to plus or
+  minus a million.
+- **What they never touch.** Setting a value is not an edit: it never marks the design changed, never
+  adds to undo and is never saved in the design or in preferences. Values last for the session and are 0 again
+  when the app restarts, or the plugin is turned off or removed. A shader sees a change on the next
+  frame; where a treat lands needs nothing new: read `sc.pointer` that frame, or use the middle of the
+  view.
+- **Layout.** The values are the last 64 bytes of the overlay's host buffer, which is 576 bytes
+  (`ScHost.sc_values` at byte 512, after the edges); the 0.2 layout in the first 160 bytes and
+  everything after it is unchanged. They need no compute shader of their own: the browser build has no overlays.
+
+### Worked example: pointer dot
+
+[`plugin-examples/pointer-dot/`](plugin-examples/pointer-dot/) contains two files.
+Zip `plugin.json` and `dot.wgsl` together and install the zip. The manifest requests
+`shaders@0.3`, kind `overlay` and one sprite. Its shader is:
+
+```wgsl
+// Boxes use points; the pointer uses physical view pixels.
+fn place(i: u32) -> ScSprite {
+    var centre = vec2<f32>(32.0, 32.0);
+    let following = sc.reduced_motion == 0.0 && all(sc.pointer >= vec2<f32>(0.0));
+    if following {
+        centre = sc.pointer / sc.scale;
+    }
+    // Following the pointer would take plain clicks in empty view:
+    // the dot accepts clicks only while it rests and the pointer is off the model.
+    return ScSprite(vec4<f32>(centre - vec2<f32>(12.0), 24.0, 24.0), 1u, select(1u, 0u, following || (sc.activity & 8u) != 0u));
+}
+
+fn overlay(px: ScSpritePixel) -> vec4<f32> {
+    let radius = length(px.uv - vec2<f32>(0.5));
+    let alpha = 1.0 - smoothstep(0.42, 0.5, radius);
+    let colour = select(sc.accent.rgb, sc.text.rgb, sc.clicks % 2u == 1u);
+    return vec4<f32>(colour * alpha, alpha);
+}
+```
+
+The dot follows the pointer. Outside the view, and with reduced motion, it rests at
+(32, 32) points; only there does it take clicks, and each click switches it between
+the theme's accent and text colours. Its transparent corners take clicks too.
+No animation clock or state grid is needed: active overlays refresh for pointer input.
+
 ## Versions
+
+`shaders@0.3` adds view overlays, their click counts, the optional idle view turn, an overlay's optional depth picture (`"depth": true`), and `sc_value` and the plugin's values. Overlays and backgrounds receive pointer and activity inputs, overlays also the edges of the host's panels, bars, menus and gizmo; every kind receives reduced motion.
+Earlier 0.1 and 0.2 packages keep their existing uniform layout and behaviour. Hosts without
+0.3 refuse these packages with the existing unsupported-capability message.
 
 `shaders@0.2` adds tints, panels, screens, settings, chosen pictures and state grids; `shaders@0.1` plugins install and draw as before.
 `shaders@0.1` is version 0.1 of the capability. While it is 0.x, a later minor version may change
