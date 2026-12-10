@@ -478,6 +478,13 @@ fn knots(values: &[f64], count: usize, budget: &mut Budget) -> Result<()> {
         } else {
             1
         };
+        if run > degree + 1 {
+            eprintln!("DIAGPCK degree={degree} count={count} knots={values:?}");
+            eprintln!(
+                "DIAGPCK backtrace={}",
+                std::backtrace::Backtrace::force_capture()
+            );
+        }
         require(run <= degree + 1, "knot multiplicity")?;
     }
     Ok(())
