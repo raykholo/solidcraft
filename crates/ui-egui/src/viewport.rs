@@ -14984,7 +14984,10 @@ pub(crate) fn view_gizmo_at(app: &SolveApp, p: Pos2) -> bool {
 
 pub(crate) fn axis_view(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focused_view: bool) {
     #[cfg(feature = "cat")]
-    crate::cat_tree::tick(app);
+    {
+        crate::cat_tree::tick(app);
+        crate::cat_signals::tick(app);
+    }
     if !compass_enabled(app) {
         return;
     }

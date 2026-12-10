@@ -341,6 +341,8 @@ pub fn tick(app: &mut SolveApp, wait: bool) {
             let mut background_saved_path: Option<String> = None;
             let (r, cancelled) = match *outcome {
                 Some((copy, Ok(v))) => {
+                    #[cfg(feature = "cat")]
+                    app.cat_signals.saved(crate::now_ms() / 1000.0);
                     active_outcome = app.session.uid == copy.uid && app.session.document_id == copy.document_id;
                     if active_outcome {
                         let previous = app.session.path.clone();
