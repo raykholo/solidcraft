@@ -227,7 +227,7 @@ macro_rules! unpaged_preferences {
             /// Share anonymous usage statistics (docs/privacy.md, `usage_stats`): on unless the person,
             /// the environment or the organization turns them off. A build without the `usage-stats`
             /// feature keeps the value and does nothing with it.
-            usage_statistics: bool = true;
+            usage_statistics: bool = !crate::edition::SOLIDCAT;
             /// The side of the navigation bar a command's value box is docked to (#25568): "left",
             /// "right" or "inward" (above a bar at the bottom, below one at the top); empty: not docked,
             /// the box opens by its handle. Set by dropping the box near the bar or away from it; no

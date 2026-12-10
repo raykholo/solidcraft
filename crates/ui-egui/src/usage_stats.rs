@@ -40,7 +40,7 @@ pub const MAX_FORGET: usize = 10;
 /// The only addresses the host's HTTP for usage statistics may reach: the report endpoint, and
 /// an installation's delete address.
 pub fn allowed_url(url: &str) -> bool {
-    url == ENDPOINT || url.strip_prefix(INSTALL_ENDPOINT).is_some_and(valid_id)
+    !crate::edition::SOLIDCAT && (url == ENDPOINT || url.strip_prefix(INSTALL_ENDPOINT).is_some_and(valid_id))
 }
 
 /// The version of the report's fields ([`Report::v`]).
@@ -244,7 +244,7 @@ pub fn env_off(get: impl Fn(&str) -> Option<String>) -> bool {
 
 /// Why usage statistics are off, or None when they are on.
 pub fn off(app: &SolveApp) -> Option<Off> {
-    if !crate::policy::usage_statistics_allowed(app) {
+    if crate::edition::SOLIDCAT || !crate::policy::usage_statistics_allowed(app) {
         Some(Off::Policy)
     } else if app.usage.env_off {
         Some(Off::Environment)
@@ -564,11 +564,14 @@ fn forget(app: &mut SolveApp, now: f64) {
 /// Reports go only from release builds (`update::release_build`): a development build counts but
 /// never sends.
 fn may_send() -> bool {
-    cfg!(test) || crate::update::release_build()
+    !crate::edition::SOLIDCAT && (cfg!(test) || crate::update::release_build())
 }
 
 /// Post the oldest finished day, or take the answer to the one on its way.
 fn send(app: &mut SolveApp, today: &str, now: f64) {
+    if crate::edition::SOLIDCAT {
+        return;
+    }
     if let Some((day, call)) = &app.usage.sending {
         let Some(reply) = call.poll() else { return };
         let day = day.clone();
@@ -663,6 +666,36 @@ pub fn notice_pending(app: &SolveApp) -> bool {
     app.usage.hosted && off(app).is_none() && !app.usage.store.notice_ok && !app.usage.notice_hidden
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "solidcat")))]
 #[path = "usage_stats_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "solidcat"))]
+mod solidcat_tests {
+    use super::*;
+
+    #[test]
+    fn solidcat_never_requests_upstream_statistics() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        let http: crate::tickets::Http = std::sync::Arc::new(move |request, _| {
+            seen.lock().unwrap().push(request);
+        });
+        let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services { usage_http: Some(http), ..Default::default() });
+        app.usage.hosted = true;
+        app.preferences.usage_statistics = true;
+        app.usage.store.notice_ok = false;
+        assert!(!notice_pending(&app));
+        app.usage.store.notice_ok = true;
+        app.usage.store.install_id = "12345678-1234-4234-8234-123456789abc".into();
+        app.usage.store.forget.push(app.usage.store.install_id.clone());
+        app.usage.store.days.insert("2020-01-01".into(), Day::default());
+        send(&mut app, "2020-01-02", 1e9);
+        forget(&mut app, 1e9);
+        tick_at(&mut app, 1_700_000_000, 1e9, true);
+        assert!(!active(&app));
+        assert!(!allowed_url(ENDPOINT));
+        assert!(!allowed_url(&format!("{INSTALL_ENDPOINT}{}", app.usage.store.install_id)));
+        assert!(requests.lock().unwrap().is_empty());
+    }
+}

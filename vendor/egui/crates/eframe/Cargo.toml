@@ -25,6 +25,7 @@ workspace = true
 
 
 [features]
+solidcat = []
 default = [
   "accesskit",
   "clipboard",
