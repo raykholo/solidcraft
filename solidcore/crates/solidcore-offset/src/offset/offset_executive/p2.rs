@@ -326,8 +326,9 @@ fn make_shell_edges_exact(
 /// (a round offset by its radius), so the offset is a line there, neither a face nor inside
 /// out, and building on lifts the faces beside it across it and grows their tolerances into
 /// an unsound body. Then (WR-718, #2350 S1) refuses it when it folds on that box
-/// ([`crate::offset::construction::sheets::certify_regular`]), naming the largest wall that
-/// works. Both rest on one search for the face's least radius on the displaced side
+/// ([`crate::offset::construction::sheets::certify_regular`]), naming a bound on the wall.
+/// The caller may discharge that fold refusal by certified single-face extraction for a
+/// merged inward offset; collapse and uncertain regularity still refuse. Both rest on one search for the face's least radius on the displaced side
 /// ([`crate::offset::construction::sheets::least_wall`]), made once. A base that is no NURB
 /// has nothing to prove.
 ///
@@ -3024,7 +3025,7 @@ impl OffsetExecutive {
                 return Ok(());
             }
         }
-        let (mut surface, ssi) = if self.local_faces.is_empty() {
+        let (mut surface, mut ssi) = if self.local_faces.is_empty() {
             let creator = crate::offset::offset_geometry_creation::OffsetGeometryCreation::new(
                 self.offset_distance(),
                 self.approximation_tol_3d(),
@@ -3035,24 +3036,63 @@ impl OffsetExecutive {
             // creator object decides upstream (virtual call), not `m_eOffsetOperation`.
             super::face::build_local(original, &self.local_faces, &self.local_surfaces, faceuse)?
         };
+        let mut fold_refusal = None;
+        // Validate the creator's output before adding the single-face fold
+        // arrangement. The new SSI data is consumed by certified extraction below.
+        if surface.is_some()
+            && self.skip_offset_face_geometry(id, extended, true, ssi.curves_3d.len())?
+        {
+            return Ok(());
+        }
         // Not upstream (#2350): a face whose offset provably collapses (a round offset by
         // its radius) is refused, never built into an unsound body; one whose offset folds
-        // (WR-718, S1) is refused, naming the largest wall that works
+        // (WR-718, S1) first tries certified single-face trimming on a merged inset.
         if self.local_faces.is_empty() && self.operation() != OffsetOperation::LocalOperation {
             if let Some(crate::surface::surface::SurfaceKind::OffsetSurface(offset)) =
                 surface.as_ref().map(crate::surface::surface::Surface::kind)
             {
-                // Not upstream (T-5017): the first face whose offset folds refuses, naming its own
-                // least radius as the bound the wall must be under (sampled at points of the face
-                // where its trims can be bounded, [`face_regularity`]; over its parameter box, as
-                // its fold test, where they cannot). That is a true necessary condition however
-                // loose: a sample on the face is the radius at a point of it, so it is at or over
-                // the least radius over every face, and every wall at or past that folds. The other
-                // faces are not
-                // searched for a smaller one (a pass over every face's fold test cost T-5017's
-                // vase 2.0 s for the same rounded bound): the refusal states a bound, not a wall
-                // that builds, and a looser bound is still true.
-                refuse_singular_or_folding_offset(kernel, original, id, offset, operation)?;
+                if let Err(refusal) =
+                    refuse_singular_or_folding_offset(kernel, original, id, offset, operation)
+                {
+                    if refusal.kind() != crate::error::ErrorKind::OffsetFolds
+                        || !self.inset()
+                        || !self.merge_results()
+                    {
+                        return Err(refusal);
+                    }
+                    let domain = crate::topology::face::p2::uv_domain(original, id)?;
+                    let support = surface.as_ref().ok_or_else(|| {
+                        defect(operation, "folding face lost its offset surface", SM_ERR)
+                    })?;
+                    let seams = match crate::offset::construction::folds::trace_fold_seams(
+                        kernel,
+                        support,
+                        &domain,
+                        original.tolerance() * 0.25,
+                    ) {
+                        Ok(seams) if !seams.is_empty() => seams,
+                        Err(error) if error.is_cancelled() || error.is_defect() => {
+                            return Err(error)
+                        }
+                        Err(error) => {
+                            return Err(match refusal {
+                                SolidError::Failed(failure) => {
+                                    (*failure).caused_by(error).into_error()
+                                }
+                                other => other,
+                            })
+                        }
+                        _ => return Err(refusal),
+                    };
+                    for seam in seams {
+                        let [first, second] = seam.preimages;
+                        ssi.curves_3d.push(seam.curve);
+                        ssi.uv_curves1.push(Some(first));
+                        ssi.uv_curves2.push(Some(second));
+                        ssi.deviations.push(seam.deviation);
+                    }
+                    fold_refusal = Some(refusal);
+                }
             }
         }
         // Not upstream (WR-346, tangency-labs/solidcore#397): an inset face whose offset
@@ -3086,7 +3126,9 @@ impl OffsetExecutive {
             self.collapsed_displacements.push((id, displacement));
             return Ok(());
         }
-        if self.skip_offset_face_geometry(id, extended, surface.is_some(), ssi.curves_3d.len())? {
+        if surface.is_none()
+            && self.skip_offset_face_geometry(id, extended, false, ssi.curves_3d.len())?
+        {
             return Ok(());
         }
         let mut stores = NotificationStores {
@@ -3094,7 +3136,7 @@ impl OffsetExecutive {
             attributes: &mut *notifications.attributes,
             key_of: notifications.original_key_of,
         };
-        self.build_offset_of_faceuse_with_kernel_context(
+        let result = self.build_offset_of_faceuse_with_kernel_context(
             kernel,
             original,
             faceuse,
@@ -3103,7 +3145,19 @@ impl OffsetExecutive {
             &mut stores,
             notifications.result_key_of,
             notifications.result_curve_ref,
-        )
+        );
+        match result {
+            Err(error) if !error.is_cancelled() && !error.is_defect() => {
+                if let Some(refusal) = fold_refusal {
+                    return Err(match refusal {
+                        SolidError::Failed(failure) => (*failure).caused_by(error).into_error(),
+                        other => other,
+                    });
+                }
+                Err(error)
+            }
+            other => other,
+        }
     }
 
     /// Applies native null-surface and SSI policy using this executive's flags.

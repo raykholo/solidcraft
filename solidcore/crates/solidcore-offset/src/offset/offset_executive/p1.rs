@@ -135,7 +135,7 @@ use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::brep::p1::{self as bp1, SetRegionVoidType};
 use crate::topology::brep::p4::shrink_geometry;
-use crate::topology::brep::p7::{self as bp7, FaceCurvesInput, SelfIntersectionCurve};
+use crate::topology::brep::p7::{self as bp7, FaceCurvesInput};
 use crate::topology::brep::p9::CurveIdentity;
 use crate::topology::brep_cache::{
     arena_identity, make_brep_cache, BrepCache, BrepObjects, CacheObject, CacheSource,
@@ -3006,6 +3006,15 @@ impl OffsetExecutive {
             return Ok(());
         }
 
+        // Fold extraction is certified only on the contained scratch domain.
+        // A domain clip must not bypass its clearance and shared-seam checks.
+        if !self_intersections.curves_3d.is_empty() {
+            return Err(failed(OffsetFailure::NotCertified {
+                face: face_id,
+                distance: self.offset_distance,
+            }));
+        }
+
         // cpp:3765–3928: the 2D domain boolean.
         let new_faces = self.build_boolean_offset_faces(
             kernel,
@@ -3406,6 +3415,7 @@ impl OffsetExecutive {
             Err(error) if error.is_unported_or_cancelled() || error.is_defect() => {
                 return Err(error)
             }
+            Err(error) if !self_intersections.curves_3d.is_empty() => return Err(error),
             Err(_) => return Ok(Vec::new()),
         };
         let new_face = present(made.face, NO_NEW_FACE)?;
@@ -3433,19 +3443,31 @@ impl OffsetExecutive {
                             failed(OffsetFailure::SelfIntersectionWithoutUvCurve { face: face_id })
                         })
                 };
-                merged.push(SelfIntersectionCurve {
-                    curve_3d: curve_3d.clone(),
-                    uv_curve_1: uv_curve(&self_intersections.uv_curves1)?,
-                    uv_curve_2: uv_curve(&self_intersections.uv_curves2)?,
+                merged.push(crate::offset::construction::folds::FoldSeam {
+                    curve: curve_3d.clone(),
+                    preimages: [
+                        uv_curve(&self_intersections.uv_curves1)?,
+                        uv_curve(&self_intersections.uv_curves2)?,
+                    ],
+                    deviation: self_intersections
+                        .deviations
+                        .get(index)
+                        .copied()
+                        .ok_or_else(|| {
+                            failed(OffsetFailure::NotCertified {
+                                face: face_id,
+                                distance: self.offset_distance,
+                            })
+                        })?,
                 });
             }
             let tolerance = brep.tolerance();
-            new_edges = bp7::merge_self_intersection_curves(
+            new_edges = crate::offset::construction::folds::imprint_fold_seams(
                 kernel,
                 brep,
-                Some(new_face),
-                tolerance,
+                new_face,
                 &merged,
+                tolerance,
                 &mut offset_env(notifications, offset_key_of),
                 offset_curve_ref,
             )?;
@@ -3457,6 +3479,43 @@ impl OffsetExecutive {
                     new_faces.push(face);
                 }
             }
+        }
+
+        if !self_intersections.curves_3d.is_empty() {
+            use crate::offset::construction::folds::extract::{
+                certify_patches, extract_cells, FoldCells,
+            };
+            let result = (|| -> Result<Option<Vec<FaceId>>> {
+                let mut env = offset_env(notifications, offset_key_of);
+                let request = FoldCells {
+                    original: face_id,
+                    cells: &new_faces,
+                    seams: &new_edges,
+                    thickness: self.offset_distance.abs(),
+                    tolerance: original.tolerance(),
+                };
+                let Some(retained) = extract_cells(kernel, original, brep, &request, &mut env)?
+                else {
+                    return Ok(None);
+                };
+                certify_patches(
+                    kernel,
+                    brep,
+                    &retained,
+                    &new_edges,
+                    original.tolerance(),
+                    &mut env,
+                )?;
+                Ok(Some(retained))
+            })();
+            return match result {
+                Ok(Some(retained)) => Ok(retained),
+                Ok(None) => Err(failed(OffsetFailure::NotCertified {
+                    face: face_id,
+                    distance: self.offset_distance,
+                })),
+                Err(error) => Err(error),
+            };
         }
 
         let mut delete_faces = Vec::new();

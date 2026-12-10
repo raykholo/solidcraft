@@ -8,17 +8,19 @@
 //! | Rust              | Upstream |
 //! |-------------------|----------|
 //! | [`bernstein`]     | none     |
-//! | [`folds`]        | none (S3 seam candidates with both UV preimages; no cell extraction) |
+//! | [`folds`]        | none (single-face S3 seams, S4 distance certificates and S5 extraction) |
 //! | [`mitres`]        | none (S2 part (a): core types, S1 sheet prep, certified closedness) |
 //! | [`sheets`]        | none (S1; replaces `N_SrfOffset` and the fold check) |
 //!
 //! Built so far: S1 ([`sheets`]) and S2 part (a) ([`mitres`]: core types, per-face sheet
-//! preparation, and certified closedness verification). The remaining S2 parts (edges,
+//! preparation, and certified closedness verification), plus the scoped single-face inward
+//! fold arrangement, distance classification and extraction ([`folds`]). The remaining S2 parts (edges,
 //! vertices + `build_raw_offset_surface`) and S3–S5 (arrangement, winding-number cavity
 //! rule, extraction, and switching [`crate::offset::offset_executive::p1::OffsetExecutive`]
 //! over while deleting its legacy mitre/step-wall/vertex-cap code) follow in this series.
 //! Until then, S1 runs inside today's executive. For every offset but the local operation, B-spline
-//! faces whose offset is not proved regular are refused, naming the largest wall that works
+//! faces whose offset is not proved regular are refused unless a merged inward offset can
+//! be split and its retained cells certified by [`folds`]. A refusal names the largest wall that works
 //! where a radius bounds it ([`crate::error::offset::OffsetFailure::Folds`],
 //! [`crate::error::offset::OffsetFailure::NotCertified`]). Where the shell and the thicken
 //! replace an implicit offset surface before their boolean or stitch, the replacement is its

@@ -2172,6 +2172,13 @@ fn split_parameter(k: &Kernel, b: &Brep, e: EdgeId, t: f64, src_point: Point3) -
     };
     let interval = edge::interval(b, e)?;
     let at_t = curve.evaluate_point(k, t)?.distance(src_point);
+    // A UV classification identifies a parameter branch, not just a spatial
+    // point. At a self-intersection a globally nearer foot can be on the other
+    // branch. Keep the classified parameter when it already meets the edge's
+    // tolerance; projection is needed only to repair an inconsistent parameter.
+    if interval.contains_value(t, 0.0) && at_t <= edge::tolerance(b, e)? {
+        return Ok(t);
+    }
     let nearest = curve.drop_point(
         k,
         &interval,

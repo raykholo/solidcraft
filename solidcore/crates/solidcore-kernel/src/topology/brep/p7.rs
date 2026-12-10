@@ -3073,6 +3073,13 @@ pub fn merge_self_intersection_curves(
                 glue_vertices(k, b, v(end1)?, v(end2)?, env)?;
             }
             if e1 != e2 {
+                // A self-intersection has two parameter preimages on the same
+                // surface. General gluing may drop the deleted edge's pcurve when
+                // its geometry identity differs; a later projection can then pick
+                // the other branch. Preserve the explicit SSI preimage on every
+                // moved use instead of solving that ambiguous inverse again.
+                let first_uses = ed::edgeuses(b, e1, None, None)?;
+                let second_uses = ed::edgeuses(b, e2, None, None)?;
                 glue_edges_general(
                     k,
                     b,
@@ -3084,6 +3091,21 @@ pub fn merge_self_intersection_curves(
                     None,
                     env,
                 )?;
+                for (uses, preimage) in [(first_uses, &c.uv_curve_1), (second_uses, &c.uv_curve_2)]
+                {
+                    for use_id in uses {
+                        if b.edgeuse(use_id).is_ok() {
+                            let _ = eu1::set_uv_trim_curve(
+                                b,
+                                use_id,
+                                eu1::UvTrimCurveArg::New(Box::new(preimage.clone())),
+                                tol,
+                                true,
+                                None,
+                            )?;
+                        }
+                    }
+                }
             }
             new_edges.push(e1);
         }
