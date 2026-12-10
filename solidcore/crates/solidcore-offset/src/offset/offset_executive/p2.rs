@@ -171,6 +171,34 @@ use crate::topology::{
     Brep, BrepId, EdgeId, EdgeuseId, FaceId, FaceuseId, RegionId, ShellId, VertexId,
 };
 
+// Temporary observation only: no geometry queries, mass integration or mutation.
+fn diag29727(stage: &str, b: &Brep) {
+    eprintln!("DIAG29727 {stage} faces={} infinite={:?}", bp1::num_faces(b), b.infinite_region());
+    match bp1::regions(b, None) {
+        Ok(regions) => {
+            eprintln!("DIAG29727 {stage} regions={}", regions.len());
+            let mut shells = BTreeSet::new();
+            for r in regions {
+                match b.region(r) {
+                    Ok(record) => {
+                        eprintln!("DIAG29727 {stage} region={r:?} infinite={} is_void={} shells={:?}", Some(r) == b.infinite_region(), record.is_void(), record.shells);
+                        for &s in &record.shells {
+                            shells.insert(s);
+                            match b.shell(s) {
+                                Ok(shell) => eprintln!("DIAG29727 {stage} shell={s:?} region={:?} faces={} ids={:?}", shell.region, shell.faces.len(), shell.faces),
+                                Err(e) => eprintln!("DIAG29727 {stage} shell={s:?} error={e}"),
+                            }
+                        }
+                    }
+                    Err(e) => eprintln!("DIAG29727 {stage} region={r:?} error={e}"),
+                }
+            }
+            eprintln!("DIAG29727 {stage} unique_shells={}", shells.len());
+        }
+        Err(e) => eprintln!("DIAG29727 {stage} regions_error={e}"),
+    }
+}
+
 const OP_OFFSET: &str = "offset::offset_executive::p2::offset_brep";
 const OP_SHELL: &str = "offset::offset_executive::p2::shell_brep";
 const OP_SOLID: &str = "offset::offset_executive::p2::do_solid_offset";
@@ -1528,7 +1556,10 @@ impl OffsetExecutive {
                 Some(copy) => copy,
                 None => &mut *original,
             };
+            diag29727("shell input", source);
+            eprintln!("DIAG29727 shell distance={} open_faces={:?}", options.offset.distance, faces);
             let mut shell = run_shell_offset(kernel, source, options, faces, notifications)?;
+            diag29727("after run_shell_offset", &shell);
             // Not upstream (WR-454, #380; tangency-labs/smlib@fbe43bb): an inset of a solid
             // whose offset leaves nothing has no cavity to take away (the difference would
             // hand the input back unhollowed). Its non-empty non-manifold case is the shell
@@ -1951,7 +1982,11 @@ impl OffsetExecutive {
                 // DoExtendedOffset builds no vertex caps from these loop points.
                 let _ = self.copy_shell_face_prefix(kernel, original, id, true, notifications)?;
             } else {
+                eprintln!("DIAG29727 offset_face begin={id:?}");
                 self.offset_face_prefix(kernel, original, id, true, notifications)?;
+                if let Some(built) = self.offset_brep() {
+                    diag29727("after offset_face", built);
+                }
             }
         }
         // Not upstream (solidcraft#13704): the tangent edges of open faces whose wall's
@@ -2405,7 +2440,11 @@ impl OffsetExecutive {
                 }
             }
 
+            if let Some(built) = self.offset_brep() {
+                diag29727("before piecewise_merge", built);
+            }
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
+            diag29727("after piecewise_merge", &result);
             // (WR-341: this also runs for a solid input whatever `m_bCreateOffsetSolid`
             // says: a sheet's side walls, built for an offset solid, run from the sheet
             // itself and would be taken for excess; a solid has none)
@@ -2413,6 +2452,7 @@ impl OffsetExecutive {
                 !self.create_offset_solid() || brep_is_manifold_solid(original)?;
             if remove_after_merge {
                 self.remove_excess_faces(kernel, original, &mut result)?;
+                diag29727("after remove_excess_faces", &result);
             }
             // cpp:1772 is called even after stitching in PiecewiseMerge. Its
             // ordinary status is only asserted, but Unported must still defer.
@@ -2423,6 +2463,7 @@ impl OffsetExecutive {
             // WR-455 (#855; tangency-labs/smlib@601d804): [`stitch_merged_offset`].
             let to_be_solid = self.create_offset_solid() || brep_is_manifold_solid(original)?;
             stitch_merged_offset(kernel, &mut result, to_be_solid)?;
+            diag29727("after stitch_merged_offset", &result);
             // WR-667 (tangency-labs/smlib@37af643): an inset keeps the regions that are
             // cavity, not every finite region (upstream's TODO here: "we will need to
             // select regions to keep"). Where the body is no thicker than the wall, the
@@ -2458,6 +2499,7 @@ impl OffsetExecutive {
                         region,
                         self.offset_distance(),
                     )?;
+                    eprintln!("DIAG29727 offset region={region:?} cavity_verdict={cavity}");
                     if cavity {
                         cavities.push(region);
                     } else {
@@ -2496,6 +2538,7 @@ impl OffsetExecutive {
             } else {
                 Some(material.as_slice())
             };
+            eprintln!("DIAG29727 offset make_manifold keep={keep:?}");
             // MakeManifold exists in p5, but its remaining metadata/topology
             // adapters must still propagate Unported even though native ignores
             // ordinary errors. Do not turn that partial path into empty success.
@@ -2529,6 +2572,7 @@ impl OffsetExecutive {
                     crate::topology::brep::p5::set_alternating_void_flags(&mut result)?;
                 }
             }
+            diag29727("after do_extended_offset", &result);
             let _ = self.take_offset_brep();
             Ok(result)
         })?
@@ -4302,7 +4346,9 @@ fn run_shell_offset(
             notifications.original_key_of,
             notifications.attributes,
         )?;
-        super::consumed::regularize(kernel, &attributed, faces, -options.offset.distance)?
+        let regularized = super::consumed::regularize(kernel, &attributed, faces, -options.offset.distance)?;
+        eprintln!("DIAG29727 consumed regularized={}", regularized.is_some());
+        regularized
     } else {
         None
     };
@@ -4366,6 +4412,10 @@ fn shell_difference_with(
         &mut AttributeStore,
     ) -> Result<bool>,
 ) -> Result<Brep> {
+    diag29727("before shell_difference offset", &shell);
+    if let Some(input) = original.as_ref() {
+        diag29727("before shell_difference original", input);
+    }
     let inset = distance < 0.0;
     let source_lists = |region| (notifications.boolean_source_lists)(!inset, region);
     let keys = ManifoldNotificationKeys {
@@ -4426,7 +4476,12 @@ fn shell_difference_with(
         // Difference assigns rpResult to primary, not a clone. A still-present
         // original on error remains in its caller slot; other may already have
         // been consumed before a late cache/inverse-transform error (p4).
-        Ok(true) => present(primary.take(), OP_SHELL, DIFFERENCE_RESULT_MISSING),
+        Ok(true) => {
+            if let Some(body) = primary.as_ref() {
+                diag29727("after shell_difference", body);
+            }
+            present(primary.take(), OP_SHELL, DIFFERENCE_RESULT_MISSING)
+        }
         Ok(false) => Err(SolidError::invalid_input(
             OP_SHELL,
             "Difference did not assign its result",
