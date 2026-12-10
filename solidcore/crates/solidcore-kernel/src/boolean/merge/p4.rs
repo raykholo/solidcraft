@@ -3376,7 +3376,10 @@ fn editing_stages(
             eprintln!("DIAG29727 boolean joined operation={operation:?} region={r:?} verdict_solid={solid}");
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
         }
-        eprintln!("DIAG29727 boolean final region={r:?} is_void={}", void(primary, r)?);
+        eprintln!(
+            "DIAG29727 boolean final region={r:?} is_void={}",
+            void(primary, r)?
+        );
     }
     if !infinite_current
         || void(

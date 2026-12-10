@@ -173,11 +173,18 @@ use crate::topology::{
 
 // Temporary observation only: no geometry queries, mass integration or mutation.
 fn diag29727(stage: &str, b: &Brep) {
-    eprintln!("DIAG29727 {stage} faces={} infinite={:?}", bp1::num_faces(b), b.infinite_region());
+    eprintln!(
+        "DIAG29727 {stage} faces={} infinite={:?}",
+        bp1::num_faces(b),
+        b.infinite_region()
+    );
     for (f, _) in b.faces().iter() {
         match b.face(f) {
             Ok(face) => {
-                eprintln!("DIAG29727 {stage} face={f:?} cached_shell={:?} primary={:?} domain={:?}", face.shell, face.faceuse, face.uv_domain);
+                eprintln!(
+                    "DIAG29727 {stage} face={f:?} cached_shell={:?} primary={:?} domain={:?}",
+                    face.shell, face.faceuse, face.uv_domain
+                );
                 if let Some(up) = face.faceuse {
                     let mate = b.faceuse(up).ok().and_then(|u| u.mate);
                     for fu in [Some(up), mate].into_iter().flatten() {
@@ -198,12 +205,25 @@ fn diag29727(stage: &str, b: &Brep) {
             for r in regions {
                 match b.region(r) {
                     Ok(record) => {
-                        eprintln!("DIAG29727 {stage} region={r:?} infinite={} is_void={} shells={:?}", Some(r) == b.infinite_region(), record.is_void(), record.shells);
+                        eprintln!(
+                            "DIAG29727 {stage} region={r:?} infinite={} is_void={} shells={:?}",
+                            Some(r) == b.infinite_region(),
+                            record.is_void(),
+                            record.shells
+                        );
                         for &s in &record.shells {
                             shells.insert(s);
-                            eprintln!("DIAG29727 {stage} shell={s:?} native={:?}", b.shell(s).map(|sh| (&sh.shell_type, &sh.members)));
+                            eprintln!(
+                                "DIAG29727 {stage} shell={s:?} native={:?}",
+                                b.shell(s).map(|sh| (&sh.shell_type, &sh.members))
+                            );
                             match b.shell(s) {
-                                Ok(shell) => eprintln!("DIAG29727 {stage} shell={s:?} region={:?} faces={} ids={:?}", shell.region, shell.faces.len(), shell.faces),
+                                Ok(shell) => eprintln!(
+                                    "DIAG29727 {stage} shell={s:?} region={:?} faces={} ids={:?}",
+                                    shell.region,
+                                    shell.faces.len(),
+                                    shell.faces
+                                ),
                                 Err(e) => eprintln!("DIAG29727 {stage} shell={s:?} error={e}"),
                             }
                         }
@@ -1575,7 +1595,10 @@ impl OffsetExecutive {
                 None => &mut *original,
             };
             diag29727("shell input", source);
-            eprintln!("DIAG29727 shell distance={} open_faces={:?}", options.offset.distance, faces);
+            eprintln!(
+                "DIAG29727 shell distance={} open_faces={:?}",
+                options.offset.distance, faces
+            );
             let mut shell = run_shell_offset(kernel, source, options, faces, notifications)?;
             diag29727("after run_shell_offset", &shell);
             // Not upstream (WR-454, #380; tangency-labs/smlib@fbe43bb): an inset of a solid
