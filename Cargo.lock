@@ -7088,6 +7088,7 @@ version = "0.59.0"
 dependencies = [
  "arboard",
  "cad-values",
+ "chrono",
  "craft-plugin",
  "craft-plugin-wasm",
  "dhat",
