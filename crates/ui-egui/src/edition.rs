@@ -22,16 +22,15 @@ pub const WINDOW_ICON_64: Option<&[u8]> = if SOLIDCAT { Some(include_bytes!("../
 pub fn brand_mark(painter: &egui::Painter, at: egui::Pos2) {
     if let Some(rgba) = WINDOW_ICON_64 {
         let id = egui::Id::new("solidcat.brand_mark");
-        let texture = painter.ctx().data_mut(|data| {
-            data.get_temp::<egui::TextureHandle>(id).unwrap_or_else(|| {
-                let texture = painter.ctx().load_texture(
-                    "solidcat.brand_mark",
-                    egui::ColorImage::from_rgba_unmultiplied([64, 64], rgba),
-                    egui::TextureOptions::LINEAR,
-                );
-                data.insert_temp(id, texture.clone());
-                texture
-            })
+        let ctx = painter.ctx();
+        // Made outside `data_mut`: `load_texture` takes the context lock `data_mut` holds, so
+        // making it inside would hang the first frame for good.
+        let cached = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id));
+        let texture = cached.unwrap_or_else(|| {
+            let texture =
+                ctx.load_texture("solidcat.brand_mark", egui::ColorImage::from_rgba_unmultiplied([64, 64], rgba), egui::TextureOptions::LINEAR);
+            ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+            texture
         });
         painter.image(
             texture.id(),
