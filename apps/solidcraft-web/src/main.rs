@@ -1826,9 +1826,9 @@ mod web {
                         if launch.persists() && let Some(p) = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(&crate::channel::key(k)))) {
                             app.load_prefs(&p);
                         }
-                        // The parody's navigator is the cat tree until the person chooses another one.
-                        #[cfg(feature = "sc3000")]
-                        solidcraft_ui_egui::sc3000_tree::apply_default(&mut app);
+                        // The cat edition's navigator is the cat tree until the person chooses another one.
+                        #[cfg(feature = "cat")]
+                        solidcraft_ui_egui::cat_tree::apply_default(&mut app);
                         // Before any design opens: it may get its remembered views back (#23271).
                         if launch.persists() {
                             let saved = window.local_storage().ok().flatten().and_then(|s| s.get_item(&crate::view_memory_key()).ok().flatten());
