@@ -1572,9 +1572,10 @@ fn live_corner_vertices_geom(
     rolled_end: bool,
 ) -> Result<()> {
     eprintln!(
-        "DIAG25684 corner={id:?} rolled_end={rolled_end} type={:?} original={:?}",
-        corners.get(id.0 as usize).map(|c| c.kind.corner_type()),
-        corners.get(id.0 as usize).and_then(|c| c.filleted_vertex())
+        "DIAG25684 corner={id:?} rolled_end={rolled_end} type_and_original={:?}",
+        corners
+            .get(id.0 as usize)
+            .map(|c| (c.kind.corner_type(), c.filleted_vertex()))
     );
     let diag_result = (|| {
         let corner = corners
