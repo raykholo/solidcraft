@@ -1,0 +1,4 @@
+craft-plugin shader
+solidcraft-engine shader_values
+solidcraft-ui-egui plugin_shaders
+solidcraft-ui-egui plugin_overlay
