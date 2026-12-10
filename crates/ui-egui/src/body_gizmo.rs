@@ -113,12 +113,12 @@ fn model_light(n: Vec3, back: Vec3) -> (f32, f32) {
     ((0.42 + 0.38 * diff + 0.25 * fill) as f32, spec as f32)
 }
 
-/// SolidCraft 3000's built-in navigators are drawn as the model view draws their bodies: lit as it lights them,
+/// The cat edition's built-in navigators are drawn as the model view draws their bodies: lit as it lights them,
 /// never faded into the view.
 fn is_builtin(shape: &Shape) -> bool {
-    #[cfg(feature = "sc3000")]
+    #[cfg(feature = "cat")]
     return shape.builtin.is_some();
-    #[cfg(not(feature = "sc3000"))]
+    #[cfg(not(feature = "cat"))]
     {
         let _ = shape;
         false
@@ -239,12 +239,12 @@ fn visible_edges(mesh: &Mesh, view: &View, r: &Raster) -> Vec<(usize, [f64; 2], 
     out
 }
 
-/// SolidCraft 3000: where the cat tree's perch, door and hook are on screen (view points), as the
+/// Cat edition: where the cat tree's perch, door and hook are on screen (view points), as the
 /// raster maps the body: slots 0 perch.x, 1 perch.y, 2 door.x, 3 door.y, 4 door visible (the door's
 /// normal faces the eye), 5 hook.x, 6 hook.y, 7 spare.
-#[cfg(feature = "sc3000")]
-fn sc3000_anchors(mesh: &Mesh, cam: &Camera, side: usize, image: Rect, step: f32) -> Option<[f32; 8]> {
-    use crate::sc3000_tree::{DOOR, DOOR_NORMAL, HOOK, MM, PERCH};
+#[cfg(feature = "cat")]
+fn cat_anchors(mesh: &Mesh, cam: &Camera, side: usize, image: Rect, step: f32) -> Option<[f32; 8]> {
+    use crate::cat_tree::{DOOR, DOOR_NORMAL, HOOK, MM, PERCH};
     let view = View::new(mesh, cam, side)?;
     let at = |p: [f64; 3]| {
         let (x, y, _) = view.project(Vec3::new(p[0], p[1], p[2]));
@@ -301,7 +301,7 @@ fn face_colour(shape: &Shape, face: Option<u32>, look: &Look) -> Color32 {
                 let k = look.lift;
                 return rgb(own.r().saturating_add(k), own.g().saturating_add(k), own.b().saturating_add(k));
             }
-            // Idle, it fades into the view as the axes does; SolidCraft 3000's built-in navigators never fade.
+            // Idle, it fades into the view as the axes does; the cat edition's built-in navigators never fade.
             if look.active || is_builtin(shape) { own } else { own.lerp_to_gamma(background, 0.55) }
         }
     }
@@ -461,7 +461,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, shown: cra
                 for (_, a, b) in cache.raster.edges.iter().filter(|(e, _, _)| of_hovered(*e) == lit) {
                     let edge = match texture {
                         NavigatorTexture::Themed => t.navigator_border,
-                        // Idle, the model's edges fade into the view with its faces (not SolidCraft 3000's built-in ones).
+                        // Idle, the model's edges fade into the view with its faces (not the cat edition's built-in ones).
                         NavigatorTexture::Modeled if active || is_builtin(&shape) => view.body_edge,
                         NavigatorTexture::Modeled => view.body_edge.lerp_to_gamma(view.viewport_top, 0.55),
                     };
@@ -477,10 +477,10 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, shown: cra
         crate::scenario::publish_handle(&format!("body_gizmo:face:{face}"), *at);
     }
     crate::scenario::publish_count("body_gizmo:faces", handles.len() as f64);
-    #[cfg(feature = "sc3000")]
+    #[cfg(feature = "cat")]
     if shape.builtin.is_some() {
-        let anchors = (shape.builtin == Some(crate::sc3000_tree::TREE)).then(|| sc3000_anchors(mesh, &cam, side, image, step)).flatten();
-        crate::sc3000_tree::drawn(app, &shape, anchors, &handles);
+        let anchors = (shape.builtin == Some(crate::cat_tree::TREE)).then(|| cat_anchors(mesh, &cam, side, image, step)).flatten();
+        crate::cat_tree::drawn(app, &shape, anchors, &handles);
     }
     crate::scenario::publish_count("axis_view_highlights", f64::from(u8::from(hovered.is_some())));
     if let Some(tri) = hovered {
@@ -489,9 +489,9 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, shown: cra
         if ui.input(|i| i.pointer.primary_clicked())
             && let Some(normal) = shape.face_normal(tri)
         {
-            // SolidCraft 3000's built-in navigators look along the nearest of 26 directions.
-            #[cfg(feature = "sc3000")]
-            let normal = if shape.builtin.is_some() { crate::sc3000_tree::snap(normal) } else { normal };
+            // The cat edition's built-in navigators look along the nearest of 26 directions.
+            #[cfg(feature = "cat")]
+            let normal = if shape.builtin.is_some() { crate::cat_tree::snap(normal) } else { normal };
             navigator_controls::navigate(app, None, Some(app.cam.to_frame(normal)), None, navigator_controls::custom_pivot(app));
         }
     }
@@ -569,12 +569,12 @@ mod tests {
         assert!(empty.tri.iter().all(|t| *t == NONE) && empty.edges.is_empty());
     }
 
-    /// SolidCraft 3000: a built-in navigator is lit as the model view lights bodies (`lit_color` in
+    /// Cat edition: a built-in navigator is lit as the model view lights bodies (`lit_color` in
     /// `crates/viewport-gpu/shaders/viewport.wgsl`: k = 0.42 + 0.38 diff + 0.25 fill, plus 0.25 (n.h)^40), whatever the
     /// pointer does, and never fades.
-    #[cfg(feature = "sc3000")]
+    #[cfg(feature = "cat")]
     #[test]
-    fn sc3000_builtin_shading_is_the_model_view_formula() {
+    fn cat_builtin_shading_is_the_model_view_formula() {
         let unit = |x: f64, y: f64, z: f64| Vec3::new(x, y, z).normalized().unwrap();
         // A face square to the eye (n = back = +z): key (-0.3, 0.2, 1.4)/1.44568, diff 0.96842, fill 1.
         let (k, spec) = model_light(Vec3::Z, Vec3::Z);
@@ -587,7 +587,7 @@ mod tests {
         assert!((k - 0.654_346).abs() < 1e-5 && spec < 1e-9, "iso front: {k} {spec}");
         assert_eq!((255.0 * k) as u8, 166);
         // The cube's raster carries exactly that per sample, and its pixels are the face colour so lit, idle too.
-        let shape = crate::sc3000_tree::builtin(crate::sc3000_tree::CUBE).expect("the cube loads");
+        let shape = crate::cat_tree::builtin(crate::cat_tree::CUBE).expect("the cube loads");
         assert!(is_builtin(&shape));
         let cam = Camera::default();
         let r = raster_lit(&shape.mesh, &cam, 128, true);
