@@ -583,7 +583,7 @@ impl Policy {
     /// Whether the feature (one of [`ALLOWS`]) may run: false only when a mandatory value turns
     /// it off.
     pub fn allows(&self, feature: &str) -> bool {
-        self.mandatory.allowed.get(feature) != Some(&false)
+        !(crate::edition::SOLIDCAT && feature == "problem_reports") && self.mandatory.allowed.get(feature) != Some(&false)
     }
 
     /// The features a mandatory value turns off.
