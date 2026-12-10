@@ -7173,6 +7173,7 @@ dependencies = [
  "arboard",
  "cad-geom",
  "cad-values",
+ "chrono",
  "craft-plugin",
  "craft-plugin-wasm",
  "dhat",
