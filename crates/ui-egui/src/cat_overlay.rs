@@ -1,6 +1,6 @@
-//! SolidCraft 3000's built-in cat: the `vendor/solidcat` package, compiled into the app and always
+//! The cat edition's built-in cat: the `vendor/solidcat` package, compiled into the app and always
 //! installed, through the same plugin paths an installed package takes (`builtin_plugins`). Its
-//! animated overlay is on in a new profile; Preferences > SolidCraft 3000 Cloud turns it off and
+//! animated overlay is on in a new profile; Preferences turns it off and
 //! on. A person's choice is kept in the preferences.
 //!
 //! What the preferences hold: the overlay choice (`overlay_shader`) says whether the cat shows. A
@@ -18,6 +18,7 @@ pub const ANIMATED: &str = "cat-chases-mouse/pointer-cat";
 pub const STILL: &str = "cat-chases-mouse/cat-still";
 /// Not a plugin: its presence in `disabled_plugins` records that the person has chosen for or
 /// against the cat, so a profile that did is never given the default again.
+// Keep the stored marker so existing profiles retain their choice.
 const CHOSEN: &str = "sc3000-cat-chosen";
 
 /// The package as `vendor/solidcat/build.sh` made it (committed under `dist/pkg`).
@@ -72,7 +73,7 @@ pub(crate) fn is_on(app: &SolveApp) -> bool {
 
 /// Whether reduced motion is asked for, by the system or by the app's own animation setting.
 fn reduced_motion(app: &SolveApp, ctx: &egui::Context) -> bool {
-    app.sc3000_cat.os_reduced_motion || solidcraft_theme::panel_motion_duration(ctx, false) == 0.0
+    app.cat_overlay.os_reduced_motion || solidcraft_theme::panel_motion_duration(ctx, false) == 0.0
 }
 
 /// Whether the graphics card runs the compute shader an overlay's placement needs: `None` before the
@@ -106,12 +107,12 @@ fn tell(app: &SolveApp) {
 
 fn apply(app: &mut SolveApp, reduced: bool, compute: Option<bool>) {
     let current = app.preferences.overlay_shader.clone();
-    let seen = app.sc3000_cat.seen.take();
+    let seen = app.cat_overlay.seen.take();
     // The cat was shown and the choice is now another: the person switched it off or chose another.
     if seen.as_deref().is_some_and(ours) && seen.as_deref() != Some(current.as_str()) {
         mark_chosen(app);
     }
-    let was = app.sc3000_cat.reduced.replace(reduced);
+    let was = app.cat_overlay.reduced.replace(reduced);
     let enabled = crate::plugins::enabled(app, ID);
     let mut now = current.clone();
     if ours(&current) {
@@ -128,7 +129,7 @@ fn apply(app: &mut SolveApp, reduced: bool, compute: Option<bool>) {
     if now != current {
         app.preferences.overlay_shader.clone_from(&now);
     }
-    app.sc3000_cat.seen = Some(now);
+    app.cat_overlay.seen = Some(now);
 }
 
 /// Turns the cat on or off, and keeps the person's say.
@@ -140,33 +141,33 @@ pub(crate) fn set_on(app: &mut SolveApp, on: bool, reduced: bool) {
     } else if ours(&app.preferences.overlay_shader) {
         app.preferences.overlay_shader.clear();
     }
-    app.sc3000_cat.seen = Some(app.preferences.overlay_shader.clone());
+    app.cat_overlay.seen = Some(app.preferences.overlay_shader.clone());
 }
 
 /// The overlay's own key when it is the cat that is drawn.
 pub(crate) fn report(app: &SolveApp, rect: egui::Rect) {
     if crate::plugin_overlay::drawing(app).is_some_and(ours) {
-        crate::scenario::publish_target("sc3000_cat:on", rect);
+        crate::scenario::publish_target("cat_overlay:on", rect);
     } else if !is_on(app) {
-        crate::scenario::publish_target("sc3000_cat:off", rect);
+        crate::scenario::publish_target("cat_overlay:off", rect);
     }
 }
 
-/// The cat's settings, a section on the SolidCraft 3000 page of Preferences. Its size is the one
+/// The cat's settings, on the SolidCraft 3000 page or otherwise the Plugins page. Its size is the one
 /// setting its manifest has.
 // TODO: "Idle spin" and "Hiding" switches come with a later cat archive. When its manifest has
 // those settings, they are drawn here next to the size, from the manifest (`size_slider` shows
 // how), and nothing in the shaders' inputs is added for them in the app.
 pub(crate) fn settings(app: &mut SolveApp, ui: &mut egui::Ui) {
-    let title = app.tr_by_id("sc3000.cat.title");
-    let (label, help, no_compute) = (app.tr_by_id("sc3000.cat.on"), app.tr_by_id("sc3000.cat.help"), app.tr_by_id("sc3000.cat.no_compute"));
+    let title = app.tr_by_id("cat.overlay.title");
+    let (label, help, no_compute) = (app.tr_by_id("cat.overlay.on"), app.tr_by_id("cat.overlay.help"), app.tr_by_id("cat.overlay.no_compute"));
     let reduced = reduced_motion(app, ui.ctx());
     crate::ui_kit::settings_page(ui, |ui| {
-        crate::ui_kit::settings_section(ui, "sc3000_cat", title, |ui| {
+        crate::ui_kit::settings_section(ui, "cat_overlay", title, |ui| {
             let mut on = is_on(app);
             let was = on;
             let switch = crate::ui_kit::checkbox(ui, label, &mut on);
-            crate::scenario::publish_target("sc3000_cat:switch", switch.rect);
+            crate::scenario::publish_target("cat_overlay:switch", switch.rect);
             if on != was {
                 set_on(app, on, reduced);
             }
@@ -208,7 +209,7 @@ fn size_slider(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::ui_kit::slider(ui, &mut value, setting.min..=setting.max, crate::ui_kit::Slider::default())
         })
         .inner;
-    crate::scenario::publish_target("sc3000_cat:size", response.rect);
+    crate::scenario::publish_target("cat_overlay:size", response.rect);
     if response.changed() {
         for key in [ANIMATED, STILL] {
             app.preferences.shader_settings.insert(format!("{key}/{}", setting.id), value);
@@ -217,5 +218,5 @@ fn size_slider(app: &mut SolveApp, ui: &mut egui::Ui) {
 }
 
 #[cfg(test)]
-#[path = "sc3000_cat_tests.rs"]
+#[path = "cat_overlay_tests.rs"]
 mod tests;

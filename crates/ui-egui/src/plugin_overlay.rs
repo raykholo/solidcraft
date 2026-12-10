@@ -679,8 +679,8 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
         return;
     }
-    #[cfg(feature = "sc3000")]
-    crate::sc3000_cat::report(app, rect);
+    #[cfg(feature = "cat")]
+    crate::cat_overlay::report(app, rect);
     let shader = app.preferences.overlay_shader.clone();
     if shader.is_empty() {
         // Off: nothing runs, and no pointer is read.

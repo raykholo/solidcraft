@@ -759,8 +759,8 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context, wait: bool) {
 /// like any other, and its reply, should it ever come, has nowhere to go (the job worked on a copy of
 /// the session, so nothing of it reaches this one).
 fn tick_at(app: &mut SolveApp, ctx: &egui::Context, wait: bool, now: web_time::Instant) {
-    #[cfg(feature = "sc3000")]
-    crate::sc3000_cat::sync(app, ctx);
+    #[cfg(feature = "cat")]
+    crate::cat_overlay::sync(app, ctx);
     crate::plugin_themes::sync(app);
     let Some(job) = app.prefs_window.plugin_job.take() else { return };
     let result = if wait {
