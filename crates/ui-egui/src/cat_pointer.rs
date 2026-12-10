@@ -27,7 +27,7 @@ pub(crate) fn paint(ctx: &egui::Context, enabled: bool) {
         texture.id(),
         rect,
         egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-        crate::theme::Tokens::get().file_image_tint,
+        solidcraft_theme::Tokens::get().file_image_tint,
     );
     ctx.output_mut(|o| o.cursor_icon = egui::CursorIcon::None);
 }
