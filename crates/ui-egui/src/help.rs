@@ -58,6 +58,9 @@ pub struct HelpState {
     /// SolidCraft 3000: the update notice that asks more firmly each time.
     #[cfg(feature = "sc3000")]
     pub sc3000_updates: crate::sc3000_helper::Updates,
+    /// SolidCat: Purrcy, the cat helper.
+    #[cfg(feature = "cat")]
+    pub cat_helper: crate::cat_helper::Helper,
 }
 
 /// One line per fact, for bug reports.
@@ -369,6 +372,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
     crate::sc3000_helper::show(app, ctx);
     #[cfg(feature = "sc3000")]
     crate::sc3000_round5::show(app, ctx);
+    #[cfg(feature = "cat")]
+    crate::cat_helper::show(app, ctx);
 }
 
 fn about(app: &mut SolveApp, ctx: &egui::Context) {
