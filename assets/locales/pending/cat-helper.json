@@ -1,0 +1,24 @@
+{
+  "en": {
+    "cat.helper.feed": "Feed me",
+    "cat.helper.hello": "Hi, I'm Purrcy, your cat helper! I can't do anything, but I can sit on your keyboard.",
+    "cat.helper.name": "Purrcy",
+    "cat.helper.not_now": "Not now",
+    "cat.helper.parody": "Parody: Purrcy knows nothing and sends nothing.",
+    "cat.helper.pet": "Pet me",
+    "cat.prefs.group": "Cat",
+    "cat.prefs.helper": "Cat helper",
+    "cat.prefs.helper_help": "Purrcy, the cat helper, comes when you start SolidCat for the first time and then at most once a run, after the window has been left alone for a couple of minutes. She never comes over a dialog or while a command runs. Off removes her for good."
+  },
+  "de": {
+    "cat.helper.feed": "Füttern",
+    "cat.helper.hello": "Hallo, ich bin Purrcy, dein Katzenhelfer! Ich kann nichts, aber ich kann mich auf deine Tastatur setzen.",
+    "cat.helper.name": "Purrcy",
+    "cat.helper.not_now": "Jetzt nicht",
+    "cat.helper.parody": "Parodie: Purrcy weiß nichts und sendet nichts.",
+    "cat.helper.pet": "Streicheln",
+    "cat.prefs.group": "Katze",
+    "cat.prefs.helper": "Katzenhelfer",
+    "cat.prefs.helper_help": "Purrcy, der Katzenhelfer, kommt beim ersten Start von SolidCat und danach höchstens einmal pro Start, wenn das Fenster ein paar Minuten in Ruhe gelassen wurde. Sie kommt nie über einen Dialog oder während ein Befehl läuft. Aus nimmt sie für immer weg."
+  }
+}
