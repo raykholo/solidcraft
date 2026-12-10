@@ -916,6 +916,7 @@ impl Brep {
         // a copy is another value: its fields take an origin of their own
         let origin = Origin::new();
         Self {
+            diag19257_lines: 0,
             shells: Stamped::new((*self.shells).clone(), &origin),
             faces: Stamped::new((*self.faces).clone(), &origin),
             loops: Stamped::new((*self.loops).clone(), &origin),
@@ -966,6 +967,7 @@ impl Brep {
     pub fn write_stamps(&self) -> WriteStamps {
         // every field, by name: a new field must be stamped to compile
         let Self {
+            diag19257_lines: _,
             shells,
             faces,
             loops,
