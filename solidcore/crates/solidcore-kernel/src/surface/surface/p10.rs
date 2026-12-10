@@ -459,7 +459,7 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
         cache: &SurfaceCache<O>,
         uv: Point2,
     ) -> Result<bool> {
-        match self.face_cache.as_deref_mut() {
+        let result = match self.face_cache.as_deref_mut() {
             // keep all points when SurfaceNode has no trim boundaries
             Some(face_cache) if is_surface_cache_owner(owner) => Ok(
                 super::p1::ignore_native_classification(face_cache.point_test(k, uv))?
@@ -474,7 +474,12 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
                 None,
                 self.face_queries,
             ),
-        }
+        };
+        eprintln!(
+            "DIAG29727 lsi-point-test point={:?} uv={uv:?} result={result:?}",
+            self.line_point
+        );
+        result
     }
 
     /// Filters a single valued solution of `surface` over `domain` and adds it when
@@ -555,6 +560,7 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
             ));
         }
         let mut uv_domain = patch.aux.uv_domain;
+        eprintln!("DIAG29727 lsi-leaf point={:?} direction={:?} patch-domain={uv_domain:?} query-domain={:?} bbox={:?}", self.line_point, self.line_vector, self.uv_domain, surface_node.bbox);
 
         // Use the original surface (sm_GetSurfaceToEvaluate)
         let eval_handle = surface_to_evaluate(tree, &surface_node)?;
@@ -573,6 +579,10 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
             SolveModes::of(cache, self.modes),
             &surface_node,
         )? {
+            eprintln!(
+                "DIAG29727 lsi-leaf exit-source-line=576 point={:?} domain={uv_domain:?}",
+                self.line_point
+            );
             return Ok(false);
         }
         // (not upstream) whether a component in it can straddle the face's border
@@ -586,6 +596,10 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
 
         // no work - surfaceLeafDomain disjoint from intersectionDomain
         if uv_domain.are_disjoint(&self.uv_domain, 0.0) {
+            eprintln!(
+                "DIAG29727 lsi-leaf exit-source-line=589 point={:?} domain={uv_domain:?}",
+                self.line_point
+            );
             return Ok(false);
         }
 
@@ -622,9 +636,17 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
 
             // no work - remaining domain has a zero length dimension
             if are_same(uv_domain.max().x, uv_domain.min().x) {
+                eprintln!(
+                    "DIAG29727 lsi-leaf exit-source-line=625 point={:?} domain={uv_domain:?}",
+                    self.line_point
+                );
                 return Ok(false);
             }
             if are_same(uv_domain.max().y, uv_domain.min().y) {
+                eprintln!(
+                    "DIAG29727 lsi-leaf exit-source-line=628 point={:?} domain={uv_domain:?}",
+                    self.line_point
+                );
                 return Ok(false);
             }
         }
@@ -641,6 +663,10 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
         else {
             // no work - no BBox intersection
             keep_strip(&mut keep, uv_domain);
+            eprintln!(
+                "DIAG29727 lsi-leaf exit-source-line=644 point={:?} domain={uv_domain:?}",
+                self.line_point
+            );
             return Ok(false);
         };
 
@@ -650,12 +676,20 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
         )) else {
             // no work - no Pseudo intersection
             keep_strip(&mut keep, uv_domain);
+            eprintln!(
+                "DIAG29727 lsi-leaf exit-source-line=653 point={:?} domain={uv_domain:?}",
+                self.line_point
+            );
             return Ok(false);
         };
 
         // no work - BBox/Pseudo intersection segments don't overlap
         if max2(bbox_enter, pseudo_enter) > min2(bbox_exit, pseudo_exit) {
             keep_strip(&mut keep, uv_domain);
+            eprintln!(
+                "DIAG29727 lsi-leaf exit-source-line=659 point={:?} domain={uv_domain:?}",
+                self.line_point
+            );
             return Ok(false);
         }
 
@@ -672,6 +706,10 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
                 Ok(i) => i,
                 Err(e) if !e.is_unported_or_cancelled() => {
                     keep_strip(&mut keep, uv_domain);
+                    eprintln!(
+                        "DIAG29727 lsi-leaf exit-source-line=675 point={:?} domain={uv_domain:?}",
+                        self.line_point
+                    );
                     return Ok(false);
                 }
                 Err(_) => Extent1d::new(),
@@ -682,6 +720,10 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
         if self.ray_fire && bound_ivl.max() <= 0.0 {
             // no work - ray casting and no positive intersection segment
             keep_strip(&mut keep, uv_domain);
+            eprintln!(
+                "DIAG29727 lsi-leaf exit-source-line=685 point={:?} domain={uv_domain:?}",
+                self.line_point
+            );
             return Ok(false);
         }
 
@@ -724,6 +766,10 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
         if let Some(line_ivl) = &self.line_interval {
             if line_ivl.are_disjoint(&bound_ivl, 0.0) {
                 keep_strip(&mut keep, uv_domain);
+                eprintln!(
+                    "DIAG29727 lsi-leaf exit-source-line=727 point={:?} domain={uv_domain:?}",
+                    self.line_point
+                );
                 return Ok(false);
             }
         }
@@ -844,6 +890,10 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
             let index = i;
             i += 1;
 
+            eprintln!(
+                "DIAG29727 lsi-guess uv={uv_guess:?} t={t_guess} domain={:?} interval={:?}",
+                leaf.domain, leaf.interval
+            );
             // pass the call along to local curve intersection
             let Some(hit) = surface_local_curve_intersect(
                 k,
@@ -856,8 +906,13 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
                 t_guess,
             )?
             else {
+                eprintln!("DIAG29727 lsi-guess no-hit");
                 continue;
             };
+            eprintln!(
+                "DIAG29727 lsi-hit t={} uv={:?} deviation={}",
+                hit.t, hit.uv, hit.deviation
+            );
 
             // process intersections
             let solution = leaf.solution(hit.t, hit.uv, hit.deviation)?;
@@ -866,6 +921,7 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
             if self.ray_fire {
                 let scaled_zero = EFF_ZERO * (1.0 + self.line_point.max_dimension());
                 if hit.t < -scaled_zero {
+                    eprintln!("DIAG29727 lsi-hit rejected=behind-origin");
                     continue;
                 }
             }
@@ -880,11 +936,14 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
                 leaf.conts,
                 &solution,
             )? {
+                eprintln!("DIAG29727 lsi-hit rejected=filter-solution");
                 continue;
             }
 
             // for points within the surface's trim boundary
-            if self.is_point_valid(k, leaf.owner, cache, hit.uv)? {
+            let valid = self.is_point_valid(k, leaf.owner, cache, hit.uv)?;
+            eprintln!("DIAG29727 lsi-hit point-valid={valid}");
+            if valid {
                 self.add_sorted_solution(&solution, SortKey::ByAllParameters, true)?;
             }
 
@@ -899,6 +958,10 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
                 if let Some(kept) = keep.as_deref_mut().and_then(|keep| keep.leaves.last_mut()) {
                     kept.single = true;
                 }
+                eprintln!(
+                    "DIAG29727 lsi-leaf exit-source-line=902 point={:?} domain={uv_domain:?}",
+                    self.line_point
+                );
                 return Ok(false);
             }
 
@@ -974,6 +1037,10 @@ impl<'t, 's, O: SolutionObject + 't> LsiGlobalSolver<'t, 's, O> {
             }
             for dir in [SurfParamType::U, SurfParamType::V] {
                 if self.boundary_solve(k, &leaf, &patch.pseudo_box, dir, j)? {
+                    eprintln!(
+                        "DIAG29727 lsi-leaf exit-source-line=977 point={:?} domain={uv_domain:?}",
+                        self.line_point
+                    );
                     return Ok(false);
                 }
             }

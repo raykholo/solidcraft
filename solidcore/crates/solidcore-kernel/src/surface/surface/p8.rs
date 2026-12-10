@@ -2300,6 +2300,7 @@ impl Surface {
             .into_error()
         })?;
         let tree_box = tree.node(top)?.bbox;
+        eprintln!("DIAG29727 lsi-start point={line_point:?} vector={line_vector:?} domain={uv_domain:?} tree-box={tree_box:?} ray={fire_ray}");
 
         // scale LineVec so that its length is about 1 to improve solution tolerances
         let scale = max2(line_vector.length(), 0.1);
@@ -2355,7 +2356,16 @@ impl Surface {
         // (`surface::surface::p10`, module docs), added to the solve's solutions
         // with what it left undecided beside them, the side record
         std::mem::swap(&mut gs.solver.base.solutions, &mut sols);
+        eprintln!(
+            "DIAG29727 lsi-before-certified roots={}",
+            gs.solver.base.solutions.len()
+        );
         let certified = gs.certified_pass(k);
+        eprintln!(
+            "DIAG29727 lsi-after-certified roots={} success={}",
+            gs.solver.base.solutions.len(),
+            certified.is_ok()
+        );
         std::mem::swap(&mut gs.solver.base.solutions, &mut sols);
         sols.set_side_record(certified?);
         // restore the original scaling to solution parameters
