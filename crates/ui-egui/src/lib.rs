@@ -45,6 +45,8 @@ mod brush_3d;
 pub mod canvas;
 mod card_resize;
 #[cfg(feature = "cat")]
+pub mod cat_helper;
+#[cfg(feature = "cat")]
 pub mod cat_tree;
 pub mod cli_link;
 #[cfg(test)]
