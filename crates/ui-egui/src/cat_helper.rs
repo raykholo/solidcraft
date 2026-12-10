@@ -209,7 +209,7 @@ fn frames(strip: &egui::ColorImage) -> Vec<egui::ColorImage> {
             for row in 0..height {
                 pixels.extend_from_slice(&strip.pixels[row * width + n * side..row * width + (n + 1) * side]);
             }
-            egui::ColorImage { size: [side, side], pixels }
+            egui::ColorImage { size: [side, side], source_size: egui::vec2(side as f32, side as f32), pixels }
         })
         .collect()
 }
