@@ -92,6 +92,13 @@ pub(crate) fn gap_middle_of(spans: &[[f64; 2]], [a, b]: [f64; 2]) -> Option<f64>
 
 /// Clamped `knots` and closed `lines` started at `at`: the new knots, the lines rewritten.
 fn reseam_direction(knots: &[f64], lines: &mut Lines, at: f64) -> Option<Vec<f64>> {
+    eprintln!("DIAG3 reseam input at={at:?} controls={:?} knots={knots:?}", lines.first().map(Vec::len));
+    let result = reseam_direction_diag3(knots, lines, at);
+    eprintln!("DIAG3 reseam output at={at:?} controls={:?} knots={result:?}", lines.first().map(Vec::len));
+    result
+}
+
+fn reseam_direction_diag3(knots: &[f64], lines: &mut Lines, at: f64) -> Option<Vec<f64>> {
     let n = lines.first()?.len();
     let p = knots.len().checked_sub(n)?.checked_sub(1)?;
     if p == 0 {

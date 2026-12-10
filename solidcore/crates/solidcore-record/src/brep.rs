@@ -478,6 +478,12 @@ fn knots(values: &[f64], count: usize, budget: &mut Budget) -> Result<()> {
         } else {
             1
         };
+        if run > degree + 1 {
+            eprintln!(
+                "DIAG3 invalid knots degree={degree} controls={count} run={run} knots={values:?} stack={:?}",
+                std::backtrace::Backtrace::force_capture()
+            );
+        }
         require(run <= degree + 1, "knot multiplicity")?;
     }
     Ok(())
@@ -495,8 +501,18 @@ fn grid<const N: usize>(
     budget: &mut Budget,
 ) -> Result<()> {
     let columns = rows.first().map_or(0, Vec::len);
-    knots(u, rows.len(), budget)?;
-    knots(v, columns, budget)?;
+    knots(u, rows.len(), budget).inspect_err(|error| {
+        eprintln!(
+            "DIAG3 surface-u error={error} rows={} columns={columns} u={u:?} v={v:?}",
+            rows.len()
+        );
+    })?;
+    knots(v, columns, budget).inspect_err(|error| {
+        eprintln!(
+            "DIAG3 surface-v error={error} rows={} columns={columns} u={u:?} v={v:?}",
+            rows.len()
+        );
+    })?;
     for row in rows {
         require(row.len() == columns, "ragged surface")?;
         points(row, budget)?;
