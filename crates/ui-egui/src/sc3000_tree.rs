@@ -21,6 +21,7 @@ use std::sync::Arc;
 use cad_values::Vec3;
 use egui::Pos2;
 use serde_json::{Value, json};
+use solidcraft_engine::geom::Vec3Geom;
 
 use crate::SolveApp;
 use crate::context_menu::act;
