@@ -18,8 +18,8 @@
 //! one quarter turn a second is full speed.
 //!
 //! The local hour is the UTC time of day plus the offset the host gave ([`CatSignals::utc_offset_minutes`]):
-//! the browser build reads it from the page's `Date`; a host that gives none (the desktop apps,
-//! which have no local-time source of their own) is read as UTC.
+//! the browser build reads it from the page's `Date`; the desktop apps read the machine's own
+//! offset (its time zone, daylight saving included) when the host gives none.
 
 use egui::Pos2;
 
@@ -150,10 +150,23 @@ pub fn mask_of(app: &SolveApp) -> u32 {
     mask(p.cat_stretch_after_saving, p.cat_react_when_refused, p.cat_watch_view_turn, p.cat_paw_prints, p.cat_night_naps)
 }
 
+/// Minutes east of UTC on this machine right now (its time zone, daylight saving included).
+#[cfg(not(target_arch = "wasm32"))]
+fn machine_offset_minutes() -> Option<i32> {
+    Some(chrono::Local::now().offset().local_minus_utc() / 60)
+}
+
+/// The browser build has no machine clock to ask: the web app gives the page's offset.
+#[cfg(target_arch = "wasm32")]
+fn machine_offset_minutes() -> Option<i32> {
+    None
+}
+
 /// The numbers now, from the app's own state.
 pub fn current(app: &SolveApp) -> [f32; SLOTS] {
     let now = crate::now_ms();
-    let hour = local_hour(now, app.cat_signals.utc_offset_minutes.unwrap_or(0));
+    let offset = app.cat_signals.utc_offset_minutes.or_else(machine_offset_minutes).unwrap_or(0);
+    let hour = local_hour(now, offset);
     values(&app.cat_tree.anchors, &app.cat_signals, now / 1000.0, hour, mask_of(app))
 }
 
