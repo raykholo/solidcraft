@@ -2864,6 +2864,11 @@ impl OffsetExecutive {
         for &(wall, strip) in &self.wall_extensions {
             relate_surface_pair(result, &mut no_ssi, wall, strip)?;
         }
+        for a in bp1::faces(result, None)? {
+            for b in no_ssi.seconds(a) {
+                eprintln!("DIAG29727 piecewise no_ssi={a:?},{b:?}");
+            }
+        }
         self.clear_relations();
         // Shrink the geometry - this helps some for self intersections
         shrink_geometry(kernel, present(self.offset_brep.as_mut(), NO_OFFSET)?)?;

@@ -3370,10 +3370,13 @@ fn editing_stages(
             intersector.object_key(false, MergeEntity::Region(r)),
         ) {
             let solid = result_solid(operation, data, void(primary, r)? == 0);
+            eprintln!("DIAG29727 boolean operation={operation:?} region={r:?} old_void={} verdict_solid={solid}", void(primary, r)?);
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
         } else if let (true, Some(solid)) = (joined.contains(&r), deleted_face_sides(operation)) {
+            eprintln!("DIAG29727 boolean joined operation={operation:?} region={r:?} verdict_solid={solid}");
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
         }
+        eprintln!("DIAG29727 boolean final region={r:?} is_void={}", void(primary, r)?);
     }
     if !infinite_current
         || void(
