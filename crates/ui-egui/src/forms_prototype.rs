@@ -3513,7 +3513,7 @@ mod tests {
             assert!(h.app.forms_prototype.selected.is_empty(), "filter {filter}, current {current}: legacy click retained expanded points");
             assert!(h.app.forms_prototype.pivot.is_none(), "filter {filter}, current {current}: legacy click retained the custom pivot");
             let expected =
-                if crate::edition::SOLIDCAT { "Nothing selected. Click a face, edge or body. The cat can wait." } else { "Nothing selected" };
+                if crate::edition::SOLIDCAT { "Nothing selected. Click a face, edge, or body. The cat can wait." } else { "Nothing selected" };
             assert_eq!(panel::selection_summary(&h.app), expected);
             assert!(h.widget(expected).is_some());
             assert_eq!(solidcraft_engine::recovery::capture_bytes(&h.app.session).unwrap(), source);
