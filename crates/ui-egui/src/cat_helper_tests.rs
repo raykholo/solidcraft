@@ -159,9 +159,12 @@ fn she_does_not_come_over_a_window_or_while_a_command_runs() {
     h.frames(4);
     assert!(!h.app.help.cat_helper.open, "not over a window");
     h.app.help.about = false;
-    h.app.rebuild_queue.push((0, "view.fit".into(), json!({})));
+    // A command waits for the rebuild while the design shown is the provisional one.
+    h.app.session.provisional = true;
+    h.app.rebuild_queue.push((h.app.docs.current_tab(), "view.fit".into(), json!({})));
     h.frames(4);
     assert!(!h.app.help.cat_helper.open, "not while a command waits for its rebuild");
+    h.app.session.provisional = false;
     h.app.rebuild_queue.clear();
     h.frames(4);
     assert!(h.app.help.cat_helper.open && rect_of("cat_helper").is_some(), "and she comes when it is clear");
