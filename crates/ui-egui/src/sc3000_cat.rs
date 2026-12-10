@@ -88,6 +88,20 @@ fn compute(app: &SolveApp) -> Option<bool> {
 pub(crate) fn sync(app: &mut SolveApp, ctx: &egui::Context) {
     let (reduced, compute) = (reduced_motion(app, ctx), compute(app));
     apply(app, reduced, compute);
+    tell(app);
+}
+
+/// Gives the cat its 16 values (`sc_value(i)`, the manifest's `values` in this order): the cat
+/// tree's anchors and what the app noticed ([`crate::cat_signals::values`]).
+fn tell(app: &SolveApp) {
+    if !crate::plugins::enabled(app, ID) {
+        return;
+    }
+    let store = &app.session.plugin_state.shader_values;
+    for (index, value) in crate::cat_signals::current(app).into_iter().enumerate() {
+        // Every value is finite and small, so the store keeps each one.
+        let _ = store.set(ID, index, f64::from(value));
+    }
 }
 
 fn apply(app: &mut SolveApp, reduced: bool, compute: Option<bool>) {

@@ -7,6 +7,56 @@
     "themes@0.1",
     "shaders@0.3"
   ],
+  "values": [
+    {
+      "id": "perch-x"
+    },
+    {
+      "id": "perch-y"
+    },
+    {
+      "id": "door-x"
+    },
+    {
+      "id": "door-y"
+    },
+    {
+      "id": "door-faces"
+    },
+    {
+      "id": "hook-x"
+    },
+    {
+      "id": "hook-y"
+    },
+    {
+      "id": "zu"
+    },
+    {
+      "id": "saved-age"
+    },
+    {
+      "id": "refused-age"
+    },
+    {
+      "id": "refused-x"
+    },
+    {
+      "id": "refused-y"
+    },
+    {
+      "id": "orbit-spin"
+    },
+    {
+      "id": "local-hour"
+    },
+    {
+      "id": "behaviours"
+    },
+    {
+      "id": "spare"
+    }
+  ],
   "themes": [
     {
       "id": "day",

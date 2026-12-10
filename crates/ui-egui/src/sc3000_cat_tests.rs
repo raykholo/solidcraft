@@ -178,3 +178,19 @@ fn the_switch_is_on_the_page_and_turns_the_cat_on_and_off() {
     output.textures_delta.clear();
     assert!(crate::scenario::rect_of("sc3000_cat:size").is_none());
 }
+
+#[test]
+fn the_cat_reads_the_tree_and_the_signals_in_its_sixteen_values() {
+    let mut h = harness();
+    let manifest = crate::builtin_plugins::manifest(ID).unwrap();
+    let declared: Vec<_> = manifest.values.iter().map(|v| v.id.as_str()).collect();
+    assert_eq!(declared.len(), crate::cat_signals::SLOTS, "one declared value per slot");
+    assert_eq!(&declared[..2], ["perch-x", "perch-y"]);
+    h.app.cat_tree.anchors = [10.0, 20.0, 30.0, 40.0, 1.0, 50.0, 60.0, 0.5];
+    h.app.preferences.cat_night_naps = true;
+    sync(&mut h.app, &h.ctx);
+    let values = h.app.session.plugin_state.shader_values.get(ID);
+    assert_eq!(values[..8], h.app.cat_tree.anchors);
+    assert_eq!(values[14], crate::cat_signals::mask_of(&h.app) as f32);
+    assert!((0.0..24.0).contains(&values[13]), "the local hour: {}", values[13]);
+}
