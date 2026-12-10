@@ -79,6 +79,11 @@ install -Dm755 "$BIN/solidcraft-cli-bundle" "$STAGE/usr/bin/solidcraft-cli"
 strip "$STAGE/usr/bin/solidcraft" "$STAGE/usr/bin/solidcraft-cli" 2>/dev/null || true
 install -Dm644 "$WORK/index/SolidCraft.sym.gz" "$STAGE/usr/lib/solidcraft/SolidCraft.sym.gz"
 install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.desktop"
+# Keep the desktop id and WM class aligned with the binary's unchanged APP_ID.
+if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
+  sed -i -e 's/^Name=SolidCraft$/Name=SolidCat/' -e 's/^Name\[ru\]=SolidCraft$/Name[ru]=SolidCat/' \
+    "$STAGE/usr/share/applications/$APP_ID.desktop"
+fi
 # solidcraft:// links: a hidden entry of their own, so the visible one opens files as it always has.
 install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.workshop-links.desktop" "$STAGE/usr/share/applications/$APP_ID.workshop-links.desktop"
 install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.mime.xml" "$STAGE/usr/share/mime/packages/$APP_ID.xml"
@@ -86,6 +91,11 @@ mkdir -p "$STAGE/usr/share/metainfo"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@DATE@/$SOLIDCRAFT_BUILD_DATE/g" \
   "$ROOT/assets/platforms/linux/$APP_ID.metainfo.xml.in" >"$STAGE/usr/share/metainfo/$APP_ID.metainfo.xml"
 make_icons "$BIN/solidcraft-cli" "$WORK/icons"
+if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
+  for size in 16 24 32 48 64 128 256 512; do
+    cp "$ROOT/assets/icons/app/solidcat/solidcat-$size.png" "$WORK/icons/hicolor/${size}x${size}/apps/$APP_ID.png"
+  done
+fi
 mkdir -p "$STAGE/usr/share/icons"
 cp -R "$WORK/icons/hicolor" "$STAGE/usr/share/icons/"
 mkdir -p "$STAGE/usr/share/doc/solidcraft"
@@ -139,7 +149,7 @@ if has appimage; then
   # $XDG_DATA_HOME before launching, so Wayland compositors can resolve the window's app_id to
   # our icon.
   install -Dm755 "$HERE/AppRun" "$APPDIR/AppRun"
-  cp "$ROOT/assets/platforms/linux/$APP_ID.desktop" "$APPDIR/$APP_ID.desktop"
+  cp "$STAGE/usr/share/applications/$APP_ID.desktop" "$APPDIR/$APP_ID.desktop"
   cp "$WORK/icons/hicolor/256x256/apps/$APP_ID.png" "$APPDIR/$APP_ID.png"
   ln -s "$APP_ID.png" "$APPDIR/.DirIcon"
 
