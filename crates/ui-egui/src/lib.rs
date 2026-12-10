@@ -47,6 +47,8 @@ mod card_resize;
 #[cfg(feature = "cat")]
 pub mod cat_helper;
 #[cfg(feature = "cat")]
+pub mod cat_signals;
+#[cfg(feature = "cat")]
 pub mod cat_tree;
 pub mod cli_link;
 #[cfg(test)]
@@ -938,6 +940,10 @@ pub struct SolveApp {
     /// where the cat's anchors are on screen.
     #[cfg(feature = "cat")]
     pub cat_tree: cat_tree::Tree,
+    /// When the last save and the last refusal happened, and the view's spin: what the host tells
+    /// the overlay cat besides the anchors ([`cat_signals`]).
+    #[cfg(feature = "cat")]
+    pub cat_signals: cat_signals::CatSignals,
     /// Common panel foundation, internal opt-in; stays on the app across document tabs.
     pub(crate) panel_runtime: Option<panel_runtime::AppPanelRuntime>,
     /// Current immutable geometry while production content borrows the app.
@@ -1503,6 +1509,8 @@ impl SolveApp {
         let mut app = SolveApp {
             #[cfg(feature = "cat")]
             cat_tree: Default::default(),
+            #[cfg(feature = "cat")]
+            cat_signals: Default::default(),
             panel_runtime: None,
             ui_runtime: modules::runtime(),
             module_presentation: Default::default(),
@@ -4926,6 +4934,11 @@ impl SolveApp {
     /// the text with [`i18n::tr_diagnostic`] before building it.
     pub(crate) fn set_localized_status(&mut self, text: String, error: bool) {
         self.messages.push(&text, error, now_ms());
+        // The overlay cat reacts to a message that says something was refused.
+        #[cfg(feature = "cat")]
+        if error {
+            self.cat_signals.refused(now_ms() / 1000.0);
+        }
         self.status = Some((text, self.status_now_ms(), error));
         // Stickiness is matched by time; a frame clock gives two messages one time, so a new
         // message is never sticky until [`Self::set_status_sticky`] says so.
