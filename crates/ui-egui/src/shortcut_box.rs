@@ -612,6 +612,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                                             &tr!("search.try", example = r#"solid.extrude {"distance": 20}"#),
                                             ui_kit::Text::Note("search_try"),
                                         );
+                                        if crate::edition::SOLIDCAT {
+                                            ui_kit::text(ui, tr!("cat.tip_search"), ui_kit::Text::Note("cat_tip_search"));
+                                        }
                                     }
                                 }
                             });
