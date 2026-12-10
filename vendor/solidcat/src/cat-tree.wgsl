@@ -184,7 +184,7 @@ fn tree_update(ac0: Act, dt: f32, view: vec2<f32>, moved: bool, t: Tree) -> Act 
     } else if (ph == 5.0) {
         let n = tree_nap_pt(t);
         ac = act_at(ac,n.x,n.y);
-        if (tm >= TREE_NAP+1.0) { ac = act_ph(ac,6.0); }
+        if (tm >= TREE_NAP+1.0 && !night_nap()) { ac = act_ph(ac,6.0); }
     } else if (ph == 6.0) {
         let f = tree_toy_side(t);
         let b = tree_bat_pt(t,f);

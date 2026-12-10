@@ -75,7 +75,7 @@
       "source": "pointer-cat.wgsl",
       "atlas": "cat-atlas.png",
       "animated": true,
-      "sprites": 2,
+      "sprites": 4,
       "state": {
         "width": 16,
         "height": 17

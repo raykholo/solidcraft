@@ -5,7 +5,7 @@
 //   3: pounce/approach start x (normalized), target x (normalized), visit seed, pointer reaction (0 pounce, 1 walk over)
 // Modes: 0 hidden, 1 walk, 2 sit, 3 nap, 4 get up, 5 leave, 6 flee (trot), 7 walk over to the pointer,
 //        8 watch the pointer, 9 pounce (notice, crouch, wiggle, launch, flight, landing, settle),
-//        10 loaf, 11 groom, 12 stretch, 13 stalk (a rare hunt of nothing in particular).
+//        10 loaf, 11 groom, 12 stretch, 13 stalk, 14 refusal alert/retreat.
 // The pointer, resting low in an empty view: the cat sits and watches it (ears, tail), then either a
 // short pounce or a plain walk over; once a visit.
 // A visit: walk in (sometimes to a spot beside a panel edge) -> sit -> groom, loaf or stretch in turns ->
@@ -73,6 +73,15 @@ fn state(px: ScStatePixel) -> vec4<f32> {
         idle_f += dt;
         if (idle_f >= 1.0) { idle_f -= 1.0; idle_s = min(idle_s+1.0,2000.0); }
     }
+
+    // Texel 12: previous ages and once-per-event consumed flags.
+    var events = textureLoad(sc_state_prev,vec2<i32>(12,0),0);
+    let saved = sc_value(8u); let refused = sc_value(9u);
+    if (sc.frame < 0.5) { events = vec4<f32>(-1.0,-1.0,0.0,0.0); }
+    // Tolerance covers half-float rounding.
+    if (saved < 0.0 || saved < events.x-0.02) { events.z = 0.0; }
+    if (refused < 0.0 || refused < events.y-0.02) { events.w = 0.0; }
+    events.x = saved; events.y = refused;
     let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t; let s_jump = jump;
     if (mode == 0.0 && ring(t.w) >= 80.0) {
         mode = 1.0; x = -s.x; face = 1.0; t.z = stamp_ago(0.0); jump.z = rnd(2.0);
@@ -112,6 +121,7 @@ fn state(px: ScStatePixel) -> vec4<f32> {
     if (mode == 10.0 && b.y == mode && age > 8.0+6.0*jump.z) {
         if (visit > 30.0) { mode = 3.0; } else { mode = select(2.0,11.0,r < 0.5); }
     }
+    if (night_nap() && (mode == 2.0 || mode == 10.0) && visit > 10.0) { mode = 3.0; }
     // One optional play per visit, early on, only within the bottom strip.
     if ((mode == 1.0 || mode == 2.0) && visit < 14.0 && quiet > 1.0 && abs(pointer.y-(cat_y()+s.y*0.5)) < s.y*0.5) {
         let aim = pointer.x-select(-1.0,1.0,pointer.x >= x)*(s.x*0.5+12.0);
@@ -153,6 +163,24 @@ fn state(px: ScStatePixel) -> vec4<f32> {
     if (mode == 5.0 || mode == 6.0) {
         x += face*select(WALK_SPEED,RUN_SPEED,mode == 6.0)*k*dt;
         if (x < -s.x*0.5 || x > v.x+s.x*0.5) { mode = 0.0; t.w = stamp_ago(0.0); }
+    }
+
+    let reacting = sc.reduced_motion < 0.5 && ac.a.x == 0.0 && sc.activity == 0u && clicks == t.y && free_at(x);
+    if (reacting && (mode == 2.0 || mode == 10.0)) {
+        if (behaviour(2u) && refused >= 0.0 && refused < 4.0 && events.w < 0.5 && sc_value(10u) >= 0.0 && sc_value(11u) >= 0.0) {
+            events.w = 1.0; mode = 14.0;
+        } else if (behaviour(1u) && saved >= 0.0 && saved < 3.0 && events.z < 0.5) {
+            events.z = 1.0; mode = 12.0;
+        } else if (behaviour(4u) && abs(sc_value(12u)) > 0.15) { face = select(-1.0,1.0,sc_value(12u) > 0.0); }
+    }
+    if (mode == 14.0) {
+        let point = vec2<f32>(sc_value(10u),sc_value(11u));
+        face = select(-1.0,1.0,point.x >= x);
+        if (!behaviour(2u) || refused < 0.0 || refused >= 4.0 || !reacting) { mode = 2.0; }
+        else if (age < 0.65 && length(point-vec2<f32>(x,floor_y())) < s.x*2.0) {
+            let away = x-face*RUN_SPEED*k*dt;
+            if (free_at(away)) { x = away; }
+        }
     }
     // ---- acts: they take the cat over, the visit above is paused and its values put back ----
     let started_visit = b.y == 0.0 && mode == 1.0;
@@ -215,6 +243,20 @@ fn state(px: ScStatePixel) -> vec4<f32> {
         if (ac_a0 == A_TREE && ac.a.x == A_TREE && ac_ph0 == 7.0 && ac.a.y == 7.0) { kick = tree_kick(ac_t0,ac.a.z,ac.a.w); }
         return toy_state(toy,kick,dt,tr.ok && sc.reduced_motion < 0.5);
     }
+
+    if (px.texel.x == 12u) { return events; }
+    // Two print-pair ring entries, using the remaining two host sprites.
+    if (px.texel.x == 13u || px.texel.x == 14u) {
+        var p = textureLoad(sc_state_prev,vec2<i32>(px.texel),0);
+        if (sc.frame < 0.5 || !behaviour(8u) || reduced) { return vec4<f32>(0.0); }
+        if (p.z > 0.5 && ring(p.y) >= 4.0) { p.z = 0.0; }
+        let slot = 13u+u32(floor((sc.time % 128.0)*2.0) % 2.0);
+        let walking = mode == 1.0 || mode == 5.0 || mode == 6.0 || mode == 7.0 || mode == 13.0;
+        if (px.texel.x == slot && walking && ac.a.x == 0.0 && free_at(x) && abs(x-s_x) > 0.001 && (p.z < 0.5 || ring(p.y) >= 0.9)) {
+            p = vec4<f32>(x/v.x,stamp_ago(0.0),1.0,0.0);
+        }
+        return p;
+    }
     return vec4<f32>(0.0);
 }
 fn cat_x(b: vec4<f32>) -> f32 {
@@ -234,9 +276,24 @@ fn act_draw(ac: Act) -> Draw {
     if (ac.a.x == A_TREE) { return tree_draw(ac,seed); }
     return idle_draw(ac);
 }
+
+fn print_place(i: u32) -> ScSprite {
+    let p = textureLoad(sc_state,vec2<i32>(i32(i)+11,0),0);
+    let k = cat_k(); let x = p.x*view_pt().x;
+    let show = behaviour(8u) && sc.reduced_motion < 0.5 && p.z > 0.5 && ring(p.y) < 4.0 && free_at(x);
+    return ScSprite(vec4<f32>(x-12.0*k,floor_y()-5.0*k,24.0*k,10.0*k),u32(show),0u);
+}
+fn print_overlay(px: ScSpritePixel) -> vec4<f32> {
+    let p = textureLoad(sc_state,vec2<i32>(i32(px.index)+11,0),0);
+    let a = (px.uv-vec2<f32>(0.25,0.3))/vec2<f32>(0.16,0.25);
+    let b = (px.uv-vec2<f32>(0.75,0.7))/vec2<f32>(0.16,0.25);
+    let oval = 1.0-smoothstep(0.5,1.0,min(dot(a,a),dot(b,b)));
+    return vec4<f32>(mix(sc.bottom.rgb,sc.text.rgb,0.5),oval*0.16*max(0.0,1.0-ring(p.y)/4.0));
+}
 fn place(i: u32) -> ScSprite {
     if (i == 1u) { return toy_place(); }   // the cat tree's toy, whenever the tree is there
-    if (i > 1u) { return ScSprite(vec4<f32>(0.0),0u,0u); }
+    if (i == 2u || i == 3u) { return print_place(i); }
+    if (i > 3u) { return ScSprite(vec4<f32>(0.0),0u,0u); }
     let ac = act_load(false);
     if (sc.reduced_motion < 0.5 && ac.a.x != 0.0) {
         // an act: its own box, and no clicks (a pointer that is ridden must not be caught)
@@ -286,7 +343,13 @@ fn pose(mode: f32, x: f32, age: f32, face: f32, seed: f32) -> f32 {
 }
 // `yc` is the height of the cat's centre: the ears turn toward a pointer near it.
 fn pose_at(mode: f32, x: f32, yc: f32, age: f32, face: f32, seed: f32) -> f32 {
+
     let s = cat_size(); let t = sc.time;
+    if (mode == 14.0) {
+        if (age < 0.65 && length(vec2<f32>(sc_value(10u),sc_value(11u))-vec2<f32>(x,floor_y())) < s.x*2.0) { return gait(x,-face,RUN,RUN_STRIDE); }
+        return rest(SIT.x,0.0,4.0,7.0,9.0,1.0,true,seed);
+    }
+    if ((mode == 2.0 || mode == 10.0) && behaviour(4u) && abs(sc_value(12u)) > 0.15) { return 161.0+floor(sc.time*3.0)%3.0; }
     if (mode == 1.0 || mode == 5.0) { return gait(x,face,WALK,WALK_STRIDE); }
     if (mode == 6.0) { return gait(x,face,RUN,RUN_STRIDE); }
     if (mode == 7.0) { return gait(x,face,WALK,WALK_STRIDE); }
@@ -322,6 +385,7 @@ fn pose_at(mode: f32, x: f32, yc: f32, age: f32, face: f32, seed: f32) -> f32 {
     return rest(SIT.x,floor(t*SIT.z)%4.0,4.0,7.0,9.0,ear,near,seed);
 }
 fn overlay(px: ScSpritePixel) -> vec4<f32> {
+    if (px.index == 2u || px.index == 3u) { return print_overlay(px); }
     if (px.index == 1u) { return toy_overlay(px); }
     let ac = act_load(false);
     if (sc.reduced_motion < 0.5 && ac.a.x != 0.0) {
@@ -339,6 +403,8 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> {
     let j = textureLoad(sc_state,vec2<i32>(3,0),0);
     var n = NAP.x+2.0;
     if (sc.reduced_motion < 0.5) { n = pose(b.y,cat_x(b),b.z,b.w,j.z); }
-    var uv = px.uv; if (b.w < 0.0) { uv.x = 1.0-uv.x; }
+    var draw_face = b.w;
+    if (b.y == 14.0 && b.z < 0.65 && length(vec2<f32>(sc_value(10u),sc_value(11u))-vec2<f32>(cat_x(b),floor_y())) < cat_size().x*2.0) { draw_face = -draw_face; }
+    var uv = px.uv; if (draw_face < 0.0) { uv.x = 1.0-uv.x; }
     return sc_atlas_sample(cell(u32(n)),uv);
 }

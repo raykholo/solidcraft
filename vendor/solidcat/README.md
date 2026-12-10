@@ -144,3 +144,18 @@ a stand-in for the host's prelude (`tests/stub-prelude.wgsl`). The tests that ru
 and overlay passes) on a software Vulkan device are Python scripts over a small Rust harness; see
 `tests/README.md`: `test_ride.py` (200 random shakes land upright, clicks stay off), `test_hole.py`,
 `test_climb.py`, `test_idle.py` and `test_fallback.py`.
+
+## Host values 8-14
+
+Slot 14 enables independent behaviours: 1 stretches an idle, visible cat once within three
+seconds of saving (slot 8); 2 faces a refusal (age in 9, view-point x/y in 10/11), holds
+alert ears and a flicking tail, and briefly trots away if close, once per refusal within
+four seconds; 4 watches the signed orbit speed in 12 while sitting or loafing, without
+starting a walk; 8 leaves two pairs of faint, soft paw prints while walking, fading within
+four seconds and hidden under occupied UI; 16 uses the local hour in 13 to nap sooner
+between 22:00 and 06:00 and stay napping on the tree instead of batting the toy.
+
+Mask zero retains the original behaviour. Reduced motion and the still overlay remain
+stationary. Ages below zero mean no event; a falling age identifies a new save or refusal.
+The animated shader uses four sprites (cat, toy, two print pairs), with event memory in
+state texel 12 and the print ring in 13-14; the 16 by 17 grid is unchanged.

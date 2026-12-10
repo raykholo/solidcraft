@@ -81,6 +81,8 @@ return -1.0;
 fn cell(n: u32) -> vec4<f32> {
 return vec4<f32>(vec2<f32>(f32(n % COLS), f32(n / COLS))*CELL, CELL);
 }
+fn behaviour(bit: u32) -> bool { return (u32(clamp(sc_value(14u),0.0,31.0)) & bit) != 0u; }
+fn night_nap() -> bool { return behaviour(16u) && (sc_value(13u) >= 22.0 || sc_value(13u) < 6.0); }
 const A_CLIMB = 1.0;
 const A_RIDE = 2.0;
 const A_HOLE = 3.0;
@@ -1054,7 +1056,7 @@ if (tm >= LEAP_LEN) { ac = act_ph(ac,5.0); ac.a.w = tree_toy_side(t); }
 } else if (ph == 5.0) {
 let n = tree_nap_pt(t);
 ac = act_at(ac,n.x,n.y);
-if (tm >= TREE_NAP+1.0) { ac = act_ph(ac,6.0); }
+if (tm >= TREE_NAP+1.0 && !night_nap()) { ac = act_ph(ac,6.0); }
 } else if (ph == 6.0) {
 let f = tree_toy_side(t);
 let b = tree_bat_pt(t,f);
@@ -1239,6 +1241,12 @@ else {
 idle_f += dt;
 if (idle_f >= 1.0) { idle_f -= 1.0; idle_s = min(idle_s+1.0,2000.0); }
 }
+var events = textureLoad(sc_state_prev,vec2<i32>(12,0),0);
+let saved = sc_value(8u); let refused = sc_value(9u);
+if (sc.frame < 0.5) { events = vec4<f32>(-1.0,-1.0,0.0,0.0); }
+if (saved < 0.0 || saved < events.x-0.02) { events.z = 0.0; }
+if (refused < 0.0 || refused < events.y-0.02) { events.w = 0.0; }
+events.x = saved; events.y = refused;
 let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t; let s_jump = jump;
 if (mode == 0.0 && ring(t.w) >= 80.0) {
 mode = 1.0; x = -s.x; face = 1.0; t.z = stamp_ago(0.0); jump.z = rnd(2.0);
@@ -1274,6 +1282,7 @@ if (mode == 11.0 && b.y == mode && age >= groom_len()) { mode = select(2.0,10.0,
 if (mode == 10.0 && b.y == mode && age > 8.0+6.0*jump.z) {
 if (visit > 30.0) { mode = 3.0; } else { mode = select(2.0,11.0,r < 0.5); }
 }
+if (night_nap() && (mode == 2.0 || mode == 10.0) && visit > 10.0) { mode = 3.0; }
 if ((mode == 1.0 || mode == 2.0) && visit < 14.0 && quiet > 1.0 && abs(pointer.y-(cat_y()+s.y*0.5)) < s.y*0.5) {
 let aim = pointer.x-select(-1.0,1.0,pointer.x >= x)*(s.x*0.5+12.0);
 if (free_at(aim)) { mode = 8.0; jump.y = aim/v.x; jump.w = step(0.5,rnd(6.0)); face = select(-1.0,1.0,pointer.x >= x); }
@@ -1312,6 +1321,23 @@ if (visit > 55.0 || spot < 0.0) { mode = 5.0; face = 1.0; } else { mode = 2.0; }
 if (mode == 5.0 || mode == 6.0) {
 x += face*select(WALK_SPEED,RUN_SPEED,mode == 6.0)*k*dt;
 if (x < -s.x*0.5 || x > v.x+s.x*0.5) { mode = 0.0; t.w = stamp_ago(0.0); }
+}
+let reacting = sc.reduced_motion < 0.5 && ac.a.x == 0.0 && sc.activity == 0u && clicks == t.y && free_at(x);
+if (reacting && (mode == 2.0 || mode == 10.0)) {
+if (behaviour(2u) && refused >= 0.0 && refused < 4.0 && events.w < 0.5 && sc_value(10u) >= 0.0 && sc_value(11u) >= 0.0) {
+events.w = 1.0; mode = 14.0;
+} else if (behaviour(1u) && saved >= 0.0 && saved < 3.0 && events.z < 0.5) {
+events.z = 1.0; mode = 12.0;
+} else if (behaviour(4u) && abs(sc_value(12u)) > 0.15) { face = select(-1.0,1.0,sc_value(12u) > 0.0); }
+}
+if (mode == 14.0) {
+let point = vec2<f32>(sc_value(10u),sc_value(11u));
+face = select(-1.0,1.0,point.x >= x);
+if (!behaviour(2u) || refused < 0.0 || refused >= 4.0 || !reacting) { mode = 2.0; }
+else if (age < 0.65 && length(point-vec2<f32>(x,floor_y())) < s.x*2.0) {
+let away = x-face*RUN_SPEED*k*dt;
+if (free_at(away)) { x = away; }
+}
 }
 let started_visit = b.y == 0.0 && mode == 1.0;
 if (ac.a.x != 0.0) { mode = s_mode; age = s_age; face = s_face; x = s_x; t = s_t; jump = s_jump; }
@@ -1369,6 +1395,18 @@ var kick = 0.0;
 if (ac_a0 == A_TREE && ac.a.x == A_TREE && ac_ph0 == 7.0 && ac.a.y == 7.0) { kick = tree_kick(ac_t0,ac.a.z,ac.a.w); }
 return toy_state(toy,kick,dt,tr.ok && sc.reduced_motion < 0.5);
 }
+if (px.texel.x == 12u) { return events; }
+if (px.texel.x == 13u || px.texel.x == 14u) {
+var p = textureLoad(sc_state_prev,vec2<i32>(px.texel),0);
+if (sc.frame < 0.5 || !behaviour(8u) || reduced) { return vec4<f32>(0.0); }
+if (p.z > 0.5 && ring(p.y) >= 4.0) { p.z = 0.0; }
+let slot = 13u+u32(floor((sc.time % 128.0)*2.0) % 2.0);
+let walking = mode == 1.0 || mode == 5.0 || mode == 6.0 || mode == 7.0 || mode == 13.0;
+if (px.texel.x == slot && walking && ac.a.x == 0.0 && free_at(x) && abs(x-s_x) > 0.001 && (p.z < 0.5 || ring(p.y) >= 0.9)) {
+p = vec4<f32>(x/v.x,stamp_ago(0.0),1.0,0.0);
+}
+return p;
+}
 return vec4<f32>(0.0);
 }
 fn cat_x(b: vec4<f32>) -> f32 {
@@ -1387,9 +1425,23 @@ if (ac.a.x == A_HOLE) { return hole_draw(ac); }
 if (ac.a.x == A_TREE) { return tree_draw(ac,seed); }
 return idle_draw(ac);
 }
+fn print_place(i: u32) -> ScSprite {
+let p = textureLoad(sc_state,vec2<i32>(i32(i)+11,0),0);
+let k = cat_k(); let x = p.x*view_pt().x;
+let show = behaviour(8u) && sc.reduced_motion < 0.5 && p.z > 0.5 && ring(p.y) < 4.0 && free_at(x);
+return ScSprite(vec4<f32>(x-12.0*k,floor_y()-5.0*k,24.0*k,10.0*k),u32(show),0u);
+}
+fn print_overlay(px: ScSpritePixel) -> vec4<f32> {
+let p = textureLoad(sc_state,vec2<i32>(i32(px.index)+11,0),0);
+let a = (px.uv-vec2<f32>(0.25,0.3))/vec2<f32>(0.16,0.25);
+let b = (px.uv-vec2<f32>(0.75,0.7))/vec2<f32>(0.16,0.25);
+let oval = 1.0-smoothstep(0.5,1.0,min(dot(a,a),dot(b,b)));
+return vec4<f32>(mix(sc.bottom.rgb,sc.text.rgb,0.5),oval*0.16*max(0.0,1.0-ring(p.y)/4.0));
+}
 fn place(i: u32) -> ScSprite {
 if (i == 1u) { return toy_place(); }
-if (i > 1u) { return ScSprite(vec4<f32>(0.0),0u,0u); }
+if (i == 2u || i == 3u) { return print_place(i); }
+if (i > 3u) { return ScSprite(vec4<f32>(0.0),0u,0u); }
 let ac = act_load(false);
 if (sc.reduced_motion < 0.5 && ac.a.x != 0.0) {
 let d = act_draw(ac);
@@ -1434,6 +1486,11 @@ return pose_at(mode,x,cat_y()+cat_size().y*0.5,age,face,seed);
 }
 fn pose_at(mode: f32, x: f32, yc: f32, age: f32, face: f32, seed: f32) -> f32 {
 let s = cat_size(); let t = sc.time;
+if (mode == 14.0) {
+if (age < 0.65 && length(vec2<f32>(sc_value(10u),sc_value(11u))-vec2<f32>(x,floor_y())) < s.x*2.0) { return gait(x,-face,RUN,RUN_STRIDE); }
+return rest(SIT.x,0.0,4.0,7.0,9.0,1.0,true,seed);
+}
+if ((mode == 2.0 || mode == 10.0) && behaviour(4u) && abs(sc_value(12u)) > 0.15) { return 161.0+floor(sc.time*3.0)%3.0; }
 if (mode == 1.0 || mode == 5.0) { return gait(x,face,WALK,WALK_STRIDE); }
 if (mode == 6.0) { return gait(x,face,RUN,RUN_STRIDE); }
 if (mode == 7.0) { return gait(x,face,WALK,WALK_STRIDE); }
@@ -1468,6 +1525,7 @@ return rest(LOAF.x,select(q,1.0,q == 3.0),3.0,6.0,8.0,ear,near,seed);
 return rest(SIT.x,floor(t*SIT.z)%4.0,4.0,7.0,9.0,ear,near,seed);
 }
 fn overlay(px: ScSpritePixel) -> vec4<f32> {
+if (px.index == 2u || px.index == 3u) { return print_overlay(px); }
 if (px.index == 1u) { return toy_overlay(px); }
 let ac = act_load(false);
 if (sc.reduced_motion < 0.5 && ac.a.x != 0.0) {
@@ -1485,6 +1543,8 @@ let b = textureLoad(sc_state,vec2<i32>(0,0),0);
 let j = textureLoad(sc_state,vec2<i32>(3,0),0);
 var n = NAP.x+2.0;
 if (sc.reduced_motion < 0.5) { n = pose(b.y,cat_x(b),b.z,b.w,j.z); }
-var uv = px.uv; if (b.w < 0.0) { uv.x = 1.0-uv.x; }
+var draw_face = b.w;
+if (b.y == 14.0 && b.z < 0.65 && length(vec2<f32>(sc_value(10u),sc_value(11u))-vec2<f32>(cat_x(b),floor_y())) < cat_size().x*2.0) { draw_face = -draw_face; }
+var uv = px.uv; if (draw_face < 0.0) { uv.x = 1.0-uv.x; }
 return sc_atlas_sample(cell(u32(n)),uv);
 }
