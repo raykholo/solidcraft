@@ -18,13 +18,39 @@ pub const BUILD_NOTE: &str = if SOLIDCAT { " (SolidCat build)" } else { "" };
 /// (`assets/icons/app/solidcat`); none for SolidCraft itself, whose icon is drawn by the viewport crate.
 pub const WINDOW_ICON_64: Option<&[u8]> = if SOLIDCAT { Some(include_bytes!("../../../assets/icons/app/solidcat/solidcat-64.rgba")) } else { None };
 
+/// Paint the edition's mark using the same original artwork as the window icon.
+pub fn brand_mark(painter: &egui::Painter, at: egui::Pos2) {
+    if let Some(rgba) = WINDOW_ICON_64 {
+        let id = egui::Id::new("solidcat.brand_mark");
+        let texture = painter.ctx().data_mut(|data| {
+            data.get_temp::<egui::TextureHandle>(id).unwrap_or_else(|| {
+                let texture = painter.ctx().load_texture(
+                    "solidcat.brand_mark",
+                    egui::ColorImage::from_rgba_unmultiplied([64, 64], rgba),
+                    egui::TextureOptions::LINEAR,
+                );
+                data.insert_temp(id, texture.clone());
+                texture
+            })
+        });
+        painter.image(
+            texture.id(),
+            egui::Rect::from_center_size(at, egui::vec2(28.0, 28.0)),
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else {
+        solidcraft_look::glyphs::brand_mark(painter, at);
+    }
+}
+
 /// The label of the About command and the About window's title.
 pub fn about_label() -> &'static str {
     if SOLIDCAT { "About SolidCat" } else { solidcraft_ui_text::tr_label("About SolidCraft") }
 }
 
 /// The `theme` preference's default: a theme file's id, or `dark`.
-pub const DEFAULT_THEME: &str = if SOLIDCAT { "solidcat-dark" } else { "dark" };
+pub const DEFAULT_THEME: &str = if SOLIDCAT { "system" } else { "dark" };
 /// The theme used when the operating system is light.
 pub const DEFAULT_THEME_DAY: &str = if SOLIDCAT { "solidcat" } else { "light" };
 /// The theme used when the operating system is dark.
@@ -106,7 +132,7 @@ mod tests {
         let p = crate::prefs::Prefs::default();
         assert_eq!((p.theme.as_str(), p.theme_day.as_str(), p.theme_night.as_str()), (DEFAULT_THEME, DEFAULT_THEME_DAY, DEFAULT_THEME_NIGHT));
         #[cfg(feature = "solidcat")]
-        assert_eq!((DEFAULT_THEME, DEFAULT_THEME_DAY, DEFAULT_THEME_NIGHT), ("solidcat-dark", "solidcat", "solidcat-dark"));
+        assert_eq!((DEFAULT_THEME, DEFAULT_THEME_DAY, DEFAULT_THEME_NIGHT), ("system", "solidcat", "solidcat-dark"));
     }
 
     /// Both SolidCat themes are built in (a light and a dark one), under any edition, so the
@@ -126,6 +152,48 @@ mod tests {
             assert!(solidcraft_theme::contrast_ratio(t.on_accent, t.accent) >= 4.5, "{}: label on accent", theme.id);
             assert!(solidcraft_theme::contrast_ratio(t.form_primary, t.dialog_body) >= 4.5, "{}: link on background", theme.id);
             assert!(solidcraft_theme::contrast_ratio(t.text, t.dialog_body) >= 7.0, "{}: text on background", theme.id);
+        }
+    }
+
+    #[test]
+    fn solidcat_interactive_colours_never_inherit_stock_blue() {
+        crate::test_support::host_data();
+        let keys = [
+            "accent",
+            "accent_soft",
+            "form_primary",
+            "form_accent",
+            "form_fill",
+            "form_tab_ink",
+            "selected_bg",
+            "selected_ink",
+            "panel",
+            "panel_header",
+            "toolbar",
+            "sel_edge",
+            "sel_vertex",
+            "sel_profile_edge",
+            "timeline_marker",
+            "chip",
+            "hover",
+        ];
+        let stock = [
+            crate::theme_files::export("Light", Base::Light, &solidcraft_theme::Tokens::light(), None),
+            crate::theme_files::export("Dark", Base::Dark, &solidcraft_theme::Tokens::dark(), None),
+        ];
+        for source in [include_str!("../../look/themes/solidcat.json"), include_str!("../../look/themes/solidcat-dark.json")] {
+            let cat: serde_json::Value = serde_json::from_str(source).unwrap();
+            for key in keys {
+                let value = cat["colors"][key].as_str().expect(key);
+                for theme in &stock {
+                    if let Some(blue) = theme["colors"][key].as_str() {
+                        let rgb = u32::from_str_radix(&blue[1..7], 16).unwrap();
+                        if (rgb & 255) > (rgb >> 16) {
+                            assert!(!value.eq_ignore_ascii_case(blue), "stock blue: {key}");
+                        }
+                    }
+                }
+            }
         }
     }
 
