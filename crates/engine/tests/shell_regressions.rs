@@ -448,3 +448,28 @@ fn cut_into_shelled_spline_extrusion_void() {
     assert_eq!(state.bodies.len(), 1);
     assert!(state.bodies[0].body.validity().is_empty(), "{:?}", state.bodies[0].body.validity());
 }
+
+/// Both command scripts from #25671, with command timings for native fork CI.
+#[test]
+fn shell_form_quadball_stage_diagnostic() {
+    for (case, faces, want_faces, want_shells) in [("closed", json!([]), 48, 2), ("open", json!([[0, 0, 16.4572830976]]), 50, 1)] {
+        let mut s = crate::session();
+        eprintln!("DIAG25671 stage=case_begin case={case}");
+        for (command, params) in [
+            ("form.prototype.create", json!({"primitive": "quadball", "size": 40})),
+            ("form.prototype.commit", json!({"operation": "new"})),
+            ("solid.shell", json!({"faces": faces, "thickness": "2"})),
+        ] {
+            let start = std::time::Instant::now();
+            run(&mut s, command, params);
+            eprintln!("DIAG25671 stage=command case={case} command={command} ms={:.3}", start.elapsed().as_secs_f64() * 1000.0);
+        }
+        let st = s.model.state();
+        assert_eq!(st.bodies.len(), 1);
+        let body = &st.bodies[0].body;
+        assert_eq!(body.face_count(), want_faces);
+        assert_eq!(body.shell_count(), want_shells);
+        assert!(body.validity().is_empty(), "{:?}", body.validity());
+        eprintln!("DIAG25671 stage=result case={case} faces={} shells={} volume={:.12}", body.face_count(), body.shell_count(), volume(&s));
+    }
+}

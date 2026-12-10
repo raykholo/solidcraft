@@ -1436,6 +1436,18 @@ impl OffsetExecutive {
         approximation_tol_3d: f64,
         notifications: &mut NotificationStores<'_>,
     ) -> Result<()> {
+        // Temporary native-only diagnostic; not part of the kernel change.
+        struct Diag25671(std::time::Instant);
+        impl Drop for Diag25671 {
+            fn drop(&mut self) {
+                eprintln!(
+                    "DIAG25671 stage=replace_implicit_offsets ms={:.3}",
+                    self.0.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+        }
+        let _diag25671 = Diag25671(std::time::Instant::now());
+
         // remove curve and surface portions not used by edges and faces (status
         // ignored upstream)
         shrink_geometry(kernel, brep)?;
@@ -2691,6 +2703,18 @@ impl OffsetExecutive {
         original: &mut Brep,
         notifications: Option<&mut OffsetNotifications<'_>>,
     ) -> Result<Brep> {
+        // Temporary native-only diagnostic; not part of the kernel change.
+        struct Diag25671(std::time::Instant);
+        impl Drop for Diag25671 {
+            fn drop(&mut self) {
+                eprintln!(
+                    "DIAG25671 stage=piecewise_merge ms={:.3}",
+                    self.0.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+        }
+        let _diag25671 = Diag25671(std::time::Instant::now());
+
         self.mark_offset_roles(original)?;
         if !self.merge_results {
             self.clear_relations();
@@ -3982,6 +4006,18 @@ fn offset_sheet_surface(
     tolerance: f64,
     sampled: bool,
 ) -> Result<(Surface, f64)> {
+    // Temporary native-only diagnostic; not part of the kernel change.
+    struct Diag25671(std::time::Instant);
+    impl Drop for Diag25671 {
+        fn drop(&mut self) {
+            eprintln!(
+                "DIAG25671 stage=offset_sheet_surface ms={:.3}",
+                self.0.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+    }
+    let _diag25671 = Diag25671(std::time::Instant::now());
+
     // get SmOffsetSurface base (use extended surface if there is one)
     let base = offset
         .extended_base_surface()

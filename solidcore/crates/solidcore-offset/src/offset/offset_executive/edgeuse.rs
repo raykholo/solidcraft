@@ -1660,6 +1660,18 @@ pub(super) fn work_out_mates_ahead(
     pairs: &[(EdgeuseId, EdgeuseId)],
     offset_key_of: &dyn Fn(EntityRef) -> ObjectRef,
 ) -> Result<()> {
+    // Temporary native-only diagnostic; not part of the kernel change.
+    struct Diag25671(std::time::Instant);
+    impl Drop for Diag25671 {
+        fn drop(&mut self) {
+            eprintln!(
+                "DIAG25671 stage=work_out_mates_ahead ms={:.3}",
+                self.0.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+    }
+    let _diag25671 = Diag25671(std::time::Instant::now());
+
     executive.mate_ssis_ahead.clear();
     // (a thread's supports are extended and marched otherwise: left to their mates)
     if !executive.extend_convex_edges()

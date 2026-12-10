@@ -1908,6 +1908,18 @@ impl OffsetExecutive {
         original: Option<&mut Brep>,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Brep> {
+        // Temporary native-only diagnostic; not part of the kernel change.
+        struct Diag25671(std::time::Instant);
+        impl Drop for Diag25671 {
+            fn drop(&mut self) {
+                eprintln!(
+                    "DIAG25671 stage=do_extended_offset ms={:.3}",
+                    self.0.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+        }
+        let _diag25671 = Diag25671(std::time::Instant::now());
+
         let original = given(original, OP_EXTENDED, SM_ERR_NULL_POINTER)?;
         self.check_resolvable(OP_EXTENDED, original)?;
         // (not upstream, solidcraft#18301) a local operation's moved face whose loops touch
