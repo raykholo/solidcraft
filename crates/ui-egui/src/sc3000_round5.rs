@@ -1,4 +1,4 @@
-//! Session-only Free Edition notices. No engine, storage or service access.
+//! Session-only Free Edition notices. No engine, storage, or service access.
 use crate::{SolveApp, ui_kit};
 use solidcraft_ui_text::tr_by_id;
 use std::collections::VecDeque;
@@ -197,3 +197,23 @@ pub fn watermark(ui: &egui::Ui, rect: egui::Rect) {
 #[cfg(test)]
 #[path = "sc3000_round5_tests.rs"]
 mod tests;
+
+/// Join English items, using a serial comma for three or more items.
+/// Keep translated lists in their locale's message rather than using this helper.
+pub fn english_list(items: &[impl AsRef<str>], conj: &str) -> String {
+    let Some((last, rest)) = items.split_last() else {
+        return String::new();
+    };
+    if rest.is_empty() {
+        return last.as_ref().to_owned();
+    }
+    let mut result = rest.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", ");
+    if rest.len() > 1 {
+        result.push(',');
+    }
+    result.push(' ');
+    result.push_str(conj);
+    result.push(' ');
+    result.push_str(last.as_ref());
+    result
+}
