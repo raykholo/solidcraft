@@ -6,7 +6,7 @@ The walk, trot and stalk are computed from limb kinematics (see art/GAIT.md): ev
 moves back through the cell at exactly the animation's ground speed, which atlas-layout.json states
 (speed, frames, fps) and the checks at the top of main() assert.
 Frame order, counts and fps come from art/atlas-layout.json.
-usage: make_cat.py OUTDIR [name,name]   (optional: redraw only those animations; writes OUTDIR/frames/*.svg, *.png and OUTDIR/cat-atlas.png)
+usage: make_cat.py OUTDIR [name,name] | make_cat.py OUTDIR --append ATLAS FIRST_NEW_CELL   (optional: redraw only those animations; writes OUTDIR/frames/*.svg, *.png and OUTDIR/cat-atlas.png)
 """
 import json, math, os, subprocess, sys
 
@@ -686,7 +686,8 @@ def groom(svg, i):
 
 
 # ---------- stretch ----------
-def stretch_cat(svg, hip_h, sh_h, reach, head_up, rear_lift=0.0, mouth=False, eyes="open", tail_up=0.0, fore_ang=70.0, fbend=-1):
+def stretch_cat(svg, hip_h, sh_h, reach, head_up, rear_lift=0.0, mouth=False, eyes="open", tail_up=0.0, fore_ang=70.0, fbend=-1,
+                hdx=0.0, hdy=0.0, tilt_add=0.0, ears=None, tongue=False, near_toe=None):
     hip_h, sh_h, reach = hip_h * LEGK, sh_h * LEGK, reach * LEGK
     hx = 80.0
     sx = hx + 28.6
@@ -707,9 +708,11 @@ def stretch_cat(svg, hip_h, sh_h, reach, head_up, rear_lift=0.0, mouth=False, ey
     toe = (hx + 4.0 - 32.0 * LEGK * rl, FOOT_Y - 21.0 * LEGK * rl)
     ang = 32.0 - 112.0 * rl
     leg3(svg, "hind", hip, toe, ang, False, lift=ang * rl)
-    leg3(svg, "fore", sho, (sx + reach, FOOT_Y), fore_ang, False, bend=fbend)
-    head(svg, chest[0] + 11.0, chest[1] - 9.0 + 20.0 * (1 - head_up) * 0.45, tilt=24.0 * (1 - head_up), eyes=eyes, mouth=mouth,
-         ear_l=-8 * (1 - head_up), ear_r=-6 * (1 - head_up))
+    leg3(svg, "fore", sho, (sx + reach, FOOT_Y) if near_toe is None else (sx + reach + near_toe[0], FOOT_Y + near_toe[1]), fore_ang, False, bend=fbend,
+         lift=0.0 if near_toe is None else near_toe[2])
+    el, er = ears if ears is not None else (-8 * (1 - head_up), -6 * (1 - head_up))
+    head(svg, chest[0] + 11.0 + hdx, chest[1] - 9.0 + 20.0 * (1 - head_up) * 0.45 + hdy, tilt=24.0 * (1 - head_up) + tilt_add, eyes=eyes, mouth=mouth,
+         ear_l=el, ear_r=er, tongue=tongue)
 
 
 STRETCH_POSES = [
@@ -1222,6 +1225,223 @@ def flick(svg, i):
     haunch_cat(svg, lean=0.0, tail_tip=tips[i], tail_mid=[1.5, 3.0, 1.0][i], ears=(0.0, 2.0), eyes="closed", tilt=-6 + 2 * (i == 1), hdy=-0.5 * (i == 1))
 
 
+
+# ---------- treat and food bowl: the cat eats, a happy beat, and the look up from the bowl ----------
+# eat: standing, head down at something small on the ground in front of the nose, chewing.  NOSE_PT is where
+# the nose tip lands in each cell (cell points), so a host can drop the treat or the bowl rim there.
+EAT_POSES = [
+    dict(hip_h=27.0, sh_h=25.0, reach=8.0, head_up=0.0, fore_ang=40.0, tail_up=0.25, fbend=1, hdy=8.0, hdx=6.5, tilt_add=11.0, eyes="open", ears=(-4.0, -3.0)),            # 0 nose to the food
+    dict(hip_h=27.0, sh_h=25.0, reach=8.0, head_up=0.0, fore_ang=40.0, tail_up=0.35, fbend=1, hdy=7.5, hdx=7.0, tilt_add=13.0, eyes="half", mouth=True, ears=(-6.0, -5.0)),  # 1 chew, jaw open
+    dict(hip_h=27.0, sh_h=25.0, reach=8.0, head_up=0.0, fore_ang=40.0, tail_up=0.3, fbend=1, hdy=8.5, hdx=6.5, tilt_add=12.0, eyes="closed", ears=(-4.0, -3.0)),             # 2 chew, jaw closed
+]
+
+
+def eat(svg, i):
+    stretch_cat(svg, **EAT_POSES[i])
+
+
+# the head tilts up and ears turn forward: the slow blink of a content cat (sitting, a smile)
+def happy(svg, i):
+    """0 a half-closed look up at you, 1 eyes shut in a smile with the tail curled round; ears relaxed."""
+    if i == 0:
+        sit_cat(svg, (21.0, 92.0), ears=(2.0, 3.0), eyes="half", tilt=-12.0, hdy=-0.5)
+    else:
+        sit_cat(svg, (24.0, 88.0), tail_mid=1.5, ears=(0.0, 1.0), eyes="closed", tilt=-14.0, hdy=-0.8)
+
+
+# sitting beside the bowl: 0 looking at the bowl (head low), 1 looking up, 2 glancing up toward the pointer
+LOOK_POSES = [
+    dict(ears=(1.0, 2.0), tilt=12.0, hdx=1.5, hdy=3.5),
+    dict(ears=EARS_FRONT, tilt=-6.0, hdx=0.0, hdy=0.0),
+    dict(ears=(8.0, 10.0), tilt=-28.0, hdx=-1.0, hdy=-1.5, tail_tip=(23.0, 93.0)),
+]
+
+
+def lookup(svg, i):
+    sit_cat(svg, **LOOK_POSES[i])
+
+
+# ---------- the treat (a fish-shaped biscuit) and the food bowl ----------
+# Both are small objects drawn big in the cell: the treat at 3x (a host draws it at size x 0.4), the bowl at 1x.
+BISCUIT_TOP, BISCUIT_BOT, BISCUIT_LINE = "#efc271", "#d19a45", "#6e4119"
+TREAT_K = 3.0
+BOWL_BODY_TOP, BOWL_BODY_BOT, BOWL_IN = "#8cc3d2", "#5e9bb0", "#3f6f81"
+KIBBLE = ["#b9753c", "#a2622e", "#c98547"]
+
+
+def treat_fish(svg, cx, cy, ang, bite=False, k=TREAT_K, L=18.0):
+    """A flat fish-shaped biscuit, nose to the right, length L*k, centred at (cx, cy) and turned by ang degrees.
+    bite: the tail half is eaten away, with scalloped tooth marks."""
+    u = L * k
+    P = lambda x, y: f"{x * u:.2f},{y * u:.2f}"
+    if not bite:
+        d = (f"M{P(0.5, 0.0)} C{P(0.40, -0.17)} {P(0.18, -0.27)} {P(-0.06, -0.22)} C{P(-0.16, -0.20)} {P(-0.24, -0.12)} {P(-0.28, -0.05)} "
+             f"L{P(-0.50, -0.25)} Q{P(-0.43, 0.0)} {P(-0.50, 0.25)} L{P(-0.28, 0.05)} C{P(-0.24, 0.12)} {P(-0.16, 0.20)} {P(-0.06, 0.22)} "
+             f"C{P(0.18, 0.27)} {P(0.40, 0.17)} {P(0.5, 0.0)} Z")
+    else:
+        d = (f"M{P(0.5, 0.0)} C{P(0.40, -0.17)} {P(0.18, -0.27)} {P(0.0, -0.23)} "
+             f"Q{P(-0.06, -0.14)} {P(0.0, -0.08)} Q{P(-0.08, -0.03)} {P(0.0, 0.03)} Q{P(-0.07, 0.10)} {P(0.0, 0.15)} Q{P(-0.05, 0.19)} {P(0.01, 0.235)} "
+             f"C{P(0.18, 0.27)} {P(0.40, 0.17)} {P(0.5, 0.0)} Z")
+    inner = []
+    gid = svg.grad(BISCUIT_TOP, BISCUIT_BOT)
+    inner.append(f'<path d="{d}" fill="{gid}" stroke="{BISCUIT_LINE}" stroke-width="{LW * 1.3:.2f}" stroke-linejoin="round"/>')
+    cid = svg.clip(d)
+    det = []
+    for gx in ((0.12, -0.05, 0.10) if True else ()):
+        pass
+    for x in (-0.18, -0.06, 0.06, 0.18):  # baked-on scale ticks
+        if bite and x < 0.07:
+            continue
+        det.append(f'<path d="M{P(x, -0.13)} Q{P(x + 0.03, -0.02)} {P(x, 0.09)}" stroke="{BISCUIT_LINE}" stroke-width="{0.7 * k:.2f}" fill="none" stroke-linecap="round" opacity="0.5"/>')
+    det.append(f'<path d="M{P(0.30, -0.16)} Q{P(0.38, -0.07)} {P(0.30, 0.0)}" stroke="{BISCUIT_LINE}" stroke-width="{0.7 * k:.2f}" fill="none" stroke-linecap="round" opacity="0.6"/>')
+    det.append(f'<path d="M{P(0.0, -0.21)} Q{P(0.2, -0.24)} {P(0.38, -0.12)}" stroke="#fff3cf" stroke-width="{0.9 * k:.2f}" fill="none" stroke-linecap="round" opacity="0.7"/>')
+    inner.append(f'<g clip-path="url(#{cid})">' + "".join(det) + "</g>")
+    inner.append(f'<circle cx="{0.37 * u:.2f}" cy="{-0.06 * u:.2f}" r="{0.9 * k:.2f}" fill="{BISCUIT_LINE}"/>')
+    svg.body.append(f'<g transform="translate({cx:.2f} {cy:.2f}) rotate({ang:.2f})">' + "".join(inner) + "</g>")
+
+
+def treat(svg, i):
+    """0 falling (tipped, with a few speed ticks above), 1 landed (flat on the ground, a soft shadow), 2 half eaten
+    (the tail half bitten away, two crumbs).  The centre of the biscuit is (85, 55) in all three."""
+    cx, cy = 85.0, 55.0
+    if i == 0:
+        for dx in (-9.0, 0.0, 9.0):
+            svg.body.append(f'<path d="M{cx + dx - 5:.2f},{cy - 30 - abs(dx) * 0.6:.2f} L{cx + dx - 4:.2f},{cy - 17 - abs(dx) * 0.6:.2f}" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" opacity="0.8"/>')
+        treat_fish(svg, cx, cy, -32.0)
+    elif i == 1:
+        svg.body.append(f'<ellipse cx="{cx:.2f}" cy="{cy + 12:.2f}" rx="31" ry="4.6" fill="#000000" opacity="0.18"/>')
+        treat_fish(svg, cx, cy, 4.0)
+    else:
+        svg.body.append(f'<ellipse cx="{cx:.2f}" cy="{cy + 12:.2f}" rx="22" ry="4.2" fill="#000000" opacity="0.18"/>')
+        treat_fish(svg, cx + 8.0, cy, 3.0, bite=True)
+        for x, y, r in ((-22.0, 8.0, 2.6), (-12.0, 11.0, 1.9), (-28.0, 11.5, 1.5)):
+            svg.body.append(f'<circle cx="{cx + x:.2f}" cy="{cy + y:.2f}" r="{r}" fill="{BISCUIT_BOT}" stroke="{BISCUIT_LINE}" stroke-width="0.8"/>')
+
+
+def nugget(svg, x, y, r, k, front=True):
+    rot = (k * 47) % 180
+    col = KIBBLE[k % 3]
+    svg.body.append(f'<g transform="translate({x:.2f} {y:.2f}) rotate({rot})"><path d="M{-r:.2f},{-r * 0.2:.2f} Q{-r * 0.6:.2f},{-r * 0.85:.2f} {r * 0.4:.2f},{-r * 0.7:.2f} Q{r:.2f},{-r * 0.3:.2f} {r * 0.85:.2f},{r * 0.4:.2f} '
+                     f'Q{r * 0.3:.2f},{r * 0.85:.2f} {-r * 0.5:.2f},{r * 0.65:.2f} Z" fill="{col}" stroke="{BISCUIT_LINE}" stroke-width="0.7" stroke-linejoin="round"/>'
+                     f'<circle cx="{r * 0.1:.2f}" cy="{-r * 0.05:.2f}" r="{r * 0.16:.2f}" fill="{BISCUIT_LINE}" opacity="0.55"/></g>')
+
+
+BOWL_CX, BOWL_RIM_Y, BOWL_RX, BOWL_RY = 85.0, 78.0, 32.0, 7.0
+
+
+def bowl(svg, i):
+    """0 full (kibble heaped over the rim), 1 half, 2 empty (a few crumbs).  Bottom on the ground line, centred on x 85."""
+    cx, ry0, rx, ry = BOWL_CX, BOWL_RIM_Y, BOWL_RX, BOWL_RY
+    svg.body.append(f'<ellipse cx="{cx:.2f}" cy="103.5" rx="{rx * 0.95:.2f}" ry="3.2" fill="#000000" opacity="0.16"/>')
+    body = (f"M{cx - rx:.2f},{ry0:.2f} C{cx - rx + 1:.2f},{ry0 + 14:.2f} {cx - rx * 0.66:.2f},{ry0 + 24:.2f} {cx - rx * 0.55:.2f},{ry0 + 25.0:.2f} "
+            f"L{cx + rx * 0.55:.2f},{ry0 + 25.0:.2f} C{cx + rx * 0.66:.2f},{ry0 + 24:.2f} {cx + rx - 1:.2f},{ry0 + 14:.2f} {cx + rx:.2f},{ry0:.2f} Z")
+    svg.path(body, svg.grad(BOWL_BODY_TOP, BOWL_BODY_BOT))
+    cid = svg.clip(body)
+    svg.body.append(f'<g clip-path="url(#{cid})"><path d="M{cx - rx:.2f},{ry0 + 8:.2f} Q{cx:.2f},{ry0 + 14:.2f} {cx + rx:.2f},{ry0 + 8:.2f} L{cx + rx:.2f},{ry0 + 11:.2f} Q{cx:.2f},{ry0 + 17:.2f} {cx - rx:.2f},{ry0 + 11:.2f} Z" fill="#fff6ea" opacity="0.9"/>'
+                    f'<path d="M{cx - rx + 4:.2f},{ry0 + 4:.2f} Q{cx - rx + 6:.2f},{ry0 + 16:.2f} {cx - rx * 0.6:.2f},{ry0 + 22:.2f}" stroke="#ffffff" stroke-width="2" fill="none" opacity="0.35" stroke-linecap="round"/></g>')
+    # a small fish on the band
+    svg.body.append(f'<path d="M{cx - 5:.2f},{ry0 + 13.2:.2f} q4,-3.2 9,0 q-4,3.2 -9,0 Z M{cx + 4:.2f},{ry0 + 13.2:.2f} l3.4,-2.4 v4.8 Z" fill="{BOWL_BODY_BOT}" opacity="0.9"/>')
+    # rim and the dark inside
+    svg.body.append(f'<ellipse cx="{cx:.2f}" cy="{ry0:.2f}" rx="{rx:.2f}" ry="{ry:.2f}" fill="{BOWL_BODY_TOP}" stroke="{LINE}" stroke-width="{LW}"/>')
+    ic = svg.uid("c")
+    svg.defs.append(f'<clipPath id="{ic}"><ellipse cx="{cx:.2f}" cy="{ry0 + 0.4:.2f}" rx="{rx - 3.2:.2f}" ry="{ry - 2.0:.2f}"/></clipPath>')
+    svg.body.append(f'<ellipse cx="{cx:.2f}" cy="{ry0 + 0.4:.2f}" rx="{rx - 3.2:.2f}" ry="{ry - 2.0:.2f}" fill="{BOWL_IN}"/>')
+    pos = [(-20, 1.0), (-12, 0.0), (-3, 1.4), (6, 0.2), (15, 1.2), (22, 0.0), (-16, 2.6), (-7, 3.0), (3, 3.2), (12, 2.8), (19, 2.2)]
+    if i == 0:  # heap
+        layers = [[(-22 + 5.0 * n, 2.0 - 0.4 * abs(n - 4)) for n in range(9)],
+                  [(-17 + 5.4 * n, -2.6 - 0.5 * abs(n - 3)) for n in range(7)],
+                  [(-11 + 5.6 * n, -6.6 - 0.4 * abs(n - 2)) for n in range(5)],
+                  [(-5 + 5.4 * n, -10.2 - 0.4 * abs(n - 1)) for n in range(3)],
+                  [(-1.0, -13.4), (4.0, -13.0)]]
+        k = 0
+        for li, row in enumerate(layers):
+            for (dx, dy) in row:
+                nugget(svg, cx + dx + ((k * 7) % 3 - 1) * 0.6, ry0 + dy + 1.5, 3.2, k)
+                k += 1
+        # the front lip of the rim over the lowest kibble
+        svg.body.append(f'<path d="M{cx - rx:.2f},{ry0:.2f} A{rx:.2f},{ry:.2f} 0 0 0 {cx + rx:.2f},{ry0:.2f}" fill="none" stroke="{LINE}" stroke-width="{LW}"/>')
+        svg.body.append(f'<path d="M{cx - rx + 2:.2f},{ry0 + 1.8:.2f} A{rx - 2:.2f},{ry - 1:.2f} 0 0 0 {cx + rx - 2:.2f},{ry0 + 1.8:.2f}" fill="none" stroke="{BOWL_BODY_TOP}" stroke-width="3.2"/>')
+    elif i == 1:  # half: kibble settles into the back and sides, front floor still empty
+        g = svg.uid("g")
+        svg.body.append(f'<g clip-path="url(#{ic})">')
+        k = 3
+        for (dx, dy) in pos:
+            nugget(svg, cx + dx, ry0 + dy - 2.0, 3.0, k)
+        for (dx, dy) in ((-9, -1.4), (0, -1.0), (9, -1.6)):
+            nugget(svg, cx + dx, ry0 + dy - 2.2, 3.0, k + 5)
+            k += 1
+        svg.body.append("</g>")
+        svg.body[-1:]  # (markup is appended below as a flat group)
+    else:  # empty: a few crumbs
+        pass
+    if i != 0:
+        svg.body.append(f'<path d="M{cx - rx:.2f},{ry0:.2f} A{rx:.2f},{ry:.2f} 0 0 0 {cx + rx:.2f},{ry0:.2f}" fill="none" stroke="{LINE}" stroke-width="{LW}"/>')
+    if i == 2:
+        for k, (dx, dy) in enumerate(((-9, 2.4), (4, 3.0), (13, 1.6))):
+            svg.body.append(f'<circle cx="{cx + dx:.2f}" cy="{ry0 + dy:.2f}" r="1.4" fill="{KIBBLE[k % 3]}" stroke="{BISCUIT_LINE}" stroke-width="0.5"/>')
+
+
+# ---------- the cat tree: nook (head and paws in a doorway), tbat (bat a hanging toy), toy ----------
+def nook(svg, i):
+    """Curled up inside the condo, seen through its round doorway: the chin on crossed forepaws, ears up.
+    0 eyes open, 1 half shut, 2 shut.  The host clips the cell to a circle; the cell centre (85, 70) is the doorway centre."""
+    eyes = ["open", "half", "closed"][i]
+    cx = 84.0
+    rump = ellipse_pts(cx - 4, 112, 38, 22, 0.0, 24)
+    svg.path(path_from(rump), svg.grad(FUR_TOP, FUR_BOT))
+    c = svg.clip(path_from(rump))
+    svg.group([f'<path d="M{x},{80} Q{x+4},{96} {x-2},{112}" stroke="{STRIPE}" stroke-width="3" fill="none" stroke-linecap="round"/>' for x in (cx - 24, cx - 12, cx + 12, cx + 24)], f'clip-path="url(#{c})"')
+    svg.path(path_from(rump), "none")
+    head(svg, cx + 4.0, 66.0 - (1.0 if i == 1 else 0.0), tilt=-4.0 + 3.0 * (i == 2), eyes=eyes, ear_l=2.0, ear_r=4.0, scale=1.0)
+    for px, py, d in ((cx - 4.0, 95.0, 1.0), (cx + 14.0, 97.0, 1.0)):
+        svg.path(tube([(px - 9, py + 8), (px, py)], [9, 8]), svg.grad(LEG_TOP, LEG_BOT), stroke=LEG_LINE, sw=LEG_LW)
+        paw(svg, (px + 4.0, py - 1.0), 5.2)
+
+
+# front-down crouch at the rim, the near forepaw swatting at a toy: 0 ready (paw cocked back), 1 swat (paw through,
+# motion arcs), 2 follow-through, 3 ready again (tail up).  Paw tips (rig units) in TBAT_PAW.
+TBAT = [
+    dict(hip_h=29.0, sh_h=16.0, reach=10.0, head_up=0.45, fore_ang=60.0, fbend=1, near_toe=(-3.0, -8.0, 20.0), tail_up=0.5, ears=(6.0, 8.0)),
+    dict(hip_h=30.0, sh_h=15.0, reach=14.0, head_up=0.4, fore_ang=70.0, fbend=1, near_toe=(8.0, -4.0, 40.0), tail_up=0.9, ears=(8.0, 10.0)),
+    dict(hip_h=30.0, sh_h=14.5, reach=14.0, head_up=0.35, fore_ang=70.0, fbend=1, near_toe=(8.5, 1.5, 55.0), tail_up=1.0, ears=(8.0, 10.0), mouth=True),
+    dict(hip_h=29.0, sh_h=17.0, reach=8.0, head_up=0.55, fore_ang=55.0, fbend=1, near_toe=(-1.0, -3.0, 10.0), tail_up=0.3, ears=(6.0, 7.0)),
+]
+
+
+def tbat(svg, i):
+    stretch_cat(svg, **TBAT[i])
+    if i == 1:
+        swipe_lines(svg, (146.0, 95.0), 9.0, -60, 30, n=2)
+
+
+def toy(svg, i):
+    """A felt mouse dangling by its tail from a dark string, head down.  The hook is the cell point (85, 8) and the
+    string goes straight down 32 points to the tail; the mouse (about the size of the cat's head across) hangs below.
+    0 hanging, 1 swung (the body kicked out to the side).  The shader turns the whole cell about the hook."""
+    hx, hy = 85.0, 8.0
+    ax, ay = hx, hy + 32.0                         # where the string meets the tail
+    svg.body.append(f'<path d="M{hx},{hy} L{ax},{ay}" stroke="#2a1d14" stroke-width="2.4" stroke-linecap="round" fill="none"/>')
+    svg.body.append(f'<circle cx="{hx}" cy="{hy}" r="3.2" fill="#8a8f98" stroke="{LINE}" stroke-width="1.0"/>')
+    ang = 7.0 if i == 0 else 30.0
+    parts = []
+    parts.append(f'<path d="M{ax},{ay} Q{ax-7},{ay+9} {ax-2},{ay+16}" stroke="#e08c96" stroke-width="2.6" fill="none" stroke-linecap="round"/>')
+    parts.append(f'<circle cx="{ax}" cy="{ay}" r="1.8" fill="#2a1d14"/>')
+    # body (an oval hanging nose down), then the ears behind the head, the head, the nose and eyes
+    parts.append(f'<ellipse cx="{ax}" cy="{ay+22}" rx="10.5" ry="15" fill="#b9bcc4" stroke="{LINE}" stroke-width="1.1"/>')
+    parts.append(f'<ellipse cx="{ax+1.5}" cy="{ay+24}" rx="6" ry="10" fill="#e4e5ea"/>')
+    for ex in (-8.5, 8.5):
+        parts.append(f'<circle cx="{ax+ex}" cy="{ay+30}" r="5.6" fill="#b9bcc4" stroke="{LINE}" stroke-width="1.0"/>')
+        parts.append(f'<circle cx="{ax+ex}" cy="{ay+30}" r="3.2" fill="#e9a9ae"/>')
+    parts.append(f'<ellipse cx="{ax}" cy="{ay+34}" rx="8.2" ry="7.4" fill="#b9bcc4" stroke="{LINE}" stroke-width="1.1"/>')
+    parts.append(f'<ellipse cx="{ax}" cy="{ay+39.5}" rx="3.0" ry="2.4" fill="#e07b84" stroke="{LINE}" stroke-width="0.7"/>')
+    for ex in (-3.6, 3.6):
+        parts.append(f'<circle cx="{ax+ex}" cy="{ay+33}" r="1.5" fill="{PUPIL}"/>')
+    for sgn in (-1, 1):
+        for dy in (0.0, 2.2):
+            parts.append(f'<path d="M{ax+sgn*3.5},{ay+38.5+dy} l{sgn*7},{dy*0.5-0.5}" stroke="{LINE}" stroke-width="0.6" opacity="0.8" stroke-linecap="round"/>')
+    svg.body.append(f'<g transform="rotate({ang} {ax} {ay})">' + "".join(parts) + "</g>")
+
+
 # ---------- frame registry (order and counts come from art/atlas-layout.json) ----------
 def gait_draw(name):
     g = GAITS[name]
@@ -1246,7 +1466,8 @@ DRAW = {
     "walk": gait_draw("walk"), "run": gait_draw("run"), "stalk": gait_draw("stalk"),
     "side": side_walk, "corner": corner, "pounce": pounce, "pounce_push": lambda svg, i: pounce(svg, 12),
     "ride_notice": ride_notice, "ride_hop": ride_hop, "ride_dangle": ride_dangle, "ride_release": ride_release, "ride_twist": ride_twist,
-    "ride_land": ride_land, "ride_shake": ride_shake, "peer": peer, "duck": duck, "tail_up": tail_up, "peek": peek, "bat": bat, "watch": watch, "flick": flick, "sit": sit, "loaf": loaf, "groom": groom, "stretch": stretch, "nap": nap,
+    "ride_land": ride_land, "ride_shake": ride_shake, "peer": peer, "duck": duck, "tail_up": tail_up, "peek": peek, "bat": bat, "watch": watch, "flick": flick, "eat": eat, "happy": happy, "lookup": lookup, "treat": treat, "bowl": bowl, "sit": sit, "loaf": loaf, "groom": groom, "stretch": stretch, "nap": nap,
+    "nook": nook, "tbat": tbat, "toy": toy,
 }
 # scale and the rig x that is centred in the cell, per animation
 SIZE = {"corner": (1.0, 85.0), "side": (GAITS["walk"].scale, GAITS["walk"].pivot), "walk": (GAITS["walk"].scale, GAITS["walk"].pivot), "run": (GAITS["run"].scale, GAITS["run"].pivot),
@@ -1255,7 +1476,9 @@ SIZE = {"corner": (1.0, 85.0), "side": (GAITS["walk"].scale, GAITS["walk"].pivot
         **{k: (1.0, 85.0) for k in ("ride_notice", "ride_hop", "ride_dangle", "ride_release", "ride_twist", "ride_land", "ride_shake")}, "sit": (1.2, 88.0), "loaf": (1.2, 90.0), "groom": (1.2, 90.0),
         "stretch": (1.15, 92.0), "nap": (1.25, 90.0),
         "peer": (1.15, 92.0), "duck": (0.82, 85.0), "tail_up": (1.2, 85.0), "peek": (1.2, 85.0),
-        "bat": (1.2, 88.0), "watch": (1.2, 88.0), "flick": (1.2, 88.0)}
+        "bat": (1.2, 88.0), "watch": (1.2, 88.0), "flick": (1.2, 88.0),
+        "eat": (1.15, 92.0), "happy": (1.2, 88.0), "lookup": (1.2, 88.0), "treat": (1.0, 85.0), "bowl": (1.0, 85.0),
+        "nook": (1.0, 85.0), "tbat": (1.15, 92.0), "toy": (1.0, 85.0)}
 
 
 def frame_list():
@@ -1319,6 +1542,46 @@ def checks():
     assert LAYOUT["columns"] * LAYOUT["cell_px"][0] <= 4096 and (len(frame_list()) + LAYOUT["columns"] - 1) // LAYOUT["columns"] * LAYOUT["cell_px"][1] <= 4096
 
 
+def render_frame(fd, n, name, i):
+    """Draw one cell to FD/NN-name-II.svg and .png (with the light halo); returns the png path."""
+    cw, ch = LAYOUT["cell_px"]
+    sp = os.path.join(fd, f"{n:02d}-{name}-{i:02d}.svg")
+    s = Svg()
+    DRAW[name](s, i)
+    scale, pivot = SIZE[name]
+    open(sp, "w").write(s.text(scale, pivot))
+    pp = sp[:-4] + ".png"
+    subprocess.run(["magick", "-background", "none", sp, pp], check=True)
+    subprocess.run(["magick", pp, "(", "+clone", "-alpha", "extract", "-morphology", "Dilate", "Disk:1.3", "-blur", "0x0.5",
+                    "-background", "#fff3e2", "-alpha", "shape", "-channel", "A", "-evaluate", "multiply", "0.55", "+channel", ")",
+                    "+swap", "-compose", "over", "-composite", pp], check=True)
+    bb = subprocess.run(["magick", pp, "-alpha", "extract", "-threshold", "2%", "-trim", "-format", "%w %h %X %Y", "info:"],
+                        capture_output=True, text=True, check=True).stdout.split()
+    bw, bh, bx, by = int(bb[0]), int(bb[1]), int(bb[2].lstrip("+")), int(bb[3].lstrip("+"))
+    if bx < 1 or by < 1 or bx + bw > cw - 1 or by + bh > ch - 1:
+        print(f"WARNING: frame {n} {name}-{i} touches the cell edge (bbox {bw}x{bh}+{bx}+{by})")
+    return pp
+
+
+def append(out, atlas, first_new):
+    """Keep ATLAS (the shipped atlas) untouched and add the cells from FIRST_NEW on: draws only those cells, extends the
+    sheet to the layout's height and pastes them in, so every existing cell stays pixel-identical.  Writes OUT/cat-atlas.png."""
+    checks()
+    fd = os.path.join(out, "frames")
+    os.makedirs(fd, exist_ok=True)
+    cw, ch = LAYOUT["cell_px"]
+    cols = LAYOUT["columns"]
+    frames = frame_list()
+    rows = (len(frames) + cols - 1) // cols
+    args = ["magick", atlas, "-background", "none", "-gravity", "NorthWest", "-extent", f"{cw * cols}x{ch * rows}"]
+    for n, (name, i) in enumerate(frames):
+        if n >= first_new:
+            args += [render_frame(fd, n, name, i), "-geometry", f"+{(n % cols) * cw}+{(n // cols) * ch}", "-composite"]
+    args += ["-depth", "8", "-define", "png:color-type=6", "-define", "png:compression-level=9", os.path.join(out, "cat-atlas.png")]
+    subprocess.run(args, check=True)
+    print(len(frames), "cells,", rows, "rows,", cw * cols, "x", ch * rows, "px; cells from", first_new, "drawn")
+
+
 def main(out, only=None):
     """only: a set of animation names to redraw; the other frames are reused from OUTDIR/frames if present."""
     checks()
@@ -1362,4 +1625,7 @@ def main(out, only=None):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 4 and sys.argv[2] == "--append":
+        append(sys.argv[1], sys.argv[3], int(sys.argv[4]))
+        sys.exit(0)
     main(sys.argv[1] if len(sys.argv) > 1 else "out", set(sys.argv[2].split(",")) if len(sys.argv) > 2 else None)

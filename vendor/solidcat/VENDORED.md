@@ -1,6 +1,6 @@
 # Vendored: cat chases mouse
 
-Source: the `cat-chases-mouse` project at commit 27738a2, taken as a `git archive` export
+Source: the `cat-chases-mouse` project at commit fb261f6, taken as a `git archive` export
 (no history, no remotes).
 
 The app compiles the package in `dist/pkg/` into the `sc3000` build (see

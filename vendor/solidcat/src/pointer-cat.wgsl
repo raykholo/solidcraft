@@ -34,6 +34,7 @@ fn pounce_at(age: f32) -> vec2<f32> {
     return vec2<f32>(11.0,1.0);
 }
 fn state(px: ScStatePixel) -> vec4<f32> {
+    if (px.texel.y >= 1u) { return hole_scan(px.texel); }   // rows 1 and up: the hole scan
     let v = view_pt(); let s = cat_size(); let k = s.x/170.0;
     let clock = sc.time % 8.0; let clicks = f32(sc.clicks % 1024u);
     var b = textureLoad(sc_state_prev, vec2<i32>(0,0),0);
@@ -47,6 +48,12 @@ fn state(px: ScStatePixel) -> vec4<f32> {
         old.w = 0.0;
         jump = vec4<f32>(0.0,0.0,rnd(1.0),0.0);
     }
+    var ac = act_load(true);
+    if (sc.frame < 0.5) { ac = act_zero(); }
+    let tr = tree_read();
+    let ac_t0 = ac.a.z; let ac_ph0 = ac.a.y; let ac_a0 = ac.a.x;
+    var toy = textureLoad(sc_state_prev, vec2<i32>(11,0),0);
+    if (sc.frame < 0.5) { toy = vec4<f32>(0.0); }
     let pointer = sc.pointer/max(sc.scale,0.01);
     let inside = all(sc.pointer >= vec2<f32>(0.0)) && all(sc.pointer < sc.size);
     var empty = inside && sc.activity == 0u;
@@ -58,6 +65,15 @@ fn state(px: ScStatePixel) -> vec4<f32> {
     if (empty && dt > 0.0 && length(pointer-old.xy*v) <= 18.0*dt+0.25) { quiet = min(old.z+dt,4.0); }
     var x = clamp((b.x+old.w/1024.0)*v.x,-s.x,v.x+s.x);
     var mode = b.y; var age = min(b.z+dt,15.0); var face = b.w;
+    // How long the pointer has been left alone (whole seconds and a fraction, so a half can hold it).
+    let moved = sc.frame < 0.5 || length(pointer-old.xy*v) > 3.0 || sc.activity != 0u || clicks != t.y;
+    var idle_s = ac.m.x; var idle_f = ac.m.y; var flags = u32(ac.m.z);
+    if (moved) { idle_s = 0.0; idle_f = 0.0; flags = flags & ~2u; }
+    else {
+        idle_f += dt;
+        if (idle_f >= 1.0) { idle_f -= 1.0; idle_s = min(idle_s+1.0,2000.0); }
+    }
+    let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t; let s_jump = jump;
     if (mode == 0.0 && ring(t.w) >= 80.0) {
         mode = 1.0; x = -s.x; face = 1.0; t.z = stamp_ago(0.0); jump.z = rnd(2.0);
     }
@@ -138,14 +154,68 @@ fn state(px: ScStatePixel) -> vec4<f32> {
         x += face*select(WALK_SPEED,RUN_SPEED,mode == 6.0)*k*dt;
         if (x < -s.x*0.5 || x > v.x+s.x*0.5) { mode = 0.0; t.w = stamp_ago(0.0); }
     }
+    // ---- acts: they take the cat over, the visit above is paused and its values put back ----
+    let started_visit = b.y == 0.0 && mode == 1.0;
+    if (ac.a.x != 0.0) { mode = s_mode; age = s_age; face = s_face; x = s_x; t = s_t; jump = s_jump; }
+    let reduced = sc.reduced_motion > 0.5;
+    if (reduced && ac.a.x != 0.0) { ac = act_end(ac,2.0); }
+    else if (ac.a.x == A_CLIMB) { ac = climb_update(ac,dt,v); }
+    else if (ac.a.x == A_RIDE) {
+        ac = ride_update(ac,pointer,dt,v,sc.activity != 0u || !inside);
+    }
+    else if (ac.a.x == A_HOLE) { ac = hole_update(ac,dt); }
+    else if (ac.a.x == A_IDLE) { ac = idle_update(ac,dt,v,moved); }
+    else if (ac.a.x == A_TREE) { ac = tree_update(ac,dt,v,moved,tr); }
+    else if (!reduced) {
+        let rs = ride_scale(); let gy = floor_y();
+        if (started_visit) { flags = flags & ~1u; }
+        // the idle visit: to the cat tree when the host shows one, else to the view gizmo
+        let due = b.y == 0.0 && idle_s >= IDLE_AFTER && (flags & 2u) == 0u;
+        let g = select(EDGE_NONE,edge_gizmo(),due && !tr.ok);
+        if (due && tr.ok) {
+            ac = tree_start(tr,v); flags = flags | 2u;
+        } else if (g.z > 0.0) {
+            ac = idle_start(g,v); flags = flags | 2u;
+        } else if (started_visit) {
+            // a new visit may start with a hole or a climb, when the host gives the cat the inputs for them
+            let r7 = rnd(7.0);
+            if (r7 < 0.2 && depth_ok()) { ac = hole_start(hole_best(),v,rnd(8.0) < 0.5); }
+            else if (r7 < 0.55 && sc.edge_count > 0u) { ac = climb_start(-s.x); }
+        } else if ((mode == 2.0 || mode == 10.0) && b.y == mode && quiet > 0.5 && (flags & 1u) == 0u && visit < 50.0
+                   && abs(pointer.x-x) < R_REACH_X*rs && pointer.y > gy-R_REACH_UP*rs && pointer.y < gy-62.0*rs) {
+            ac = ride_start(act_zero(),x,pointer/rs,select(-1.0,1.0,pointer.x >= x));
+            flags = flags | 1u;
+        }
+        if (ac.a.x != 0.0) { mode = 15.0; }
+    }
+    if (ac.a.x == 0.0 && ac.m.w != 0.0) {
+        // an act has just ended: the visit sits where the cat is, or the cat is gone until the next visit
+        if (ac.m.w == 1.0) { mode = 2.0; x = act_pos(ac).x; face = select(-1.0,1.0,ac.a.w >= 0.0); }
+        else { mode = 0.0; t.w = stamp_ago(0.0); }
+        age = 0.0; b.y = mode;
+    }
+    ac.m = vec4<f32>(idle_s,idle_f,f32(flags),0.0);
     if (mode != b.y) { age = 0.0; }
-    // x is stored as a half plus the remainder the half dropped, so a slow step is not rounded away.
+    // x is stored as a multiple of 1/1024 (exact in a half) plus the remainder, so a slow step is not rounded away.
     let xn = x/v.x;
-    let hi = unpack2x16float(pack2x16float(vec2<f32>(xn,0.0))).x;
+    let hi = floor(xn*1024.0)/1024.0;
     if (px.texel.x == 0u) { return vec4<f32>(hi,mode,age,face); }
     if (px.texel.x == 1u) { return vec4<f32>(clock,clicks,t.z,t.w); }
     if (px.texel.x == 2u) { return vec4<f32>(pointer/v,quiet,(xn-hi)*1024.0); }
-    return jump;
+    if (px.texel.x == 3u) { return jump; }
+    if (px.texel.x == 4u) { return ac.a; }
+    if (px.texel.x == 5u) { return ac.p; }
+    if (px.texel.x == 6u) { return ac.e; }
+    if (px.texel.x == 7u) { return ac.g; }
+    if (px.texel.x == 8u) { return ac.h; }
+    if (px.texel.x == 9u) { return ac.q; }
+    if (px.texel.x == 10u) { return ac.m; }
+    if (px.texel.x == 11u) {
+        var kick = 0.0;
+        if (ac_a0 == A_TREE && ac.a.x == A_TREE && ac_ph0 == 7.0 && ac.a.y == 7.0) { kick = tree_kick(ac_t0,ac.a.z,ac.a.w); }
+        return toy_state(toy,kick,dt,tr.ok && sc.reduced_motion < 0.5);
+    }
+    return vec4<f32>(0.0);
 }
 fn cat_x(b: vec4<f32>) -> f32 {
     let o = textureLoad(sc_state,vec2<i32>(2,0),0);
@@ -156,7 +226,23 @@ fn snap(x: f32, face: f32, a: vec3<f32>, stride: f32) -> f32 {
     let q = max(stride*cat_size().x/170.0,1.0)/a.y;
     return floor(x*face/q+0.5)*q*face;
 }
+fn act_draw(ac: Act) -> Draw {
+    let seed = textureLoad(sc_state,vec2<i32>(3,0),0).z;
+    if (ac.a.x == A_CLIMB) { return climb_draw(ac,seed); }
+    if (ac.a.x == A_RIDE) { return ride_draw(ac); }
+    if (ac.a.x == A_HOLE) { return hole_draw(ac); }
+    if (ac.a.x == A_TREE) { return tree_draw(ac,seed); }
+    return idle_draw(ac);
+}
 fn place(i: u32) -> ScSprite {
+    if (i == 1u) { return toy_place(); }   // the cat tree's toy, whenever the tree is there
+    if (i > 1u) { return ScSprite(vec4<f32>(0.0),0u,0u); }
+    let ac = act_load(false);
+    if (sc.reduced_motion < 0.5 && ac.a.x != 0.0) {
+        // an act: its own box, and no clicks (a pointer that is ridden must not be caught)
+        let d = act_draw(ac);
+        return ScSprite(draw_box(d),u32(d.show),0u);
+    }
     let b = textureLoad(sc_state,vec2<i32>(0,0),0); let s = cat_size();
     var x = cat_x(b); var show = b.y != 0.0;
     if (sc.reduced_motion > 0.5) { x = free_spot(false); show = x >= 0.0; }
@@ -196,6 +282,10 @@ fn rest(first: f32, loop_frame: f32, blink0: f32, ears0: f32, flick0: f32, ear: 
     return first+loop_frame;
 }
 fn pose(mode: f32, x: f32, age: f32, face: f32, seed: f32) -> f32 {
+    return pose_at(mode,x,cat_y()+cat_size().y*0.5,age,face,seed);
+}
+// `yc` is the height of the cat's centre: the ears turn toward a pointer near it.
+fn pose_at(mode: f32, x: f32, yc: f32, age: f32, face: f32, seed: f32) -> f32 {
     let s = cat_size(); let t = sc.time;
     if (mode == 1.0 || mode == 5.0) { return gait(x,face,WALK,WALK_STRIDE); }
     if (mode == 6.0) { return gait(x,face,RUN,RUN_STRIDE); }
@@ -223,7 +313,7 @@ fn pose(mode: f32, x: f32, age: f32, face: f32, seed: f32) -> f32 {
     }
     let pp = sc.pointer/max(sc.scale,0.01);
     let inside = all(sc.pointer >= vec2<f32>(0.0)) && all(sc.pointer < sc.size);
-    let near = inside && length(pp-vec2<f32>(x,cat_y()+s.y*0.5)) < 240.0;
+    let near = inside && length(pp-vec2<f32>(x,yc)) < 240.0;
     let ear = select(2.0,1.0,(pp.x-x)*face >= 0.0);
     if (mode == 10.0) {
         let q = floor(t*LOAF.z)%4.0;
@@ -232,6 +322,19 @@ fn pose(mode: f32, x: f32, age: f32, face: f32, seed: f32) -> f32 {
     return rest(SIT.x,floor(t*SIT.z)%4.0,4.0,7.0,9.0,ear,near,seed);
 }
 fn overlay(px: ScSpritePixel) -> vec4<f32> {
+    if (px.index == 1u) { return toy_overlay(px); }
+    let ac = act_load(false);
+    if (sc.reduced_motion < 0.5 && ac.a.x != 0.0) {
+        let d = act_draw(ac);
+        var c = draw_sample(d,px.uv);
+        if (d.occl && c.a > 0.0 && depth_ok()) {
+            let box = draw_box(d);
+            let vs = hole_visible(ac,d,box.xy+px.uv*box.zw);
+            c = vec4<f32>(c.rgb*vs.y,c.a)*vs.x;
+        }
+        if (ac.a.x == A_TREE) { c = c*tree_clip(ac,draw_box(d).xy+px.uv*draw_box(d).zw); }
+        return c*d.fade;
+    }
     let b = textureLoad(sc_state,vec2<i32>(0,0),0);
     let j = textureLoad(sc_state,vec2<i32>(3,0),0);
     var n = NAP.x+2.0;

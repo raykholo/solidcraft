@@ -12,11 +12,11 @@
   "columns": 8,
   "size_px": [
     2040,
-    3465
+    3960
   ],
   "ground_y_pt": 104,
   "facing": "right",
-  "note": "Cells are packed left to right, top to bottom, in the order below; an animation's frames are consecutive. Cell n is at column n mod 8, row n div 8. The cat faces right; mirror uv.x to face left. The ground line is 104 pt down each cell; the cat is centred horizontally. 167 cells (21 rows); the rest are transparent. Animations side and corner are for edges (see their own notes and anchors): the cat on a vertical edge and turning a corner. speed is cell points per second at size 1.0 (world speed = speed * size; 63.636 * 0.66 = 42 pt/s). Cells 114-139 are the pointer ride (ride_*): the cat hops onto the pointer, dangles from its front paws, and after a hard jiggle falls, twists upright, lands and shakes itself off. Cells 140-156 are the hole cells (peer, duck, tail_up, peek): the lowest point of the cat in each is the ground line, and the host sinks that line below the face. Cells 157-166 are the idle visit to a spinning widget (bat, watch, flick). The pointer is the mouse: no mouse frames.",
+  "note": "Cells are packed left to right, top to bottom, in the order below; an animation's frames are consecutive. Cell n is at column n mod 8, row n div 8. The cat faces right; mirror uv.x to face left. The ground line is 104 pt down each cell; the cat is centred horizontally. 190 cells (24 rows); the rest are transparent. Animations side and corner are for edges (see their own notes and anchors): the cat on a vertical edge and turning a corner. speed is cell points per second at size 1.0 (world speed = speed * size; 63.636 * 0.66 = 42 pt/s). Cells 114-139 are the pointer ride (ride_*): the cat hops onto the pointer, dangles from its front paws, and after a hard jiggle falls, twists upright, lands and shakes itself off. Cells 140-156 are the hole cells (peer, duck, tail_up, peek): the lowest point of the cat in each is the ground line, and the host sinks that line below the face. Cells 157-166 are the idle visit to a spinning widget (bat, watch, flick). The pointer is the mouse: no mouse frames. Cells 167-180 are the treat and food-bowl cells: eat (head down at something small on the ground, chewing), happy (a slow blink and a smile), lookup (sitting by the bowl: looking at it, looking up, glancing up toward the pointer), treat (a fish-shaped biscuit: falling, landed, half eaten) and bowl (full, half, empty). Cells 181-189 are the cat tree: nook, tbat, toy.",
   "animations": [
     {
       "name": "walk",
@@ -285,6 +285,88 @@
       "frames": 3,
       "fps": 6,
       "note": "satisfied: eyes shut, tail whips up and over (loop 0-1-2)"
+    },
+    {
+      "name": "eat",
+      "first": 167,
+      "frames": 3,
+      "fps": 4,
+      "nose_pt": [
+        138,
+        100
+      ],
+      "note": "standing, head down at something small on the ground at nose_pt (cell points; the lowest point is the ground line y 104): 0 nose to the food, 1 chew with the jaw open, 2 chew with the jaw closed; loop 1-2 for two or three chews, 0 to start"
+    },
+    {
+      "name": "happy",
+      "first": 170,
+      "frames": 2,
+      "fps": 2,
+      "note": "sitting, content: 0 half-closed eyes, head tilted up; 1 eyes shut in a smile, tail curled. Play 0-1-0 for a slow blink; loaf 0-2 (breathing) or sit 0-3 follow it as the purr and settle"
+    },
+    {
+      "name": "lookup",
+      "first": 172,
+      "frames": 3,
+      "fps": 3,
+      "note": "sitting beside a bowl: 0 looking at the bowl (head low), 1 looking up, 2 a glance up toward the pointer (ears forward, head tipped back)"
+    },
+    {
+      "name": "treat",
+      "first": 175,
+      "frames": 3,
+      "fps": 4,
+      "anchor_pt": [
+        85,
+        55
+      ],
+      "ground_dy_pt": [
+        0,
+        12,
+        12
+      ],
+      "size_mult": 0.4,
+      "note": "a fish-shaped biscuit drawn at 3x (draw it at size x size_mult): 0 falling (tipped, speed ticks), 1 landed (flat, soft shadow), 2 half eaten (tail half bitten off, two crumbs). Centre of the biscuit is anchor_pt; ground_dy_pt is the offset from there to the underside, in cell points of the drawing"
+    },
+    {
+      "name": "bowl",
+      "first": 178,
+      "frames": 3,
+      "fps": 1,
+      "anchor_pt": [
+        85,
+        104
+      ],
+      "note": "a food bowl, bottom on the ground line, centred on x 85, drawn at size 1.0: 0 full (kibble heaped over the rim), 1 half, 2 empty (a few crumbs)"
+    },
+    {
+      "name": "nook",
+      "first": 181,
+      "frames": 3,
+      "fps": 3,
+      "anchor_pt": [
+        85,
+        70
+      ],
+      "note": "cat tree: curled up in the condo, head on crossed paws seen through the round doorway (0 open, 1 half, 2 shut); the host clips it to a circle at the doorway centre, cell point 85,70"
+    },
+    {
+      "name": "tbat",
+      "first": 184,
+      "frames": 4,
+      "fps": 8,
+      "note": "cat tree: front-down crouch at the perch rim, near forepaw bats a hanging toy (0 ready, 1 swat, 2 through, 3 ready); paw tips are TBAT in art/make_cat.py"
+    },
+    {
+      "name": "toy",
+      "first": 188,
+      "frames": 2,
+      "fps": 1,
+      "anchor_pt": [
+        85,
+        8
+      ],
+      "note": "cat tree: a felt mouse on a string; the hook is cell point 85,8, the shader turns the cell about it (0 hanging, 1 swung)"
     }
   ]
 }
