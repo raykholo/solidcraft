@@ -176,6 +176,9 @@ fn builtin_themes() -> Result<(), String> {
             .lines()
             .find(|line| line.trim_start().starts_with("\"provenance\":"))
             .ok_or_else(|| format!("{}: missing provenance", path.display()))?;
+        if matches!(id, "solidcat-peach" | "solidcat-apricot" | "solidcat-orange") {
+            out += "    #[cfg(feature = \"solidcat\")]\n";
+        }
         out += &format!("    ({id:?}, include_str!({:?})), // {}\n", path.display().to_string(), provenance.trim());
     }
     out += "];\n";
