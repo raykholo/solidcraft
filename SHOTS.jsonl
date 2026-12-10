@@ -1,0 +1,28 @@
+{"method": "engine.execute", "params": {"command": "plugin.install", "params": {"path": "@FILES@/importer-a.zip", "replace": true}}}
+{"method": "engine.execute", "params": {"command": "plugin.install", "params": {"path": "@FILES@/importer-b.zip", "replace": true}}}
+{"method": "ui.set", "params": {"dark": false}}
+{"method": "ui.home", "params": {"open": false}}
+{"method": "ui.prefs", "params": {"open": "Plugins", "plugin_file_associations": false}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/prefs-off-light.png"}}
+{"method": "ui.prefs", "params": {"plugin_file_associations": true}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/prefs-on-light.png"}}
+{"method": "ui.prefs", "params": {"button": "ok"}}
+{"method": "ui.file", "params": {"path": "@FILES@/part.box"}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/chooser-light.png"}}
+{"method": "ui.key", "params": {"key": "Escape"}}
+{"method": "ui.set", "params": {"dark": true}}
+{"method": "ui.home", "params": {"open": false}}
+{"method": "ui.prefs", "params": {"open": "Plugins", "plugin_file_associations": false}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/prefs-off-dark.png"}}
+{"method": "ui.prefs", "params": {"plugin_file_associations": true}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/prefs-on-dark.png"}}
+{"method": "ui.prefs", "params": {"button": "ok"}}
+{"method": "ui.file", "params": {"path": "@FILES@/part.box"}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/chooser-dark.png"}}
+{"method": "ui.key", "params": {"key": "Escape"}}
