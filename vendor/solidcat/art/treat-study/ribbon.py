@@ -1,4 +1,4 @@
-"""Ribbon mock-up: the app screenshot's top area with a new "Cat" group spliced in (title bar, tab row and ribbon bands each shifted so nothing is cut)."""
+"""Ribbon mock-up: the app screenshot's top area with a new "Cat" group spliced in (title bar, tab row, and ribbon bands each shifted so nothing is cut)."""
 import numpy as np, subprocess, os
 REPO=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE=os.environ.get("OUTDIR","/var/tmp/fleet/solidcraft-upstream/work/catart/v9-treat"); ICONS=REPO+"/src/icons"

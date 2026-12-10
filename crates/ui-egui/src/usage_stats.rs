@@ -267,7 +267,7 @@ pub fn off(app: &SolveApp) -> Option<Off> {
 
 /// Usage statistics are on and the person has been told: count and send.
 pub fn active(app: &SolveApp) -> bool {
-    // SolidCraft 3000 parody: nothing is ever counted, kept or sent, whatever the switch shows.
+    // SolidCraft 3000 parody: nothing is ever counted, kept, or sent, whatever the switch shows.
     if cfg!(feature = "sc3000") {
         return false;
     }

@@ -2,10 +2,10 @@
 """Draw the Cat chases mouse sprites: one SVG per frame from a simple anatomical rig, then a PNG atlas.
 
 Original drawing, CC0-1.0. Units are points in a 170 x 110 cell; the ground is at y = 104.
-The walk, trot and stalk are computed from limb kinematics (see art/GAIT.md): every planted paw
+The walk, trot, and stalk are computed from limb kinematics (see art/GAIT.md): every planted paw
 moves back through the cell at exactly the animation's ground speed, which atlas-layout.json states
 (speed, frames, fps) and the checks at the top of main() assert.
-Frame order, counts and fps come from art/atlas-layout.json.
+Frame order, counts, and fps come from art/atlas-layout.json.
 usage: make_cat.py OUTDIR [name,name] | make_cat.py OUTDIR --append ATLAS FIRST_NEW_CELL   (optional: redraw only those animations; writes OUTDIR/frames/*.svg, *.png and OUTDIR/cat-atlas.png)
 """
 import json, math, os, subprocess, sys
@@ -13,7 +13,7 @@ import json, math, os, subprocess, sys
 W, H, GROUND = 170.0, 110.0, 104.0
 S = 1.5  # atlas scale (px per point); keep in step with art/atlas-layout.json
 
-# palette: ginger tabby, white chest and paws, green eyes, warm dark outline
+# palette: ginger tabby, white chest, and paws, green eyes, warm dark outline
 LINE = "#4a2614"
 FUR_TOP, FUR_BOT = "#f3a052", "#df7a2c"
 FUR_FAR = "#c56a32"
@@ -911,10 +911,10 @@ def corner(svg, i):
 
 
 # ---------- the pointer ride ----------
-# The cat notices the pointer, hops up, catches it with its front paws and dangles; a hard jiggle shakes it
-# loose, it rights itself in the air, lands on its feet and shakes itself off.  Every cell is drawn by
+# The cat notices the pointer, hops up, catches it with its front paws, and dangles; a hard jiggle shakes it
+# loose, it rights itself in the air, lands on its feet, and shakes itself off.  Every cell is drawn by
 # rig(): one cat in its own body frame (+x forward along the spine, +y toward the belly), placed in the
-# cell by an origin and an angle, so the same drawing serves a cat standing, rising or hanging head-up.
+# cell by an origin and an angle, so the same drawing serves a cat standing, rising, or hanging head-up.
 # RIDE_GRIP is the cell point where the front paws hold the pointer (hop, dangle, release cells: the sprite
 # swings about it).  RIDE_PIVOT is the cell point the sprite turns about in free fall (twist cells); its
 # feet are RIDE_FEET_DY cell points below it when the cat is about to land.

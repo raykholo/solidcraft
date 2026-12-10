@@ -1,5 +1,5 @@
 //! SolidCraft 3000: "Community Support". Every Discord link in the app (the title bar pill, the Help
-//! menu, About and the start page) and Help › Documentation open this in-app chat instead of a
+//! menu, About, and the start page) and Help › Documentation open this in-app chat instead of a
 //! browser tab. A cheerful support bot and two community members answer whatever you type with
 //! escalating non-answers.
 //!
@@ -181,7 +181,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     let t = solidcraft_theme::Tokens::get();
     let title = crate::tr!("sc3000.support.title");
-    // Below the app bar, the maintenance strip and the page's own banner, never over them: their
+    // Below the app bar, the maintenance strip, and the page's own banner, never over them: their
     // buttons (the banner's Dismiss) stay clickable while the chat is open.
     let screen = ctx.content_rect();
     let top = chrome_bottom(ctx).clamp(screen.top(), screen.bottom());
@@ -211,7 +211,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         });
         ui.label(egui::RichText::new(crate::tr!("sc3000.support.private")).small().color(t.text_dim));
         ui.separator();
-        // Tall enough for a whole first exchange (greeting, two questions, the answers and a community
+        // Tall enough for a whole first exchange (greeting, two questions, the answers, and a community
         // reply) on a laptop screen, so nothing starts out cut off under the header.
         let height = (screen.bottom() - top - gap * 2.0 - t.control_height * CHROME_ROWS).clamp(t.control_height * 4.0, t.control_height * 20.0);
         let scroll =
