@@ -4564,13 +4564,29 @@ fn offset_face_beside_a_boss_overhanging_the_rim() {
     assert!(rel(v, expected) < 1e-8, "{v} vs {expected}");
 }
 
-/// #29697: replay the reported seam placement without rotating or widening the wall.
+/// #29697: keep the passing +X bore replay as a control.
 #[test]
 fn offset_face_above_a_hole_leaving_a_thin_wall_at_the_seam() {
+    offset_face_above_a_hole_at_angle(0.0);
+}
+
+/// Place the thin wall on the outer cylinder seam seen in the DIAG29697 trace.
+/// This is an additional diagnostic case, not a claim that the report used this phase.
+#[test]
+fn offset_face_above_a_hole_aligned_with_the_cylinder_seam() {
+    offset_face_above_a_hole_at_angle(0.6131);
+}
+
+fn offset_face_above_a_hole_at_angle(angle: f64) {
+    eprintln!("DIAG29697 replay bore_angle={angle} radius=20 height=60 wall=2.4 bore_radius=2.4 bore_distance=17.59999 offset=16");
     let mut s = Session::default();
     run(&mut s, "solid.cylinder", json!({"radius": 20, "height": 60, "body_name": "Part"}));
     run(&mut s, "solid.shell", json!({"faces": [], "thickness": 2.4, "body": "Part"}));
-    run(&mut s, "solid.cylinder", json!({"radius": 2.4, "height": 20, "base": [17.59999, 0, 40], "operation": "cut", "targets": ["Part"]}));
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"radius": 2.4, "height": 20, "base": [17.59999 * angle.cos(), 17.59999 * angle.sin(), 40], "operation": "cut", "targets": ["Part"]}),
+    );
     run(&mut s, "solid.offset_face", json!({"faces": [[0, 0, 60]], "distance": 16, "body": "Part"}));
     // Outer cylinder to z=76, closed cavity r=17.6 from z=2.4 to 57.6.
     // Above the cavity the bore removes its full disc for 18.4 mm;
