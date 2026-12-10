@@ -5493,7 +5493,10 @@ mod tests {
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
         select_theme(&mut app, "onyx");
         theme_picker::switch_mode(&mut app, true, true);
-        assert_eq!((&app.preferences.theme[..], &app.preferences.theme_day[..], &app.preferences.theme_night[..]), ("system", "light", "onyx"));
+        assert_eq!(
+            (&app.preferences.theme[..], &app.preferences.theme_day[..], &app.preferences.theme_night[..]),
+            ("system", crate::edition::DEFAULT_THEME_DAY, "onyx")
+        );
         theme_picker::choose(&mut app, false, "akari");
         assert_eq!((&app.preferences.theme[..], &app.preferences.theme_day[..], &app.preferences.theme_night[..]), ("system", "akari", "onyx"));
         theme_picker::switch_mode(&mut app, false, false);
@@ -5538,8 +5541,9 @@ mod tests {
         crate::theme_files::add(&mut app.preferences.custom_themes, file).unwrap();
         let entries = theme_picker::entries(&app);
         let state = theme_picker::State { tone: Some(true), high: Some(false), imported: false, ..Default::default() };
-        assert_eq!((state.count(&entries, "tone", false), state.count(&entries, "tone", true)), (8, 15));
-        assert_eq!((state.count(&entries, "contrast", false), state.count(&entries, "contrast", true)), (15, 4));
+        // The bundled SolidCat light/dark pair adds one Standard theme per tone in every edition.
+        assert_eq!((state.count(&entries, "tone", false), state.count(&entries, "tone", true)), (9, 16));
+        assert_eq!((state.count(&entries, "contrast", false), state.count(&entries, "contrast", true)), (16, 4));
         assert_eq!(state.count(&entries, "imported", true), 0);
         let state = theme_picker::State { high: Some(true), imported: true, ..state };
         assert_eq!(state.count(&entries, "tone", true), 1);
@@ -10603,7 +10607,7 @@ mod tests {
         assert_eq!(Tokens::get().viewport_top, egui::Color32::from_rgb(0x1a, 0x42, 0x32));
         control(&mut h.app, &json!({"theme_follow":""})).unwrap();
         h.frames(2);
-        assert_eq!(Tokens::get(), Tokens::dark());
+        assert_eq!(Tokens::get(), default_theme_tokens());
     }
 
     #[test]
@@ -10677,6 +10681,14 @@ mod tests {
         assert_eq!(app.preferences.custom_themes[0].colors["panel"], "#112233");
     }
 
+    fn default_theme_tokens() -> Tokens {
+        if crate::edition::SOLIDCAT {
+            crate::theme_files::resolve(crate::theme_files::find(crate::edition::DEFAULT_THEME, &[]).unwrap())
+        } else {
+            Tokens::dark()
+        }
+    }
+
     #[test]
     fn theme_options_persist_isolate_reset_remove_and_export_definitions() {
         let mut h = crate::scenario::Harness::new();
@@ -10718,7 +10730,7 @@ mod tests {
         control(&mut h.app, &json!({"button":"defaults"})).unwrap();
         h.frames(2);
         assert!(h.app.preferences.theme_options.is_empty());
-        assert_eq!(Tokens::get().panel, Tokens::dark().panel);
+        assert_eq!(Tokens::get().panel, default_theme_tokens().panel);
         control(&mut h.app, &json!({"button":"cancel"})).unwrap();
         h.frames(2);
         assert_eq!(Tokens::get().panel, egui::Color32::from_rgb(0xab, 0xcd, 0xef));
@@ -10818,12 +10830,16 @@ mod tests {
     #[test]
     fn theme_options_followed_file_uses_its_id_and_reload_keeps_saved_entries() {
         let mut h = crate::scenario::Harness::new();
+        let default_theme_options = control(&mut h.app, &json!({})).unwrap()["theme_option_values"].clone();
+        if !crate::edition::SOLIDCAT {
+            assert_eq!(default_theme_options, json!({"accent": 0.0}));
+        }
         let path = h.dir.join("follow-options.json");
         let mut file = option_theme_file("Follow Options");
         file["base"] = json!("light");
         std::fs::write(&path, file.to_string()).unwrap();
         let out = control(&mut h.app, &json!({"theme_follow":path, "theme_options":{"file-follow-options":{"enabled":true,"amount":8}}})).unwrap();
-        assert_eq!(out["theme"], "dark");
+        assert_eq!(out["theme"], crate::edition::DEFAULT_THEME);
         assert_eq!(out["theme_option_values"]["enabled"], true);
         h.frames(2);
         assert_eq!(Tokens::get().panel, egui::Color32::from_rgb(0xab, 0xcd, 0xef));
@@ -10854,11 +10870,11 @@ mod tests {
         assert_eq!(out["theme_option_values"]["enabled"], true);
         let out = control(&mut h.app, &json!({"theme_follow":""})).unwrap();
         assert_eq!(out["dark"], true);
-        assert!(active_theme_file(&h.app).is_none());
+        assert_eq!(active_theme_file(&h.app).map(|f| f.id.as_str()), crate::edition::SOLIDCAT.then_some(crate::edition::DEFAULT_THEME));
         h.frames(2);
-        assert_eq!(Tokens::get().panel, Tokens::dark().panel);
+        assert_eq!(Tokens::get().panel, default_theme_tokens().panel);
         let out = control(&mut h.app, &json!({"theme_follow":path})).unwrap();
-        assert_eq!(out["theme_option_values"], json!({"accent": 0.0}), "stopping clears the last good file");
+        assert_eq!(out["theme_option_values"], default_theme_options, "stopping clears the last good file");
         control(&mut h.app, &json!({"theme_follow":""})).unwrap();
         std::fs::write(&path, file.to_string()).unwrap();
         follow_theme_file_for_run(&mut h.app, path.to_str().unwrap()).unwrap();
@@ -12365,7 +12381,7 @@ mod tests {
     #[test]
     fn unapplied_changes_are_not_saved_while_the_dialog_is_open() {
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
-        assert_eq!(saved_prefs(&app)["preferences"]["theme"], "dark");
+        assert_eq!(saved_prefs(&app)["preferences"]["theme"], crate::edition::DEFAULT_THEME);
         assert_eq!(saved_prefs(&app)["preferences"]["sketch_tab_always"], false);
         // Open the dialog: the snapshot is taken as `show` and the control channel take it.
         app.prefs_window.shell.open = true;
@@ -12375,7 +12391,7 @@ mod tests {
         assert_eq!(app.preferences.theme, "light", "the live app has the change");
         assert!(!app.ui.dark);
         let held = saved_prefs(&app);
-        assert_eq!(held["preferences"]["theme"], "dark", "a change that was not applied must not be saved");
+        assert_eq!(held["preferences"]["theme"], crate::edition::DEFAULT_THEME, "a change that was not applied must not be saved");
         assert_eq!(held["preferences"]["sketch_tab_always"], false);
         assert_eq!(held["dark"], true, "the Light tile's dark flag is not saved either");
         // Apply makes the change the baseline: from now on it is saved.
@@ -14600,7 +14616,12 @@ mod tests {
         app.keymap.custom.insert("solid.extrude".into(), vec!["Shift+E".into()]);
         let v = control(&mut app, &json!({"button": "cancel"})).unwrap();
         assert_eq!(v["dialog"], serde_json::Value::Null);
-        assert!(app.ui.dark && app.preferences.theme == "dark" && app.preferences.ui_scale == 1.0 && app.preferences.zoom_to_cursor);
+        assert!(
+            app.ui.dark
+                && app.preferences.theme == crate::edition::DEFAULT_THEME
+                && app.preferences.ui_scale == 1.0
+                && app.preferences.zoom_to_cursor
+        );
         assert!(app.keymap.custom.is_empty(), "a rebinding made while the dialog was open is undone too");
 
         control(&mut app, &json!({"open": "Navigation", "nav": "alias", "look_at_anim": false})).unwrap();

@@ -415,7 +415,11 @@ fn onyx_defaults_offer_broad_subtle_blur_and_independent_material_choices() {
     assert_eq!(file.base, Base::Dark);
     assert!(!file.needs_newer());
     assert_eq!(file.options.len(), 7, "six controls plus the Fade child");
-    assert_eq!(builtin().last().map(|theme| theme.id.as_str()), Some("onyx"), "existing picker order is retained");
+    assert_eq!(
+        builtin().iter().rev().take(3).map(|theme| theme.id.as_str()).collect::<Vec<_>>(),
+        ["solidcat-dark", "solidcat", "onyx"],
+        "the cat pair follows the existing picker order in every edition"
+    );
     let (values, notices) = effective_values(file, &BTreeMap::new());
     assert!(notices.is_empty());
     assert_eq!(values["opacity"], OptionValue::Num(80.0));
