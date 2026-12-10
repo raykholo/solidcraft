@@ -39,7 +39,7 @@ fn candidates(devices: JsValue) -> Vec<Candidate> {
 
 fn remember(window: &web_sys::Window, candidate: &Candidate) {
     if let Ok(Some(storage)) = window.local_storage() {
-        let _ = storage.set_item(STORAGE, &candidate.descriptor);
+        let _ = storage.set_item(&storage_key(), &candidate.descriptor);
     }
 }
 
@@ -329,7 +329,7 @@ pub fn install(app: &mut solidcraft_ui_egui::SolveApp, window: &web_sys::Window,
     app.pen_detector.restore(rx);
     let (window, ctx) = (window.clone(), ctx.clone());
     wasm_bindgen_futures::spawn_local(async move {
-        let saved = window.local_storage().ok().flatten().and_then(|s| s.get_item(STORAGE).ok().flatten());
+        let saved = window.local_storage().ok().flatten().and_then(|s| s.get_item(&storage_key()).ok().flatten());
         if let Ok(promise) = call(&hid, "getDevices")
             && let Ok(devices) = JsFuture::from(promise).await
         {
@@ -349,4 +349,8 @@ pub fn install(app: &mut solidcraft_ui_egui::SolveApp, window: &web_sys::Window,
         let _ = tx.send(Reply::Ready);
         ctx.request_repaint();
     });
+}
+
+fn storage_key() -> String {
+    if solidcraft_ui_egui::edition::SOLIDCAT { crate::channel::key(STORAGE) } else { STORAGE.into() }
 }

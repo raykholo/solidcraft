@@ -199,7 +199,7 @@ macro_rules! unpaged_preferences {
             /// Share anonymous usage statistics (docs/privacy.md, `usage_stats`): on unless the person,
             /// the environment or the organization turns them off. A build without the `usage-stats`
             /// feature keeps the value and does nothing with it.
-            usage_statistics: bool = true;
+            usage_statistics: bool = !crate::edition::SOLIDCAT;
             /// A small dot at every vertex wherever edges are drawn (#7834). Off by default: the viewport
             /// draws edges only, as it always has.
             vertex_markers: bool = false;
