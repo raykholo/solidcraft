@@ -121,6 +121,7 @@ pictures or state grid, as before). Each entry of `shaders`:
 | `animated` | no | `true`: redrawn about 30 times a second while shown (10 behind another window), with `sc.time` running. `false` (the default): drawn again only when the view turns or resizes or the theme changes; `sc.time` is 0. Active overlays still refresh for pointer input. |
 | `settings` | no | 0.2: up to 4 sliders on the plugin's card, `{"id", "name", "min", "max", "default"}`; the shader reads their values, in order, as `sc.settings.x` to `.w`. |
 | `sprites` | overlays only | Required for overlays: 1 to 4 boxes. Refused on other kinds. |
+| `idle_turn` | overlays only | `true` asks the host to turn the view while nobody is at the app, from the overlay's `fn idle_turn() -> f32` (see "Turning the view while idle"). Default `false`; refused on other kinds. |
 | `state` | no | Backgrounds (0.2) and overlays (0.3): `{"width": w, "height": h}`, 1 to 1024 texels a side: a grid the shader keeps from frame to frame. Needs `animated: true`, and then a `fn state` (below). |
 
 A plugin declares at most 8 shaders. A plugin with shaders and no `runtime` is fine.
@@ -475,6 +476,48 @@ Only one overlay is on at a time. The `overlay_shader` preference is
 Turning the plugin off or removing it stops its overlay. With none chosen,
 nothing runs: no overlay pass and no pointer read for an overlay.
 
+### Turning the view while idle
+
+An overlay may ask for the view to turn slowly while nobody is using the app, so that, for
+example, a character can bat the view gizmo and set the view spinning. Set `"idle_turn": true` on
+the overlay's manifest entry and define one more function:
+
+```wgsl
+fn idle_turn() -> f32  // degrees per second about the view's vertical axis; 0 for none
+```
+
+The function is required when the manifest asks (the plugin is refused without it) and is never
+called when it does not. It is read back a frame late with the placement, the same way: the
+answer comes from the last `place` frame, and is not part of the sprite check. It may read any
+host value, including `sc.activity` and `sc.time`. It has the same loop and call budget as
+`place`.
+
+The host turns the view only while all of these hold:
+
+- the person has switched on **Let it turn the view when I'm away** under the overlay's switch in
+  **Preferences > Plugins** (`overlay_idle_turn`, off by default; the switch is shown only for an
+  overlay that asks, once that overlay is on);
+- the overlay's manifest asked with `"idle_turn": true`;
+- nothing has been pressed, moved, scrolled or touched in the app for 5 minutes;
+- the window is in front;
+- no tool, command, dialog or menu is open;
+- reduced motion is off;
+- `idle_turn()` answered something other than 0.
+
+The speed is clamped to 30 degrees per second (either direction; a non-finite answer counts as
+0), and the turn stops by itself after 720 degrees, two full turns. The host turns the camera
+about the view's vertical axis through its orbit centre, through the one camera path
+(`navigation::handle`), as an orbit with the pointer would. The plugin never moves the camera.
+
+When a turn begins the host saves the exact camera: position, target, up direction, projection and
+zoom. On the first input of any kind, which includes a pointer move, a button, the wheel, a key,
+text and a touch, it puts that camera back bit for bit, before it handles the input as usual.
+A command run from anywhere (a script, the agent, the control channel) puts the camera back first
+too, so renders, exports and prints never see a turned view; nothing renders while the view is idle.
+If something that allowed the turn stops holding (the window loses focus, a menu opens), the view is
+put back at once and may turn again when it holds again. The turn never enters undo, never
+marks the design changed and never changes a saved or named view.
+
 ### Worked example: pointer dot
 
 [`plugin-examples/pointer-dot/`](plugin-examples/pointer-dot/) contains two files.
@@ -509,7 +552,7 @@ No animation clock or state grid is needed: active overlays refresh for pointer 
 
 ## Versions
 
-`shaders@0.3` adds view overlays and their click counts. Overlays and backgrounds receive pointer and activity inputs, overlays also the edges of the host's panels, bars, menus and gizmo; every kind receives reduced motion.
+`shaders@0.3` adds view overlays, their click counts and the optional idle view turn. Overlays and backgrounds receive pointer and activity inputs, overlays also the edges of the host's panels, bars, menus and gizmo; every kind receives reduced motion.
 Earlier 0.1 and 0.2 packages keep their existing uniform layout and behaviour. Hosts without
 0.3 refuse these packages with the existing unsupported-capability message.
 

@@ -149,6 +149,9 @@ pub(crate) struct OverlayInput {
     pub(crate) clicks: u32,
     /// Whether the click target has been following the pointer.
     pub(crate) riding: Riding,
+    /// The overlay's last answer to `idle_turn`, in degrees a second (0: none, or not asked for),
+    /// read back a frame late like the placement (`crate::idle_turn`).
+    pub(crate) idle_turn: f32,
 }
 
 /// How long a click target must have followed the pointer, in seconds.
@@ -284,6 +287,8 @@ pub(crate) struct State {
     pub(crate) overlay_input: OverlayInput,
     /// The chosen view overlay, loading or drawn (`crate::plugin_overlay`).
     pub(crate) overlay: crate::plugin_overlay::State,
+    /// The view turning while nobody is at the app (`crate::idle_turn`).
+    pub(crate) idle_turn: crate::idle_turn::IdleTurn,
     loading: Option<(String, Pending)>,
     active: Option<Active>,
     /// The key that failed, so it is not tried again every frame; a new choice clears it.
