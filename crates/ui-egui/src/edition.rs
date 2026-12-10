@@ -11,6 +11,14 @@ pub const SOLIDCAT: bool = cfg!(feature = "solidcat");
 /// The app's name: the title bar's, the window title's, the start page's.
 pub const NAME: &str = if SOLIDCAT { "SolidCat" } else { "SolidCraft" };
 
+/// What a bug report's first line adds after "SolidCraft <version>": nothing for SolidCraft itself.
+pub const BUILD_NOTE: &str = if SOLIDCAT { " (SolidCat build)" } else { "" };
+
+/// The label of the About command and the About window's title.
+pub fn about_label() -> &'static str {
+    if SOLIDCAT { "About SolidCat" } else { solidcraft_ui_text::tr_label("About SolidCraft") }
+}
+
 /// The `theme` preference's default: a theme file's id, or `dark`.
 pub const DEFAULT_THEME: &str = if SOLIDCAT { "solidcat-dark" } else { "dark" };
 /// The theme used when the operating system is light.
@@ -33,6 +41,8 @@ mod tests {
     #[test]
     fn solidcat_is_named_solidcat_and_says_what_it_is() {
         assert_eq!(NAME, "SolidCat");
+        assert_eq!(about_label(), "About SolidCat");
+        assert_eq!(BUILD_NOTE, " (SolidCat build)");
         assert_eq!(
             about_line("0.59.0").as_deref(),
             Some("SolidCat is SolidCraft with a cat: a build of SolidCraft 0.59.0 with our cat navigator and theme.")
@@ -43,6 +53,7 @@ mod tests {
     #[test]
     fn solidcraft_is_named_solidcraft_and_adds_no_line() {
         assert_eq!(NAME, "SolidCraft");
+        assert_eq!((about_label(), BUILD_NOTE), ("About SolidCraft", ""));
         assert_eq!(about_line("0.59.0"), None);
         assert_eq!((DEFAULT_THEME, DEFAULT_THEME_DAY, DEFAULT_THEME_NIGHT), ("dark", "light", "dark"));
     }
