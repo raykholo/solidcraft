@@ -218,6 +218,16 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         ui_kit::settings_section(ui, "cat", tr!(app, "cat.prefs.group"), |ui| {
             let helper = setting::cat_helper(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.helper_help"));
             crate::scenario::publish_target("prefs:cat_helper", helper.rect);
+            let stretch = setting::cat_stretch_after_saving(app, ui);
+            crate::scenario::publish_target("prefs:cat_stretch_after_saving", stretch.rect);
+            let refused = setting::cat_react_when_refused(app, ui);
+            crate::scenario::publish_target("prefs:cat_react_when_refused", refused.rect);
+            let turn = setting::cat_watch_view_turn(app, ui);
+            crate::scenario::publish_target("prefs:cat_watch_view_turn", turn.rect);
+            let paws = setting::cat_paw_prints(app, ui);
+            crate::scenario::publish_target("prefs:cat_paw_prints", paws.rect);
+            let naps = setting::cat_night_naps(app, ui);
+            crate::scenario::publish_target("prefs:cat_night_naps", naps.rect);
         });
         ui_kit::settings_section(ui, "community", tr!(app, "prefs.community"), |ui| {
             let locked = app.policy.locks("show_donate_button");
