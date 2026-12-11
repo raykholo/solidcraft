@@ -1636,7 +1636,7 @@ fn bookend_cat(p: &egui::Painter, marker: egui::Rect) {
     for points in [[at(0.0, 0.30), at(0.06, 0.12), at(0.17, 0.30)], [at(0.25, 0.33), at(0.29, 0.12), at(0.37, 0.33)]] {
         p.add(egui::Shape::convex_polygon(points.to_vec(), fill, egui::Stroke::NONE));
     }
-    let eye = if t.dark { t.timeline } else { t.text };
+    let eye = if solidcraft_theme::is_dark() { t.timeline } else { t.text };
     p.circle_filled(at(0.29, 0.43), h * 0.035, eye);
 }
 
