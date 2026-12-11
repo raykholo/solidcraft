@@ -128,7 +128,8 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
     if (mode == 10.0 && b.y == mode && age > 8.0+6.0*jump.z) {
         if (visit > 30.0) { mode = 3.0; } else { mode = select(2.0,11.0,r < 0.5); }
     }
-    if (night_nap() && (mode == 2.0 || mode == 10.0) && visit > 10.0) { mode = 3.0; }
+    // A night nap waits for the pointer to rest: a moving pointer keeps the cat up.
+    if (night_nap() && (mode == 2.0 || mode == 10.0) && visit > 10.0 && quiet >= 4.0) { mode = 3.0; }
     // One optional play per visit, early on, only within the bottom strip.
     if (energy > 0.0 && (mode == 1.0 || mode == 2.0) && visit < 14.0 && quiet > 1.0 && abs(pointer.y-(cat_y()+s.y*0.5)) < s.y*0.5) {
         let aim = pointer.x-select(-1.0,1.0,pointer.x >= x)*(s.x*0.5+12.0);

@@ -30,6 +30,9 @@ macro_rules! general_preferences {
             cat_helper: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.helper");
             /// Purrcy has said hello on this computer before, so she waits for a quiet spell from now on.
             cat_helper_greeted: bool = false, 0;
+            /// SolidCat moved a saved calm cat to playful once, when playful became its default; a
+            /// choice made after that stays.
+            cat_energy_playful_moved: bool = false, 0;
             /// SolidCat: the overlay cat sleeps at night (the local hour). The cat's behaviours are
             /// bits of the host signal's slot 14 ([`crate::cat_signals`]).
             cat_night_naps: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.night_naps");
