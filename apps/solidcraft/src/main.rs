@@ -2512,6 +2512,8 @@ fn main() -> eframe::Result {
         app.graphics_fallback = fallback_note.clone();
         let stored_ui = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(k)));
         restore_preferences(&mut app, stored_ui.as_deref(), graphics().as_ref(), safe_mode);
+        #[cfg(feature = "solidcat")]
+        solidcraft_ui_egui::home::open_first_design(&mut app, stored_ui.is_none() && !safe_mode);
         // Plugin approvals live in the plugins folder's grant store, shared with the command
         // line and headless MCP; safe mode keeps to its own empty preferences.
         if !safe_mode {
