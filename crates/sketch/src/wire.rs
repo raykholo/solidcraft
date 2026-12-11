@@ -546,6 +546,7 @@ impl Sketch {
 
     /// Add a drawn curve without changing the coordinate meaning supplied by its author.
     pub fn add_drawn_wire_in(&mut self, fit: &[Vec3], space: WireSpace) -> Result<String> {
+        eprintln!("DIAG29544 create fit={} wires_before={}", fit.len(), self.wires.len());
         let pts = drawn_polyline(fit)?;
         self.wire_budget(None, 1, pts.len() + fit.len())?;
         let id = self.fresh(if fit.len() == 1 { "q" } else { "w" })?;

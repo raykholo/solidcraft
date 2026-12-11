@@ -669,6 +669,25 @@ fn lift_point(s: &mut Session, p: &Value, cmd: &str, point: &str) -> Result<Valu
         if let Some(c) = sk.curves.iter().find(|c| matches!(c.kind, CurveKind::Arc { c: o, .. } if group.contains(&o))) {
             return Err(bad(cmd, format!("`{point}` is the centre of arc `{}`; move the arc to take it off the sketch plane", c.id)));
         }
+        eprintln!(
+            "DIAG29544 lift through={} planar_constraints={} wire_constraints={}",
+            through.len(),
+            sk.constraints.len(),
+            sk.wire_constraints.len()
+        );
+        for &ci in &through {
+            if let Some(c) = sk.curves.get(ci) {
+                if let CurveKind::Spline { pts, handles, .. } = &c.kind {
+                    eprintln!(
+                        "DIAG29544 spline={} fit={} handles={} guides={}",
+                        c.id,
+                        pts.len(),
+                        handles.len(),
+                        sk.curves.iter().filter(|g| g.spline_handle_of.as_deref() == Some(c.id.as_str())).count()
+                    );
+                }
+            }
+        }
         let mut fits = Vec::new();
         let mut k = 0;
         for (n, &ci) in through.iter().enumerate() {
@@ -702,6 +721,13 @@ fn lift_point(s: &mut Session, p: &Value, cmd: &str, point: &str) -> Result<Valu
         for (lifted, fit) in &fits {
             made.push(lifted.add(sk, fit)?);
         }
+        eprintln!(
+            "DIAG29544 converted wires={} planar_constraints={} wire_constraints={} remaining_guides={}",
+            made.len(),
+            sk.constraints.len(),
+            sk.wire_constraints.len(),
+            sk.curves.iter().filter(|c| c.spline_handle_of.is_some()).count()
+        );
         // Joined where they meet, as drawn curves are, then moved as `wire` and `index` would be:
         // the sketch's 3D constraints follow (#10608).
         join_in(sk, doc, id, &made)?;
