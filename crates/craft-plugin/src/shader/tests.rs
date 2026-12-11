@@ -13,6 +13,8 @@ fn background(textures: &[&str]) -> Shader {
         blur: None,
         sprites: None,
         atlas: None,
+        palette: false,
+        mask: None,
         idle_turn: false,
         depth: false,
         state: None,
@@ -1194,4 +1196,31 @@ fn unsaved_inputs_are_overlay_only_and_use_the_frame_padding() {
     }
     let bytes = FrameValues { unsaved: 0, ..frame }.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
     assert_eq!(&bytes[184..192], &[0; 8]);
+}
+
+#[test]
+fn coat_palette_and_mask_are_opt_in() {
+    let plain = compile(&overlay_shader(), PLACE_SAMPLE).unwrap();
+    assert!(!plain.wgsl.contains("sc_coat_palette"));
+    assert!(!plain.wgsl.contains("sc_mask:"));
+    let shader = Shader { palette: true, mask: Some("mask.png".into()), atlas: Some("atlas.png".into()), ..overlay_shader() };
+    let source = PLACE_SAMPLE.replace(
+        "return sc_atlas_sample",
+        "let mask = sc_mask_load(vec4<f32>(0.0, 0.0, 1.0, 1.0), px.uv); let colour = sc_palette(mask.x); return sc_atlas_sample",
+    );
+    let compiled = compile_placed(&shader, &source, PlacePath::Render).unwrap();
+    assert!(compiled.wgsl.contains("@binding(12)"));
+    assert!(compiled.wgsl.contains("@binding(13)"));
+    webgl(&compiled, &[(naga::ShaderStage::Vertex, "sc_vertex"), (naga::ShaderStage::Fragment, "sc_fragment")]);
+    assert!(validate(&[Shader { atlas: None, ..shader }]).unwrap_err().to_string().contains("mask"));
+}
+
+#[test]
+fn synthetic_mask_matches_atlas() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(2, 1, image::Rgba([1, 2, 128, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let (size, bytes) = decode_mask(png.get_ref(), [2, 1], 8192).unwrap();
+    assert_eq!(size, [2, 1]);
+    assert_eq!(&bytes[..4], &[1, 2, 128, 255]);
+    assert!(decode_mask(png.get_ref(), [1, 1], 8192).unwrap_err().contains("mask"));
 }

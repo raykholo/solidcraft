@@ -1,0 +1,117 @@
+//! Coat selection and the CPU preview. Validation is shared with the headless CLI.
+pub use solidcraft_engine::plugin::cat_coat::Coat;
+
+pub(crate) fn selected(prefs: &crate::prefs::Prefs, plugin: &str) -> (Coat, Option<String>) {
+    if plugin != "cat-chases-mouse" {
+        return (Coat::default(), None);
+    }
+    match Coat::selected(&prefs.cat_coat, &prefs.cat_coat_json) {
+        Ok(coat) => (coat, None),
+        Err(reason) => (Coat::default(), Some(reason)),
+    }
+}
+
+#[cfg(feature = "cat")]
+pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
+    let error_id = egui::Id::new("cat_coat_error");
+    let mut choose = false;
+    ui.label(tr!(app, "cat.coat.label"));
+    let key = match app.preferences.cat_coat.as_str() {
+        "tabby" => "cat.coat.tabby",
+        "tuxedo" => "cat.coat.tuxedo",
+        "calico" => "cat.coat.calico",
+        "file" => "cat.coat.file",
+        _ => "cat.coat.default",
+    };
+    let label = app.tr(key).to_owned();
+    egui::ComboBox::from_id_salt("cat_coat").selected_text(label).show_ui(ui, |ui| {
+        for (id, key) in [("default", "cat.coat.default"), ("tabby", "cat.coat.tabby"), ("tuxedo", "cat.coat.tuxedo"), ("calico", "cat.coat.calico")]
+        {
+            let label = app.tr(key).to_owned();
+            ui.selectable_value(&mut app.preferences.cat_coat, id.into(), label);
+        }
+        if ui.button(tr!(app, "cat.coat.file")).clicked() {
+            choose = true;
+        }
+    });
+    if choose {
+        let ctx = ui.ctx().clone();
+        app.pick_file(tr!("cat.coat.label"), &["json"], move |app, path| {
+            let Some(path) = path else { return };
+            let result = solidcraft_engine::io::vfs::read(&path, 8192)
+                .map_err(|e| format!("coat: {}", e.to_string().replace(['\n', '\r'], " ")))
+                .and_then(|bytes| {
+                    let text = String::from_utf8(bytes).map_err(|_| "coat: expected UTF-8".to_owned())?;
+                    Coat::parse(&text)?;
+                    Ok(text)
+                });
+            let error = match result {
+                Ok(text) => {
+                    app.preferences.cat_coat = "file".into();
+                    app.preferences.cat_coat_json = text;
+                    None
+                }
+                Err(e) => Some(e),
+            };
+            ctx.data_mut(|d| d.insert_temp(error_id, error));
+        });
+    }
+    let error = ui.ctx().data(|d| d.get_temp::<Option<String>>(error_id)).flatten().or_else(|| selected(&app.preferences, "cat-chases-mouse").1);
+    if let Some(reason) = error {
+        ui.label(tr!(app, "cat.coat.error", reason = reason.as_str()));
+    }
+    ui.hyperlink_to(tr!(app, "cat.coat.make"), "https://raw.githubusercontent.com/raykholo/sc-cat/main/docs/your-own-cat.md");
+    // No mask is vendored yet: show the sitting atlas cell unchanged, as coat() does
+    // when sc_palette(14).y == 1. The mask encoding belongs to sc-cat.
+    let texture_id = egui::Id::new("cat_coat_preview");
+    let mut texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(texture_id));
+    if texture.is_none() {
+        if let Ok((size, rgba)) = solidcraft_engine::plugin::shader::decode_atlas(include_bytes!("../../../vendor/solidcat/dist/pkg/cat-atlas.png")) {
+            let width = size[0] as usize;
+            let mut pixels: Vec<u8> = Vec::new();
+            // sit starts at cell 44, column 4, row 5 (255 x 165 cells).
+            for y in 825..990 {
+                if let Some(row) = rgba.get((y * width + 1020) * 4..(y * width + 1275) * 4) {
+                    pixels.extend_from_slice(&coat(row));
+                }
+            }
+            if pixels.len() == 255 * 165 * 4 {
+                texture = Some(ui.ctx().load_texture(
+                    "cat_coat_preview",
+                    egui::ColorImage::from_rgba_unmultiplied([255, 165], &pixels),
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+        }
+        if let Some(t) = &texture {
+            ui.ctx().data_mut(|d| d.insert_temp(texture_id, t.clone()));
+        }
+    }
+    if let Some(t) = texture {
+        ui.image((t.id(), egui::vec2(170., 110.)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn preference_palette() {
+        let mut p = crate::prefs::Prefs::default();
+        assert_eq!(selected(&p, "cat-chases-mouse").0.palette(), Coat::default().palette());
+        p.cat_coat = "tuxedo".into();
+        assert_eq!(selected(&p, "cat-chases-mouse").0.palette(), Coat::selected("tuxedo", "").unwrap().palette());
+        p.cat_coat = "file".into();
+        p.cat_coat_json = "broken".into();
+        let (coat, reason) = selected(&p, "cat-chases-mouse");
+        assert_eq!(coat.palette(), Coat::default().palette());
+        assert!(reason.is_some());
+    }
+}
+
+/// CPU counterpart of WGSL `coat(colour, cell, uv)` when no mask is available:
+/// preserve every atlas channel. The region/marking encoding is supplied by sc-cat.
+#[cfg(feature = "cat")]
+fn coat(row: &[u8]) -> Vec<u8> {
+    row.to_vec()
+}
