@@ -65,8 +65,8 @@ fn roam_start(x: f32, aim: vec2<f32>) -> Act {
         let e = sc_edge(i); let b = e.rect;
         if (e.kind == 1u && b.y < v.y*0.25) { roof = max(roof,b.y+b.w); }
         if (e.kind != 0u || b.z < cat_size().x || b.y < GROUND*k || b.y >= gy || b.y+b.w < cat_y()) { continue; }
-        let target = vec2<f32>(clamp(aim.x,b.x+cat_size().x*0.5,b.x+b.z-cat_size().x*0.5),b.y);
-        let d = distance(target,aim);
+        let goal_x = vec2<f32>(clamp(aim.x,b.x+cat_size().x*0.5,b.x+b.z-cat_size().x*0.5),b.y);
+        let d = distance(goal_x,aim);
         if (d < best) { best = d; r = b; }
     }
     var view_wall = 0.0;
@@ -154,8 +154,8 @@ fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
             let pointer = sc.pointer/max(sc.scale,0.01);
             let old = textureLoad(sc_state_prev,vec2<i32>(2,0),0);
             let moving = length(pointer-old.xy*view) > 0.25;
-            let target = clamp(pointer.x,r.x+half,r.x+r.z-half);
-            if (moving && abs(target-pos.x) > 2.0) { ac = act_ph(ac,3.0); }
+            let goal_x = clamp(pointer.x,r.x+half,r.x+r.z-half);
+            if (moving && abs(goal_x-pos.x) > 2.0) { ac = act_ph(ac,3.0); }
             else if (energy == 0.0 || (moving && (pointer.y > topy+cat_size().y || pointer.x < r.x || pointer.x > r.x+r.z))) { ac = act_ph(ac,5.0); }
             else if (t > 18.0/max(energy,0.25)) {
                 ac = act_ph(ac,3.0);
