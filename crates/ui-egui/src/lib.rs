@@ -365,7 +365,7 @@ mod plugin_events;
 mod plugin_images;
 pub mod plugin_install;
 pub(crate) mod plugin_menu;
-#[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
 pub(crate) mod plugin_overlay;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_panels;
@@ -373,7 +373,7 @@ pub(crate) mod plugin_run_failures;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_screen_shader;
 pub(crate) mod plugin_screens;
-#[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
 pub(crate) mod plugin_shaders;
 mod plugin_slots;
 pub(crate) mod plugin_themes;
@@ -1271,7 +1271,7 @@ pub struct SolveApp {
     /// Running live plugin screens (`screen@0.1`) and where their faces are.
     pub(crate) plugin_screens: plugin_screens::State,
     /// The view background a plugin draws (`shaders@0.1`), when one is chosen.
-    #[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
     pub(crate) plugin_shaders: plugin_shaders::State,
     /// The ribbon and panel tint a plugin gives (`shaders@0.2`), when one is chosen.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1718,7 +1718,7 @@ impl SolveApp {
             insert_design_keeps_components: false,
             plugin_menu: Default::default(),
             plugin_screens: Default::default(),
-            #[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
+            #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
             plugin_shaders: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plugin_tint: Default::default(),
@@ -1953,7 +1953,7 @@ impl SolveApp {
         if safe_graphics::blur(self) {
             self.blur.install(rs, built.blur);
         }
-        #[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
         self.plugin_shaders.install(rs);
         #[cfg(not(target_arch = "wasm32"))]
         self.plugin_tint.install(rs);
