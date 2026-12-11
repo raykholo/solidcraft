@@ -346,6 +346,28 @@ pub(crate) fn locate_projected_edge(b: &ModelBody, name: &str, near: Vec3) -> Re
 /// As [`locate_projected_edge`], retaining the saved source body's name when Project searches
 /// surviving bodies after a join. Align ordinals alone never identify which aligned body was picked.
 pub(crate) fn locate_projected_edge_from(b: &ModelBody, saved_body: &str, name: &str, near: Vec3) -> Result<EdgeHit, String> {
+    if name.contains("F16:blend(") {
+        let faces = naming::names(b);
+        let edges = naming::edge_name_index(b);
+        let read = WantedEdge::read(strip_edge_number(name));
+        let mesh = b.mesh();
+        let result = locate_edge(b, name, near);
+        eprintln!("DIAG25445 lookup name={name} near={near:?} reach={} primary={result:?}", pick_reach(b));
+        let record = crate::kernel::brep_record(&b.body).ok();
+        for (i, fs) in mesh.edge_faces.iter().enumerate() {
+            let [a, c] = fs.as_slice() else { continue };
+            let level = read.matches(&faces, *a as usize, *c as usize);
+            let distance = solidcraft_kernel::edge_distance(&b.body, i, near).ok().flatten();
+            if level.is_some() || distance.is_some_and(|d| d <= pick_reach(b)) {
+                eprintln!(
+                    "DIAG25445 lookup_candidate index={i} level={level:?} distance={distance:?} name={:?} face_names={:?} record={:?}",
+                    edges.names.get(i),
+                    (faces.faces.get(*a as usize), faces.faces.get(*c as usize)),
+                    record.as_ref().and_then(|r| r.edges.get(i))
+                );
+            }
+        }
+    }
     locate_edge(b, name, near).or_else(|miss| {
         recover_numbered_projected_edge(b, name, near)
             .or_else(|| recover_blend_numbered_edge(b, name, near))

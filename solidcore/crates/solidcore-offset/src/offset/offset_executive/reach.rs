@@ -3287,9 +3287,15 @@ pub fn local_extension_reach_across(
     // each face's exact class, proved once
     let mut classes: Vec<(FaceId, Option<Exact>)> = Vec::new();
     let mut class_of = |b: &Brep, face: Option<FaceId>| -> Result<Exact> {
-        let face = face.ok_or_else(uncertified)?;
+        let face = face.ok_or_else(|| {
+            eprintln!("DIAG25445 reach_refusal line={} face={own_face:?}", line!());
+            uncertified()
+        })?;
         if let Some((_, c)) = classes.iter().find(|(f, _)| *f == face) {
-            return c.clone().ok_or_else(uncertified);
+            return c.clone().ok_or_else(|| {
+                eprintln!("DIAG25445 reach_refusal line={} face={own_face:?}", line!());
+                uncertified()
+            });
         }
         let given = moved
             .iter()
@@ -3304,7 +3310,10 @@ pub fn local_extension_reach_across(
             },
         };
         classes.push((face, c.clone()));
-        c.ok_or_else(uncertified)
+        c.ok_or_else(|| {
+            eprintln!("DIAG25445 reach_refusal line={} face={own_face:?}", line!());
+            uncertified()
+        })
     };
     // A face with no neighbour (every edge a seam or a lamina edge) meets no other surface:
     // nothing is bounded for it, whatever its class, so it is decided before any bound is
@@ -3321,6 +3330,16 @@ pub fn local_extension_reach_across(
     if !met {
         return Ok(None);
     }
+    eprintln!(
+        "DIAG25445 reach_begin face={own_face:?} moved={:?} kept={:?}",
+        moved
+            .iter()
+            .map(|(f, s)| (*f, s.type_code()))
+            .collect::<Vec<_>>(),
+        kept.iter()
+            .map(|(f, s)| (*f, s.type_code()))
+            .collect::<Vec<_>>()
+    );
     let own_moved = is_moved(own_face);
     let mut found = LocalReach::default();
     // the balls the near-parallel pairs' decisions hold in, checked against the face's
@@ -3338,6 +3357,7 @@ pub fn local_extension_reach_across(
             };
             // (solidcraft#18252) a corner of a recess the move covers has no image
             let start = start.filter(|v| !bounds.covers_vertex(*v));
+            eprintln!("DIAG25445 reach_edge face={own_face:?} edge={e:?} vertex={start:?}");
             if let Some(vertex) = start {
                 let at = Corner {
                     vertex,
@@ -3380,7 +3400,10 @@ pub fn local_extension_reach_across(
             }
             let own = class_of(b, own_face)?;
             let hull = |f: &dyn Fn(Vec3) -> f64| -> Result<f64> {
-                edge_maximum(b, e, f, tolerance)?.ok_or_else(uncertified)
+                edge_maximum(b, e, f, tolerance)?.ok_or_else(|| {
+                    eprintln!("DIAG25445 reach_refusal line={} face={own_face:?}", line!());
+                    uncertified()
+                })
             };
             let pieces_to = |f: &dyn Fn((Dv, Dv), (Dv, Dv), Ivl) -> Result<PieceBound>,
                              slack: Slack,
@@ -3391,7 +3414,10 @@ pub fn local_extension_reach_across(
                 let found =
                     edge_interval_maximum_to(b, e, f, tolerance, slack, bounds, of, surfaces)?;
                 k.check_cancelled(LOCAL_OP)?;
-                found.ok_or_else(uncertified)
+                found.ok_or_else(|| {
+                    eprintln!("DIAG25445 reach_refusal line={} face={own_face:?}", line!());
+                    uncertified()
+                })
             };
             let pieces = |f: &dyn Fn((Dv, Dv), (Dv, Dv), Ivl) -> Result<PieceBound>,
                           bounds: &mut EdgeBounds,
@@ -3400,7 +3426,10 @@ pub fn local_extension_reach_across(
              -> Result<(f64, bool, bool)> {
                 let found = edge_interval_maximum(b, e, f, tolerance, bounds, of, surfaces)?;
                 k.check_cancelled(LOCAL_OP)?;
-                found.ok_or_else(uncertified)
+                found.ok_or_else(|| {
+                    eprintln!("DIAG25445 reach_refusal line={} face={own_face:?}", line!());
+                    uncertified()
+                })
             };
             // a moved net's move is bounded by the meetings on it, below
             let shift_of =
@@ -3417,7 +3446,10 @@ pub fn local_extension_reach_across(
                         }
                         Exact::Net(_) => Ok(None),
                         // a moved torus's move is not bounded here
-                        Exact::Torus(_) => Err(uncertified()),
+                        Exact::Torus(_) => {
+                            eprintln!("DIAG25445 reach_refusal line={} face={own_face:?}", line!());
+                            Err(uncertified())
+                        }
                     }
                 };
             let mut net_moved = false;
@@ -3433,7 +3465,10 @@ pub fn local_extension_reach_across(
                 // no meeting to bound (#22809: a drafted extrusion's closed side), but a lamina
                 // edge leaves the move unbounded
                 if net_moved && !seam {
-                    return Err(uncertified());
+                    return {
+                        eprintln!("DIAG25445 reach_refusal line={} face={own_face:?}", line!());
+                        Err(uncertified())
+                    };
                 }
                 continue;
             }
@@ -3444,6 +3479,13 @@ pub fn local_extension_reach_across(
                     None => net_moved = true,
                 }
             }
+            let class = |x: &Exact| match x {
+                Exact::Plane(_) => "plane",
+                Exact::Quadric(_) => "quadric",
+                Exact::Net(_) => "net",
+                Exact::Torus(_) => "torus",
+            };
+            eprintln!("DIAG25445 reach_pair face={own_face:?} other={other_face:?} edge={e:?} own={} other={} own_moved={own_moved} other_moved={other_moved}", class(&own), class(&other));
             let (reach, apart, crosses) = match (&own, &other) {
                 (&Exact::Plane(a), &Exact::Plane(c)) => {
                     match plane_pair(a, c, tangent_sine, tolerance) {
@@ -3543,7 +3585,10 @@ pub fn local_extension_reach_across(
                     pieces(&piece, bounds, pair, None)?
                 }
                 (Exact::Torus(_), _) | (_, Exact::Torus(_)) | (Exact::Net(_), Exact::Net(_)) => {
-                    return Err(uncertified())
+                    return {
+                        eprintln!("DIAG25445 reach_refusal line={} face={own_face:?}", line!());
+                        Err(uncertified())
+                    }
                 }
                 (&Exact::Plane(plane), Exact::Net(n)) | (Exact::Net(n), &Exact::Plane(plane)) => {
                     let guess = std::cell::Cell::new(None);
@@ -3678,7 +3723,10 @@ pub fn local_extension_reach_across(
         }
     }
     if !horizons.is_empty() {
-        let face = own_face.ok_or_else(uncertified)?;
+        let face = own_face.ok_or_else(|| {
+            eprintln!("DIAG25445 reach_refusal line={} face={own_face:?}", line!());
+            uncertified()
+        })?;
         let given: Vec<(FaceId, &Surface)> = moved.iter().chain(kept).copied().collect();
         let within = extension_within(k, b, face, &given, &found, tolerance)?;
         // a decision taken where the extension could leave its ball has no bound here
@@ -3686,7 +3734,10 @@ pub fn local_extension_reach_across(
             .iter()
             .all(|h| within.as_ref().is_some_and(|f| f(h.pivot) <= h.radius))
         {
-            return Err(uncertified());
+            return {
+                eprintln!("DIAG25445 reach_refusal line={} face={own_face:?}", line!());
+                Err(uncertified())
+            };
         }
     }
     Ok(Some(found))
@@ -4099,11 +4150,29 @@ fn corner(
         }
         others.push((f, c));
     }
+    eprintln!(
+        "DIAG25445 corner_classes vertex={:?} own={:?} own_class={:?} others={:?}",
+        at.vertex,
+        at.own,
+        std::mem::discriminant(&a),
+        others
+            .iter()
+            .map(|(f, c)| (*f, std::mem::discriminant(c)))
+            .collect::<Vec<_>>()
+    );
     // a torus is bounded only kept and beside one plane at an edge: moved, or one of three
     // surfaces at a corner, it has no bound here
     let torus_moved = |f: Option<FaceId>, c: &Exact| matches!(c, Exact::Torus(_)) && is_moved(f);
     if torus_moved(at.own, &a) || others.iter().any(|(f, c)| torus_moved(Some(*f), c)) {
-        return Err(refuse());
+        return {
+            eprintln!(
+                "DIAG25445 corner_refusal line={} vertex={:?} own={:?}",
+                line!(),
+                at.vertex,
+                at.own
+            );
+            Err(refuse())
+        };
     }
     // one face besides the own one (a seam's end, the own face on both sides of the seam):
     // no three surfaces meet here, only the two along the edges through the vertex, whose
@@ -4118,7 +4187,15 @@ fn corner(
         for (fd, d) in others.iter().skip(i + 1) {
             let three = [&a, c, d];
             if three.iter().any(|x| matches!(x, Exact::Torus(_))) {
-                return Err(refuse());
+                return {
+                    eprintln!(
+                        "DIAG25445 corner_refusal line={} vertex={:?} own={:?}",
+                        line!(),
+                        at.vertex,
+                        at.own
+                    );
+                    Err(refuse())
+                };
             }
             let planes: Vec<Tangent> = three
                 .iter()
@@ -4172,7 +4249,17 @@ fn corner(
                             None
                         }
                         CornerMeeting::Nowhere => None,
-                        CornerMeeting::Uncertified => return Err(refuse()),
+                        CornerMeeting::Uncertified => {
+                            return {
+                                eprintln!(
+                                    "DIAG25445 corner_refusal line={} vertex={:?} own={:?}",
+                                    line!(),
+                                    at.vertex,
+                                    at.own
+                                );
+                                Err(refuse())
+                            }
+                        }
                     }
                 }
                 (&[x, y], [], [n]) => {
@@ -4180,16 +4267,42 @@ fn corner(
                     match hit {
                         CornerMeeting::Within(reach) => Some(reach),
                         CornerMeeting::Nowhere => None,
-                        CornerMeeting::Uncertified => return Err(refuse()),
+                        CornerMeeting::Uncertified => {
+                            return {
+                                eprintln!(
+                                    "DIAG25445 corner_refusal line={} vertex={:?} own={:?}",
+                                    line!(),
+                                    at.vertex,
+                                    at.own
+                                );
+                                Err(refuse())
+                            }
+                        }
                     }
                 }
                 (&[x], [q], [n]) => {
                     let meeting = net::plane_quadric_and_net_meet(n, q, x.point, x.raw, p)?;
-                    Some(meeting.ok_or_else(refuse)?)
+                    Some(meeting.ok_or_else(|| {
+                        eprintln!(
+                            "DIAG25445 corner_refusal line={} vertex={:?} own={:?}",
+                            line!(),
+                            at.vertex,
+                            at.own
+                        );
+                        refuse()
+                    })?)
                 }
                 (&[x], [], [m, n]) => {
                     let meeting = net::plane_and_nets_meet(m, n, x.point, x.raw, p)?;
-                    Some(meeting.ok_or_else(refuse)?)
+                    Some(meeting.ok_or_else(|| {
+                        eprintln!(
+                            "DIAG25445 corner_refusal line={} vertex={:?} own={:?}",
+                            line!(),
+                            at.vertex,
+                            at.own
+                        );
+                        refuse()
+                    })?)
                 }
                 // two quadrics and a net: where the net crosses the quadrics' meeting; one
                 // quadric surface (a cylinder in pieces, each its own copy) or two parallel
@@ -4209,7 +4322,15 @@ fn corner(
                         }
                         None
                     } else {
-                        Some(net::quadrics_and_net_meet(n, a, c, p)?.ok_or_else(refuse)?)
+                        Some(net::quadrics_and_net_meet(n, a, c, p)?.ok_or_else(|| {
+                            eprintln!(
+                                "DIAG25445 corner_refusal line={} vertex={:?} own={:?}",
+                                line!(),
+                                at.vertex,
+                                at.own
+                            );
+                            refuse()
+                        })?)
                     }
                 }
                 // two or more quadrics: the kept straight edge's meeting, if any (its third
@@ -4219,7 +4340,17 @@ fn corner(
                     match kept_straight_edge_corner(b, at, p, is_moved, faces, three)? {
                         Some(CornerMeeting::Within(reach)) => Some(reach),
                         Some(CornerMeeting::Nowhere) => None,
-                        Some(CornerMeeting::Uncertified) => return Err(refuse()),
+                        Some(CornerMeeting::Uncertified) => {
+                            return {
+                                eprintln!(
+                                    "DIAG25445 corner_refusal line={} vertex={:?} own={:?}",
+                                    line!(),
+                                    at.vertex,
+                                    at.own
+                                );
+                                Err(refuse())
+                            }
+                        }
                         None => match (
                             planes.as_slice(),
                             quadrics.as_slice(),
@@ -4248,7 +4379,12 @@ fn corner(
                                         horizons.extend(near);
                                         None
                                     }
-                                    None => return Err(refuse()),
+                                    None => {
+                                        return {
+                                            eprintln!("DIAG25445 corner_refusal line={} vertex={:?} own={:?}", line!(), at.vertex, at.own);
+                                            Err(refuse())
+                                        }
+                                    }
                                 }
                             }
                             (&[plane], [a, c], _) => {
@@ -4280,7 +4416,12 @@ fn corner(
                                     match meeting {
                                         CornerMeeting::Within(reach) => Some(reach),
                                         CornerMeeting::Nowhere => None,
-                                        CornerMeeting::Uncertified => return Err(refuse()),
+                                        CornerMeeting::Uncertified => {
+                                            return {
+                                                eprintln!("DIAG25445 corner_refusal line={} vertex={:?} own={:?}", line!(), at.vertex, at.own);
+                                                Err(refuse())
+                                            }
+                                        }
                                     }
                                 } else {
                                     let section =
@@ -4292,16 +4433,36 @@ fn corner(
                                     let Some(meeting) = meeting else {
                                         let named =
                                             corner_refusal(b, at.vertex, faces, three, is_moved)?;
-                                        return Err(named.unwrap_or_else(refuse));
+                                        return Err(named.unwrap_or_else(|| { eprintln!("DIAG25445 corner_refusal line={} vertex={:?} own={:?}", line!(), at.vertex, at.own); refuse() }));
                                     };
                                     Some(meeting.distance.hi)
                                 }
                             }
-                            _ => return Err(refuse()),
+                            _ => {
+                                return {
+                                    eprintln!(
+                                        "DIAG25445 corner_refusal line={} vertex={:?} own={:?}",
+                                        line!(),
+                                        at.vertex,
+                                        at.own
+                                    );
+                                    Err(refuse())
+                                }
+                            }
                         },
                     }
                 }
-                _ => return Err(refuse()),
+                _ => {
+                    return {
+                        eprintln!(
+                            "DIAG25445 corner_refusal line={} vertex={:?} own={:?}",
+                            line!(),
+                            at.vertex,
+                            at.own
+                        );
+                        Err(refuse())
+                    }
+                }
             };
             if let Some(reach) = reach {
                 found.reach = found.reach.max(reach);
@@ -4316,7 +4477,15 @@ fn corner(
     }
     // a moved net at the vertex with no meeting found on it has no bounded move there
     for on in on_nets {
-        found.shift = found.shift.max(on.ok_or_else(refuse)?);
+        found.shift = found.shift.max(on.ok_or_else(|| {
+            eprintln!(
+                "DIAG25445 corner_refusal line={} vertex={:?} own={:?}",
+                line!(),
+                at.vertex,
+                at.own
+            );
+            refuse()
+        })?);
     }
     Ok(())
 }
