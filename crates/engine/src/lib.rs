@@ -5230,6 +5230,20 @@ impl Session {
         spec.allowed_for(self, params).map_err(|why| EngineError::Disabled(spec.id.to_string(), why))?;
         // The normal refresh below evaluates both suppression and a restored sketch marker.
         // A sketch edit can rebuild later features in place, so compare to when the sketch opened.
+        // History can restore features absent from the current model, or build rows skipped
+        // after the marker. Compare errors rather than only rows that previously built.
+        let failing_before = matches!(
+            spec.id,
+            "edit.undo"
+                | "edit.redo"
+                | "timeline.rollback"
+                | "timeline.roll_to"
+                | "timeline.roll_to_start"
+                | "timeline.roll_to_end"
+                | "timeline.step_back"
+                | "timeline.step_forward"
+        )
+        .then(|| self.model.results.iter().filter(|r| r.error.is_some()).map(|r| r.id).collect::<std::collections::BTreeSet<_>>());
         let working_before = match spec.id {
             "timeline.suppress" => Some(Arc::new(cmd::working_features(self))),
             "sketch.finish" if !self.sheet_sketching() => {
@@ -5567,6 +5581,9 @@ impl Session {
                     self.trim_undo_history();
                     self.redo.retain(|step| step.part != part);
                 }
+                let working_before = failing_before.map_or(working_before, |failed| {
+                    Some(Arc::new(self.model.results.iter().filter(|r| !failed.contains(&r.id)).map(|r| r.id).collect()))
+                });
                 if let Some(worked) = working_before.filter(|worked| !worked.is_empty()) {
                     let failing = cmd::newly_failing_features(self, &worked);
                     if !failing.is_empty() {

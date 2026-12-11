@@ -120,6 +120,9 @@ pub struct UndoResult {
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
+    /// Features that did not fail before this command and now fail, including newly active rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failing: Vec<FailingFeature>,
 }
 
 /// `edit.redo` takes no parameters: it does again the last step undone.
@@ -139,6 +142,9 @@ pub struct RedoResult {
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
+    /// Features that did not fail before this command and now fail, including newly active rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failing: Vec<FailingFeature>,
 }
 
 /// `edit.checkpoint` takes no parameters: it remembers the design, the active sketch and the
@@ -674,6 +680,9 @@ pub struct TimelineMarkerResult {
     /// In the warn parameter-check mode: what the call's parameters got wrong.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
+    /// Features that did not fail before this command and now fail, including newly active rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failing: Vec<FailingFeature>,
 }
 
 /// What would go with a feature if it were deleted, and which later features would fail
@@ -2082,6 +2091,68 @@ mod tests {
         let r = run("timeline.delete", json!({"feature": "A"}));
         assert!(r["failing"].as_array().is_some_and(|f| f.len() == 1 && f[0]["feature"] == "C" && f[0]["error"].is_string()), "{r}");
         matches(output_schema_for::<TimelineDeleteResult>(), "timeline.delete", &r);
+    }
+
+    fn history_failure_session() -> (Session, u64) {
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"name": "Base", "body_name": "Plate", "length": 10, "width": 10, "height": 10})).unwrap();
+        let cut = s
+            .execute(
+                "solid.box",
+                &json!({"name": "Pocket", "corner": [2, 2, 2], "length": 3, "width": 3, "height": 3,
+            "operation": "cut", "targets": "Plate"}),
+            )
+            .unwrap();
+        let id = cut["feature"].as_u64().unwrap();
+        assert!(s.model.result(id).unwrap().error.is_none());
+        (s, id)
+    }
+
+    fn assert_history_failure(s: &Session, id: u64, reply: &Value) {
+        let error = s.model.result(id).unwrap().error.as_ref().unwrap();
+        assert_eq!(reply["failing"], json!([{"feature": "Pocket", "error": error}]));
+    }
+
+    #[test]
+    fn history_undo_reports_newly_failing_features() {
+        let (mut s, id) = history_failure_session();
+        s.execute("timeline.suppress", &json!({"feature": "Base", "suppressed": true})).unwrap();
+        s.execute("timeline.suppress", &json!({"feature": "Base", "suppressed": false})).unwrap();
+        let reply = s.execute("edit.undo", &json!({})).unwrap();
+        assert_history_failure(&s, id, &reply);
+        matches(output_schema_for::<UndoResult>(), "edit.undo", &reply);
+        let repaired = s.execute("edit.redo", &json!({})).unwrap();
+        assert!(s.model.result(id).unwrap().error.is_none());
+        assert!(repaired.get("failing").is_none());
+    }
+
+    #[test]
+    fn history_redo_reports_newly_failing_features() {
+        let (mut s, id) = history_failure_session();
+        s.execute("timeline.suppress", &json!({"feature": "Base", "suppressed": true})).unwrap();
+        let repaired = s.execute("edit.undo", &json!({})).unwrap();
+        assert!(s.model.result(id).unwrap().error.is_none());
+        assert!(repaired.get("failing").is_none());
+        let reply = s.execute("edit.redo", &json!({})).unwrap();
+        assert_history_failure(&s, id, &reply);
+        matches(output_schema_for::<RedoResult>(), "edit.redo", &reply);
+    }
+
+    #[test]
+    fn history_marker_reports_newly_failing_features() {
+        for command in ["timeline.rollback", "timeline.roll_to_end", "timeline.roll_to", "timeline.step_forward"] {
+            let (mut s, id) = history_failure_session();
+            s.execute("timeline.rollback", &json!({"position": 1})).unwrap();
+            assert!(s.model.result(id).unwrap().skipped);
+            let suppressed = s.execute("timeline.suppress", &json!({"feature": "Base", "suppressed": true})).unwrap();
+            assert!(suppressed.get("failing").is_none());
+            let params = if matches!(command, "timeline.rollback" | "timeline.roll_to") { json!({"position": "end"}) } else { json!({}) };
+            let reply = s.execute(command, &params).unwrap();
+            assert_history_failure(&s, id, &reply);
+            matches(output_schema_for::<TimelineMarkerResult>(), command, &reply);
+            let again = s.execute(command, &params).unwrap();
+            assert!(again.get("failing").is_none(), "{command}: {again}");
+        }
     }
 
     #[test]
