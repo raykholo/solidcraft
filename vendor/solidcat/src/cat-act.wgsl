@@ -19,7 +19,6 @@ const A_RIDE = 2.0;
 const A_HOLE = 3.0;
 const A_IDLE = 4.0;
 const CELL_PT = vec2<f32>(170.0, 110.0);
-const GROUND = 104.0;
 const PI = 3.14159265;
 const GRID_W = 16u;
 const FLAG_RIDE = 1.0;     // this visit already had its ride
