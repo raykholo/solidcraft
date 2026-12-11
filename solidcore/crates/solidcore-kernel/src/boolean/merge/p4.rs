@@ -2884,6 +2884,10 @@ fn make_other_faces(
         } else {
             MadeFaceuse::default()
         };
+        if operation == BooleanOperation::Merge {
+            eprintln!("DIAG30078 made_other source_face={f:?} faceuse={fu1:?} region={original:?} made_faces={:?}", made.faces);
+        }
+        diag30078_accumulate("after_make_faceuse", operation, primary);
         if !preclassified.is_empty() && !all_opaque {
             copied_faces.extend(made.faces.iter().copied());
             let regions_after = bp::regions(primary, None)?.len();
@@ -3183,6 +3187,37 @@ fn delete_stale_caches(primary: &mut Brep) -> Result<()> {
 }
 
 // true means imprint-only or imprint/classify: preserve normal topology and exit.
+// Temporary read-only edge-use diagnostics for #30078.
+fn diag30078_accumulate(stage: &str, operation: BooleanOperation, b: &Brep) {
+    if operation != BooleanOperation::Merge {
+        return;
+    }
+    eprintln!("DIAG30078 accumulate={stage} faces={}", bp::num_faces(b));
+    if let Ok(edges) = bp::edges(b, None) {
+        for edge in edges {
+            if matches!(crate::topology::edge::is_manifold(b, edge), Ok(true)) {
+                continue;
+            }
+            let faces = crate::topology::edge::faces(b, edge, None);
+            let Ok(data) = b.edge(edge) else {
+                continue;
+            };
+            if data.edgeuses.len() <= 2 {
+                continue;
+            }
+            eprintln!("DIAG30078 accumulate={stage} edge={edge:?} faces={faces:?} uses={:?} interval={:?}", data.edgeuses, data.interval);
+            for &use_id in &data.edgeuses {
+                if let Ok(eu) = b.edgeuse(use_id) {
+                    eprintln!(
+                        "DIAG30078 use={use_id:?} owner={:?} orientation={:?} cw={:?} ccw={:?}",
+                        eu.owner, eu.orientation, eu.cw, eu.ccw
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn editing_stages(
     kernels: &mut BooleanKernels<'_>,
     primary: &mut Brep,
@@ -3219,6 +3254,8 @@ fn editing_stages(
             manifold,
             attributes,
         )?;
+        diag30078_accumulate("after_mark_common_primary", operation, primary);
+        diag30078_accumulate("after_mark_common_other", operation, other);
         if operation == BooleanOperation::Imprint || options.imprinting {
             return Ok(true);
         }
@@ -3305,6 +3342,14 @@ fn editing_stages(
         label_classification(state, intersector, faces, attributes)?;
         return Ok(true);
     }
+    if operation == BooleanOperation::Merge {
+        eprintln!(
+            "DIAG30078 classified keep={:?} delete={:?} other_keep={:?} other_delete={:?}",
+            faces.keep, faces.delete, faces.other_keep, faces.other_delete
+        );
+    }
+    diag30078_accumulate("after_classify_primary", operation, primary);
+    diag30078_accumulate("after_classify_other", operation, other);
     let mut keep_wires = Vec::new();
     if !options.cookie_cutter && operation != BooleanOperation::PartialMerge {
         intersector.process_wires(
@@ -3336,6 +3381,7 @@ fn editing_stages(
             faces,
         )?;
     }
+    diag30078_accumulate("after_make_other_faces", operation, primary);
     let infinite_current = update_infinite(primary, intersector, attributes)?;
     if operation == BooleanOperation::Intersection {
         let (edges, _) = intersector.common_edges(primary, other)?;
@@ -3364,6 +3410,7 @@ fn editing_stages(
         &faces.delete,
         Some(&keep_wires),
     )?;
+    diag30078_accumulate("after_delete_faces", operation, primary);
     for r in bp::regions(primary, None)? {
         if let Some(data) = merge_data(
             attributes,
@@ -3624,6 +3671,8 @@ fn manifold_boolean_translated(
     let lock = caller_lock.unwrap_or(&mut local_lock);
     let second = usize::from(kernels.other.is_some());
     // Intersections precede binding the classification mark lock upstream.
+    diag30078_accumulate("before_ssi_primary", operation, a);
+    diag30078_accumulate("before_ssi_other", operation, b);
     let intersect = intersector
         .intersect_insert_relate(kernels, a, b, attributes)
         .and_then(|()| {
@@ -3638,6 +3687,8 @@ fn manifold_boolean_translated(
         b.set_editing_enabled(edit_b);
         return Err(error);
     }
+    diag30078_accumulate("after_ssi_primary", operation, a);
+    diag30078_accumulate("after_ssi_other", operation, b);
     let bind = kernels.mark_action(|contexts| lock.set_context_pair(contexts, 0, second));
     if let Err(error) = bind {
         a.set_editing_enabled(edit_a);

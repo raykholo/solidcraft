@@ -554,6 +554,7 @@ impl BooleanDriver for Driver<'_, '_> {
     ) -> Result<Option<BrepId>> {
         let a = primary.ok_or_else(|| SolidError::sweep_null_defect(OP, NO_PRIMARY))?;
         let b = other.ok_or_else(|| SolidError::sweep_null_defect(OP, NO_OTHER))?;
+        eprintln!("DIAG30078 boolean operation={operation:?} primary={a:?} other={b:?}");
         let (source, destination) = body_pair_mut(self.bodies, b, a)?;
         // `SmMerge::ManifoldBoolean` edits its operands in place: an owned body or a
         // caller-borrowed one (`DoSweep`'s merge into `pBrepToSweepInto`), never a
@@ -696,6 +697,9 @@ impl PiecewiseAccess for Driver<'_, '_> {
         self.session.intersector.clear_relationships()
     }
     fn set_subset(&mut self, surfaces: &[ObjectRef]) {
+        for &surface in surfaces {
+            eprintln!("DIAG30078 subset_face={:?}", self.surface_face(surface));
+        }
         self.session.intersector.set_surface_subset(surfaces);
     }
     fn surface_map(&mut self, surface: ObjectRef, only_if_missing: bool) -> Result<()> {
