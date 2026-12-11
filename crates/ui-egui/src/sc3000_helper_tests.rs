@@ -306,3 +306,24 @@ fn cumulo_stacks_above_consent_then_returns_to_the_corner() {
     assert!((note.top() - corner.bottom() - gap).abs() < 1.0);
     assert!(!corner.intersects(note));
 }
+
+#[cfg(feature = "usage-stats")]
+#[test]
+fn ui_rect_reports_consent_until_closed_and_cumulo_does_not_intersect() {
+    let mut h = harness();
+    h.app.usage.hosted = true;
+    h.app.help.sc3000_helper.visit_now();
+    h.frames(8);
+    let consent = rect_of("toast:usage_stats").expect("consent is shown");
+    let helper = rect_of("sc3000_helper").expect("Cumulo is shown");
+    for (handle, rect) in [("toast:usage_stats", consent), ("sc3000_helper", helper)] {
+        let reply = h.call("ui.rect", json!({"handle": handle}));
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(reply["result"], json!([rect.left(), rect.top(), rect.width(), rect.height()]));
+    }
+    assert!(!helper.intersects(consent));
+    click(&mut h, "toast:usage_stats:button:0");
+    let reply = h.call("ui.rect", json!({"handle": "toast:usage_stats"}));
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["result"], serde_json::Value::Null);
+}

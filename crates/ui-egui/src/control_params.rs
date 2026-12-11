@@ -508,6 +508,12 @@ fn first_points<'de, D: serde::Deserializer<'de>, T: DeserializeOwned>(d: D) -> 
     all.into_iter().take(MAX_POINTS).map(|v| serde_json::from_value(v).map_err(serde::de::Error::custom)).collect()
 }
 
+/// `ui.rect {handle}`: a named rectangle drawn last frame.
+#[derive(Deserialize)]
+pub(crate) struct Rect {
+    pub handle: String,
+}
+
 /// What `ui.at` finds the screen point of: one of these, tried in this order.
 pub(crate) enum At {
     /// `{occurrence: [ids], control?}`: a browser occurrence row (or a control on it).

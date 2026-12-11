@@ -1326,6 +1326,10 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, method: &str, p: &Value, in
             Ok(at) => ui_at(app, at),
             Err(e) => err(e),
         },
+        "ui.rect" => with(p, |q: params::Rect| {
+            let rect = crate::scenario::rect_of(&q.handle);
+            ok(rect.map(|r| json!([r.left(), r.top(), r.width(), r.height()])).unwrap_or(Value::Null))
+        }),
         "ui.worldToScreen" => with(p, |q| ui_world_to_screen(app, q)),
         "ui.sketchToScreen" => with(p, |q| ui_sketch_to_screen(app, q)),
         "ui.scroll" => with(p, |q| ui_scroll(app, ctx, q)),
