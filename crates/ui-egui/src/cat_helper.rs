@@ -501,12 +501,11 @@ fn bubble(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: egui::Rect
     };
     let footnote = crate::tr!("cat.helper.parody").to_string();
     let style = ctx.global_style();
-    let body_font = egui::TextStyle::Body.resolve(&style);
     let small_font = egui::TextStyle::Small.resolve(&style);
     let width = ctx.fonts_mut(|f| {
         let foot = f.layout_no_wrap(footnote.clone(), small_font, t.text_dim).size().x;
-        let line = text.lines().map(|line| f.layout_no_wrap(line.to_owned(), body_font.clone(), t.text_dim).size().x).fold(0.0_f32, f32::max);
-        foot.max(line).max(300.0)
+        // The footnote sets the width (on one line); the message wraps inside it.
+        foot.max(300.0)
     });
     let size_key = egui::Id::new("cat_bubble_size");
     let size = ctx.data(|d| d.get_temp::<egui::Vec2>(size_key)).unwrap_or(egui::vec2(width + 24.0, 150.0));
@@ -520,8 +519,9 @@ fn bubble(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: egui::Rect
             let popup = ui_kit::Container::popup_frame(ui.style());
             ui_kit::Container::show_backing(ui, popup, |ui| {
                 ui.set_width(width);
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 let text = ui.label(&text);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 crate::scenario::publish_rect("cat_helper:text", text.rect);
                 ui.horizontal(|ui| {
                     if helper.nudge_minutes.is_some() {
