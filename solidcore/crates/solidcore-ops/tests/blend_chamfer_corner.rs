@@ -1646,3 +1646,89 @@ fn chamfers_of_a_notch_through_a_rounded_straight_rim_take_the_closed_form() {
         assert!((removed - want).abs() <= 1e-7, "{removed} vs {want}");
     }
 }
+
+/// #4047 diagnostic, built with the same extrude/union/chamfer operations as commands.
+/// rho = 0.5 gives unit quadratic weights. The central web is absent for |z| < 10;
+/// the two cylindrical ends connect the upper and lower webs. Expected: a closed solid
+/// after a 1 mm concave shoulder chamfer. This temporary test intentionally asserts that
+/// expectation so CI retains the failure together with the pre-validation snapshots.
+#[test]
+fn chamfer_parabolic_shoulder_diagnostic() {
+    use solidcore_ops::boolean::union_all;
+    use solidcore_ops::make_cylinder;
+    all_fixes();
+    let left = [-44.082758613074034, 0.00033829665739676384];
+    let right = [49.99168689692013, 0.0003382966573930446];
+    let top = [
+        [-42.10000081613926, 9.80180102008263],
+        [6.6484284445941055, 4.666814308545605],
+        [46.166681091336855, 12.424883784813261],
+    ];
+    let bottom = [
+        [-44.47330058811731, -9.99203264149984],
+        [6.502235049152244, -19.48865101361203],
+        [50.491686720330904, -12.990042766906106],
+    ];
+    let web = |z: f64| {
+        let bezier = |p: [[f64; 2]; 3]| Curve::Nurbs {
+            degree: 2,
+            points: p.iter().map(|p| [p[0], p[1], z, 1.0]).collect(),
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        };
+        let arc = |center: [f64; 2], radius: f64, a: [f64; 2], b: [f64; 2]| {
+            let start = (a[1] - center[1]).atan2(a[0] - center[0]);
+            let mut end = (b[1] - center[1]).atan2(b[0] - center[0]);
+            while end <= start {
+                end += std::f64::consts::TAU;
+            }
+            Curve::Arc {
+                center: [center[0], center[1], z],
+                axis: [0.0, 0.0, 1.0],
+                reference: [1.0, 0.0, 0.0],
+                radius,
+                start,
+                end,
+            }
+        };
+        extrude(
+            &[
+                bezier(bottom),
+                arc(right, 13.0, bottom[2], top[2]),
+                bezier([top[2], top[1], top[0]]),
+                arc(left, 10.0, top[0], bottom[0]),
+            ],
+            [0.0, 0.0, 1.0],
+            25.0,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap()
+    };
+    let body = union_all(vec![
+        web(10.0),
+        web(-35.0),
+        make_cylinder([left[0], left[1], -37.0], 10.0, 74.0).unwrap(),
+        make_cylinder([right[0], right[1], -35.0], 13.0, 70.0).unwrap(),
+    ])
+    .unwrap();
+    assert!(body.check(CheckLevel::All).unwrap().is_valid());
+    // Exact endpoints select the plane z=10 / parabolic wall edge, independent of ordering.
+    let (order, picked) = edges(
+        &body,
+        &[([top[0][0], top[0][1], 10.0], [top[2][0], top[2][1], 10.0])],
+    );
+    let result = blend_ordered(
+        &body,
+        &order,
+        Blend::Chamfer,
+        &picked,
+        &[1.0],
+        &[],
+        Corners::Filled,
+        BlendOptions::default(),
+    );
+    eprintln!("DIAG4047 chamfer_result={result:?}");
+    result.unwrap();
+    assert!(body.check(CheckLevel::All).unwrap().is_valid());
+}

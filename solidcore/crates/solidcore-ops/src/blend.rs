@@ -5693,6 +5693,11 @@ fn done(
     expect: Expect,
     contract: Contract,
 ) -> solidcore::Result<Result<()>> {
+    // #4047: blend.rs:5690, capture the result BEFORE finish_under validates/discards it.
+    solidcore::blend::fillet_executive::session::diag4047(
+        b,
+        concat!(file!(), ":", line!(), " before-validation"),
+    )?;
     let made = std::mem::take(b);
     Ok(match finish_under(k, made, expect, contract)? {
         Ok((r, _)) => {

@@ -3366,7 +3366,14 @@ impl<'target> FilletSession<'target> {
     /// # Errors
     /// Actual solver/geometry lookup or native trimming failures.
     pub fn trim_solver_rails(&mut self, k: &mut Kernel) -> Result<()> {
-        self.executive.trim_solver_rails(k, &mut self.objects)
+        // #4047: session.rs:3368, trims the rails subsequently used by build_fillet_faces.
+        let result = self.executive.trim_solver_rails(k, &mut self.objects);
+        eprintln!(
+            "DIAG4047 stage={}:{} trim-solver-rails result={result:?}",
+            file!(),
+            line!()
+        );
+        result
     }
 
     /// Run the executive's smooth-sequence prelude on its retained solvers.
@@ -3404,9 +3411,18 @@ impl<'target> FilletSession<'target> {
     /// # Errors
     /// Native face-construction failures, or a genuine missing corner-patch context.
     pub fn build_fillet_faces(&mut self, k: &mut Kernel) -> Result<()> {
-        self.executive
+        // #4047: session.rs:3414, topology created from the trimmed solver rails.
+        let result = self
+            .executive
             .build_fillet_faces(k, &mut self.objects)
-            .map(|_| ())
+            .map(|_| ());
+        if let Some(b) = &self.objects.intermediate {
+            diag4047(
+                b,
+                concat!(file!(), ":", line!(), " after-trimmed-face-construction"),
+            )?;
+        }
+        result
     }
 
     /// The actual intermediate face body, absent until its native allocation stage.
@@ -3444,8 +3460,20 @@ impl<'target> FilletSession<'target> {
     /// # Errors
     /// Native stitching failure or a genuine missing mutation-context capability.
     pub fn stitch_fillet_faces(&mut self, k: &mut Kernel) -> Result<StitchAttempt> {
-        self.executive
-            .stitch_fillet_faces(k, &mut self.objects, FilletObject::IntermediateBrep)
+        // #4047: session.rs:3446, chamfer faces after rail trimming, before stitch.
+        if let Some(b) = &self.objects.intermediate {
+            diag4047(b, concat!(file!(), ":", line!(), " before-stitch"))?;
+        }
+        let result = self.executive.stitch_fillet_faces(
+            k,
+            &mut self.objects,
+            FilletObject::IntermediateBrep,
+        );
+        // #4047: session.rs:3446, compare ids/endpoints to identify edges stitch leaves free.
+        if let Some(b) = &self.objects.intermediate {
+            diag4047(b, concat!(file!(), ":", line!(), " after-stitch"))?;
+        }
+        result
     }
 
     /// Shrink the actual surface-owner face of each solver's first geometry.
@@ -13052,4 +13080,58 @@ mod rails_fit_seam_tests {
         let _ = ivl_bad.set_min_max(f64::NAN, 1.0);
         assert!(distance_upper(e0, e1, f64::NAN, 0.0).is_none());
     }
+}
+
+/// Temporary #4047 diagnostic: snapshots retain actual edge ids, endpoints and owner faces.
+/// Each snapshot is two lines, including the entire face/free-edge lists.
+///
+/// # Errors
+/// Dangling topology or unavailable endpoint geometry.
+pub fn diag4047(body: &crate::Brep, stage: &str) -> crate::Result<()> {
+    use crate::topology::{edge, edgeuse::p1 as eu, face::p2 as face};
+    let mut faces = Vec::new();
+    for &f in body.face_list() {
+        let kind = face::surface(body, f)?.map(|s| match s.kind() {
+            crate::surface::surface::p2::SurfaceKind::Plane(_) => "Plane",
+            crate::surface::surface::p2::SurfaceKind::Cone(_) => "Cone/Cylinder",
+            crate::surface::surface::p2::SurfaceKind::BSpline(_) => "BSpline",
+            crate::surface::surface::p2::SurfaceKind::SurfOfRevolution(_) => "SurfOfRevolution",
+            crate::surface::surface::p2::SurfaceKind::CurveBounded(_) => "CurveBounded",
+            crate::surface::surface::p2::SurfaceKind::Step(_) => "Step",
+            crate::surface::surface::p2::SurfaceKind::OffsetSurface(_) => "OffsetSurface",
+            crate::surface::surface::p2::SurfaceKind::SrfInVolume(_) => "SrfInVolume",
+            crate::surface::surface::p2::SurfaceKind::Sphere(_) => "Sphere",
+            crate::surface::surface::p2::SurfaceKind::Torus(_) => "Torus",
+            crate::surface::surface::p2::SurfaceKind::SurfOfExtrusion(_) => "SurfOfExtrusion",
+            crate::surface::surface::p2::SurfaceKind::ProceduralBlend(_) => "ProceduralBlend",
+            crate::surface::surface::p2::SurfaceKind::BallPatch(_) => "BallPatch",
+        });
+        faces.push((f, kind));
+    }
+    let mut free = Vec::new();
+    for &e in body.edge_list() {
+        let mut neighbours = Vec::new();
+        for u in edge::edgeuses(body, e, None, None)? {
+            if let Some(f) = eu::face(body, u)? {
+                if !neighbours.contains(&f) {
+                    neighbours.push(f);
+                }
+            }
+        }
+        if !edge::is_manifold(body, e)? {
+            let point = |v: Option<crate::topology::VertexId>| {
+                v.map(|v| crate::query::api_queries::vertex_get_point(body, v))
+                    .transpose()
+            };
+            free.push((
+                e,
+                point(edge::start_vertex(body, e)?)?,
+                point(edge::end_vertex(body, e)?)?,
+                neighbours,
+            ));
+        }
+    }
+    eprintln!("DIAG4047 stage={stage} faces={faces:?}");
+    eprintln!("DIAG4047 stage={stage} free_edges(id,start,end,neighbours)={free:?}");
+    Ok(())
 }
