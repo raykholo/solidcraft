@@ -286,6 +286,33 @@ pub(crate) fn overlay_click(app: &mut SolveApp, ui: &egui::Ui, response: &egui::
     hit
 }
 
+/// Runtime dirty transition clock, independent of whether a shader is enabled.
+#[derive(Default)]
+pub(crate) struct UnsavedClock {
+    document: String,
+    since: Option<web_time::Instant>,
+}
+
+impl UnsavedClock {
+    fn update(&mut self, document: &str, dirty: bool, now: web_time::Instant) -> (u32, f32) {
+        if self.document != document {
+            self.document = document.to_owned();
+            self.since = None;
+        }
+        if !dirty {
+            self.since = None;
+            return (0, 0.0);
+        }
+        let since = *self.since.get_or_insert(now);
+        (1, now.saturating_duration_since(since).as_secs_f32() / 60.0)
+    }
+}
+
+pub(crate) fn unsaved_values(app: &SolveApp) -> (u32, f32) {
+    let dirty = app.session.is_dirty();
+    app.unsaved_clock.borrow_mut().update(&app.session.document_id, dirty, web_time::Instant::now())
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     /// Shared navigation decision for this view frame; never reads another input stream.
@@ -643,10 +670,13 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
 
 /// Read the host's measured occlusion and existing pick; never initiate a pick here.
 pub(crate) fn view_frame_values(app: &SolveApp, ctx: &egui::Context, view: egui::Rect) -> solidcraft_engine::plugin::shader::FrameValues {
+    let (unsaved, unsaved_minutes) = unsaved_values(app);
     if app.preferences.overlay_shader.is_empty() && app.preferences.background_shader.is_empty() {
         return frame_values(ctx, None);
     }
     let mut frame = frame_values(ctx, Some(view));
+    frame.unsaved = unsaved;
+    frame.unsaved_minutes = unsaved_minutes;
     let mut rects = crate::shell::covered_rects(app);
     rects.extend(app.viewport.host_windows.iter().flatten().copied());
     rects.extend(app.shell.history);
@@ -1164,6 +1194,27 @@ fn draw(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn overlay_unsaved_clock_tracks_changes_and_save() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.preferences.overlay_shader = "demo/cat".into();
+        h.app.session.mark_saved();
+        let view = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).unsaved, 0);
+        h.app.run("solid.box", serde_json::json!({"length": 20, "width": 20, "height": 20, "center": [0, 0, 0]})).unwrap();
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).unsaved, 1);
+        // Move the clock's origin instead of sleeping in a test.
+        h.app.unsaved_clock.borrow_mut().since = Some(web_time::Instant::now() - std::time::Duration::from_secs(120));
+        assert!(super::view_frame_values(&h.app, &h.ctx, view).unsaved_minutes >= 2.0);
+        h.app.session.mark_saved();
+        let saved = super::view_frame_values(&h.app, &h.ctx, view);
+        assert_eq!((saved.unsaved, saved.unsaved_minutes), (0, 0.0));
+        let now = web_time::Instant::now();
+        let mut clock = super::UnsavedClock::default();
+        clock.update("first", true, now);
+        assert_eq!(clock.update("second", true, now + std::time::Duration::from_secs(120)), (1, 0.0));
+    }
+
     #[test]
     fn overlay_inputs_activity_and_host_geometry() {
         let mut h = crate::scenario::Harness::new();

@@ -387,6 +387,15 @@ Version 0.3 adds these host values:
 | `sc.clicks` | `u32`, the overlay's click count, initially 0; wraps at the integer limit. Other kinds receive 0. |
 | `sc.reduced_motion` | `f32`, 1 when the app's existing motion signal requests no motion, else 0. Available to every 0.3 kind. The host keeps running the shader; the shader must honour it. This is not a separate OS query. |
 
+### Unsaved design inputs
+
+Overlays can read `sc.unsaved: u32` (1 while the open design has unsaved changes,
+otherwise 0) and `sc.unsaved_minutes: f32` (minutes since the first unsaved change).
+Saving or opening another design resets the clock. Saved designs report zero minutes.
+These fields are unavailable to backgrounds and other shader kinds. They occupy bytes
+184 and 188 in the frame uniform buffer, using the former padding; existing offsets
+and the 576-byte buffer size stay the same.
+
 `sc.activity: u32` is a read-only bit set for overlays and backgrounds: 1 means a mouse button is held or a drag/orbit/pan is in progress; 2 means a tool or command is running; 4 means the pointer is over host UI rather than the bare view; 8 means the pointer is over the model, using the host's existing hover pick. No other input is passed.
 
 ### Edges (overlays only)
