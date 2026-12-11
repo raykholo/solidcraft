@@ -408,7 +408,7 @@ Backgrounds and the other kinds get neither.
 ```wgsl
 struct ScEdge {
     rect: vec4<f32>,  // left, top, width, height, in points from the view's top left
-    kind: u32,        // 0 a docked panel, 1 a floating bar, 2 an open menu, 3 the view gizmo
+    kind: u32,        // 0 a docked panel, 1 a floating bar, 2 an open menu, 3 the view gizmo, 4 the Save button
 }
 ```
 
@@ -672,3 +672,13 @@ Earlier 0.1 and 0.2 packages keep their existing uniform layout and behaviour. H
 `shaders@0.1` is version 0.1 of the capability. While it is 0.x, a later minor version may change
 it, and SolidCraft then asks you to update the plugin rather than drawing it wrongly. The amendment
 in RFC 0015 lists what is planned next (glass panel materials).
+
+### Save reminder target
+
+Edge kind `4` (`SAVE`) is the Save toolbar button. Unlike nearby panel edges,
+its full rectangle is retained outside the view's usual 24-point edge band.
+SolidCat records this target while its optional save reminder is due. Its host
+value `sc_value(14)` is then `1.0`, and is `0.0` otherwise, including during a
+Later snooze. This replaces SolidCat's earlier behaviour mask in that slot.
+The host owns Save and Later actions; an overlay cannot save a document itself.
+See [the proposal notes](plugin-api-notes/unsaved-and-save-edge.md).

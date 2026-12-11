@@ -1021,6 +1021,9 @@ fn icon_button(ui: &mut egui::Ui, bar: Rect, at: f32, b: &BarButton, _compact: b
         item_opacity(ui.ctx(), b.id),
         if b.id == "overflow" { "more" } else { b.id },
     );
+    if b.id == "save" && ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("cat_save_nudge")).unwrap_or(false)) {
+        crate::overlay_edges::record(ui.ctx(), ui.layer_id(), drawn_rect(ui.ctx(), b.id, br), crate::overlay_edges::kinds::SAVE);
+    }
     let clicked = resp.backing_on_hover_text(b.tip).clicked();
     b.enabled && clicked
 }

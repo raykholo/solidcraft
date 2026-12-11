@@ -242,6 +242,10 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             }
             let helper = setting::cat_helper(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.helper_help"));
             crate::scenario::publish_target("prefs:cat_helper", helper.rect);
+            if crate::edition::SOLIDCAT {
+                setting::cat_save_nudge(app, ui);
+                setting::cat_save_nudge_minutes(app, ui);
+            }
             let stretch = setting::cat_stretch_after_saving(app, ui);
             crate::scenario::publish_target("prefs:cat_stretch_after_saving", stretch.rect);
             let refused = setting::cat_react_when_refused(app, ui);

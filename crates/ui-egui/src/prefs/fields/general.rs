@@ -40,6 +40,8 @@ macro_rules! general_preferences {
             cat_paw_pointer: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_pointer");
             /// SolidCat: paw prints (off by default, even in SolidCat).
             cat_paw_prints: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_prints");
+            cat_save_nudge: bool = true, PAGE_GENERAL => check_id("cat.prefs.save_nudge");
+            cat_save_nudge_minutes: u32 = 10, PAGE_GENERAL, accept(1..=120) => number("cat.prefs.save_nudge_minutes", 1..=120);
             /// SolidCat: the overlay cat reacts where a command's refusal is shown.
             cat_react_when_refused: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.react_when_refused");
             /// SolidCat: the overlay cat stretches after a save.
