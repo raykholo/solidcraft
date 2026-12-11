@@ -1769,6 +1769,38 @@ fn decode_inner(bytes: &[u8], registry: &PanelRegistry, workspace: &WorkspaceId,
     {
         return Err(error(Rule::CollectionLimit, "panel collection limit"));
     }
+    validate_wire_structure(&envelope.layout)?;
+    // A registration may stop allowing a previously remembered zone. Repair
+    // only that memory; live placement and all other validation stay strict.
+    for index in 0..envelope.layout.instances.len() {
+        let panel = &envelope.layout.instances[index];
+        let Ok(spec) = registry.get(&panel.kind) else { continue };
+        if spec.allowed_zones.contains(&panel.memory.location.zone()) {
+            continue;
+        }
+        let location = if spec.default_zone.docked() {
+            SectionLocation::Dock { zone: spec.default_zone }
+        } else {
+            // Floating is required by registration, and needs no native host.
+            SectionLocation::Floating { origin: Point { x: 0.0, y: 0.0 } }
+        };
+        let section = next_section_id(&envelope.layout)?;
+        let memory = &mut envelope.layout.instances[index].memory;
+        *memory = PlacementMemory {
+            section,
+            location,
+            section_index: 0,
+            tab_index: 0,
+            size: spec.default_size,
+            collapsed: false,
+            column: None,
+            column_index: 0,
+            column_width: None,
+            weight: default_weight(),
+            preferred_extent: None,
+            extent_priority: 0,
+        };
+    }
     validate_retained_layout(&envelope.layout, registry)?;
     validate_envelope_metadata_for_read(&envelope, migrated_v1)?;
     seed_priority_context(&mut envelope)?;

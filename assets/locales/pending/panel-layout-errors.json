@@ -1,0 +1,42 @@
+{
+  "ar": {
+    "panel.error.availability": "هذه اللوحة غير متاحة في مساحة العمل الحالية.",
+    "panel.error.layout": "تعذر تغيير تخطيط اللوحات. أعد ضبط التخطيط وحاول مجددًا.",
+    "panel.error.placement": "لا يمكن استخدام هذا الموضع للوحة. أعد ضبط تخطيط اللوحات وحاول مجددًا."
+  },
+  "de": {
+    "panel.error.availability": "Dieses Panel ist im aktuellen Arbeitsbereich nicht verfügbar.",
+    "panel.error.layout": "Das Panel-Layout konnte nicht geändert werden. Setzen Sie es zurück und versuchen Sie es erneut.",
+    "panel.error.placement": "Dieses Panel kann diese Position nicht verwenden. Setzen Sie das Panel-Layout zurück und versuchen Sie es erneut."
+  },
+  "en": {
+    "panel.error.availability": "This panel is unavailable in the current workspace.",
+    "panel.error.layout": "The panel layout could not be changed. Reset the panel layout and try again.",
+    "panel.error.placement": "This panel cannot use that placement. Reset the panel layout and try again."
+  },
+  "he": {
+    "panel.error.availability": "לוח זה אינו זמין בסביבת העבודה הנוכחית.",
+    "panel.error.layout": "לא ניתן לשנות את פריסת הלוחות. יש לאפס את הפריסה ולנסות שוב.",
+    "panel.error.placement": "לא ניתן להשתמש במיקום זה עבור הלוח. יש לאפס את פריסת הלוחות ולנסות שוב."
+  },
+  "ja": {
+    "panel.error.availability": "このパネルは現在のワークスペースでは使用できません。",
+    "panel.error.layout": "パネルのレイアウトを変更できませんでした。レイアウトをリセットして、もう一度お試しください。",
+    "panel.error.placement": "このパネルはその位置に配置できません。パネルのレイアウトをリセットして、もう一度お試しください。"
+  },
+  "ko": {
+    "panel.error.availability": "현재 작업 공간에서는 이 패널을 사용할 수 없습니다.",
+    "panel.error.layout": "패널 레이아웃을 변경할 수 없습니다. 레이아웃을 초기화하고 다시 시도하세요.",
+    "panel.error.placement": "이 패널은 해당 위치에 배치할 수 없습니다. 패널 레이아웃을 초기화하고 다시 시도하세요."
+  },
+  "vi": {
+    "panel.error.availability": "Bảng này không khả dụng trong không gian làm việc hiện tại.",
+    "panel.error.layout": "Không thể thay đổi bố cục bảng. Hãy đặt lại bố cục bảng và thử lại.",
+    "panel.error.placement": "Không thể đặt bảng này ở vị trí đó. Hãy đặt lại bố cục bảng và thử lại."
+  },
+  "zh": {
+    "panel.error.availability": "此面板在当前工作区中不可用。",
+    "panel.error.layout": "无法更改面板布局。请重置面板布局后重试。",
+    "panel.error.placement": "此面板无法使用该位置。请重置面板布局后重试。"
+  }
+}

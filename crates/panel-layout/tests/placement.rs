@@ -243,3 +243,38 @@ fn reference_cards_scope_fields_and_leading_actions_to_the_selected_object() {
     assert!(hovered && swap);
     assert_eq!(corner, 1, "swapping sides must preserve the corner type");
 }
+
+#[test]
+fn forbidden_remembered_zone_recovers_and_reopens() -> TestResult {
+    let workspace = WorkspaceId::new("host.workspace")?;
+    let mut service = new_service(Layout::empty(workspace.clone()))?;
+    let instance = InstanceId::new("card.one")?;
+    apply(
+        &mut service,
+        vec![Mutation::Open {
+            kind: PanelKind::new(CARD)?,
+            instance: instance.clone(),
+            destination: Some(Destination::NewSection {
+                section: SectionId::new("card.saved")?,
+                index: 0,
+                location: SectionLocation::Dock { zone: Zone::Right },
+                size: Size { width: 280.0, height: 240.0 },
+            }),
+        }],
+    )?;
+    apply(&mut service, vec![Mutation::Close { instance: instance.clone() }])?;
+    let valid = encode(&LayoutEnvelope::new(service.inspect().layout), &registry()?)?;
+    let mut saved: serde_json::Value = serde_json::from_slice(&valid).unwrap();
+    saved["layout"]["instances"][0]["memory"]["location"] = serde_json::json!({"type":"dock", "zone":"bottom"});
+    let bytes = serde_json::to_vec(&saved).unwrap();
+    let outcome = decode(&bytes, &registry()?, &Layout::empty(workspace))?;
+    assert!(outcome.notice.is_none(), "forbidden memory must be repaired, not reject the layout");
+    assert_eq!(outcome.envelope.layout.instance(&instance)?.memory.location.zone(), Zone::Floating);
+    let repaired = encode(&outcome.envelope, &registry()?)?;
+    let mut restored = new_service(outcome.envelope.layout)?;
+    apply(&mut restored, vec![Mutation::Open { kind: PanelKind::new(CARD)?, instance, destination: None }])?;
+    assert_eq!(card_placement(&restored)?.0, Zone::Floating);
+    let again = decode(&repaired, &registry()?, &Layout::empty(WorkspaceId::new("host.workspace")?))?;
+    assert!(again.notice.is_none());
+    Ok(())
+}

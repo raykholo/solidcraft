@@ -489,7 +489,20 @@ pub fn tr_name(text: &str) -> String {
     solidcraft_ui_text::locale().given_name(text)
 }
 pub fn tr_diagnostic(text: &str) -> String {
+    if let Ok(reason) = serde_json::from_str::<solidcraft_engine::panels::PanelError>(text) {
+        return panel_layout_error(&reason);
+    }
     solidcraft_ui_text::locale().diagnostic(text)
+}
+
+fn panel_layout_error(reason: &solidcraft_engine::panels::PanelError) -> String {
+    use solidcraft_engine::panels::Rule;
+    let id = match reason.rule {
+        Rule::Placement => "panel.error.placement",
+        Rule::Availability => "panel.error.availability",
+        _ => "panel.error.layout",
+    };
+    solidcraft_ui_text::tr_by_id(id).to_string()
 }
 
 /// The id of an offset curve an engine error names at the start, `` `{id}` ``.
@@ -513,6 +526,9 @@ fn point_error_id<'a>(text: &'a str, reason: &str) -> Option<&'a str> {
 /// If the error message is not recognized, returns it unchanged.
 pub fn tr_engine_error(error: &str) -> String {
     use solidcraft_ui_text::{format, tr_by_id};
+    if let Ok(reason) = serde_json::from_str::<solidcraft_engine::panels::PanelError>(error) {
+        return panel_layout_error(&reason);
+    }
     // `EngineError::BadParams` carries `invalid parameters for `<command>`: ` in front.
     let text = error.strip_prefix("invalid parameters for `").and_then(|rest| rest.split_once("`: ")).map_or(error, |(_, text)| text);
     let locale = solidcraft_ui_text::locale();
@@ -599,6 +615,16 @@ mod tests {
     use super::install;
     use solidcraft_ui_text::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn panel_layout_errors_are_plain_localised_messages() {
+        install();
+        let raw = r#"{"rule":"placement","detail":"remembered zone forbidden"}"#;
+        assert_eq!(tr_diagnostic(raw), tr_by_id("panel.error.placement"));
+        assert_eq!(tr_engine_error(raw), tr_by_id("panel.error.placement"));
+        assert!(!tr_diagnostic(raw).contains("remembered zone forbidden"));
+        assert_ne!(tr_diagnostic(raw), raw);
+    }
 
     /// A release build embeds no JSON for most languages. A command still takes its own entry
     /// there, not another message with the same English text: "Chain" the dimension command is
