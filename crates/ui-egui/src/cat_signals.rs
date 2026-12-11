@@ -10,7 +10,7 @@
 //! | 10, 11 | `refused_x`, `refused_y`: the centre of that message in view points, -1 none |
 //! | 12 | `orbit_spin`: -1 the view turning left to +1 turning right, 0 still, from the camera's yaw rate, smoothed |
 //! | 13 | `local_hour`: 0 to 23.99, the local time of day |
-//! | 14 | the cat's behaviours that are on, as a bit mask ([`mask`]) |
+//! | 14 | SolidCat save reminder due (0 or 1); other editions use the behaviour mask ([`mask`]) |
 //! | 15 | signed action sequence, supplied by `cat_overlay`: positive pet, negative treat |
 //!
 //! Turning right is the camera's yaw growing (the model seems to turn clockwise seen from above);
@@ -167,6 +167,9 @@ pub fn current(app: &SolveApp) -> [f32; SLOTS] {
     let offset = app.cat_signals.utc_offset_minutes.or_else(machine_offset_minutes).unwrap_or(0);
     let hour = local_hour(now, offset);
     let mut v = values(&app.cat_tree.anchors, &app.cat_signals, now / 1000.0, hour, mask_of(app));
+    if crate::edition::SOLIDCAT {
+        v[14] = if crate::cat_helper::save_nudge(app) { 1.0 } else { 0.0 };
+    }
     v[15] = effective_energy(app);
     v
 }

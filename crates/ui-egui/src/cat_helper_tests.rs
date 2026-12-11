@@ -282,3 +282,36 @@ fn the_card_lines_up_with_the_view_actions_above_the_history_strip() {
     let tall = egui::Rect::from_min_max(egui::pos2(0.0, 920.0), egui::pos2(1600.0, 980.0));
     assert!(corner(screen, &[], Some(actions), Some(tall)).y < 920.0);
 }
+
+#[test]
+fn bubble_tail_targets_the_head_on_every_side() {
+    let body = egui::Rect::from_min_size(egui::pos2(200.0, 200.0), egui::vec2(350.0, 150.0));
+    for head in [egui::pos2(175.0, 250.0), egui::pos2(575.0, 250.0), egui::pos2(300.0, 175.0), egui::pos2(300.0, 375.0)] {
+        assert_eq!(super::bubble_tail(body, head)[1], head);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0));
+        assert!(screen.contains_rect(super::bubble_rect(screen, head, body.size())));
+    }
+}
+
+#[test]
+fn bubble_footnote_uses_one_line_at_the_default_font() {
+    let _language = solidcraft_ui_text::scope("en");
+    let ctx = egui::Context::default();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        let font = egui::TextStyle::Small.resolve(&ctx.style());
+        let galley = ctx.fonts_mut(|f| f.layout_no_wrap(crate::tr!("cat.helper.parody"), font, egui::Color32::WHITE));
+        assert_eq!(galley.rows.len(), 1);
+        assert!(galley.size().x > 0.0);
+    });
+}
+
+#[test]
+fn save_nudge_respects_dirty_state_preference_and_snooze() {
+    use super::nudge_due;
+    assert!(nudge_due(true, 10.0, true, 10, 600.0, 0.0));
+    assert!(!nudge_due(true, 9.9, true, 10, 600.0, 0.0));
+    assert!(!nudge_due(true, 20.0, true, 10, 1199.0, 1200.0));
+    assert!(nudge_due(true, 20.0, true, 10, 1200.0, 1200.0));
+    assert!(!nudge_due(false, 20.0, true, 10, 1200.0, 0.0));
+    assert!(!nudge_due(true, 20.0, false, 10, 1200.0, 0.0));
+}

@@ -32,6 +32,8 @@ pub mod kinds {
     pub const MENU: u32 = 2;
     /// The view gizmo: the orientation axes and the buttons above them.
     pub const GIZMO: u32 = 3;
+    /// The host Save toolbar button.
+    pub const SAVE: u32 = 4;
 }
 
 /// Outlines kept per frame, so one frame with a great many panels stays bounded.
@@ -169,12 +171,12 @@ pub fn list(edges: &[Edge], view: Rect) -> Vec<Listed> {
     edges
         .iter()
         .filter_map(|edge| {
-            let cut = edge.rect.intersect(reach);
+            let cut = if edge.kind == kinds::SAVE { edge.rect } else { edge.rect.intersect(reach) };
             // An outline must reach the view grown by NEAR; one that merely touches it is too far.
             // In the view's own pixels: the cut moved so the view's corner is the origin.
             let local = cut.translate(-view.min.to_vec2());
             (cut.is_positive() && cut.is_finite())
-                .then(|| Listed { rect: [local.min.x, local.min.y, local.width(), local.height()], kind: edge.kind.min(kinds::GIZMO) })
+                .then(|| Listed { rect: [local.min.x, local.min.y, local.width(), local.height()], kind: edge.kind.min(kinds::SAVE) })
         })
         .take(MAX_LISTED)
         .collect()
