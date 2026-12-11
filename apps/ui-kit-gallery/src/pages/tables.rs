@@ -436,7 +436,7 @@ ui_kit::report_list(ui, "reports", 160.0, &columns, "No reports.", |ui, table| {
 let summary = ui_kit::ReportCardSummary { title: "Fillet stopped unexpectedly", subtitle: "24 Nov, 09:30 · replayable", icon: "warning", ink: Tokens::get().form_error };
 let fields = [("version", "Version", "0.49.0 · abc1234"), ("command", "Command", "solid.fillet"), ("system", "System", "Windows · x86_64")];
 let details = ui_kit::ReportCardDetails { fields: &fields, code: "index out of bounds\nblends.rs:418" };
-ui_kit::report_card(ui, "crash", summary, details, &mut expanded, "Copy path", |action, response| { /* handle response.clicked() */ });
+ui_kit::report_card(ui, "crash", summary, details, &mut expanded, "Copy path", true, |action, response| { /* handle response.clicked() */ });
 ui_kit::empty_box(ui, "none", "No crash reports.");
 "#,
     dos: &["Say plainly in the empty box that there is nothing, and why that is good."],
@@ -499,6 +499,7 @@ ui_kit::empty_box(ui, "none", "No crash reports.");
                     ui_kit::ReportCardDetails { fields: &fields, code },
                     &mut expanded,
                     solidcraft_ui_text::tr_by_id("crash.copy_path"),
+                    true,
                     |_, _| {},
                 );
                 ui.data_mut(|data| data.insert_temp(id, expanded));
