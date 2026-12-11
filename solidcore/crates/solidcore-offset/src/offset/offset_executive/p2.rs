@@ -3035,6 +3035,25 @@ impl OffsetExecutive {
             // creator object decides upstream (virtual call), not `m_eOffsetOperation`.
             super::face::build_local(original, &self.local_faces, &self.local_surfaces, faceuse)?
         };
+        // A corner cone whose inward offset passes its apex over the whole face has no
+        // inner wall: mate its two plane neighbours as a sharp edge,
+        // using the same rail/end-edge machinery as a wholly collapsed round.
+        if extended
+            && self.inset()
+            && self.extend_convex_edges()
+            && self.local_faces.is_empty()
+            && self.operation() != OffsetOperation::LocalOperation
+            && corner_offset_reaches_axis(
+                kernel,
+                original,
+                id,
+                faceuse,
+                self.offset_distance(),
+                self.tangency_tol_degrees(),
+            )?
+        {
+            surface = None;
+        }
         // Not upstream (#2350): a face whose offset provably collapses (a round offset by
         // its radius) is refused, never built into an unsound body; one whose offset folds
         // (WR-718, S1) is refused, naming the largest wall that works
@@ -4272,6 +4291,77 @@ pub fn faceuse_offset(
         approx_tol_3d,
     );
     Ok(super::face::build(kernel, &creator, original, faceuse, true)?.0)
+}
+
+/// A corner round whose inward offset reaches its axis within its trimmed height span.
+fn corner_offset_reaches_axis(
+    kernel: &Kernel,
+    original: &mut Brep,
+    face: FaceId,
+    faceuse: FaceuseId,
+    distance: f64,
+    tangency_tol_degrees: f64,
+) -> Result<bool> {
+    let Some(source) = original.face(face)?.surface.as_ref() else {
+        return Ok(false);
+    };
+    let analytic = source.copy_and_add_analytics(kernel)?;
+    let crate::surface::surface::SurfaceKind::Cone(cone) = analytic.kind() else {
+        return Ok(false);
+    };
+    let data = cone.canonical();
+    let sense = if eu::faceuse_orientation(original, faceuse)? == OrientType::Opposite {
+        -1.0
+    } else {
+        1.0
+    };
+    let sign =
+        sense * if data.swap_uv { -1.0 } else { 1.0 } * if data.inside_out { -1.0 } else { 1.0 };
+    // At a fixed axial height the normal offset changes the radius by d/cos(a):
+    // its radial displacement is d*cos(a), and its axial shift is -d*sin(a).
+    let radial = sign * distance / crate::math::det::cos(data.semi_angle_deg.to_radians());
+    if radial >= 0.0 {
+        return Ok(false);
+    }
+    // Height is affine on a generator. A corner patch is bounded by its two
+    // generators and circular ends, so their vertices attain its radius extrema.
+    // Only a round whose offset passes its axis along its whole height becomes a
+    // sharp edge exactly; a partial collapse keeps the existing path.
+    let mut reaches = true;
+    for v in crate::query::face::p2::face_vertices(original, face, false, None)? {
+        let h = (original.vertex(v)?.point - data.origin.origin()).dot(data.origin.z_axis());
+        reaches &= cone.radius(h) + radial <= 0.0;
+    }
+    if !reaches {
+        return Ok(false);
+    }
+    let mut planes = BTreeSet::new();
+    for e in face4::edges(original, face, None, false, None)? {
+        let neighbours = edge::faces(original, e, None)?;
+        let [a, b] = neighbours.as_slice() else {
+            return Ok(false);
+        };
+        let other = if *a == face { *b } else { *a };
+        // Circular ends are not rails. The two plane faces tangent to the cone
+        // along its generators are precisely the supports to mate across it.
+        if super::consumed::plane(original, other)?.is_some() {
+            for u in edge::edgeuses(original, e, None, None)? {
+                if eu::face(original, u)? == Some(face)
+                    && crate::topology::edgeuse::p2::is_tangent_sector(
+                        kernel,
+                        original,
+                        u,
+                        tangency_tol_degrees,
+                        false,
+                        true,
+                    )?
+                {
+                    planes.insert(other);
+                }
+            }
+        }
+    }
+    Ok(planes.len() == 2)
 }
 
 /// (not upstream, solidcore#3353) Whether the inset by `wall` (> 0) of face `face` of the
@@ -8139,6 +8229,63 @@ mod tests {
         .result
         .unwrap();
         assert!(brep_is_manifold_solid(&shell).unwrap());
+        let store = AttributeStore::default();
+        let key_of = |_| ObjectKey(0);
+        let attributes = crate::mass::integrator::properties::PropertyAttributes {
+            store: &store,
+            key_of: &key_of,
+        };
+        let volume = crate::mass::integrator::properties::brep_volume(
+            &kernel,
+            &mut shell,
+            1e-6,
+            &attributes,
+        )
+        .unwrap();
+        let expected = 6000.0 - 40.0 * (1.0 - PI / 4.0) - 26.0 * 16.0 * 6.0;
+        assert!(
+            (volume - expected).abs() < 1e-6 * expected,
+            "volume {volume}"
+        );
+    }
+
+    #[test]
+    fn a_radius_one_corner_shell_at_two_has_sharp_inner_corners() {
+        let mut kernel = Kernel::default();
+        let mut part = block_with_vertical_rounds(&mut kernel, 1.0);
+        for f in bp1::faces(&part, None).unwrap() {
+            let analytic = part
+                .face(f)
+                .unwrap()
+                .surface
+                .as_ref()
+                .unwrap()
+                .copy_and_add_analytics(&kernel)
+                .unwrap();
+            part.face_mut(f).unwrap().surface = Some(analytic);
+        }
+        let mut notifications = NotificationFixture::new(&part);
+        let mut shell = OffsetExecutive::shell_brep(
+            &mut kernel,
+            part,
+            ShellOptions {
+                offset: OffsetOptions {
+                    distance: -2.0,
+                    extend_convex_edges: true,
+                    merge_results: true,
+                },
+                create_offset_solid: false,
+                merge_sheet_side_walls: false,
+            },
+            &[],
+            &mut notifications.context(),
+        )
+        .result
+        .unwrap();
+        assert!(brep_is_manifold_solid(&shell).unwrap());
+        // Ten outer faces (four planes, four rounds, two caps) and six
+        // cavity planes: no cylindrical inner corner survives.
+        assert_eq!(bp1::faces(&shell, None).unwrap().len(), 16);
         let store = AttributeStore::default();
         let key_of = |_| ObjectKey(0);
         let attributes = crate::mass::integrator::properties::PropertyAttributes {

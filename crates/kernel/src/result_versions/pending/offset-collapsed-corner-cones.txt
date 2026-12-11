@@ -1,0 +1,1 @@
+offset: corner cones whose inward offset reaches the axis are removed and their plane neighbours meet at a sharp inner edge (#8369)
