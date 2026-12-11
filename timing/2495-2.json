@@ -1,0 +1,163 @@
+{
+  "commands": [
+    {
+      "command": "solid.box",
+      "params": {
+        "body_name": "HoneycombPlate",
+        "corner": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "height": 3.0,
+        "length": 300.0,
+        "operation": "new",
+        "width": 150.0
+      }
+    },
+    {
+      "command": "sketch.create",
+      "params": {
+        "name": "HoneycombSeed0",
+        "plane": {
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "x_dir": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "y_dir": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "command": "sketch.polygon.inscribed",
+      "params": {
+        "angle": 30,
+        "center": [
+          7.625,
+          8.749056610490435
+        ],
+        "radius": 4.041451884327381,
+        "sides": 6
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "solid.extrude",
+      "params": {
+        "name": "HoneycombCut0",
+        "operation": "cut",
+        "targets": [
+          "HoneycombPlate"
+        ],
+        "through_all": true
+      }
+    },
+    {
+      "command": "solid.pattern.rectangular",
+      "params": {
+        "count1": 34,
+        "count2": 10,
+        "dir1": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "dir2": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "features": [
+          "HoneycombCut0"
+        ],
+        "spacing1": 8.5,
+        "spacing2": 14.722431864335457
+      }
+    },
+    {
+      "command": "sketch.create",
+      "params": {
+        "name": "HoneycombSeed1",
+        "plane": {
+          "origin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "x_dir": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "y_dir": [
+            0.0,
+            1.0,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "command": "sketch.polygon.inscribed",
+      "params": {
+        "angle": 30,
+        "center": [
+          11.875,
+          16.110272542658162
+        ],
+        "radius": 4.041451884327381,
+        "sides": 6
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "solid.extrude",
+      "params": {
+        "name": "HoneycombCut1",
+        "operation": "cut",
+        "targets": [
+          "HoneycombPlate"
+        ],
+        "through_all": true
+      }
+    },
+    {
+      "command": "solid.pattern.rectangular",
+      "params": {
+        "count1": 34,
+        "count2": 9,
+        "dir1": [
+          1.0,
+          0.0,
+          0.0
+        ],
+        "dir2": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "features": [
+          "HoneycombCut1"
+        ],
+        "spacing1": 8.5,
+        "spacing2": 14.722431864335457
+      }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+name: solidcraft-cli timing
+on:
+  push:
+    branches: ["build/cli-*"]
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - which: main
+            ref: 56e6d9b1f9f012d3e457f26f16738de23a7596d7
+          - which: branch
+            ref: e3878044e11a11371645b40ea0e5bb266b05c01f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: timing-src
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: raykholo/solidcraft
+          ref: ${{ matrix.ref }}
+          path: src
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - run: cd src && scripts/ci/build-jobs.sh
+      - run: cd src && cargo build --release --locked -p solidcraft-cli
+      - name: Time the #2495 scripts
+        run: |
+          for s in timing-src/timing/2495-1.json timing-src/timing/2495-2.json; do
+            start=$(date +%s.%N)
+            timeout 900 src/target/release/solidcraft-cli run "$s" --timings > out.json 2> err.txt; rc=$?
+            end=$(date +%s.%N)
+            echo "=== TIMING ${{ matrix.which }} $(basename $s) rc=$rc total=$(echo "$end - $start" | bc)s"
+            grep -iE "pattern|total" err.txt | head -6 | sed 's/^/=== TIMING   /'
+            grep -oE '"volume_mm3": *[0-9.]+' out.json | head -1 | sed 's/^/=== TIMING   /'
+          done
