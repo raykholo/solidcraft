@@ -3222,6 +3222,49 @@ mod tests {
     }
 
     #[test]
+    fn surface_loft_separated_parabolic_rims_both_tangent_orders() {
+        for ends in [["g1", "g0"], ["g0", "g1"]] {
+            let mut s = Session::default();
+            run(&mut s, "sketch.create", json!({"name":"A","plane":{"origin":[0,0,0],"x_dir":[1,0,0],"y_dir":[0,1,0]}}));
+            run(
+                &mut s,
+                "sketch.conic",
+                json!({"start":[0,111.11111111111111],"apex":[50,-222.22222222222223],"end":[100,444.44444444444446],"rho":0.5}),
+            );
+            run(&mut s, "sketch.line", json!({"points":[[100,444.44444444444446],[100,500],[0,500],[0,111.11111111111111]]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "sketch.create", json!({"name":"B","plane":{"origin":[0,0,0.0001],"x_dir":[1,0,0],"y_dir":[0,1,1]}}));
+            run(
+                &mut s,
+                "sketch.conic",
+                json!({"start":[0,157.13484026367723],"apex":[50,-314.26968052735447],"end":[100,628.5393610547089],"rho":0.5}),
+            );
+            run(
+                &mut s,
+                "sketch.line",
+                json!({"points":[[100,628.5393610547089],[100,707.1067811865476],[0,707.1067811865476],[0,157.13484026367723]]}),
+            );
+            run(&mut s, "sketch.finish", json!({}));
+            run(
+                &mut s,
+                "surface.loft",
+                json!({"sections":[{"sketch":"A","profiles":[0]},{"sketch":"B","profiles":[0]}],"body_name":"Sheet","continuity":ends,"sampled_ends":true}),
+            );
+            run(&mut s, "surface.patch", json!({"sketch":"A","profiles":[0],"body_name":"CapA"}));
+            run(&mut s, "surface.patch", json!({"sketch":"B","profiles":[0],"body_name":"CapB"}));
+            run(&mut s, "surface.stitch", json!({"bodies":["Sheet","CapA","CapB"]}));
+            let state = s.world_state().unwrap();
+            let body = &state.body("Sheet").unwrap().body;
+            assert_eq!(body.open_edge_count().unwrap(), 0);
+            assert!(!body.is_surface());
+            // Integral over x in [0,100], y in [1000(x/100-1/3)^2,500],
+            // z in [0,y+m]: 100*(125000-11000000/810+m*3500/9).
+            let want = 902500315.0 / 81.0;
+            assert!((volume(&s, "Sheet") - want).abs() < want * 1e-7);
+        }
+    }
+
+    #[test]
     fn surface_loft_g1_sews_the_authored_conic_caps() {
         // At small rho, place the apex far enough that the curve's end curvature
         // is resolvable at the same model tolerance, rather than an almost-kink.

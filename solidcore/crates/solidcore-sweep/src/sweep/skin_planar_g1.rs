@@ -215,12 +215,14 @@ fn chord_scale(k: &Kernel, [a, b]: &[Curve; 2], run: Vec3, normal: Vec3) -> Resu
             let mid = lo + (hi - lo) * 0.5;
             todo.extend([(lo, mid, depth + 1), (mid, hi, depth + 1)]);
         } else {
+            eprintln!("DIAG22857 chord unresolved lo={lo:.17e} hi={hi:.17e} depth={depth} lower={lower:.17e}");
             return Err(SolidError::NotConverged {
                 operation: OP,
                 iterations: depth,
             });
         }
     }
+    eprintln!("DIAG22857 chord scale={scale:.17e}");
     Ok(scale)
 }
 
@@ -262,8 +264,13 @@ fn patch([a, b]: [Curve; 2], end: DerivEnd, d: Vec3) -> Result<Net> {
 /// bisections per original span bound the extra controls; topology still
 /// validates the result without adjusting its tolerances.
 fn refine_control_net(mut net: Net) -> Result<Net> {
-    for _ in 0..3 {
+    for pass in 0..3 {
         let points: Vec<_> = net.rows().flatten().map(|p| p.to_euclid()).collect();
+        eprintln!(
+            "DIAG22857 net pass={pass} columns={} reversing={:?}",
+            net.m() + 1,
+            grid_has_non_monotonic_points_to_rounding(&points, net.m() + 1, false, false)
+        );
         if !grid_has_non_monotonic_points_to_rounding(&points, net.m() + 1, false, false)? {
             break;
         }
@@ -401,7 +408,9 @@ pub fn skin_planar_g1(
         }
         let surface = Surface::new(SurfaceKind::BSpline(BSplineSurface::from_nurb(net, true)));
         let domain = surface.natural_uv_domain_if_built();
-        let f = face_on(k, &mut brep, surface, &domain)?;
+        let result = face_on(k, &mut brep, surface, &domain);
+        eprintln!("DIAG22857 face={} result={result:?}", sources.len());
+        let f = result?;
         let mut from: Vec<_> = left
             .iter()
             .copied()
@@ -414,7 +423,9 @@ pub fn skin_planar_g1(
     if sources.len() != a.segs.len() || sources.len() != b.segs.len() {
         return Err(invalid("the two sections do not have matching wall spans"));
     }
+    eprintln!("DIAG22857 stitch begin tolerance={tol:.17e}");
     let sewn = stitch_faces(k, &mut brep, tol, None, false)?;
+    eprintln!("DIAG22857 stitch lamina={}", sewn.lamina_edges);
     if usize::try_from(sewn.lamina_edges).ok() != sources.len().checked_mul(2) {
         return Err(invalid(
             "the loft's corresponding walls do not meet at the model tolerance",
