@@ -424,6 +424,12 @@ fn railed_ending(sections: &[Section], closed: bool, rails: &[Vec<Vec3>], fit: R
             }
         }
     }
+    eprintln!("DIAG26060 setup along={along:?} planes={}", planes.len());
+    for (r, rail) in rails.iter().enumerate() {
+        for (i, anchor) in rail.anchors.iter().enumerate() {
+            eprintln!("DIAG26060 anchor rail={r} section={i} g={} nudge={}", anchor.g, anchor.nudge.len());
+        }
+    }
     let meet = if to_point { count - 1 } else { count };
     for (i, a) in rails.iter().enumerate() {
         for b in rails.iter().skip(i + 1) {
@@ -498,7 +504,16 @@ fn railed_ending(sections: &[Section], closed: bool, rails: &[Vec<Vec3>], fit: R
             if many {
                 out.push(warped(&station, &gs, &pairs, normal, size)?);
             } else {
-                out.push(moved(&station, &pairs, middle(v0 + f * (v1 - v0))?, fit, size, &planes)?);
+                let (center, direction) = middle(v0 + f * (v1 - v0))?;
+                eprintln!("DIAG26060 station span={i} f={f} dir_dot_normal={}", direction.dot(normal));
+                let moved_station = moved(&station, &pairs, (center, direction), fit, size, &planes)?;
+                for (j, (before, after)) in station.iter().zip(&moved_station).enumerate() {
+                    let before = points(before).0;
+                    let after = points(after).0;
+                    let spread = |pts: &[Vec3]| pts.first().map_or(0.0, |p| pts.iter().map(|q| p.dist(*q)).fold(0.0, f64::max));
+                    eprintln!("DIAG26060 spread curve={j} before={} after={}", spread(&before), spread(&after));
+                }
+                out.push(moved_station);
             }
             out_along.push(v0 + f * (v1 - v0));
         }

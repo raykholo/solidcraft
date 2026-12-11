@@ -1007,6 +1007,10 @@ fn turn_map(
     if !(ap.length() > tiny && rp.length() > tiny) {
         return Err(shrinks(two));
     }
+    eprintln!(
+        "DIAG26060 map two={two} scale={} cosine={} source_radius={} target_radius={} axial_shift={}",
+        rp.length() / ap.length(), u0.dot(u1), ap.length(), rp.length(), (r - a).dot(dir)
+    );
     let mut m = rail_frame(dir, u0, dir, u1, rp.length() / ap.length(), fit);
     let lead = (r - a).dot(dir);
     if two {
