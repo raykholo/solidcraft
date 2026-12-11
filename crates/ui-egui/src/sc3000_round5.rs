@@ -192,6 +192,7 @@ pub fn watermark(ui: &egui::Ui, rect: egui::Rect) {
     let font = egui::FontId::proportional(12.0);
     let a = painter.text(pos, egui::Align2::RIGHT_BOTTOM, text("watermark_note"), font.clone(), color);
     let b = painter.text(pos - egui::vec2(0.0, 18.0), egui::Align2::RIGHT_BOTTOM, text("watermark"), font, color);
+    crate::sc3000_helper::keep_stack_rect(ui.ctx(), "sc3000_stack_note", a.union(b));
     crate::scenario::publish_target("sc3000_watermark", a.union(b));
 }
 #[cfg(test)]

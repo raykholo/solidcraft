@@ -235,6 +235,10 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let now = ctx.input(|i| i.time);
     let focused = ctx.input(|i| i.focused);
     let busy = pages_busy(app, ctx);
+    #[cfg(feature = "usage-stats")]
+    let consent_open = crate::usage_stats::notice_pending(app);
+    #[cfg(not(feature = "usage-stats"))]
+    let consent_open = false;
     let help = &mut app.help;
     // Admission is explicit: a paused clock can already be due.
     if !busy && !help.sc3000_updates.open {
@@ -248,7 +252,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         updates(&mut help.sc3000_updates, ctx);
     }
     if help.sc3000_helper.tip.is_some() {
-        helper(&mut help.sc3000_helper, ctx);
+        helper(&mut help.sc3000_helper, ctx, consent_open);
     }
 }
 
@@ -330,17 +334,35 @@ fn paint_cumulo(painter: &egui::Painter, rect: egui::Rect) {
     painter.add(egui::Shape::line(smile, egui::Stroke::new(1.5, ink)));
 }
 
-fn helper(helper: &mut Helper, ctx: &egui::Context) {
+/// Last measured rectangles allow the helper to follow either paint order.
+pub(crate) fn keep_stack_rect(ctx: &egui::Context, name: &str, rect: egui::Rect) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(name), rect));
+}
+
+pub(crate) fn stack_rect(ctx: &egui::Context, name: &str) -> Option<egui::Rect> {
+    ctx.data(|d| d.get_temp(egui::Id::new(name)))
+}
+
+fn helper(helper: &mut Helper, ctx: &egui::Context, consent_open: bool) {
     let Some(tip) = helper.tip else { return };
     let t = solidcraft_theme::Tokens::get();
     let screen = ctx.content_rect();
+    let note = stack_rect(ctx, "sc3000_stack_note");
+    let consent = consent_open.then(|| stack_rect(ctx, "sc3000_stack_consent")).flatten();
+    // Wait for the first measurement rather than paint over a newly opened notice.
+    if consent_open && consent.is_none() {
+        ctx.request_repaint();
+        return;
+    }
+    let corner = egui::pos2(screen.right() - t.space_16, note.map_or(screen.bottom() - t.space_24 * 8.0, |r| r.top() - t.space_8));
+    let bottom_right = consent.map_or(corner, |r| egui::pos2(r.right(), r.top() - t.space_8));
     let (mut more, mut not_now, mut long) = (false, false, false);
     let shown = ui_kit::Container::new(ctx, ui_kit::Surface::Popup)
         .area(egui::Id::unique("sc3000_helper"))
         .order(egui::Order::Foreground)
-        // Bottom right, clear of the view's toasts and the status bar.
+        // Stack above the measured consent card, or above the corner note.
         .pivot(egui::Align2::RIGHT_BOTTOM)
-        .fixed_pos(egui::pos2(screen.right() - t.space_16, screen.bottom() - t.space_24 * 8.0))
+        .fixed_pos(bottom_right)
         .show(ctx, |ui| {
             let frame = ui_kit::Container::popup_frame(ui.style());
             ui_kit::Container::show_backing(ui, frame, |ui| {

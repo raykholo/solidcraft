@@ -1112,6 +1112,20 @@ jobs:
             cp "$junit" "${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
           fi
           cargo xtask known-failing --junit "$junit" --nextest-exit "$status"
+      - name: SC3000 consent stacking and evidence
+        if: needs.changes.outputs.warm != 'true' && (needs.changes.outputs.full == 'true' || contains(needs.changes.outputs.packages, 'solidcraft-ui-egui'))
+        env:
+          SOLIDCRAFT_SCENARIO_SHOTS: ${{ github.workspace }}/.lane/sc3000-stack-shots
+        run: |
+          cargo test -p solidcraft-ui-egui --profile ci --locked --features sc3000 --lib cumulo_stacks_above_consent_then_returns_to_the_corner
+          cargo test -p solidcraft-ui-egui --profile ci --locked --features sc3000 --test integration cumulo_consent_stack_evidence
+      - name: Upload SC3000 stacking evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sc3000-stack-shots
+          path: .lane/sc3000-stack-shots/*.png
+          if-no-files-found: ignore
       # Every command label needs an English catalog entry (#8542). The label table is the CLI's
       # command registry, so this reads it from the CLI the test build made: the tests build the
       # whole workspace, and the CLI's integration tests (CARGO_BIN_EXE) build its binary.
