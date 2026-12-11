@@ -757,6 +757,7 @@ pub(super) fn coincident_3d(s: &mut Session, p: &Value, cmd: &str) -> Result<Opt
             ));
         }
     };
+    eprintln!("DIAG30208 coincident kind={kind:?}");
     let (ids, info) = add_3d(s, p, cmd, vec![kind])?;
     Ok(Some(json!({"constraint": ids.first(), "sketch": info})))
 }
