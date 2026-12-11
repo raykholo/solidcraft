@@ -1602,6 +1602,44 @@ fn bar(app: &SolveApp, floating: bool) -> history_bar::Bar<'static> {
     }
 }
 
+/// A small profile tucked against the slider; no widget, allocation, or hit target.
+fn bookend_cat(p: &egui::Painter, marker: egui::Rect) {
+    let t = Tokens::get();
+    let h = (marker.height() - t.space_10).max(0.0);
+    let x = marker.center().x + t.space_2 / 2.0;
+    let y = marker.top();
+    let at = |u: f32, v: f32| egui::pos2(x + u * h, y + v * h);
+    let rect = egui::Rect::from_min_max(at(0.0, 0.12), at(0.43, 1.0));
+    crate::scenario::publish_rect("history:bookend_cat", rect);
+    let fill = t.accent;
+    // Rounded seated body, then the right-facing head with two pointed ears.
+    p.add(egui::Shape::convex_polygon(
+        vec![at(0.0, 0.53), at(0.12, 0.58), at(0.23, 0.70), at(0.29, 0.85), at(0.31, 1.0), at(0.0, 1.0)],
+        fill,
+        egui::Stroke::NONE,
+    ));
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            at(0.0, 0.25),
+            at(0.17, 0.25),
+            at(0.28, 0.28),
+            at(0.37, 0.32),
+            at(0.42, 0.39),
+            at(0.43, 0.48),
+            at(0.39, 0.55),
+            at(0.27, 0.59),
+            at(0.0, 0.59),
+        ],
+        fill,
+        egui::Stroke::NONE,
+    ));
+    for points in [[at(0.0, 0.30), at(0.06, 0.12), at(0.17, 0.30)], [at(0.25, 0.33), at(0.29, 0.12), at(0.37, 0.33)]] {
+        p.add(egui::Shape::convex_polygon(points.to_vec(), fill, egui::Stroke::NONE));
+    }
+    let eye = if t.dark { t.timeline } else { t.text };
+    p.circle_filled(at(0.29, 0.43), h * 0.035, eye);
+}
+
 /// The shared host already supplies the title and declared playback controls.
 pub(crate) fn panel_inline(app: &mut SolveApp, ui: &mut egui::Ui) {
     crate::browser::sync_reveals(app);
@@ -1658,6 +1696,11 @@ fn timeline_strip(app: &mut SolveApp, ui: &mut egui::Ui, floating: bool, x: f32)
         };
         history_bar::strip(ui, &bar, r, strip_rect, ("history_strip", history.within), &mut steps)
     };
+    if crate::edition::SOLIDCAT {
+        if let Some(marker) = out.marker_rect {
+            bookend_cat(&p.with_clip_rect(strip_rect.intersect(r)), marker);
+        }
+    }
     if floating {
         // A plugin's view overlay is told of the floating bar and may draw on its frame.
         solidcraft_ui_kit::overlay_edges::record(ui.ctx(), ui.layer_id(), r, solidcraft_ui_kit::overlay_edges::kinds::BAR);
@@ -2483,6 +2526,32 @@ mod tests {
         let ja_tip = super::feature_tooltip("CapturePosition1", "CapturePositionFeature", None, false, None, None);
         let ja_expected = solidcraft_ui_text::Locale::for_language("ja").text("cmd.component_capture_position");
         assert!(ja_tip.head.contains(ja_expected), "ja head: {:?}, expected: {ja_expected}", ja_tip.head);
+    }
+
+    #[test]
+    fn bookend_cat_follows_the_unchanged_rollback_slider() {
+        use crate::scenario::{handle_at, rect_of};
+        let mut h = two_boxes(false);
+        let check = || {
+            let marker = rect_of("history:marker").unwrap();
+            let cat = rect_of("history:bookend_cat");
+            assert_eq!(cat.is_some(), crate::edition::SOLIDCAT);
+            if let Some(cat) = cat {
+                assert!(cat.left() >= marker.center().x);
+                assert!(cat.top() >= marker.top());
+                assert!(cat.bottom() <= marker.bottom() - Tokens::get().space_10);
+            }
+        };
+        check();
+        let marker = rect_of("history:marker").unwrap();
+        let second = handle_at("timeline:Second").unwrap();
+        h.step(&json!({"drag":[[marker.center().x,marker.center().y],[second.x - 14.0,second.y]]})).unwrap();
+        h.settle();
+        assert_eq!(h.app.session.doc.marker, Some(1));
+        check();
+        if crate::edition::SOLIDCAT {
+            assert!(rect_of("history:bookend_cat").unwrap().left() < marker.center().x);
+        }
     }
 
     fn two_boxes(left: bool) -> Harness {
