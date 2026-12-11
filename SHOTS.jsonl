@@ -1,0 +1,9 @@
+{"method": "ui.set", "params": {"dark": false}}
+{"method": "ui.home", "params": {"open": false}}
+{"method": "ui.prefs", "params": {"check_updates": true}}
+{"method": "ui.library", "params": {"open": true, "index_fixture": true}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/parts-library-find-light.png"}}
+{"method": "ui.set", "params": {"dark": true}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/parts-library-find-dark.png"}}
