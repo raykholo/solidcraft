@@ -59,13 +59,14 @@ let s=cat_size();let v=view_pt();let y=cat_y();
 if(x-s.x*0.5<0.0 || x+s.x*0.5>v.x || s.y+8.0>v.y){return false;}
 for(var j=0u;j<cat_occupied_count();j++){
 let r=cat_occupied(j);
-if(x+s.x*0.5>r.x-8.0 && x-s.x*0.5<r.x+r.z+8.0 && y+s.y>r.y-8.0 && y<r.y+r.w+8.0){return false;}
+let paws=y+GROUND*clamp(sc.settings.x,0.25,1.5);
+if(x+s.x*0.5>r.x-8.0 && x-s.x*0.5<r.x+r.z+8.0 && paws>r.y+1.0 && y<r.y+r.w+8.0){return false;}
 }
 return true;
 }
 fn free_spot(beside:bool)->f32{
 let half=cat_size().x*0.5;
-let y=cat_y();let sy=cat_size().y;
+let y=cat_y();let sy=GROUND*clamp(sc.settings.x,0.25,1.5);
 if(free_at(view_pt().x-half-8.0)){return view_pt().x-half-8.0;}
 if(beside){
 for(var j=0u;j<cat_occupied_count();j++){
