@@ -1385,6 +1385,20 @@ fn searched_curves(sk: &Sketch) -> Vec<usize> {
 
 fn search(sk: &Sketch, max_edges: usize, split: bool, cached: bool) -> ProfileSearch {
     let curves = searched_curves(sk);
+    if sk.curves.iter().any(|c| c.id == "l63") {
+        for (i, c) in sk.curves.iter().enumerate() {
+            eprintln!(
+                "DIAG25445 curve id={} searched={} construction={} linked={} kind={:?} ends={:?} exact={:?}",
+                c.id,
+                curves.contains(&i),
+                c.construction,
+                c.link.is_some(),
+                c.kind,
+                c.kind.ends().map(|(a, b)| (sk.point(a), sk.point(b))),
+                sk.exact_segs(i)
+            );
+        }
+    }
     let groups = if split { islands(sk, &curves) } else { vec![curves] };
     let found: Vec<Arc<Island>> = groups
         .iter()
@@ -1889,6 +1903,13 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
     let curve_endpoints = island_endpoints(sk, curves);
     incomplete |= !merge_nearby_endpoints(sk, &curve_endpoints, &mut endpoint_groups, max_edges);
     let endpoint_groups: Vec<usize> = (0..endpoint_groups.len()).map(|p| find(&mut endpoint_groups, p)).collect();
+    if sk.curves.iter().any(|c| c.id == "l63") {
+        for &(pi, ci) in &curve_endpoints {
+            if let Some(c) = sk.curves.get(ci) {
+                eprintln!("DIAG25445 endpoint curve={} point={pi} position={:?} group={:?}", c.id, sk.point(pi), endpoint_groups.get(pi));
+            }
+        }
+    }
     // A straight conic is the line through its ends. Its sampled chords then share a carrier
     // with a line drawn on them, as two lines do (#635). Left as free-form chords, the line and
     // the chords both stay, and the turns at their ends disagree, so the outline beside them
@@ -3240,7 +3261,16 @@ pub fn profile_by_curves(profiles: &[Profile], ids: &[String]) -> Result<usize, 
         hits = profiles.iter().enumerate().filter(|(_, p)| covers(p)).map(|(i, _)| i).collect();
     }
     match hits.as_slice() {
-        [] => Err(CurvePick::Missing),
+        [] => {
+            eprintln!("DIAG25445 missing requested={ids:?} candidates={}", profiles.len());
+            for (i, p) in profiles.iter().enumerate() {
+                eprintln!(
+                    "DIAG25445 candidate index={i} outer={:?} aliases={:?} complete={:?} area={:.17e}",
+                    p.outer_curves, p.outer_alternates, p.complete_outer, p.area
+                );
+            }
+            Err(CurvePick::Missing)
+        }
         [i] => Ok(*i),
         _ => {
             fn sorted(v: &[String]) -> Vec<&str> {

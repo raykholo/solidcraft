@@ -313,6 +313,7 @@ impl Surface {
                 "the distance is not finite and positive",
             ));
         }
+        eprintln!("DIAG25445 extend type={} side={side:?} continuity={how:?} distance={distance:.17e} dom={dom:?} at={at:?}", self.type_code());
         if let SurfaceKind::OffsetSurface(o) = self.kind() {
             return offset_extended(k, o, dom, at, side, how, distance);
         }
@@ -363,8 +364,19 @@ impl Surface {
             .as_ref()
             .map(|s| s.length_across_side(k, at, side, REL))
         {
-            None | Some(Err(SolidError::NotConverged { .. })) => Ok(None),
-            Some(Ok(a)) => Ok(Some(a)),
+            None | Some(Err(SolidError::NotConverged { .. })) => {
+                eprintln!(
+                    "DIAG25445 across unavailable side={side:?} distance={distance:.17e} made={}",
+                    m.is_some()
+                );
+                Ok(None)
+            }
+            Some(Ok(a)) => {
+                eprintln!(
+                    "DIAG25445 across side={side:?} distance={distance:.17e} measurement={a:?}"
+                );
+                Ok(Some(a))
+            }
             Some(Err(e)) => Err(e),
         };
         if analytic && (how == Continuity::Natural || degree == 1) {
@@ -760,6 +772,7 @@ fn below_least_step(
 }
 
 fn not_exact(distance: Option<f64>) -> SolidError {
+    eprintln!("DIAG25445 not_exact largest={distance:?}");
     SolidError::ExtendRefused {
         operation: OP,
         refusal: ExtendRefusal::NotExact,
