@@ -3,7 +3,7 @@
 // its feet every time, then shakes itself off.  Needs only the pointer and the state grid.
 //
 // Everything here is computed in "ride units": view points divided by the size setting over 0.66, so the
-// cat's gravity, swing and reach scale with its size.  The physics are the study's (v8-ride/physics.py), and
+// cat's gravity, swing, and reach scale with its size.  The physics are the study's (v8-ride/physics.py), and
 // tests/test_ride.py runs its 200 random throws against a Python mirror of this code.
 //   ph 1 notice, 2 hop, 3 dangle, 4 fall, 5 land, 6 shake.  Slots (15): ph, t, x, y, vx, vy, a, w, s, sv,
 //   previous pointer x, y, filtered pointer velocity x, y, face.
@@ -76,7 +76,7 @@ fn twist_frame(t: f32) -> f32 {
     return floor(p*5.0);
 }
 // One frame.  pt: the pointer in ride units.  vw: xmin, xmax, floor, top in ride units.  busy: something else
-// wants the pointer (a button, a tool, UI or the model under it, it left the view): the cat lets go.
+// wants the pointer (a button, a tool, UI, or the model under it, it left the view): the cat lets go.
 fn ride_step(r0: RideS, pt: vec2<f32>, dt: f32, vw: vec4<f32>, busy: bool) -> RideS {
     var r = r0;
     if (dt < 0.0005) { return r; }

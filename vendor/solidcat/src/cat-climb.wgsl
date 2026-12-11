@@ -1,4 +1,4 @@
-// Edges (RFC 0015 amendment 5): the cat climbs a panel, bar or menu that reaches down to the bottom strip,
+// Edges (RFC 0015 amendment 5): the cat climbs a panel, bar, or menu that reaches down to the bottom strip,
 // sits on top of it for a while, then goes down the side and steps off.  Menus and bars come first.  Art:
 // `side` (the walk turned onto a wall; head up when climbing, mirrored in y) and `corner` (a top edge turning
 // into a wall; the study's v7-climb/climb.py).  An edge too low to climb (a bar at the bottom) is hopped onto

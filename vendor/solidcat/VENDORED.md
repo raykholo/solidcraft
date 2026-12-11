@@ -1,6 +1,6 @@
 # Vendored: cat chases mouse
 
-Source: the `cat-chases-mouse` project at commit fb261f6, taken as a `git archive` export
+Source: the SolidCat plugin, raykholo/solidcat `src/` and `art/` at plugin version 0.4.0 (pull request 9).
 (no history, no remotes).
 
 The app compiles the package in `dist/pkg/` into every `cat` build (see

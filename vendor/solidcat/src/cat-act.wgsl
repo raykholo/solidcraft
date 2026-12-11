@@ -13,7 +13,7 @@
 //   texel 9  q   ride: the pointer a frame ago, high and low parts
 //   texel 10 m   idle whole seconds, idle fraction of a second, flags, end code
 //   texel 11     the cat tree's toy: angle, angular velocity (cat-tree.wgsl)
-//   (act 5 is the cat tree visit, cat-tree.wgsl: a, p and g as the climb; h the leap's start)
+//   (act 5 is the cat tree visit, cat-tree.wgsl: a, p, and g as the climb; h the leap's start)
 const A_CLIMB = 1.0;
 const A_RIDE = 2.0;
 const A_HOLE = 3.0;

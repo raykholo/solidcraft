@@ -1,4 +1,4 @@
-// The idle visit.  After five minutes with the pointer unmoved (and nothing held, running or clicked) a cat that
+// The idle visit.  After five minutes with the pointer unmoved (and nothing held, running, or clicked) a cat that
 // is out of sight walks in at the height of the view gizmo (an edge of kind 3), sits beside it, bats it, and
 // then, while it sits and watches, asks the host to turn the view slowly (`idle_turn`).  The host stops and puts
 // the view back on the first input of any kind; the cat sees the pointer move or a button press, flicks its
