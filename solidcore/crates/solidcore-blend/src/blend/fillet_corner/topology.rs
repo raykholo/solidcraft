@@ -1261,6 +1261,10 @@ impl FilletCorner {
             let rail = fil_solver1.find_index_of_rail_x_side_edgeuse(target, side)?;
             let other_rail =
                 fil_solver2.find_index_of_rail_x_side_edgeuse(target, radial(target, side)?)?;
+            eprintln!(
+                "DIAG23148 nx2 total={total} corner={corner:?} original={:?} side={side:?} fv={fv:?} rails={rail}/{other_rail}",
+                target.vertex(vertex)?.point
+            );
             pseudo.make_rail_edgeuse_on(
                 geom1,
                 rail,

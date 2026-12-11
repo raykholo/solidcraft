@@ -773,17 +773,10 @@ fn corner_record_fillet_error(
     corner.record_fillet_error_in(
         error_info,
         FilletErrorType::BadInt,
-        corner
-            .filleted_vertex()
-            .map(ExecutiveErrorObject::TargetVertex),
+        corner.filleted_vertex().map(ExecutiveErrorObject::TargetVertex),
         [Some(surface1), surface2],
-        [
-            Some(ExecutiveErrorObject::FilletVertex(fv1)),
-            Some(ExecutiveErrorObject::FilletVertex(fv2)),
-        ],
-        Some(
-            "SmFilletEdge::CalcFilletIntSideFace(): failure to calculate intersection of fillet surface with side face",
-        ),
+        [Some(ExecutiveErrorObject::FilletVertex(fv1)), Some(ExecutiveErrorObject::FilletVertex(fv2))],
+        Some("SmFilletEdge::CalcFilletIntSideFace(): failure to calculate intersection of fillet surface with side face"),
     );
 }
 
@@ -2177,6 +2170,7 @@ impl FilletBrep {
                     None => Err(broken_link(OP_SIDE, END_FACE_NO_SURFACE)),
                 }
             };
+            eprintln!("DIAG23148 side corner={corner:?} edge={e:?} start={start_pnt:?} end={end_pnt:?} support={surface2_id:?} tol={approx_tol:?} curve={} error={:?}", intersection.as_ref().is_ok_and(|c| c.curve_3d.is_some()), intersection.as_ref().err());
             match intersection {
                 Err(err) if err.is_unported_or_cancelled() => return Err(err),
                 Ok(c) if c.curve_3d.is_some() => new_curves = Some(c),
@@ -3768,15 +3762,7 @@ impl FilletBrep {
                     if self.fillet_vertex(start_v)?.is_processed() {
                         // the parameter, or the drop's error (`None`: it found no point)
                         let drop = |dist_tol: f64| -> Result<core::result::Result<f64, Option<SolidError>>> {
-                            match orig_rail_curve.drop_point(
-                                k,
-                                &trim_ivl,
-                                start_pnt,
-                                None,
-                                dist_tol,
-                                None,
-                                SolverOperation::Minimize,
-                            ) {
+                            match orig_rail_curve.drop_point(k, &trim_ivl, start_pnt, None, dist_tol, None, SolverOperation::Minimize) {
                                 Ok(d) if d.success => Ok(Ok(d.parameter)),
                                 Ok(_) => Ok(Err(None)),
                                 Err(e) if e.is_unported_or_cancelled() => Err(e),

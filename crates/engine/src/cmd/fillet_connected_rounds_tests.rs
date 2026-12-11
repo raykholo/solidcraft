@@ -1092,3 +1092,39 @@ fn bench_fillet_edge_index_counts() {
         println!("| {what}: bodies' edges listed | {before} | {after} | {:.1}x |", before as f64 / after.max(1) as f64);
     }
 }
+
+// Diagnostic command replay for #23148; run each test with --nocapture.
+fn four_edge_saddle_replay(command: &str, size: Value) {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane":"XY"}));
+    run(&mut s, "sketch.line", json!({"points":[[0,0],[15,0],[15,4],[27.5,14],[0,14]],"closed":true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance":4,"operation":"new","body_name":"Block"}));
+    run(&mut s, "sketch.create", json!({"plane":"XY"}));
+    run(&mut s, "sketch.line", json!({"points":[[0,0],[15,0],[15,4],[0,4]],"closed":true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance":21.5,"operation":"join"}));
+    // Plate: (15*14 + 12.5*10/2)*4; exposed upright: 15*4*(21.5-4).
+    assert!((valid_volume(&mut s, "Block") - 2140.0).abs() < 1e-6);
+    let mut params = size;
+    params["edges"] = json!([[21.25, 9, 4], [15, 4, 12.75]]);
+    params["tangent_chain"] = json!(false);
+    let result = s.execute(command, &params);
+    eprintln!("DIAG23148 replay {command}: {result:?}");
+    result.unwrap();
+    let measure = run(&mut s, "inspect.measure", json!({}));
+    eprintln!("DIAG23148 measure {command}: {measure}");
+    assert_eq!(measure["body_count"], 1);
+    assert_eq!(measure["bodies"][0]["closed"], true);
+    valid_volume(&mut s, "Block");
+}
+
+#[test]
+fn four_edge_saddle_chamfer_replay() {
+    four_edge_saddle_replay("solid.chamfer", json!({"distance":0.5}));
+}
+
+#[test]
+fn four_edge_saddle_fillet_replay() {
+    four_edge_saddle_replay("solid.fillet", json!({"radius":0.5}));
+}
