@@ -1,0 +1,6 @@
+{"method": "engine.execute", "params": {"command": "plugin.install", "params": {"path": "@FILES@/dutchman-plugin.zip", "replace": true}}}
+{"method": "ui.set", "params": {"dark": false}}
+{"method": "ui.home", "params": {"open": false}}
+{"method": "ui.file", "params": {"path": "@FILES@/design.f3d"}}
+{"sleep": 20}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/import-report.png"}}
