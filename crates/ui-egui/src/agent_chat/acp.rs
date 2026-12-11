@@ -1256,7 +1256,7 @@ mod tests {
     #[test]
     fn absolute_path_preserves_absolute_paths() {
         // `/tmp/...` has no drive letter, so Windows reads it as relative.
-        let path = std::env::temp_dir().join("solidcraft").join("control");
+        let path = std::env::temp_dir().join(if crate::edition::SOLIDCAT { "solidcat" } else { "solidcraft" }).join("control");
         assert_eq!(absolute_path(path.clone()), Some(path));
     }
 

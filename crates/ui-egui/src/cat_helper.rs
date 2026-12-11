@@ -258,9 +258,41 @@ fn button(ui: &mut egui::Ui, id: &str, kind: ui_kit::Button, handle: &str) -> bo
     response.clicked()
 }
 
+// Toast geometry is tagged with its frame so a dismissed notice reserves no space.
+#[cfg(feature = "solidcat")]
+pub(crate) fn note_toast(ctx: &egui::Context, rect: egui::Rect) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| {
+        let entry = d.get_temp_mut_or_default::<(u64, Vec<egui::Rect>)>(egui::Id::new("cat_toasts"));
+        if entry.0 != frame {
+            *entry = (frame, Vec::new());
+        }
+        entry.1.push(rect);
+    });
+}
+
+fn corner(screen: egui::Rect, toasts: &[egui::Rect]) -> egui::Pos2 {
+    let t = solidcraft_theme::Tokens::get();
+    let mut at = screen.right_bottom() - egui::vec2(t.space_8, t.space_8);
+    for rect in toasts {
+        if rect.right() > at.x - t.space_24 * 14.0 {
+            at.y = at.y.min(rect.top() - t.space_8);
+        }
+    }
+    at
+}
+
 fn card(helper: &mut Helper, ctx: &egui::Context, now: f64) {
     let t = solidcraft_theme::Tokens::get();
     let screen = ctx.content_rect();
+    let current = ctx.cumulative_frame_nr();
+    let toasts = ctx
+        .data(|d| d.get_temp::<(u64, Vec<egui::Rect>)>(egui::Id::new("cat_toasts")))
+        .filter(|(frame, _)| *frame == current)
+        .map(|(_, rects)| rects)
+        .unwrap_or_default();
+    let at =
+        if crate::edition::SOLIDCAT { corner(screen, &toasts) } else { egui::pos2(screen.right() - t.space_16, screen.bottom() - t.space_24 * 8.0) };
     let frame = helper.pet_frame(now);
     let textures = helper.textures.get_or_insert_with(|| textures(ctx));
     let mut answer = None;
@@ -269,7 +301,7 @@ fn card(helper: &mut Helper, ctx: &egui::Context, now: f64) {
         .order(egui::Order::Foreground)
         // Bottom right, clear of the view's toasts and the status bar.
         .pivot(egui::Align2::RIGHT_BOTTOM)
-        .fixed_pos(egui::pos2(screen.right() - t.space_16, screen.bottom() - t.space_24 * 8.0))
+        .fixed_pos(at)
         .show(ctx, |ui| {
             let popup = ui_kit::Container::popup_frame(ui.style());
             ui_kit::Container::show_backing(ui, popup, |ui| {

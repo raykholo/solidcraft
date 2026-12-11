@@ -19,6 +19,16 @@ use solidcraft_doc::{Document, drawing};
 use crate::forms_prototype::draft::{self, Draft};
 use crate::{EngineError, Result, Session};
 
+/// Platform spelling of the edition's private per-user folder.
+pub fn store_name(title_case: bool) -> &'static str {
+    match (cfg!(feature = "solidcat"), title_case) {
+        (true, true) => "SolidCat",
+        (true, false) => "solidcat",
+        (false, true) => "SolidCraft",
+        (false, false) => "solidcraft",
+    }
+}
+
 /// The recovery folder: `SOLIDCRAFT_RECOVERY_DIR`, else the platform's per-user data folder.
 /// Spelled with long names (`vfs::long_names`): an agent's commands reach it by this path, and
 /// short (8.3) names are refused there.
@@ -42,7 +52,7 @@ pub fn default_dir() -> Option<PathBuf> {
     let dir = dir_under(&long_names(&root), cfg!(windows) || cfg!(target_os = "macos"));
     // Compatibility shim (docs/compatibility.md): autosaves made in the Flatpak sandbox under an
     // earlier app id are copied to the new folder on first launch; the old folder is left as it was.
-    for old in solidcraft_io::legacy_flatpak_paths(&dir) {
+    for old in solidcraft_io::legacy_flatpak_paths(&dir).into_iter().filter(|_| !cfg!(feature = "solidcat")) {
         if let Err(e) = solidcraft_io::adopt_legacy_dir(&dir, &old) {
             log::warn!("recovery: could not copy {} to {}: {e}", old.display(), dir.display());
         }
@@ -57,11 +67,11 @@ pub fn default_dir() -> Option<PathBuf> {
 pub fn data_dir() -> Option<PathBuf> {
     let env = |k: &str| std::env::var_os(k).filter(|d| !d.is_empty()).map(PathBuf::from);
     if cfg!(windows) {
-        Some(env("LOCALAPPDATA")?.join("SolidCraft"))
+        Some(env("LOCALAPPDATA")?.join(store_name(true)))
     } else if cfg!(target_os = "macos") {
-        Some(env("HOME")?.join("Library/Application Support/SolidCraft"))
+        Some(env("HOME")?.join("Library/Application Support").join(store_name(true)))
     } else {
-        Some(env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share")))?.join("solidcraft"))
+        Some(env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share")))?.join(store_name(false)))
     }
 }
 
@@ -72,18 +82,18 @@ pub fn data_dir() -> Option<PathBuf> {
 pub fn cache_dir() -> Option<PathBuf> {
     let env = |k: &str| std::env::var_os(k).filter(|d| !d.is_empty()).map(PathBuf::from);
     if cfg!(windows) {
-        Some(env("LOCALAPPDATA")?.join("SolidCraft"))
+        Some(env("LOCALAPPDATA")?.join(store_name(true)))
     } else if cfg!(target_os = "macos") {
-        Some(env("HOME")?.join("Library/Caches/SolidCraft"))
+        Some(env("HOME")?.join("Library/Caches").join(store_name(true)))
     } else {
-        Some(env("XDG_CACHE_HOME").or_else(|| env("HOME").map(|h| h.join(".cache")))?.join("solidcraft"))
+        Some(env("XDG_CACHE_HOME").or_else(|| env("HOME").map(|h| h.join(".cache")))?.join(store_name(false)))
     }
 }
 
 /// The recovery folder under the per-user data `root`. Windows and macOS name the app's folder
 /// in title case, other systems in lower case.
 fn dir_under(root: &Path, title_case: bool) -> PathBuf {
-    root.join(if title_case { "SolidCraft" } else { "solidcraft" }).join("recovery")
+    root.join(store_name(title_case)).join("recovery")
 }
 
 /// What an entry's `<id>.json` holds.
@@ -905,8 +915,14 @@ mod tests {
 
     #[test]
     fn recovery_dirs_are_named_per_platform() {
-        assert_eq!(super::dir_under(Path::new("/data"), false), Path::new("/data/solidcraft/recovery"));
-        assert_eq!(super::dir_under(Path::new("/data"), true), Path::new("/data/SolidCraft/recovery"));
+        assert_eq!(
+            super::dir_under(Path::new("/data"), false),
+            Path::new(if cfg!(feature = "solidcat") { "/data/solidcat/recovery" } else { "/data/solidcraft/recovery" })
+        );
+        assert_eq!(
+            super::dir_under(Path::new("/data"), true),
+            Path::new(if cfg!(feature = "solidcat") { "/data/SolidCat/recovery" } else { "/data/SolidCraft/recovery" })
+        );
     }
 
     use super::*;

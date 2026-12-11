@@ -13356,7 +13356,12 @@ pub(crate) fn paint_toast_ext(
         ToastPlace::Corner => crate::ui_kit::toast::Place::Corner,
         ToastPlace::Centre => crate::ui_kit::toast::Place::Centre,
     };
-    crate::ui_kit::toast::show(ui, free, place, text, lead, actions, extras)
+    let shown = crate::ui_kit::toast::show(ui, free, place, text, lead, actions, extras);
+    #[cfg(feature = "solidcat")]
+    if let Some(toast) = &shown {
+        crate::cat_helper::note_toast(ui.ctx(), toast.rect);
+    }
+    shown
 }
 
 /// A click on a joint's glyph: the joint becomes the pick, as its Browser row would (Ctrl/Cmd

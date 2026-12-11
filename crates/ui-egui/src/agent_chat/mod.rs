@@ -1721,7 +1721,7 @@ pub(crate) fn find_cli() -> Option<std::path::PathBuf> {
 fn working_dir() -> std::path::PathBuf {
     let d = solidcraft_engine::recovery::data_dir()
         .map(|d| d.join("agent-chat").join("work"))
-        .unwrap_or_else(|| std::env::temp_dir().join("solidcraft-agent-chat"));
+        .unwrap_or_else(|| std::env::temp_dir().join(if crate::edition::SOLIDCAT { "solidcat-agent-chat" } else { "solidcraft-agent-chat" }));
     #[cfg(not(target_arch = "wasm32"))]
     let _ = std::fs::create_dir_all(&d);
     d
