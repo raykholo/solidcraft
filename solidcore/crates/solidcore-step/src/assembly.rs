@@ -2290,7 +2290,19 @@ impl<'t> Assembly<'t> {
                             .ok_or_else(|| unsupported("a face on an unbounded surface without closed-form pcurves"))?,
                     },
                 };
-                Some(trims.trims(&self.trim_face(&label, form.as_ref(), domain, &edge_loops, exact)?)?)
+                let result = trims.trims(&self.trim_face(&label, form.as_ref(), domain, &edge_loops, exact)?);
+                if result.is_err() {
+                    eprintln!(
+                        "DIAG28946 trim request fi={fi} label_kind={:?} label_range={:?} form_range={:?} box={box_on_form:?} extent={extent:?} requested={domain:?}",
+                        std::mem::discriminant(&label),
+                        solidcore_ops::label::surface_natural(&label),
+                        form.as_ref().map(solidcore_ops::label::surface_natural),
+                    );
+                    if let BSurface::PlacedRevolution { profile, forward, .. } = &label {
+                        eprintln!("DIAG28946 revolution forward={forward} profile={profile:?}");
+                    }
+                }
+                Some(result?)
             }
             _ => None,
         };
