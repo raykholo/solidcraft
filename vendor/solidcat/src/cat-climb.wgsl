@@ -54,13 +54,39 @@ fn climb_start(x: f32) -> Act {
     ac.g = vec4<f32>(bs,0.0,0.0,0.0);
     return ac;
 }
+// Roaming uses the climb's existing route and art. g.z marks a route;
+// g.w marks the view wall, whose top is the ribbon's lower outline.
+fn roam_start(x: f32, aim: vec2<f32>) -> Act {
+    let v = view_pt(); let k = cat_k(); let gy = floor_y();
+    var roof = GROUND*k+8.0;
+    var best = distance(vec2<f32>(aim.x,gy),aim);
+    var r = EDGE_NONE;
+    for (var i = 0u; i < min(sc.edge_count,16u); i++) {
+        let e = sc_edge(i); let b = e.rect;
+        if (e.kind == 1u && b.y < v.y*0.25) { roof = max(roof,b.y+b.w); }
+        if (e.kind != 0u || b.z < cat_size().x || b.y < GROUND*k || b.y >= gy || b.y+b.w < cat_y()) { continue; }
+        let target = vec2<f32>(clamp(aim.x,b.x+cat_size().x*0.5,b.x+b.z-cat_size().x*0.5),b.y);
+        let d = distance(target,aim);
+        if (d < best) { best = d; r = b; }
+    }
+    var view_wall = 0.0;
+    if (abs(aim.y-roof) < best) { r = vec4<f32>(0.0,roof,v.x,gy-roof); view_wall = 1.0; }
+    var ac = act_zero();
+    if (r.z == 0.0) { return ac; }
+    let side = select(-1.0,1.0,abs(x-r.x) > abs(x-r.x-r.z));
+    ac.a = vec4<f32>(A_CLIMB,10.0,0.0,side);
+    ac.e = r; ac.g = vec4<f32>(side,0.0,1.0,view_wall);
+    return act_at(ac,x,gy);
+}
 fn climb_h(ac: Act, x0: f32, y0: f32, x1: f32, y1: f32) -> Act { var o = ac; o.h = vec4<f32>(x0,y0,x1,y1); return o; }
 fn climb_face(ac: Act, f: f32) -> Act { var o = ac; o.a.w = f; return o; }
 fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
     var ac = ac0;
     let k = cat_k(); let rs = ride_scale(); let gy = floor_y(); let half = cat_size().x*0.5;
     if (sc.reduced_motion > 0.5) { return act_end(ac,2.0); }
-    let found = edge_find(ac.e);
+    var found = edge_find(ac.e);
+    let roaming = ac.g.z > 0.5;
+    if (roaming && ac.g.w > 0.5) { found = vec4<f32>(0.0,ac.e.y,view.x,gy-ac.e.y); }
     var ph = ac.a.y; let side = ac.g.x;
     var pos = act_pos(ac);
     if (found.z > 0.0) { ac.e = found; }
@@ -68,9 +94,9 @@ fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
     let wallx = select(r.x+CLIMB_BAND,r.x+r.z-CLIMB_BAND,side > 0.0);
     let topy = r.y+CLIMB_BAND;
     let low = gy-topy < CLIMB_LOW*k;
-    if (found.z <= 0.0 && ph < 8.0) {
+    if (found.z <= 0.0 && (ph < 8.0 || ph == 10.0)) {
         // the edge is gone: if the cat was on it, it drops to the floor where it is
-        if (ph == 0.0) { return act_end(ac,1.0); }
+        if (ph == 0.0 || ph == 10.0) { return act_end(ac,1.0); }
         let c0 = select(vec2<f32>(pos.x,pos.y-49.0*k),vec2<f32>(pos.x+side*50.0*k,pos.y+select(26.0*k,-26.0*k,ph == 1.0)),ph == 1.0 || ph == 7.0);
         let x1 = clamp(c0.x,half,view.x-half);
         ac = act_ph(ac,9.0);
@@ -78,9 +104,16 @@ fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
     }
     ac.a.z += dt;
     let t = ac.a.z; let face = ac.a.w;
-    let stp = WALK_SPEED*k*dt;
-    if (ph == 0.0) {
-        let foot = wallx+side*(55.0*k+4.0);
+    let energy = clamp(sc.settings.y,0.0,3.0);
+    let stp = select(WALK_SPEED,RUN_SPEED*(0.5+energy*0.25),roaming)*k*dt;
+    if (ph == 10.0) {
+        let aim = clamp(sc.pointer.x/max(sc.scale,0.01),half,view.x-half);
+        let f = select(-1.0,1.0,aim >= pos.x);
+        pos.x += clamp(aim-pos.x,-stp,stp);
+        ac = climb_face(act_at(ac,pos.x,gy),f);
+        if (abs(aim-pos.x) < 1.0) { ac = act_ph(ac,0.0); }
+    } else if (ph == 0.0) {
+        let foot = clamp(wallx+side*(55.0*k+4.0),cat_size().x*0.5,view.x-cat_size().x*0.5);
         let f = select(-1.0,1.0,foot >= pos.x);
         pos.x += clamp(foot-pos.x,-stp,stp);
         ac = climb_face(act_at(ac,pos.x,gy),f);
@@ -103,14 +136,34 @@ fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
     } else if (ph == 2.0 && t >= LEAP_LEN) {
         ac = act_at(act_ph(ac,3.0),ac.h.z,topy);
     } else if (ph == 3.0) {
-        let mid = r.x+r.z*0.5;
+        var mid = r.x+r.z*0.5;
+        if (roaming) { mid = clamp(sc.pointer.x/max(sc.scale,0.01),r.x+half,r.x+r.z-half); }
+
+        if (roaming && ac.q.y > 0.5) {
+            mid = ac.q.x;
+            let old = textureLoad(sc_state_prev,vec2<i32>(2,0),0);
+            if (length(sc.pointer/max(sc.scale,0.01)-old.xy*view) > 0.25) { ac.q.y = 0.0; }
+        }
         let f = select(-1.0,1.0,mid >= pos.x);
         pos.x += clamp(mid-pos.x,-stp,stp);
         ac = climb_face(act_at(ac,pos.x,topy),f);
         if (abs(mid-pos.x) < 1.0) { ac = act_ph(ac,4.0); }
     } else if (ph == 4.0) {
         ac = act_at(ac,pos.x,topy);
-        if (t >= climb_rest_len()) { ac = act_ph(ac,5.0); }
+        if (roaming) {
+            let pointer = sc.pointer/max(sc.scale,0.01);
+            let old = textureLoad(sc_state_prev,vec2<i32>(2,0),0);
+            let moving = length(pointer-old.xy*view) > 0.25;
+            let target = clamp(pointer.x,r.x+half,r.x+r.z-half);
+            if (moving && abs(target-pos.x) > 2.0) { ac = act_ph(ac,3.0); }
+            else if (energy == 0.0 || (moving && (pointer.y > topy+cat_size().y || pointer.x < r.x || pointer.x > r.x+r.z))) { ac = act_ph(ac,5.0); }
+            else if (t > 18.0/max(energy,0.25)) {
+                ac = act_ph(ac,3.0);
+                // Idle wandering alternates between the two ends of this surface.
+                ac.q.x = select(r.x+half,r.x+r.z-half,pos.x < r.x+r.z*0.5);
+                ac.q.y = 1.0;
+            }
+        } else if (t >= climb_rest_len()) { ac = act_ph(ac,5.0); }
     } else if (ph == 5.0) {
         let xe = wallx-side*select(21.0*k,10.0*k,low);
         pos.x += clamp(xe-pos.x,-stp,stp);
@@ -153,12 +206,20 @@ fn climb_draw(ac: Act, seed: f32) -> Draw {
     let k = cat_k(); let rs = ride_scale(); let gy = floor_y();
     let ph = ac.a.y; let t = ac.a.z; let face = ac.a.w; let side = ac.g.x;
     let r = ac.e; let pos = act_pos(ac);
+    var walk = WALK; var stride = WALK_STRIDE;
+    if (ac.g.z > 0.5) { walk = RUN; stride = RUN_STRIDE; }
     let wallx = select(r.x+CLIMB_BAND,r.x+r.z-CLIMB_BAND,side > 0.0);
     let topy = r.y+CLIMB_BAND;
-    if (ph == 0.0) { return draw_stand(gait(pos.x,face,WALK,WALK_STRIDE),snap(pos.x,face,WALK,WALK_STRIDE),gy,face); }
-    if (ph == 3.0 || ph == 5.0) { return draw_stand(gait(pos.x,face,WALK,WALK_STRIDE),snap(pos.x,face,WALK,WALK_STRIDE),topy,face); }
+    if (ph == 0.0 || ph == 10.0) { return draw_stand(gait(pos.x,face,walk,stride),snap(pos.x,face,walk,stride),gy,face); }
+    if (ph == 3.0 || ph == 5.0) { return draw_stand(gait(pos.x,face,walk,stride),snap(pos.x,face,walk,stride),topy,face); }
     if (ph == 4.0) {
-        let m = climb_rest_mode(t);
+        var m = climb_rest_mode(t);
+        if (ac.g.z > 0.5) {
+            let b = textureLoad(sc_state,vec2<i32>(0,0),0);
+            let quiet = textureLoad(sc_state,vec2<i32>(2,0),0).z;
+            m = vec2<f32>(select(2.0,3.0,quiet >= 4.0 && t > 24.0),t);
+            if (b.y == 16.0 || b.y == 17.0) { m = b.yz; }
+        }
         let cell_ = pose_at(m.x,pos.x,topy-GROUND*k+55.0*k,m.y,face,seed);
         return draw_stand(cell_,pos.x,topy,face);
     }
