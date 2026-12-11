@@ -692,3 +692,12 @@ The mask needs an atlas and must be a PNG of exactly the same dimensions.
 Mask loads use the atlas texel coordinates without filtering or sRGB conversion.
 Plugins without these fields retain their existing bindings and prelude.
 See [the coat palette contract](plugin-api-notes/coat-palette.md) for the table.
+
+### Held pointer buttons
+
+Overlay shaders can read `sc.buttons: u32`: bit 0 is set while the primary
+button is held over the focused view. It is zero for other shader kinds.
+`sc.clicks` counts presses accepted by a click-taking sprite. Such a press
+retains input through the drag and release, keeping camera navigation still.
+The new field is appended at byte 576 (the frame buffer is now 592 bytes,
+including alignment padding); all earlier uniform offsets stay unchanged.

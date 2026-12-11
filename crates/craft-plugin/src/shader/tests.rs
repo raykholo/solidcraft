@@ -1088,7 +1088,7 @@ fn shader_values_prelude_declares_sc_value_for_overlays_only() {
 
 #[test]
 fn shader_values_uniform_offsets_keep_the_earlier_layouts() {
-    assert_eq!(FRAME_HOST_UNIFORM_BYTES, 576, "the sixteen values follow the edges, after the 0.2 layout and the 0.3 frame inputs");
+    assert_eq!(FRAME_HOST_UNIFORM_BYTES, 592, "the sixteen values follow the edges, after the 0.2 layout and the 0.3 frame inputs");
     let overlay = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..background(&[]) };
     let source = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(sc_value(0u)), 1u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(0.0); }";
     let compiled = compile_with_frame(&overlay, source).unwrap();
@@ -1105,7 +1105,7 @@ fn shader_values_uniform_offsets_keep_the_earlier_layouts() {
     let values = [1.0, -2.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0];
     let frame = FrameValues { values, ..Default::default() };
     let bytes = frame.uniforms(&[7; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
-    assert_eq!(bytes.len(), 576);
+    assert_eq!(bytes.len(), 592);
     assert_eq!(&bytes[..160], &[7; 160]);
     assert!(bytes[160..512].iter().all(|b| *b == 0), "the pointer, clicks, edges, and kinds are where they were");
     for (i, value) in values.iter().enumerate() {
@@ -1223,4 +1223,19 @@ fn synthetic_mask_matches_atlas() {
     assert_eq!(size, [2, 1]);
     assert_eq!(&bytes[..4], &[1, 2, 128, 255]);
     assert!(decode_mask(png.get_ref(), [1, 1], 8192).unwrap_err().contains("mask"));
+}
+
+#[test]
+fn buttons_append_without_moving_existing_uniforms() {
+    let overlay = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..background(&[]) };
+    let source = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(0.0), sc.buttons & 1u, 0u); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(0.0); }";
+    let compiled = compile_with_frame(&overlay, source).unwrap();
+    let module = naga::front::wgsl::parse_str(&compiled.wgsl).unwrap();
+    let (_, host) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("ScHost")).unwrap();
+    let naga::TypeInner::Struct { members, .. } = &host.inner else { panic!("struct") };
+    assert_eq!(members.iter().find(|m| m.name.as_deref() == Some("buttons")).unwrap().offset, 576);
+    for kind in [ShaderKind::Overlay, ShaderKind::Background] {
+        let bytes = FrameValues { buttons: 3, ..Default::default() }.uniforms(&[0; HOST_UNIFORM_BYTES], kind).unwrap();
+        assert_eq!(&bytes[576..580], &(u32::from(kind == ShaderKind::Overlay)).to_le_bytes());
+    }
 }
