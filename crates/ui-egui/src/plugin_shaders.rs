@@ -142,13 +142,14 @@ struct Target {
     id: egui::TextureId,
 }
 
-/// Input state belongs to the effect, never to the pointer press. Navigation therefore sees
-/// the entire drag even when it begins inside a sprite.
+/// Input state belongs to the effect; a sprite press owns the complete drag.
 #[derive(Default)]
 pub(crate) struct OverlayInput {
     pub(crate) key: String,
     pub(crate) sprites: Vec<solidcraft_engine::plugin::shader::Sprite>,
     pub(crate) clicks: u32,
+    pub(crate) captured: bool,
+    pub(crate) owned_frame: bool,
     /// Whether the click target has been following the pointer.
     pub(crate) riding: Riding,
     /// The overlay's last answer to `idle_turn`, in degrees a second (0: none, or not asked for),
@@ -251,6 +252,45 @@ impl OverlayInput {
     }
 }
 
+/// Route a primary press before navigation, retaining ownership through release.
+pub(crate) fn overlay_drag(app: &mut SolveApp, ui: &egui::Ui, view: egui::Rect) -> bool {
+    app.plugin_shaders.overlay_input.owned_frame = false;
+    let (pressed, down, released, position, plain, focused) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.pointer.primary_released(),
+            i.pointer.interact_pos(),
+            i.modifiers.is_none(),
+            i.focused,
+        )
+    });
+    if !focused || app.preferences.overlay_shader.is_empty() || app.plugin_shaders.overlay_input.key != app.preferences.overlay_shader {
+        app.plugin_shaders.overlay_input.captured = false;
+        return false;
+    }
+    let mut owns = app.plugin_shaders.overlay_input.captured;
+    if pressed
+        && plain
+        && overlay_can_click(app)
+        && let Some(p) = position.filter(|p| view.contains(*p))
+        && !on_host_edge(&solidcraft_ui_kit::overlay_edges::edges(ui.ctx()), p)
+    {
+        owns = app.plugin_shaders.overlay_input.click((p - view.min).to_pos2(), true, true);
+        #[cfg(feature = "solidcat")]
+        if owns && crate::cat_overlay::is_on(app) {
+            if app.cat_signals.yarn_out(crate::now_ms() / 1000.0) {
+                app.cat_signals.touch_yarn(crate::now_ms() / 1000.0);
+            } else {
+                app.help.cat_helper.open = true;
+            }
+        }
+    }
+    app.plugin_shaders.overlay_input.captured = owns && down;
+    app.plugin_shaders.overlay_input.owned_frame = owns && (down || released || pressed);
+    app.plugin_shaders.overlay_input.owned_frame
+}
+
 fn command_running(app: &SolveApp) -> bool {
     app.tool.is_some() || app.dialog.is_some() || app.control_waits() || crate::plugins::busy(app)
 }
@@ -262,6 +302,9 @@ fn overlay_can_click(app: &SolveApp) -> bool {
 /// Called at the shared click decision, after navigation has handled motion. The empty
 /// preference returns before inspecting pointer input or resolving a plugin folder.
 pub(crate) fn overlay_click(app: &mut SolveApp, ui: &egui::Ui, response: &egui::Response, view: egui::Rect) -> bool {
+    if app.plugin_shaders.overlay_input.owned_frame {
+        return true;
+    }
     let key = &app.preferences.overlay_shader;
     if key.is_empty() {
         app.plugin_shaders.overlay_input = OverlayInput::default();
