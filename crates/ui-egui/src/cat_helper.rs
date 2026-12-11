@@ -491,7 +491,7 @@ fn bubble(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: egui::Rect
     ctx.data_mut(|d| d.insert_temp(key, (sprite.center().x, right)));
     let head = egui::pos2(sprite.left() + sprite.width() * if right { 0.8 } else { 0.2 }, sprite.top() + sprite.height() * 0.22);
     let text = if let Some(n) = helper.nudge_minutes {
-        crate::tr!("cat.nudge.question", n = n)
+        crate::tr!("cat.nudge.question", n = &n.to_string())
     } else {
         match helper.menu_feed {
             Some(true) => crate::tr!("cat.menu.fed"),
