@@ -14,11 +14,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - "crates/kernel/src/blend*.rs"
-      - "crates/kernel/src/fillet*.rs"
-      - "crates/kernel/src/*corner*.rs"
-      - "crates/kernel/src/continuity*.rs"
-      - "solidcore/crates/solidcore-ops/src/isolated/**"
+      - "crates/kernel-solidcore/src/blend*.rs"
+      - "crates/kernel-solidcore/src/fillet*.rs"
+      - "crates/kernel-solidcore/src/*corner*.rs"
+      - "crates/kernel-solidcore/src/continuity*.rs"
+      - "crates/smlib/**"
       - "crates/doc/src/eval*.rs"
       - "crates/engine/src/cmd/features.rs"
       - "tests/kernel-cases/fillets/**"
@@ -30,11 +30,11 @@ on:
     branches: [main, develop]
     # The same paths as pull_request.
     paths:
-      - "crates/kernel/src/blend*.rs"
-      - "crates/kernel/src/fillet*.rs"
-      - "crates/kernel/src/*corner*.rs"
-      - "crates/kernel/src/continuity*.rs"
-      - "solidcore/crates/solidcore-ops/src/isolated/**"
+      - "crates/kernel-solidcore/src/blend*.rs"
+      - "crates/kernel-solidcore/src/fillet*.rs"
+      - "crates/kernel-solidcore/src/*corner*.rs"
+      - "crates/kernel-solidcore/src/continuity*.rs"
+      - "crates/smlib/**"
       - "crates/doc/src/eval*.rs"
       - "crates/engine/src/cmd/features.rs"
       - "tests/kernel-cases/fillets/**"

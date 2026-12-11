@@ -1938,6 +1938,50 @@ impl LiftSurface {
     }
 }
 
+/// Distance from a vertex point to a point of a UV trim on its surface,
+/// enclosed by the same lift as [`certified_lift`], on a singleton interval.
+pub(crate) fn point_at_trim(
+    k: &Kernel,
+    point: crate::math::Point3,
+    surface: &Surface,
+    trim: &Curve,
+    t: f64,
+) -> Result<f64> {
+    let uv = LiftCurve::of(trim, t, t, true)?;
+    if let LiftCurve::Nurbs { nc, .. } = &uv {
+        // At a natural end the native evaluator returns its end control point.
+        // A clamped net takes that value there. Decline other end conventions.
+        if nc.u.first() != nc.u.get(nc.p) || nc.u.last() != nc.u.get(nc.n) {
+            return Err(lift_not_certified());
+        }
+    }
+    let [w, _, _] = uv.derivs(Ivl::from(t), 0)?;
+    let lo = Point2::new(w.x.lo, w.y.lo);
+    let hi = Point2::new(w.x.hi, w.y.hi);
+    let surface = LiftSurface::of(k, surface, lo, hi)?;
+    let p = V3 {
+        x: Ivl::from(point.x),
+        y: Ivl::from(point.y),
+        z: Ivl::from(point.z),
+    };
+    Ok(surface
+        .lift_part(&CurveSpanEval {
+            w0: w,
+            w1: VZ,
+            w2: VZ,
+            wm0: w,
+            wm1: VZ,
+            c0: p,
+            c1: VZ,
+            c2: VZ,
+            cm0: p,
+            cm1: VZ,
+            dt: IZ,
+            half_r2: IZ,
+        })?
+        .bound)
+}
+
 /// An upper bound, enclosed in outward-rounded [`Ivl`] arithmetic, on
 /// `sup_{t in ivl} |surface(uv(t)) - curve(t)|` (`docs/definitions-and-certificates.md`
 /// §4.4, §7.5).
@@ -1958,7 +2002,7 @@ impl LiftSurface {
 /// non-finite or negative `tol`, a lift proved farther than `tol` at an endpoint or a
 /// part's middle, or a part still above `tol` after [`LIFT_MAX_DEPTH`] halvings or past
 /// [`LIFT_MAX_PARTS`] parts; [`SolidError::PortInvariant`] for an empty or non-finite
-/// `ivl`; those of the enclosures.
+/// `ivl`; [`SolidError::Cancelled`] when the kernel is cancelled; those of the enclosures.
 pub fn certified_lift(
     k: &Kernel,
     surface: &Surface,
@@ -1967,6 +2011,7 @@ pub fn certified_lift(
     ivl: Extent1d,
     tol: f64,
 ) -> Result<f64> {
+    k.check_cancelled(OP)?;
     let (lo, hi) = (ivl.min(), ivl.max());
     if !(lo.is_finite() && hi.is_finite() && lo < hi) {
         return Err(SolidError::port_invariant(
@@ -2034,6 +2079,9 @@ pub fn certified_lift(
     let (mut parts, mut worst) = (0_usize, 0.0_f64);
     while let Some((a, b, depth)) = todo.pop() {
         parts += 1;
+        if parts % 64 == 0 {
+            k.check_cancelled(OP)?;
+        }
         if parts > LIFT_MAX_PARTS {
             return Err(lift_not_certified());
         }
