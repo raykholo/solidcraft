@@ -338,7 +338,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
     connect(app, ctx);
     crate::crash_ui::show(app, ctx);
     crate::messages::show(app, ctx);
-    #[cfg(feature = "cat")]
+    #[cfg(all(feature = "cat", not(feature = "solidcat")))]
     crate::cat_helper::show(app, ctx);
 }
 

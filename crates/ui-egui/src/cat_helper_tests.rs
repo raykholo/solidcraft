@@ -244,3 +244,16 @@ fn paw_pointer_only_replaces_the_arrow() {
         assert_eq!(out.shapes.iter().any(|s| matches!(s.shape, egui::Shape::Mesh(_))), painted);
     }
 }
+
+#[test]
+fn corner_reserves_only_the_toasts_that_are_present() {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
+    let t = solidcraft_theme::Tokens::get();
+    let empty = corner(screen, &[]);
+    assert_eq!(empty, screen.right_bottom() - egui::vec2(t.space_8, t.space_8));
+    let toast = egui::Rect::from_min_max(egui::pos2(1250.0, 780.0), empty);
+    let stacked = corner(screen, &[toast]);
+    assert_eq!(stacked.x, empty.x);
+    assert_eq!(stacked.y, toast.top() - t.space_8);
+    assert_eq!(corner(screen, &[]), empty);
+}
