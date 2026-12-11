@@ -7954,6 +7954,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                     solvers,
                                 )?
                             {
+                                eprintln!("DIAG20515 planar overlap face={face_a:?} edges={edge_a:?},{edge_b:?} tol={tol:?}");
                                 return Ok(false);
                             }
                         }

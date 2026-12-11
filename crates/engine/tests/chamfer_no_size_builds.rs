@@ -29,3 +29,22 @@ fn a_chamfer_no_size_of_which_builds_says_why_not_too_large() {
     assert!(e.contains("no distance tried builds ("), "{e}");
     assert!(e.contains("(status 1001)"), "{e}");
 }
+
+/// Both chamfers remove the side face and meet at the middle of its height.
+#[test]
+fn shared_face_consumed_by_two_chamfers() {
+    for (distance, area_removed) in [(2.0, 4.0), (3.0, 8.0)] {
+        let mut s = crate::session();
+        run(&mut s, "solid.box", json!({"length":40,"width":24,"height":4,"body_name":"Block"}));
+        run(&mut s, "solid.chamfer", json!({"body":"Block","edges":[[20,0,0],[20,0,4]],"distance":distance}));
+        let measured = s.execute("inspect.measure", &json!({})).unwrap();
+        assert_eq!(measured["body_count"], 1);
+        let actual = measured["total"]["volume_mm3"].as_f64().unwrap();
+        let expected = 3840.0 - 40.0 * area_removed;
+        assert!((actual - expected).abs() <= 1e-6 * expected, "{actual} vs {expected}");
+        let state = s.model.state();
+        let body = &state.body("Block").unwrap().body;
+        assert!(body.validity().is_empty(), "{:?}", body.validity());
+        assert_eq!(body.face_count(), 7);
+    }
+}

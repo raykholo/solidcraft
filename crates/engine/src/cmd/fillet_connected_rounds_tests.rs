@@ -1123,3 +1123,19 @@ fn mixed_radius_arc_loop_accepts_a_command_fillet() {
     let measured = run(&mut s, "inspect.measure", json!({"bodies": ["B"]}));
     assert_eq!(measured["bodies"][0]["closed"], true);
 }
+
+/// The two bands consume the shared side; the rounds meet on a ridge instead.
+#[test]
+fn shared_face_consumed_by_two_rounds() {
+    for (radius, area_removed) in
+        [(2.0, 8.0 - 2.0 * std::f64::consts::PI), (3.0, 12.0 + 8.0_f64.sqrt() + 9.0 * (1.0_f64 / 3.0).det_asin() - 4.5 * std::f64::consts::PI)]
+    {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length":40,"width":24,"height":4,"body_name":"Block"}));
+        run(&mut s, "solid.fillet", json!({"body":"Block","edges":[[20,0,0],[20,0,4]],"radius":radius}));
+        let expected = 3840.0 - 40.0 * area_removed;
+        let actual = volume(&mut s);
+        assert!((actual - expected).abs() <= 1e-6 * expected, "{actual} vs {expected}");
+        assert_eq!(s.model.state().body("Block").unwrap().body.face_count(), 7);
+    }
+}
