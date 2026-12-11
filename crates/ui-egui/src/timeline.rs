@@ -1603,43 +1603,49 @@ fn bar(app: &SolveApp, floating: bool) -> history_bar::Bar<'static> {
 }
 
 /// A cat peeking out from behind the slider: an upright head with green eyes, drawn only right of
-/// the line, about the line's height. The art is option B of the owner's bookend board, in its units
-/// (the line runs 50 units; the head's centre sits 22 below its top). No widget, allocation, or hit target.
+/// the line, as tall as the line and its circle (ears at the line's top, chin at the circle). The art
+/// is option B of the owner's board, in its units: ears at -17, chin at 9.5. No widget, allocation,
+/// or hit target.
 fn bookend_cat(p: &egui::Painter, marker: egui::Rect) {
     let t = Tokens::get();
     // The horizontal strip only: a vertical History has its marker on its side.
     if marker.width() >= marker.height() {
         return;
     }
-    let line = (marker.height() - t.space_10).max(0.0);
-    let u = line / 50.0;
-    let (x0, y0) = (marker.center().x, marker.top() + 22.0 * u);
+    let u = marker.height() / 27.0;
+    let (x0, y0) = (marker.center().x, marker.top() + 17.0 * u);
     let at = |x: f32, y: f32| egui::pos2(x0 + x * u, y0 + y * u);
     // Right of the line's stroke only: the line and its circle stay in front, untouched.
     let right = egui::Rect::from_min_max(egui::pos2(x0 + t.space_2 / 2.0, marker.top()), egui::pos2(x0 + 20.0 * u, marker.bottom()));
-    crate::scenario::publish_rect("history:bookend_cat", right.intersect(egui::Rect::from_min_max(at(0.0, -17.0), at(17.0, 14.6))));
+    crate::scenario::publish_rect("history:bookend_cat", right.intersect(egui::Rect::from_min_max(at(0.0, -17.0), at(17.0, 9.5))));
     let p = p.with_clip_rect(p.clip_rect().intersect(right));
     let fur = t.accent;
-    let light = fur.lerp_to_gamma(egui::Color32::WHITE, 0.5);
-    let shade = fur.lerp_to_gamma(egui::Color32::BLACK, 0.18);
+    let light = fur.lerp_to_gamma(egui::Color32::WHITE, 0.55);
+    let edge = egui::Stroke::new((0.45 * u).max(1.0), fur.lerp_to_gamma(egui::Color32::BLACK, 0.5));
     let ink = egui::Color32::from_rgb(0x1d, 0x16, 0x12);
     let eye = egui::Color32::from_rgb(0x9c, 0xc4, 0x6a);
-    let tri = |a: egui::Pos2, b: egui::Pos2, c: egui::Pos2, fill: egui::Color32| egui::Shape::convex_polygon(vec![a, b, c], fill, egui::Stroke::NONE);
-    let ellipse = |x: f32, y: f32, rx: f32, ry: f32, fill: egui::Color32| egui::Shape::ellipse_filled(at(x, y), egui::vec2(rx * u, ry * u), fill);
-    // The paw curled round the line, then the head, the ears, and the inner ear.
-    p.add(ellipse(2.5, 12.0, 3.2, 2.6, shade));
-    p.add(ellipse(2.0, 0.0, 11.0, 9.5, fur));
-    p.add(tri(at(-6.0, -6.0), at(-6.0, -17.0), at(2.0, -9.0), fur));
-    p.add(tri(at(5.0, -8.0), at(11.0, -17.0), at(12.0, -4.0), fur));
-    p.add(tri(at(6.5, -8.5), at(10.3, -14.0), at(10.6, -6.5), light));
+    let nose = egui::Color32::from_rgb(0xe5, 0x9a, 0x9a);
+    let tri = |a: egui::Pos2, b: egui::Pos2, c: egui::Pos2, fill: egui::Color32, stroke: egui::Stroke| {
+        egui::Shape::convex_polygon(vec![a, b, c], fill, stroke)
+    };
+    let ellipse = |x: f32, y: f32, rx: f32, ry: f32, fill: egui::Color32, stroke: egui::Stroke| {
+        let (centre, radius) = (at(x, y), egui::vec2(rx * u, ry * u));
+        let filled = egui::Shape::ellipse_filled(centre, radius, fill);
+        if stroke == egui::Stroke::NONE { filled } else { egui::Shape::Vec(vec![filled, egui::Shape::ellipse_stroke(centre, radius, stroke)]) }
+    };
+    // The ears, then the head over their bases, each with a thin darker edge so it reads on a dark bar.
+    p.add(tri(at(-6.0, -6.0), at(-6.0, -17.0), at(2.0, -9.0), fur, edge));
+    p.add(tri(at(5.0, -8.0), at(11.0, -17.0), at(12.0, -4.0), fur, edge));
+    p.add(ellipse(2.0, 0.0, 11.0, 9.5, fur, edge));
+    p.add(tri(at(6.5, -8.5), at(10.3, -14.0), at(10.6, -6.5), light, egui::Stroke::NONE));
     // Green almond eyes with a slit pupil and a highlight.
     for x in [0.8, 6.5] {
-        p.add(ellipse(x, -1.5, 2.1, 2.6, eye));
-        p.add(ellipse(x, -1.5, 0.6, 2.2, ink));
+        p.add(ellipse(x, -1.5, 2.1, 2.6, eye, egui::Stroke::NONE));
+        p.add(ellipse(x, -1.5, 0.6, 2.2, ink, egui::Stroke::NONE));
         p.circle_filled(at(x + 0.7, -2.5), 0.45 * u, egui::Color32::WHITE);
     }
-    p.add(tri(at(2.4, 2.2), at(5.0, 2.2), at(3.7, 3.6), ink));
-    let whisker = egui::Stroke::new((0.6 * u).max(0.75), light);
+    p.add(tri(at(2.4, 2.2), at(5.0, 2.2), at(3.7, 3.6), nose, egui::Stroke::NONE));
+    let whisker = egui::Stroke::new((0.35 * u).max(0.75), light);
     p.line_segment([at(8.0, 3.0), at(16.0, 1.5)], whisker);
     p.line_segment([at(8.0, 4.2), at(16.0, 5.0)], whisker);
 }
@@ -2543,7 +2549,7 @@ mod tests {
             if let Some(cat) = cat {
                 assert!(cat.left() >= marker.center().x);
                 assert!(cat.top() >= marker.top());
-                assert!(cat.bottom() <= marker.bottom() - Tokens::get().space_10);
+                assert!(cat.bottom() <= marker.bottom() + 0.5);
             }
         };
         check();
