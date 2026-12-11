@@ -3094,6 +3094,72 @@ fn offset_face_moves_a_named_m10_flank_and_reopens() {
     assert!((reopened_volume - after).abs() <= 1e-6 * after, "volume before and after reopening: {after}, {reopened_volume}");
 }
 
+/// The two flank faces of a modelled thread on `body` (its screw-swept faces), with their areas.
+fn flank_faces(s: &Session, body: &str) -> Vec<(String, f64)> {
+    let state = s.model.state();
+    let shaft = state.body(body).unwrap();
+    let names = solidcraft_doc::naming::face_names(shaft);
+    shaft
+        .body
+        .record()
+        .faces
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| matches!(f.surface, Surface::Sweep { .. }))
+        .map(|(i, _)| (names[i].clone(), shaft.body.face_area(i).unwrap().unwrap()))
+        .collect()
+}
+
+/// Issue 12401: both flanks of a modelled M5 thread, 20 mm long, pulled in by 0.03 mm (less than
+/// either land of the ISO profile can close: the crest flat of P/8 = 0.1 mm closes at 0.1 cos 30° / 2
+/// = 0.0433 mm) build one closed sound body that has lost the flanks' area times 0.03, to the
+/// second-order terms of the curved flanks and of the lands' edges moving.
+#[test]
+fn offset_face_moves_both_flanks_of_a_modelled_m5_thread() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 2.5, "height": 20, "base": [0, 0, 0], "body_name": "Body1"}));
+    run(&mut s, "solid.thread", json!({"face": [2.5, 0, 10], "designation": "M5", "modeled": true}));
+    let flanks = flank_faces(&s, "Body1");
+    assert_eq!(flanks.len(), 2, "one face per flank");
+    let area: f64 = flanks.iter().map(|(_, a)| a).sum();
+    let before = exact_volume(&s, "Body1");
+    let names: Vec<_> = flanks.iter().map(|(n, _)| n.clone()).collect();
+    run(&mut s, "solid.offset_face", json!({"body": "Body1", "faces": names, "distance": "-0.03"}));
+    let lost = before - exact_volume(&s, "Body1");
+    let swept = 0.03 * area;
+    assert!(lost > 0.0 && (lost - swept).abs() <= 0.1 * swept, "lost {lost} mm³, expected about {swept} mm³");
+    let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let state = s.model.state();
+    let validity = state.body("Body1").unwrap().body.validity();
+    assert!(validity.is_empty(), "{validity:?}");
+}
+
+/// Issue 12401: both flanks of the same thread moved by 0.1 mm close a land (the crest flat of 0.1 mm
+/// or the root flat of the ISO profile). The result is a sound body, or a refusal that names its face
+/// and, for a missing certified bound, why the exact thread offset did not apply: never the bare
+/// "no certified bound".
+#[test]
+fn offset_face_by_more_than_a_thread_land_says_why() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 2.5, "height": 20, "base": [0, 0, 0], "body_name": "Body1"}));
+    run(&mut s, "solid.thread", json!({"face": [2.5, 0, 10], "designation": "M5", "modeled": true}));
+    let names: Vec<_> = flank_faces(&s, "Body1").into_iter().map(|(n, _)| n).collect();
+    match s.execute("solid.offset_face", &json!({"body": "Body1", "faces": names, "distance": "0.1"})) {
+        Ok(_) => {
+            let state = s.model.state();
+            let validity = state.body("Body1").unwrap().body.validity();
+            assert!(validity.is_empty(), "{validity:?}");
+        }
+        Err(e) => {
+            let text = e.to_string();
+            if text.contains("no certified bound") {
+                assert!(text.contains("the exact thread offset did not apply"), "{text}");
+            }
+        }
+    }
+}
+
 /// A pipe thread's profile for [`pipe_material`]: (flank half angle, thread height h, flat at crest
 /// and root), each per the pitch: ISO 228-1/7-1 55° h 0.640327 P of H 0.960491 P (parallel) or
 /// 0.960237 P (taper), ASME B1.20.1 60° h 0.8 P of H 0.866025 P. A parallel thread's h is the one

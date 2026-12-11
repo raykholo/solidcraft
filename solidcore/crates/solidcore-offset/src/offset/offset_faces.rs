@@ -1902,6 +1902,9 @@ impl OffsetFacesExecutive {
         let exact = super::screw_reach::prepare_offset(k, b, &moved, distance, |id| {
             ordinary_face_offset(k, b, &make, id, distance)
         });
+        // Why the exact thread offset did not take the move, told if the ordinary offset that
+        // follows is refused for want of a certified bound beside a thread flank.
+        let mut thread_why: Option<&'static str> = None;
         match exact {
             Ok(Some(replacements)) => {
                 let targets = replacements
@@ -1923,13 +1926,18 @@ impl OffsetFacesExecutive {
                     Ok(()) => return Ok(()),
                     Err(e) if super::screw_reach::refuses_move(&e) => return Err(e),
                     Err(_) => {
+                        thread_why = Some(
+                            "the exact thread offset built a body that did not close or pass \
+                             its checks",
+                        );
                         self.refusal = refusal;
                         self.reason = reason;
                     }
                 }
             }
             Err(e) if super::screw_reach::refuses_move(&e) => return Err(e),
-            Ok(None) | Err(_) => {}
+            Err(e) => thread_why = super::screw_reach::declined_reason(&e),
+            Ok(None) => {}
         }
         let mut faces = Vec::new();
         let mut surfaces = Vec::new();
@@ -1940,7 +1948,24 @@ impl OffsetFacesExecutive {
         }
         let targets: Vec<Surface> = surfaces.clone();
         // The local operation takes the surfaces over, also when it fails.
-        local_operation_simple(k, b, &faces, surfaces)?;
+        if let Err(e) = local_operation_simple(k, b, &faces, surfaces) {
+            // A thread flank has no ordinary reach bound beside another flank, so that
+            // refusal is the exact thread offset's reason, with the face it names.
+            let named = match e.offset_failure() {
+                Some(OffsetFailure::ReachUncertified { face }) => Some(face.index()),
+                _ => None,
+            };
+            return Err(match (thread_why, named) {
+                (Some(why), Some(face)) => {
+                    let text = format!(
+                        "how far the surfaces beside face {face} extend to meet it has no \
+                         certified bound, and the exact thread offset did not apply: {why}"
+                    );
+                    self.refuse_after(OffsetFacesRefusal::Unsupported, &text, None, Some(e))
+                }
+                _ => e,
+            });
+        }
 
         self.join_across_closed_walls(k, b, &targets, tol)
     }

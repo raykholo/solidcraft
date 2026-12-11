@@ -22,6 +22,21 @@ use std::{
 };
 
 const ORDER_LOST: &str = "offset::screw_reach::section_order";
+const DECLINED: &str = "offset::screw_reach::declined";
+
+/// The exact thread offset does not cover this body, for `reason`: the ordinary offset is
+/// tried, and `reason` is told if that is refused too ([`declined_reason`]).
+fn declined(reason: &'static str) -> SolidError {
+    SolidError::invalid_input(DECLINED, reason)
+}
+
+/// Why the exact thread offset declined a body ([`declined`]).
+pub(super) fn declined_reason(error: &SolidError) -> Option<&'static str> {
+    match error {
+        SolidError::InvalidInput { operation, reason } if *operation == DECLINED => Some(*reason),
+        _ => None,
+    }
+}
 
 /// Preserve a proved loss of flank ordering and errors that stop computation.
 pub(super) fn refuses_move(error: &SolidError) -> bool {
@@ -89,28 +104,32 @@ pub(crate) fn prepare_offset(
     let mut lands = Vec::new();
     for &id in &all {
         let Some(surface) = body.face(id)?.surface.as_ref() else {
-            return Ok(None);
+            return Err(declined("a face of the body has no surface"));
         };
         let moves = selected.contains(&id);
         if surface.kept_sweep().is_none() {
             if moves {
                 if !matches!(surface.kind_with_nurb(k)?, SurfaceKind::Cone(c) if c.canonical().semi_angle_deg == 0.0)
                 {
-                    return Ok(None);
+                    return Err(declined(
+                        "a selected face beside the thread is not a plain cylindrical land",
+                    ));
                 }
                 lands.push(id);
             }
             continue;
         }
         let Some(definition) = crate::sweep::screw::verified_screw_definition(k, surface)? else {
-            return Ok(None);
+            return Err(declined("a thread wall is not a verified screw definition"));
         };
         let (a, b, _) = definition.definition_map();
         if definition.affine_screw_source()?.is_none() || a != [0.0, 0.0] || b != [1.0, 1.0] {
-            return Ok(None);
+            return Err(declined(
+                "a thread wall is not an affine screw section over its whole chart",
+            ));
         }
         let Some(fu) = crate::topology::face::p2::outer_faceuse(body, id)? else {
-            return Ok(None);
+            return Err(declined("a thread wall has no outer face use"));
         };
         let signed = if body.faceuse(fu)?.orientation
             == crate::nurbs::b_spline_surface_n_lib::p2::OrientType::Opposite
@@ -122,14 +141,16 @@ pub(crate) fn prepare_offset(
         sources.push((id, definition, if moves { signed } else { 0.0 }));
     }
     let Some((_, common, _)) = sources.iter().find(|(id, _, _)| selected.contains(id)) else {
-        return Ok(None);
+        return Err(declined("the thread has no selected flank to move"));
     };
     if sources.len() < 2
         || sources
             .iter()
             .any(|(_, definition, _)| !family::same_motion(definition.screw(), common.screw()))
     {
-        return Ok(None);
+        return Err(declined(
+            "the thread does not have two flank families of one screw motion",
+        ));
     }
     let mut replacements = sources
         .into_iter()
@@ -160,7 +181,10 @@ pub(crate) fn prepare_offset(
         })
         .collect::<Result<Vec<_>>>()?;
     if thread_extension_reach(k, body, &all, &all_surfaces)?.is_none() {
-        return Ok(None);
+        return Err(declined(
+            "its lands, end planes or flanks are not the two flank families, two coaxial \
+             cylindrical lands and two end planes whose reach is certified",
+        ));
     }
     Ok(Some(replacements))
 }
