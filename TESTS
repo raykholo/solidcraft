@@ -1,0 +1,5 @@
+solidcraft-kernel-solidcore step_import
+solidcraft-kernel-solidcore step_
+solidcraft-engine step_metadata_roundtrip
+solidcraft-engine split_to_files
+solidcraft-engine step
