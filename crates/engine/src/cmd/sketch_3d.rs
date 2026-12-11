@@ -738,6 +738,13 @@ pub(super) fn coincident_3d(s: &mut Session, p: &Value, cmd: &str) -> Result<Opt
     let sk = sketch_store::read(&s.doc, id)?;
     // Either side may be fixed geometry the drawn 3D one is held to (#10616): a model curve
     // included in the sketch (its ends, its line or its circle), or a 2D point or curve.
+    eprintln!(
+        "DIAG29799 coincident a={a} b={b} points={:?}/{:?} lines={}/{}",
+        sk.point_operand(a),
+        sk.point_operand(b),
+        sk.is_line_operand(a),
+        sk.is_line_operand(b)
+    );
     let line = |r: &str| sk.is_line_operand(r).then(|| r.to_string());
     let curve = |r: &str| (!sk.is_line_operand(r) && sk.is_curve_operand(r)).then(|| r.to_string());
     let kind = match (sk.point_operand(a), sk.point_operand(b)) {
