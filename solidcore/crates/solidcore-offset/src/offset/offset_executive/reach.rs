@@ -2223,6 +2223,80 @@ fn quadric_net_piece(
     })
 }
 
+/// A piece's point and tangent with their rates, as the net certificates take them.
+fn moving_of((p, t): (Dv, Dv)) -> net::Moving {
+    net::Moving {
+        p: [p.x.v, p.y.v, p.z.v],
+        p_rate: [p.x.d, p.y.d, p.z.d],
+        t: [t.x.v, t.y.v, t.z.v],
+        t_rate: [t.x.d, t.y.d, t.z.d],
+    }
+}
+
+/// The certified bound over a piece where a net meets a face tangent to it along one of its
+/// own boundary rows `sides` (a plane the row lies on): the row is where they meet, so its
+/// crossing of each normal section of the piece is the meeting ([`net::section_row_meets`]).
+/// The nearest of the rows proved is taken. Where the new surfaces of two drafted walls
+/// touch along the ruling they share, and the transverse system is singular, this is the
+/// bound.
+///
+/// # Errors
+///
+/// A cancel.
+fn net_row_piece(
+    over: (Dv, Dv),
+    mid: (Dv, Dv),
+    dt: Ivl,
+    net: &net::Net,
+    sides: &[usize],
+) -> Result<PieceBound> {
+    let (over, mid) = (moving_of(over), moving_of(mid));
+    let mut best: Option<(f64, f64)> = None;
+    for &side in sides {
+        if let Some((upper, lower)) = net::section_row_meets(net, side, &over, &mid, dt)? {
+            best = Some(match best {
+                Some((u, l)) if u <= upper => (u, l),
+                _ => (upper, lower),
+            });
+        }
+    }
+    Ok(match best {
+        Some((upper, lower)) => PieceBound::Value {
+            upper,
+            lower,
+            crosses: false,
+        },
+        None => PieceBound::Unknown,
+    })
+}
+
+/// The certified bound over a piece where two nets meet in the edge's normal sections: along
+/// the boundary row they share where they are tangent, or where they cross
+/// ([`net::section_nets_meet`]).
+///
+/// # Errors
+///
+/// A cancel.
+fn net_pair_piece(
+    over: (Dv, Dv),
+    mid: (Dv, Dv),
+    dt: Ivl,
+    first: &net::Net,
+    second: &net::Net,
+    guess: &std::cell::Cell<Option<[f64; 2]>>,
+) -> Result<PieceBound> {
+    let found =
+        net::section_nets_meet(first, second, &moving_of(over), &moving_of(mid), dt, guess)?;
+    Ok(match found {
+        Some((upper, lower)) => PieceBound::Value {
+            upper,
+            lower,
+            crosses: false,
+        },
+        None => PieceBound::Unknown,
+    })
+}
+
 /// Two quadrics met in every normal section of an edge piece, proved by the shared
 /// three-equation certificate. The midpoint's root only guides refinement; an unproved
 /// section stays unknown and is subdivided, never classified as apart.
@@ -3212,7 +3286,7 @@ fn kept_straight_edge_corner(
 /// nowhere, refused naming the room ([`past_extent`]).
 ///
 /// Anything else beside an edge or at a vertex where something moves (two curved
-/// quadrics without a certified meeting, a net beside a net, any
+/// quadrics without a certified meeting, any
 /// three faces at the vertex but those above, even three that all stay, a net
 /// [`net::Net::of`] turns away, a torus moved or beside anything but a plane, or one of
 /// three faces at a vertex, a blend or sweep, a plane not proved on its label,
@@ -3542,8 +3616,30 @@ pub fn local_extension_reach_across(
                         EdgeQuantity::Meeting(own_face.min(other_face), own_face.max(other_face));
                     pieces(&piece, bounds, pair, None)?
                 }
-                (Exact::Torus(_), _) | (_, Exact::Torus(_)) | (Exact::Net(_), Exact::Net(_)) => {
-                    return Err(uncertified())
+                (Exact::Torus(_), _) | (_, Exact::Torus(_)) => return Err(uncertified()),
+                (Exact::Net(a), Exact::Net(c)) => {
+                    // two nets (the drafted walls of an extruded outline, each moved to its
+                    // own certified net): the meeting is bounded in the normal sections,
+                    // along the row they share where they are tangent, in the pair's id order
+                    let guess = std::cell::Cell::new(None);
+                    let (first, second) = if own_face <= other_face {
+                        (a, c)
+                    } else {
+                        (c, a)
+                    };
+                    let piece = |over: (Dv, Dv), mid: (Dv, Dv), dt: Ivl| {
+                        net_pair_piece(over, mid, dt, first, second, &guess)
+                    };
+                    let pair =
+                        EdgeQuantity::Meeting(own_face.min(other_face), own_face.max(other_face));
+                    let mut surfaces = first.bits();
+                    surfaces.extend(second.bits());
+                    let slack = if net_moved {
+                        Slack::Attained
+                    } else {
+                        Slack::Tolerance
+                    };
+                    pieces_to(&piece, slack, bounds, pair, Some(surfaces.as_slice()))?
                 }
                 (&Exact::Plane(plane), Exact::Net(n)) | (Exact::Net(n), &Exact::Plane(plane)) => {
                     let guess = std::cell::Cell::new(None);
@@ -3558,7 +3654,25 @@ pub fn local_extension_reach_across(
                         b.extend(n.bits());
                         b
                     });
-                    pieces(&piece, bounds, pair, surfaces.as_deref())?
+                    match pieces(&piece, bounds, pair, surfaces.as_deref()) {
+                        // a net tangent to the plane along a row of its own (a drafted wall
+                        // beside the plane of the next, which runs on from it): the row,
+                        // lying on the plane, is where they meet
+                        Err(err) if reach_uncertified(&err) => {
+                            let rows = n.rows_on(plane, tolerance);
+                            if rows.is_empty() {
+                                return Err(err);
+                            }
+                            let row_piece = |over: (Dv, Dv), mid: (Dv, Dv), dt: Ivl| {
+                                net_row_piece(over, mid, dt, n, &rows)
+                            };
+                            match pieces(&row_piece, bounds, pair, surfaces.as_deref()) {
+                                Ok(found) => found,
+                                Err(_) => return Err(err),
+                            }
+                        }
+                        found => found?,
+                    }
                 }
                 (Exact::Quadric(q), Exact::Net(n)) | (Exact::Net(n), Exact::Quadric(q)) => {
                     let guess = std::cell::Cell::new(None);
@@ -4185,10 +4299,23 @@ fn corner(
                 }
                 (&[x], [q], [n]) => {
                     let meeting = net::plane_quadric_and_net_meet(n, q, x.point, x.raw, p)?;
+                    // a net tangent to the quadric along a row of its own: the row crosses
+                    // the plane at the corner
+                    let meeting = match meeting {
+                        Some(reach) => Some(reach),
+                        None => n.row_on_quadric_meets(q, x.point, x.raw, p)?,
+                    };
                     Some(meeting.ok_or_else(refuse)?)
                 }
                 (&[x], [], [m, n]) => {
                     let meeting = net::plane_and_nets_meet(m, n, x.point, x.raw, p)?;
+                    // two nets tangent along the row they share: the row crosses the plane
+                    // at the corner
+                    let meeting = match (meeting, m.shared_row(n, at.tolerance)) {
+                        (Some(reach), _) => Some(reach),
+                        (None, Some([side, _])) => m.row_meets(side, x.point, x.raw, p)?,
+                        (None, None) => None,
+                    };
                     Some(meeting.ok_or_else(refuse)?)
                 }
                 // two quadrics and a net: where the net crosses the quadrics' meeting; one
