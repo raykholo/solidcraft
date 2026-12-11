@@ -1172,15 +1172,15 @@ pub(crate) fn profiles(p: &Value, cmd: &str) -> Result<ProfileSel> {
         Value::Array(a) if a.len() > 10_000 => Err(bad(cmd, "too many profiles")),
         Value::Array(a) => {
             if a.iter().all(Value::is_u64) {
-                // Each profile once: a repeat would build the same body again.
+                // Indices name regions within one sketch. Repeated picks of that same
+                // region are idempotent; preserve the first-pick order.
                 let mut seen = std::collections::BTreeSet::new();
                 let mut indices = Vec::with_capacity(a.len());
                 for i in a.iter().filter_map(Value::as_u64) {
                     let i = usize::try_from(i).map_err(|_| bad(cmd, format!("there is no profile {i}")))?;
-                    if !seen.insert(i) {
-                        return Err(bad(cmd, format!("profile {i} is listed twice")));
+                    if seen.insert(i) {
+                        indices.push(i);
                     }
-                    indices.push(i);
                 }
                 return Ok(ProfileSel::Indices { indices });
             }

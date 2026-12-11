@@ -5922,3 +5922,21 @@ fn a_box_that_takes_nothing_keeps_drafts_faces() {
     h.frames(2);
     assert_eq!(faces(&h), 3, "Shift+click adds one more face");
 }
+
+/// #6362: a single profile click supplies one region to the sweep command.
+#[test]
+fn sweep_single_profile_pick_sends_one_entry() {
+    let (mut h, sketch, path) = repeated_profile_fixture();
+    h.app.session.selection.clear();
+    let mut d = Dialog::for_command(&h.app, "solid.sweep").unwrap();
+    d.inputs[0].items.clear();
+    d.active = 0;
+    d.pick(&h.app.session, Sel::Profile { sketch, index: 0 });
+    assert_eq!(d.inputs[0].items, vec![Sel::Profile { sketch, index: 0 }]);
+    let state = h.app.session.world_state().unwrap();
+    let curve = state.sketch(path).unwrap().sketch.curves[0].id.clone();
+    d.inputs[1].items = vec![Sel::SketchCurve { sketch: Some(path), id: curve }];
+    let commands = apply_commands(&h.app, &d).unwrap();
+    assert_eq!(commands[0].1["sketch"], json!(sketch));
+    assert_eq!(commands[0].1["profiles"], json!([0]));
+}

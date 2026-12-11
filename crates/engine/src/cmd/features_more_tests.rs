@@ -4493,7 +4493,7 @@ fn loft_through_coplanar_sections_is_refused() {
 }
 
 #[test]
-fn duplicate_and_excess_profile_picks_are_refused_quickly() {
+fn excess_profile_picks_are_refused_quickly() {
     let mut s = Session::default();
     run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Bottom"}));
     run(&mut s, "sketch.circle.center", json!({"center": [2.5, 2.5], "radius": 2.5}));
@@ -4502,12 +4502,12 @@ fn duplicate_and_excess_profile_picks_are_refused_quickly() {
     run(&mut s, "sketch.circle.center", json!({"center": [2.5, 2.5], "radius": 2}));
     run(&mut s, "sketch.finish", json!({}));
     let started = std::time::Instant::now();
-    let many = vec![0; 10_000];
+    let many = vec![0; 10_001];
     let e = s.execute("solid.extrude", &json!({"sketch": "Bottom", "distance": 5, "profiles": many})).unwrap_err().to_string();
-    assert!(e.contains("profile 0 is listed twice"), "{e}");
+    assert!(e.contains("too many profiles"), "{e}");
     let loft = json!({"sections": [{"sketch": "Bottom", "profiles": many}, {"sketch": "Top"}]});
     let e = s.execute("solid.loft", &loft).unwrap_err().to_string();
-    assert!(e.contains("profile 0 is listed twice"), "{e}");
+    assert!(e.contains("too many profiles"), "{e}");
     // More profiles than the sketch has, or one it doesn't have.
     let e = s.execute("solid.extrude", &json!({"sketch": "Bottom", "distance": 5, "profiles": [0, 1]})).unwrap_err().to_string();
     assert!(e.contains("2 profiles are listed, but Bottom has 1"), "{e}");
@@ -7971,5 +7971,24 @@ fn bench_edge_mid_sampled_bodies() {
     println!("|---|---|---|---|");
     for r in &rows {
         println!("{r}");
+    }
+}
+
+/// #6362: a repeated index identifies the same region, not another section or body.
+#[test]
+fn sweep_duplicate_profile_indices_build_one_region() {
+    for indices in [vec![0], vec![0; 6], vec![0; 10_000]] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane":"XY", "name":"Section"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0":[0,0], "p1":[2,3]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sketch.create", json!({"plane":"XY", "name":"Path"}));
+        run(&mut s, "sketch.options", json!({"sketch_3d":true}));
+        let wire = run(&mut s, "sketch.line3d", json!({"points":[[0,0,0],[0,0,10]]}))["curves"][0].clone();
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.sweep", json!({"sketch":"Section", "profiles":indices, "path_sketch":"Path", "path":[wire], "operation":"new"}));
+        // Straight prism: section area 2 * 3 mm² times path length 10 mm = 60 mm³.
+        assert!((volume(&mut s) - 60.0).abs() < 1e-6);
+        assert_eq!(s.world_state().unwrap().bodies.len(), 1);
     }
 }
