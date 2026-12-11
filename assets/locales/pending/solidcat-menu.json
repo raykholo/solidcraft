@@ -21,6 +21,13 @@
     "cat.menu.orange": "Bold orange",
     "cat.menu.peach": "Soft peach",
     "cat.menu.pet": "Pet Purrcy",
-    "cat.menu.purr": "Purr…"
+    "cat.menu.purr": "Purr…",
+    "cat.ribbon.group": "Cat",
+    "cat.ribbon.purrcy": "Purrcy",
+    "cat.ribbon.pet": "Pet",
+    "cat.ribbon.feed": "Feed",
+    "cat.ribbon.energy": "Cat energy",
+    "cat.ribbon.background": "Background",
+    "cat.ribbon.toggle": "Cat on/off"
   }
 }
