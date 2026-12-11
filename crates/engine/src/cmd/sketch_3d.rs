@@ -761,6 +761,28 @@ pub(super) fn coincident_3d(s: &mut Session, p: &Value, cmd: &str) -> Result<Opt
     Ok(Some(json!({"constraint": ids.first(), "sketch": info})))
 }
 
+/// Route midpoint operands through the existing 3D constraint solve.
+pub(super) fn midpoint_3d(s: &mut Session, p: &Value, cmd: &str) -> Result<Option<Value>> {
+    if s.sheet_sketching() {
+        return Ok(None);
+    }
+    let a = p.get("a").or_else(|| p.get("point")).and_then(Value::as_str);
+    let b = p.get("b").or_else(|| p.get("line")).and_then(Value::as_str);
+    let (Some(a), Some(b)) = (a, b) else { return Ok(None) };
+    let id = sketch_store::target(s, p, cmd)?;
+    let sk = sketch_store::read(&s.doc, id)?;
+    if ![a, b].iter().any(|r| is_3d(sk, r)) {
+        return Ok(None);
+    }
+    let (point, line) = match (sk.point_operand(a), sk.point_operand(b)) {
+        (Some(point), None) if sk.is_line_operand(b) => (point, b),
+        (None, Some(point)) if sk.is_line_operand(a) => (point, a),
+        _ => return Err(bad(cmd, "Midpoint needs a point and a line")),
+    };
+    let (ids, info) = add_3d(s, p, cmd, vec![WireConstraintKind::Midpoint { p: point, line: line.to_string() }])?;
+    Ok(Some(json!({"constraint": ids.first(), "sketch": info})))
+}
+
 /// Whether a ref names 3D sketch geometry: a 3D point, a drawn or included 3D curve, or an
 /// included curve's end.
 fn is_3d(sk: &solidcraft_sketch::Sketch, r: &str) -> bool {

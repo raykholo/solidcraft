@@ -2923,3 +2923,38 @@ fn blend_curve3d_needs_a_3d_sketch_and_two_curve_ends_and_changes_nothing_when_r
     // The free ends of the two lines can be joined: it closes the path.
     run(&mut s, BLEND, json!({"a": format!("{b}.end"), "b": format!("{a}.start")}));
 }
+
+#[test]
+fn included_corner_constrains_whole_3d_line_and_midpoint_after_reopen() {
+    for midpoint in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length":10,"width":10,"height":10}));
+        let sketch = sketch_3d_on_xy(&mut s);
+        let line = run(&mut s, "sketch.line3d", json!({"points":[[0,0,2],[20,0,2]]}))["curves"][0].as_str().unwrap().to_string();
+        let link = run(&mut s, "sketch.include_3d", json!({"refs":[{"vertex":[10,10,10],"body":"Body1"}]}))["links"][0]["link"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let sk = s.doc.sketch(sketch).unwrap();
+        let corner = sk.wires[sk.link_wires(&link)[0]].id.clone();
+        let cmd = if midpoint { "sketch.constraint.midpoint" } else { "sketch.constraint.coincident" };
+        run(&mut s, cmd, json!({"a":line,"b":corner}));
+        let check = |s: &Session| {
+            let a = solved_fit(s, sketch, &line, 0);
+            let b = solved_fit(s, sketch, &line, 1);
+            let q = Vec3::new(10.0, 10.0, 10.0);
+            if midpoint {
+                near((a + b) * 0.5, q);
+            } else {
+                assert!((q - a).cross(b - a).len() / (b - a).len() < 1e-7);
+            }
+        };
+        run(&mut s, "sketch.finish", json!({}));
+        s.refresh();
+        check(&s);
+        let saved = s.doc.to_json();
+        let mut reopened = Session { doc: solidcraft_doc::format::read(&saved).unwrap().into(), ..Default::default() };
+        reopened.refresh();
+        check(&reopened);
+    }
+}

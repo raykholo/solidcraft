@@ -259,8 +259,12 @@ pub fn circumradius<T: Num>(a: V<T>, b: V<T>, c: V<T>) -> T {
     (b - a).len() * (c - b).len() * (a - c).len() / (T::num(2.0) * (b - a).cross(c - a).len())
 }
 
-/// The point's vector offset from the infinite line through `a` and `b`.
-/// The denominator is floored at 1e-12, as for a vanishing solver direction.
+/// The point’s vector offset from the mean of two endpoints.
+pub fn midpoint<T: Num>(p: V<T>, a: V<T>, b: V<T>) -> [T; 3] {
+    (p - (a + b).scale(T::num(0.5))).xyz()
+}
+
+/// Point on an infinite line.
 pub fn point_on_line<T: Num>(p: V<T>, a: V<T>, b: V<T>) -> [T; 3] {
     let d = b - a;
     let n = d.len();

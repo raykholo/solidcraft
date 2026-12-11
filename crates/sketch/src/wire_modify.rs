@@ -1000,6 +1000,7 @@ fn remap_trim_constraints(
                 true
             }
             WireConstraintKind::PointOnLine { p, .. }
+            | WireConstraintKind::Midpoint { p, .. }
             | WireConstraintKind::Fix { p, .. }
             | WireConstraintKind::OnPlane { p, .. }
             | WireConstraintKind::PlaneDistance { p, .. }
