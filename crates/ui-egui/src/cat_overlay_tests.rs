@@ -293,3 +293,28 @@ fn agent_cat_preference_accepts_only_contract_modes() {
     assert_eq!(r["ok"], false, "{r}");
     assert_eq!(h.app.preferences.cat_agent, "ignore");
 }
+
+#[cfg(feature = "solidcat")]
+#[test]
+fn cat_chases_mouse_bundled_theme_resolves_pointer_and_companion() {
+    let mut h = harness();
+    h.app.preferences.theme = "cat-chases-mouse".into();
+    let file = crate::prefs::active_theme_file(&h.app).expect("bundled theme is selectable");
+    assert_eq!(file.name, "Cat Chases Mouse");
+    let pointer = file.pointer.as_ref().unwrap();
+    assert_eq!(pointer["hotspot"], serde_json::json!([3, 15]));
+    assert_eq!(pointer["size"], 32);
+    let bytes = crate::theme_files::pointer_png(pointer["image"].as_str().unwrap()).unwrap();
+    assert_eq!(bytes, include_bytes!("../../../assets/solidcat/themes/mouse-32.png"));
+    let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
+    assert_eq!(image.dimensions(), (32, 32));
+    assert!(image.get_pixel(3, 15)[3] > 0, "hotspot is on the nose");
+    assert!(file.agent_pointer.is_some());
+    assert_eq!(file.cat.as_ref().unwrap()["agent"], "cat");
+    assert_eq!(crate::cat_coat::agent_mode(&h.app), "cat");
+    assert_eq!(crate::cat_coat::themed(&h.app, ID).name, "Default");
+    assert!(h.app.preferences.cat_night_naps);
+    apply(&mut h.app, false, Some(true));
+    assert!(is_on(&h.app), "the default companion is enabled on a capable device");
+    assert_eq!(h.app.preferences.overlay_shader, ANIMATED);
+}
