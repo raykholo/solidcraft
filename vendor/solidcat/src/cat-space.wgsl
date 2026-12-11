@@ -50,5 +50,5 @@ fn cell(n: u32) -> vec4<f32> {
     return vec4<f32>(vec2<f32>(f32(n % COLS), f32(n / COLS))*CELL, CELL);
 }
 
-fn behaviour(bit: u32) -> bool { return (u32(clamp(sc_value(14u),0.0,31.0)) & bit) != 0u; }
+fn behaviour(bit: u32) -> bool { return (u32(clamp(sc_value(14u),0.0,63.0)) & bit) != 0u; }
 fn night_nap() -> bool { return behaviour(16u) && (sc_value(13u) >= 22.0 || sc_value(13u) < 6.0); }

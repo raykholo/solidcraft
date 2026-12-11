@@ -15,7 +15,7 @@ It is a target. It grants no permission to save or intercept closing.
 The host records it while a save reminder is due. A plugin can approach it,
 and the host can offer Save and Later when the sprite arrives.
 
-In SolidCat, host value slot 14 is 1 while the reminder is due, and 0 otherwise.
+In SolidCat, bit 32 of the behaviour mask in host value slot 14 is set while the reminder is due, and clear otherwise.
 Later snoozes for the configured interval. Save uses the normal host save path,
 including Save As for a new design. We leave closing to the existing close dialog.
 This slot replaces SolidCat's earlier behaviour mask; plugins using that mask
