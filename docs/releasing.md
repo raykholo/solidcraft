@@ -501,6 +501,13 @@ App Store provisioning profiles of `io.tangencylabs.solidcraft` and its two Quic
 through the API, so they never go into a secret. Every upload gets the run number as
 `CFBundleVersion`, which App Store Connect requires to grow.
 
+Windows MSI, portable, and CLI-only packages ship Microsoft's DirectXShaderCompiler
+(DXC v1.10.2611) beside the executable as `dxcompiler.dll` and `dxil.dll`, with its
+licences in `dxc-licenses/`. The staging script verifies the pinned archive's SHA-256
+before extraction. The existing D3D12 compiler policy prefers this bundle, avoiding
+FXC's much slower shader compilation, including for CLI headless renders. The DLLs
+retain Microsoft's signatures and are excluded from executable signing requests.
+
 ## Windows signing (SignPath Foundation)
 
 When the `SIGNPATH_API_TOKEN` secret (the API token of the SignPath CI user) exists, the release
