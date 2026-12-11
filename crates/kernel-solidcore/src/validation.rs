@@ -308,7 +308,7 @@ pub(crate) fn refuses(checks: impl ExactSizeIterator<Item = solidcraft_smlib::Re
     let mut errored = Vec::new();
     for (i, check) in checks.enumerate() {
         match check {
-            Ok(c) if c.is_valid() => {}
+            Ok(c) if check_failure_of(&c).and_then(input_failure).is_none() => {}
             Ok(_) | Err(solidcraft_smlib::Error::Record(_)) => failing.push(name(i)),
             Err(_) => errored.push(name(i)),
         }
@@ -710,6 +710,23 @@ pub fn failing_check(body: &Body) -> Result<Option<CheckFailure>> {
     Ok(failure)
 }
 
+/// Fatal findings on an input body. Warning findings remain available through
+/// [`failing_check`]; the result check deliberately uses the full report instead.
+pub fn failing_input_check(body: &Body) -> Result<Option<CheckFailure>> {
+    Ok(failing_check(body)?.and_then(input_failure))
+}
+
+fn input_failure(mut failure: CheckFailure) -> Option<CheckFailure> {
+    // An unclassified failure (including a failed pointer check) must never disappear.
+    let classified: usize = failure.tests.iter().map(|test| test.times).sum();
+    if classified != failure.failures {
+        return Some(failure);
+    }
+    failure.tests.retain(|test| !matches_named_test(&test.name, WARNING_TESTS));
+    failure.failures = failure.tests.iter().map(|test| test.times).sum();
+    (failure.failures != 0).then_some(failure)
+}
+
 /// What is known of a body's record, made once and shared by the body's clones
 /// ([`Body::known`]): SMLib's whole check of it ([`failing_check`]) and the heals tried on it that
 /// kept nothing (`crate::tolerance_heal`). The check is a function of the record, and each heal of
@@ -945,6 +962,29 @@ impl Kept {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_warnings_are_not_fatal_but_errors_still_are() {
+        let classify = |lines: &[&str]| {
+            let report = solidcraft_smlib::CheckReport { failures: lines.len(), text: lines.join("\n") };
+            check_failure_of(&report).and_then(input_failure)
+        };
+        for warning in WARNING_TESTS {
+            assert!(classify(&[warning]).is_none(), "{warning}");
+        }
+        for error in [
+            "SmBSplineCurve::Test #9 Bad CurveCusp",
+            "SmBSplineCurve::Test #10 Bad CurveCusp",
+            "SmEdge::Test #5 Gap",
+            "SmShell::Test #1 Open Shell",
+            "SmLoop::Test #2 Bad Loop Orient",
+        ] {
+            let failure = classify(&[WARNING_TESTS[9], error]).expect("errors still refuse");
+            assert_eq!(failure.failures, 1);
+            assert_eq!(failure.tests[0].name, error);
+        }
+        assert!(classify(&["unclassified check failure"]).is_some());
+    }
 
     #[test]
     fn a_step_is_checked_only_under_each_step() {

@@ -5118,3 +5118,35 @@ fn spline_arc_seam_join_tongue_builds_one_solid() {
         "volume conservation failed: join={v_joined} intersect={v_int} wall={v_wall} tongue={v_tongue}"
     );
 }
+
+/// #12457: a fitted near-corner in the remote boundary must not prevent an interior cut.
+/// The tool [4,6] × [1,3] × [2,4] is wholly inside the 10 mm extrusion.
+/// Volume additivity therefore gives V_after = V_prism - 2*2*2 mm³,
+/// independently of the fitted boundary's area.
+#[test]
+fn a_near_cusp_spline_prism_takes_an_interior_box_cut() {
+    let mut s = crate::session();
+    s.set_validation(solidcraft_kernel::Validation::Off);
+    for (command, params) in [
+        ("sketch.create", json!({"plane": "XY", "name": "Outline"})),
+        ("sketch.spline.fit_point", json!({"points": [[0,0], [4,4], [5,5], [5.00001,5], [6,4], [10,0]]})),
+        ("sketch.line", json!({"points": [[10,0], [0,0]]})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "Outline", "distance": 10, "operation": "new", "body_name": "Prism"})),
+    ] {
+        s.execute(command, &params).unwrap_or_else(|e| panic!("{command}: {e}"));
+    }
+    let before = volume(&s, "Prism");
+    let state = s.model.state();
+    let body = &state.body("Prism").unwrap().body;
+    assert!(solidcraft_kernel::failing_input_check(body).unwrap().is_none());
+    s.set_validation(solidcraft_kernel::Validation::EachFeature);
+    s.execute(
+        "solid.box",
+        &json!({"corner": [4,1,2], "length": 2, "width": 2, "height": 2,
+        "operation": "cut", "targets": ["Prism"]}),
+    )
+    .unwrap();
+    let after = volume(&s, "Prism");
+    assert!((after - (before - 8.0)).abs() < 1e-6, "{before} - 8 vs {after}");
+}

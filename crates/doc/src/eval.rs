@@ -5383,7 +5383,7 @@ fn kept_refused(name: &str, e: &kernel::KernelError, inputs: &[(String, Body, bo
     let failing: Vec<&str> = inputs
         .iter()
         .filter(|(n, _, used_up)| *used_up || n == name)
-        .filter(|(_, b, _)| kernel::failing_check(b).is_ok_and(|c| c.is_some()))
+        .filter(|(_, b, _)| kernel::failing_input_check(b).is_ok_and(|c| c.is_some()))
         .map(|(n, _, _)| n.as_str())
         .collect();
     let before = match failing.as_slice() {
