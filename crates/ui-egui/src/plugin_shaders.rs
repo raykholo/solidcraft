@@ -355,6 +355,9 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
             }
         }
     }
+    // Read before `app.plugin_shaders` is borrowed for the rest of the draw.
+    #[cfg(feature = "cat")]
+    let energy = crate::cat_signals::effective_energy(app);
     let state = &mut app.plugin_shaders;
     let (Some(rs), Some(active)) = (state.render.clone(), state.active.as_mut()) else { return };
     if solidcraft_viewport_egui::window_device(&rs).lost.is_lost() {
@@ -380,7 +383,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let mut settings = settings(&app.preferences.shader_settings, &active.key, &active.shader);
     #[cfg(feature = "cat")]
     if active.key == "solidcat/pointer-cat" {
-        settings[1] = crate::cat_signals::effective_energy(app);
+        settings[1] = energy;
     }
     // The input clock, not the frame: windows count their frames apart, and several views draw
     // in one frame.
