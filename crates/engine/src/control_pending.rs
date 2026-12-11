@@ -21,6 +21,7 @@ const READ_METHODS: &[&str] = &[
     "ui.describe",
     "ui.handles",
     "ui.inspect",
+    "ui.rect",
     "ui.selection",
     "ui.sketchToScreen",
     "ui.triad",
