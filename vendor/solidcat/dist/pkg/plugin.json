@@ -1,8 +1,8 @@
 {
   "id": "cat-chases-mouse",
-  "name": "Cat chases mouse",
-  "version": "0.3.0",
-  "description": "A ginger atlas cat above the grid, animated or still, with day and night themes. It climbs panel and menu edges, rides the pointer, hides in holes of the model and, left alone, visits the view gizmo (or, in SolidCraft 3000, the cat tree in the view navigator).",
+  "name": "SolidCat",
+  "version": "0.4.0",
+  "description": "SolidCat, PURRveyor of SolidCAD: a ginger atlas cat above the grid, animated or still, with day and night themes. It climbs panel and menu edges, rides the pointer, hides in holes of the model and, left alone, visits the view gizmo (or, in SolidCraft 3000, the cat tree in the view navigator).",
   "capabilities": [
     "themes@0.1",
     "shaders@0.3"
@@ -70,7 +70,7 @@
   "shaders": [
     {
       "id": "pointer-cat",
-      "name": "Cat chases mouse",
+      "name": "SolidCat",
       "kind": "overlay",
       "source": "pointer-cat.wgsl",
       "atlas": "cat-atlas.png",
