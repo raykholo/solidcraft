@@ -156,6 +156,10 @@ impl SessionObjects<'_> {
         // (`heal::stitch`): a meeting that close to a rail's end is at that end, and two
         // meetings that close are one, so no piece is made shorter than the stitch keeps
         let one_point = 2.0 * tol;
+        eprintln!(
+            "DIAG24200 split tol={tol:e} stitch={one_point:e} rails={}",
+            rails.len()
+        );
 
         // each rail's touches, by its curve's parameter
         let mut touches: BTreeMap<usize, Vec<f64>> = BTreeMap::new();
@@ -167,6 +171,9 @@ impl SessionObjects<'_> {
                 // curves whose hulls lie apart by more than the tolerance cannot meet
                 if let (Some(ha), Some(hb)) = (&a.hull, &b.hull) {
                     if ha.are_disjoint(hb, tol) {
+                        if !ha.are_disjoint(hb, one_point) {
+                            eprintln!("DIAG24200 hull rejects pair {i},{j} within stitch bound");
+                        }
                         continue;
                     }
                 }
@@ -181,6 +188,7 @@ impl SessionObjects<'_> {
                     &b.curve.natural_interval(),
                     tol,
                 )?;
+                eprintln!("DIAG24200 pair {i},{j} contacts={}", contacts.points.len());
                 for &(ta, tb) in &contacts.points {
                     let (pa, pb) = (
                         a.curve.evaluate_point(k, ta)?,
@@ -237,6 +245,7 @@ impl SessionObjects<'_> {
                 last = p;
             }
             pieces.push(Extent1d::from_min_max(from, ivl.max()));
+            eprintln!("DIAG24200 rail {i} pieces={}", pieces.len());
             if pieces.len() < 2 {
                 continue;
             }

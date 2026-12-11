@@ -1123,3 +1123,45 @@ fn mixed_radius_arc_loop_accepts_a_command_fillet() {
     let measured = run(&mut s, "inspect.measure", json!({"bodies": ["B"]}));
     assert_eq!(measured["bodies"][0]["closed"], true);
 }
+
+/// Command reproduction for the three near-touch gaps; no tolerance is tuned to a run.
+#[test]
+fn near_touching_pocket_and_boss_rounds_build() {
+    eprintln!("DIAG24200 test entered");
+    let mut failures = Vec::new();
+    for delta in [-3e-5, 5e-5, 7e-5] {
+        for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+            eprintln!("DIAG24200 setup delta={delta:e} side=({dx},{dy})");
+            let mut s = Session::default();
+            let gap = 2.0 + delta;
+            let x = dx * (15.0 - gap);
+            let y = dy * (7.0 - gap);
+            run(&mut s, "solid.box", json!({"length":90,"width":90,"height":8,"corner":[-45,-45,0],"body_name":"Plate"}));
+            run(&mut s, "solid.box", json!({"length":40,"width":24,"height":5,"corner":[-20,-12,3],"operation":"cut","targets":["Plate"]}));
+            run(&mut s, "solid.cylinder", json!({"radius":5,"height":5,"base":[x,y,3],"operation":"join","targets":["Plate"]}));
+            eprintln!("DIAG24200 case delta={delta:e} side=({dx},{dy})");
+            // Pick the boss foot across from the nearest wall, away from the narrow gap.
+            let bx = if dx == 0.0 { x + 5.0 } else { x - dx * 5.0 };
+            let result = s.execute("solid.fillet", &json!({"edges":[[0,-12,3],[20,0,3],[0,12,3],[-20,0,3],[bx,y,3]],"radius":1}));
+            match result {
+                Ok(_) => {
+                    let actual = valid_volume(&mut s, "Plate");
+                    // Unrounded volume: plate minus pocket plus boss. All rounds are
+                    // concave. Each lies inside its unit-square swept band: floor
+                    // perimeter 128, boss band outer circumference 12 pi. Intersections
+                    // only reduce that upper bound, including the near-touch lens.
+                    let base = 60000.0 + 125.0 * std::f64::consts::PI;
+                    assert!(
+                        actual >= base && actual <= base + 128.0 + 12.0 * std::f64::consts::PI,
+                        "delta={delta:e}, side=({dx},{dy}), volume={actual}"
+                    );
+                }
+                Err(error) => {
+                    eprintln!("DIAG24200 refusal delta={delta:e} side=({dx},{dy}): {error:?}");
+                    failures.push(format!("{delta:e} ({dx},{dy}): {error:?}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
