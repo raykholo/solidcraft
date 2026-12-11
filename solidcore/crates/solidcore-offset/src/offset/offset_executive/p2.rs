@@ -4336,8 +4336,8 @@ fn corner_offset_reaches_axis(
         return Ok(false);
     }
     let mut planes = BTreeSet::new();
-    for e in face4::edges(original, face, None, false, None)? {
-        let neighbours = edge::faces(original, e, None)?;
+    for e in crate::topology::face::p4::edges(original, face, None, false, None)? {
+        let neighbours = crate::topology::edge::faces(original, e, None)?;
         let [a, b] = neighbours.as_slice() else {
             return Ok(false);
         };
@@ -4345,7 +4345,7 @@ fn corner_offset_reaches_axis(
         // Circular ends are not rails. The two plane faces tangent to the cone
         // along its generators are precisely the supports to mate across it.
         if super::consumed::plane(original, other)?.is_some() {
-            for u in edge::edgeuses(original, e, None, None)? {
+            for u in crate::topology::edge::edgeuses(original, e, None, None)? {
                 if eu::face(original, u)? == Some(face)
                     && crate::topology::edgeuse::p2::is_tangent_sector(
                         kernel,
