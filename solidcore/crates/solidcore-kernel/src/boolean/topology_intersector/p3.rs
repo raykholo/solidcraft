@@ -1793,6 +1793,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             return Ok(out);
         }
 
+        eprintln!("DIAG2770 coincident candidate planes={both_planes} primary_box={this_face_box:?} other_box={other_face_box:?}");
         // get FaceBBox/FaceBBox intersection
         let intersection_box = this_face_box.intersect(&other_face_box)?;
 
@@ -1825,6 +1826,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 &mut out.deleted_curves,
             )?;
 
+            eprintln!("DIAG2770 imprint pass={passes} direction=primary-to-other changed={topology_changed} deleted_curves={}", out.deleted_curves.len());
             // when topology changed -- restart the outer loop
             if topology_changed {
                 continue;
@@ -1842,7 +1844,14 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 ti,
                 &mut out.deleted_curves,
             )?;
+            eprintln!("DIAG2770 imprint pass={passes} direction=other-to-primary changed={topology_changed} deleted_curves={}", out.deleted_curves.len());
         }
+
+        eprintln!(
+            "DIAG2770 imprint settled passes={passes} primary_edges={} other_edges={}",
+            brep.face_edges(b_face)?.len(),
+            brep.face_edges(o_face)?.len()
+        );
 
         // arrive here after all edges on faces within the surf/surf bounding box
         // intersection have been made compatible. Now look for and save coincident faces
@@ -1911,6 +1920,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
 
                         // when all edges match - add the face pair to the coincident list
                         if all_edges_match {
+                            eprintln!("DIAG2770 overlapping patch matched edges={} primary_patch={} other_patch={}", edges_b.len(), out.faces.len(), out.other_faces.len());
                             add_unique(&mut out.faces, b_face_match);
                             add_unique(&mut out.other_faces, o_face_match);
                         }
@@ -1922,6 +1932,11 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             }
         }
 
+        eprintln!(
+            "DIAG2770 coincidence result shared_primary={} shared_other={}",
+            out.faces.len(),
+            out.other_faces.len()
+        );
         // all done
         Ok(out)
     }

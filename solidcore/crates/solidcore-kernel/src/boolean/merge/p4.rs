@@ -1698,6 +1698,7 @@ fn classify_edge_faces(
             ) && surfaces_of_other_kinds(primary, pf, other, of)?
                 && within_partner(kernels, primary, pf, other, of, reverse)?;
             let keep = coincident_keep(operation, same_side, non_solid, None);
+            eprintln!("DIAG2770 classify on primary={pf:?} other={of:?} same_orientation={same_side} non_solid={non_solid} keep={keep:?}");
             if if reverse {
                 state
                     .primary_marks
@@ -1867,6 +1868,7 @@ fn classify_edge_faces(
             };
             if let Some(keep) = region_keep(operation, reverse, void(opposite, r)? != 0, slice_same)
             {
+                eprintln!("DIAG2770 classify region reverse={reverse} source={source_face:?} region={r:?} outside={} keep={keep} patches={collected:?}", void(opposite, r)? != 0);
                 match (reverse, keep) {
                     (false, true) => faces.keep.extend(collected),
                     (false, false) => faces.delete.extend(collected),

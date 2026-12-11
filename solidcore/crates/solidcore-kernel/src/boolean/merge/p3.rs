@@ -385,6 +385,15 @@ impl BooleanDriver for DependencyMerge {
             // go back to those B-reps
             engine.restore_operand_attributes(primary.as_mut(), other.as_mut())?;
         }
+        if let Some(result) = primary.as_ref() {
+            let regions = crate::topology::brep::p1::regions(result, None)?;
+            let material = regions
+                .iter()
+                .filter(|r| result.region(**r).is_ok_and(|r| r.is_void() != 1))
+                .count();
+            let shells = crate::topology::brep::p1::shells(k, result, None)?.len();
+            eprintln!("DIAG2770 final assigned={assigned} regions={} material_regions={material} shells={shells}", regions.len());
+        }
         Ok(if assigned { primary.take() } else { None })
     }
 }

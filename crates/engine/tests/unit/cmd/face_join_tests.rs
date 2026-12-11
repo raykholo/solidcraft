@@ -785,3 +785,26 @@ fn rim_join_reports_disconnected_regions() {
     let got: f64 = s.model.state().bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).sum();
     assert!((got - expected).abs() < 1e-6, "expected {expected}, got {got}");
 }
+
+/// Diagnostic only: positive-area face contact must produce one material region.
+#[test]
+fn rim_join_touching_strip_diagnostic() {
+    let mut s = crate::schema::tests::session_at(crate::schema::ParamCheck::Strict);
+    eprintln!("DIAG2770 begin block top=3.25 ring bottom=3.25 contact_area=243 expected_volume=30312");
+    run(&mut s, "solid.box", json!({"corner":[0,0,-4.75],"length":42,"width":42,"height":8,"body_name":"Base"}));
+    run(&mut s, "sketch.create", json!({"plane":"XY","offset":3.25}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[294,252]}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[3,3],"p1":[291,249]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let reply = run(&mut s, "solid.extrude", json!({"distance":5,"operation":"join","profiles":[0],"targets":["Base"]}));
+    eprintln!("DIAG2770 join reply={reply} results={:?}", s.model.results);
+    let state = s.model.state();
+    let regions: usize = state.bodies.iter().map(|b| b.body.material_region_count()).sum();
+    let volume: f64 = state.bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).sum();
+    eprintln!("DIAG2770 command result bodies={} material_regions={regions} volume={volume}", state.bodies.len());
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    // Face-only contact has zero intersection volume; 42*42*8 + (294*252-288*246)*5.
+    assert!((volume - 30312.0).abs() < 1e-6, "volume={volume}");
+    assert_eq!(regions, 1, "positive-area contact must join into one solid");
+    assert_eq!(state.bodies.len(), 1);
+}
