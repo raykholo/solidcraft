@@ -23,6 +23,7 @@ const CHOSEN: &str = "sc3000-cat-chosen";
 
 /// The package as `vendor/solidcat/build.sh` made it (committed under `dist/pkg`).
 const FILES: &[(&str, &[u8])] = &[
+    ("cursor-32.png", include_bytes!("../../../vendor/solidcat/dist/pkg/cursor-32.png")),
     ("plugin.json", include_bytes!("../../../vendor/solidcat/dist/pkg/plugin.json")),
     ("pointer-cat.wgsl", include_bytes!("../../../vendor/solidcat/dist/pkg/pointer-cat.wgsl")),
     ("cat-still.wgsl", include_bytes!("../../../vendor/solidcat/dist/pkg/cat-still.wgsl")),

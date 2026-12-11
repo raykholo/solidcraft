@@ -2215,7 +2215,11 @@ fn theme_action(app: &mut SolveApp, ui: &mut egui::Ui, action: Option<&str>, act
         }
         Some("export") => {
             let system_dark = system_dark(app, ui.ctx()).unwrap_or_else(|| app.prefs_window.system_theme_dark.unwrap_or(app.ui.dark));
-            let file = theme_file(app, action_theme.as_deref().unwrap_or(&app.preferences.theme), system_dark);
+            let file = if action_theme.as_deref().is_none_or(|id| id == app.preferences.theme) {
+                current_theme_file(app)
+            } else {
+                theme_file(app, action_theme.as_deref().unwrap_or(&app.preferences.theme), system_dark)
+            };
             let name = file.get("name").and_then(serde_json::Value::as_str).unwrap_or("Theme").to_string();
             let text = serde_json::to_string_pretty(&file).unwrap_or_default();
             app.pick_save(&format!("{name}.json"), &["json"], move |app, path| {
@@ -4097,14 +4101,47 @@ fn remove_theme(app: &mut SolveApp, id: &str) -> Result<(), String> {
 }
 
 /// The theme on now as a complete theme file, a starting point for a new one.
-fn current_theme_file(app: &SolveApp) -> serde_json::Value {
-    match active_theme_file(app) {
+pub(crate) fn current_theme_file(app: &SolveApp) -> serde_json::Value {
+    let mut value = match active_theme_file(app) {
         Some(f) => export_theme_file(f),
         None => theme_file(app, &app.preferences.theme, app.prefs_window.system_theme_dark.unwrap_or(app.ui.dark)),
+    };
+    if !app.preferences.theme_include_pointer_cat {
+        if let Some(obj) = value.as_object_mut() {
+            for key in ["pointer", "agent_pointer", "cat"] {
+                obj.remove(key);
+            }
+        }
+    } else {
+        if app.preferences.pointer_system {
+            if let Some(obj) = value.as_object_mut() {
+                obj.remove("pointer");
+            }
+        }
+        #[cfg(feature = "cat")]
+        {
+            let coat = if app.preferences.cat_coat == "default" {
+                active_theme_file(app)
+                    .and_then(|f| f.cat.as_ref())
+                    .and_then(|v| v.get("coat"))
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::from_str(crate::cat_coat::EXPORTED_DEFAULT).unwrap_or_default())
+            } else {
+                let text = match app.preferences.cat_coat.as_str() {
+                    "tabby" => craft_plugin::cat_coat::EXAMPLES[1],
+                    "tuxedo" => craft_plugin::cat_coat::EXAMPLES[2],
+                    "calico" => craft_plugin::cat_coat::EXAMPLES[3],
+                    _ => &app.preferences.cat_coat_json,
+                };
+                serde_json::from_str(text).unwrap_or_default()
+            };
+            value["cat"] = json!({"coat":coat,"agent":crate::cat_coat::agent_mode(app)});
+        }
     }
+    value
 }
 
-fn active_theme_file(app: &SolveApp) -> Option<&crate::theme_files::ThemeFile> {
+pub(crate) fn active_theme_file(app: &SolveApp) -> Option<&crate::theme_files::ThemeFile> {
     // A theme the organization's policy sets wins over a followed file.
     let followed = (!app.policy.locks("theme")).then(|| followed_theme(&app.preferences, &app.prefs_window.follow)).flatten();
     followed.or_else(|| {
@@ -4213,7 +4250,15 @@ fn followed_theme<'a>(prefs: &Prefs, follow: &'a crate::theme_files::Follow) -> 
 
 /// Preserve authored definitions; themes predating options retain their complete snapshot export.
 fn export_theme_file(file: &crate::theme_files::ThemeFile) -> serde_json::Value {
-    if !file.options.is_empty() || !file.overlays.is_empty() || !file.tabs.is_empty() || file.needs_newer() || file.accent_off {
+    if file.pointer.is_some()
+        || file.agent_pointer.is_some()
+        || file.cat.is_some()
+        || !file.options.is_empty()
+        || !file.overlays.is_empty()
+        || !file.tabs.is_empty()
+        || file.needs_newer()
+        || file.accent_off
+    {
         crate::theme_files::export_file(file)
     } else {
         crate::theme_files::export(
@@ -5154,8 +5199,8 @@ fn prepare_preferences(
     if !once(&new.hidden_toolbar_tabs, &allowed) {
         return Err(format!("`hidden_toolbar_tabs` lists toolbar tabs, each once: {}", allowed.join(", ")));
     }
-    if !["cat", "chase", "ignore"].contains(&new.cat_agent.as_str()) {
-        return Err("`cat_agent` must be cat, chase or ignore".into());
+    if !["theme", "cat", "chase", "ignore"].contains(&new.cat_agent.as_str()) {
+        return Err("`cat_agent` must be theme, cat, chase or ignore".into());
     }
     if !accepted::print_face_highlight(&new) {
         return Err("`print_face_highlight` must be 0…1".into());
@@ -5313,7 +5358,7 @@ mod tests {
         let mut h = crate::scenario::Harness::new();
         super::open_at(&mut h.app, super::PAGE_GENERAL);
         h.frames(5);
-        assert_eq!(crate::scenario::rect_of("prefs:cat_paw_pointer").is_some(), cfg!(feature = "cat"));
+        assert!(crate::scenario::rect_of("prefs:cat_paw_pointer").is_none());
     }
 
     fn host_page(page: &prefs_window::Page<SolveApp>) -> &prefs_window::HostPage<SolveApp> {

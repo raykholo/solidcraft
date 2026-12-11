@@ -54,3 +54,32 @@ chooses the plugin theme again.
 
 `themes@0.1` is additive: a plugin with themes is refused by a host that lacks the capability, with
 the usual "update SolidCraft or the plugin" message. The manifest fields are optional, so existing plugins are unchanged.
+
+## Pointers and companion (first read by the 2026-12-11 theme-pointer release)
+
+`solidcraft-theme/1` also accepts `pointer`, `agent_pointer` and `cat`.
+Earlier readers ignore unknown top-level keys, so the format remains `/1`.
+The common reader already permits 256 KiB, enough for two base64-encoded
+32 KiB images and colour tables. Plugin JSON remains capped at 64 KiB because
+plugin images live in separate files. Neither cap needs to grow. Each image must be a PNG of at most 64 × 64 pixels and 32 KiB.
+
+- `pointer`: `{"image":"cursor.png","hotspot":[5,9],"size":32}`.
+  All fields are required; size is an integer from 16 to 64 physical pixels.
+  Only the default arrow is replaced; text, resize and drag cursors remain native.
+- `agent_pointer`: `{"image":"agent.png","hotspot":[0,0],"colour":"#8855cc"}`.
+  Each field is optional. The colour accents command labels and click ripples.
+  Missing image or colour keeps the existing purple arrow or accent respectively.
+- Plugin images are plain filenames in the plugin folder. Imported and exported
+  images use `data:image/png;base64,...`, making a shared theme self-contained.
+- `cat` (builds with the `cat` feature): `{"coat":{...},"agent":"cat"}`.
+  The coat is the same v1 object validated for Preferences and `--check-coat`.
+  Agent accepts `cat`, `chase` or `ignore`. Stock builds ignore this block and log once.
+
+A bad pointer or companion block is dropped with one log line; other blocks and
+colours still load. Preferences > General > Pointer offers **From theme (default)**
+and **System**. An explicit coat or agent choice takes precedence over the theme.
+The default coat uses the theme coat, falling back to orange; the theme agent
+choice falls back to `cat`. **Include my pointer and cat**, off by default,
+includes these settings when exporting the current theme.
+
+[Complete portable example](examples/theme-pointers.json).

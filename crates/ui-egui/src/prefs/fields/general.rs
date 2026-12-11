@@ -22,6 +22,8 @@ macro_rules! general_preferences {
             /// Off (the default) keeps SolidCraft's own STEP and IGES writers, as before.
             cadmpeg_export: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_export");
             cadmpeg_import: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_import");
+            pointer_system: bool = false, PAGE_GENERAL;
+            theme_include_pointer_cat: bool = false, PAGE_GENERAL => check_id("prefs.theme_include_pointer_cat");
             cat_coat: String = "default".into(), PAGE_GENERAL;
             cat_coat_json: String = String::new(), PAGE_GENERAL;
             /// Visual activity of the cat, or activity chosen by the day background. SolidCat's cat
@@ -39,10 +41,10 @@ macro_rules! general_preferences {
             /// bits of the host signal's slot 14 ([`crate::cat_signals`]).
             cat_night_naps: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.night_naps");
             /// SolidCat: optional paw pointer, off by default.
-            cat_paw_pointer: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_pointer");
+            cat_paw_pointer: bool = false, PAGE_GENERAL;
             /// SolidCat: paw prints (off by default, even in SolidCat).
             cat_paw_prints: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_prints");
-            cat_agent: String = "cat".into(), PAGE_GENERAL;
+            cat_agent: String = "theme".into(), PAGE_GENERAL;
             cat_save_nudge: bool = true, PAGE_GENERAL => check_id("cat.prefs.save_nudge");
             cat_save_nudge_minutes: u32 = 10, PAGE_GENERAL, accept(1..=120) => number("cat.prefs.save_nudge_minutes", 1..=120);
             /// SolidCat: the overlay cat reacts where a command's refusal is shown.
