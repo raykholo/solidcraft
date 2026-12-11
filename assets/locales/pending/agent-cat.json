@@ -1,0 +1,9 @@
+{
+  "en": {
+    "cat.agent.cat": "The cat is the agent pointer",
+    "cat.agent.chase": "Chase while my pointer is idle",
+    "cat.agent.ignore": "Ignore the agent pointer",
+    "cat.prefs.agent": "When an agent works the app",
+    "cat.prefs.agent_help": "Applies while the agent pointer is shown (View settings)."
+  }
+}

@@ -45,6 +45,10 @@ pub const PAW_PRINTS: u32 = 8;
 pub const NIGHT_NAP: u32 = 16;
 /// SolidCat's save reminder is due: the cat walks to the Save button (an edge of kind SAVE).
 pub const SAVE_NUDGE: u32 = 32;
+/// The cat is the agent pointer; its paw is the hotspot.
+pub const AGENT_CAT: u32 = 64;
+/// The agent is in a click phase.
+pub const AGENT_CLICK: u32 = 128;
 
 /// When things last happened, in seconds on the app's clock.
 #[derive(Clone, Debug, Default)]
@@ -174,6 +178,7 @@ pub fn current(app: &SolveApp) -> [f32; SLOTS] {
             v[14] = (mask_of(app) | SAVE_NUDGE) as f32;
         }
     }
+    v[14] = (v[14] as u32 | agent_mask(app)) as f32;
     v[15] = effective_energy(app);
     v
 }
@@ -233,3 +238,11 @@ pub fn tick(app: &mut SolveApp) {
 #[cfg(test)]
 #[path = "cat_signals_tests.rs"]
 mod tests;
+
+pub(crate) fn agent_mask(app: &SolveApp) -> u32 {
+    if app.preferences.cat_agent == "cat" && app.agent.active(app.ui.agent_cursor.show, app.now) {
+        AGENT_CAT | if app.agent.clicking(app.now) { AGENT_CLICK } else { 0 }
+    } else {
+        0
+    }
+}
