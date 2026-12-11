@@ -538,3 +538,20 @@ fn the_drafted_isogrid_pairs_its_tapered_ribs_with_their_thickness_field() {
     let slivers = 4.0 * 22.0 * (1.5 + k);
     assert!((area - (14400.0 - slivers)).abs() < 1e-3, "{area} against {}", 14400.0 - slivers);
 }
+
+/// Issue 24360: replay the reported freeform loft and its 2 mm thickening.
+#[test]
+fn freeform_loft_wall_midsurface() {
+    let mut s = crate::session();
+    let commands: Value = serde_json::from_str(r#"[{"command":"sketch.create","params":{"plane":{"origin":[0,0,0],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"A"}},{"command":"sketch.spline.control_point","params":{"points":[[0,0],[10,15],[20,-15],[30,0]]}},{"command":"sketch.finish","params":{}},{"command":"sketch.create","params":{"plane":{"origin":[0,0,20],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"B"}},{"command":"sketch.spline.control_point","params":{"points":[[0,6],[10,-9],[20,12],[30,3]]}},{"command":"sketch.finish","params":{}},{"command":"surface.loft","params":{"sections":[{"sketch":"A","curves":["s1"]},{"sketch":"B","curves":["s1"]}],"body_name":"L"}},{"command":"surface.thicken","params":{"bodies":["L"],"thickness":2,"operation":"new"}},{"command":"surface.midsurface","params":{"body":"Body1","body_name":"Mid"}}]"#).unwrap();
+    for step in commands.as_array().unwrap() {
+        let command = step["command"].as_str().unwrap();
+        let result = s.execute(command, &step["params"]);
+        eprintln!("DIAG24360 command={command} result={result:?}");
+        result.unwrap_or_else(|error| panic!("{command}: {error}"));
+    }
+    let state = s.model.state();
+    let sheet = &state.body("Mid").unwrap().body;
+    assert!(sheet.is_surface());
+    assert_eq!(sheet.face_count(), 1);
+}

@@ -1127,6 +1127,50 @@ pub fn analyze(body: &Body, opts: &Options) -> Result<Analysis> {
             }
         }
     }
+    eprintln!(
+        "DIAG24360 faces={n} planes={} cylinders={} pairs={} tolerance={tol}",
+        flats.iter().flatten().count(),
+        rounds.faces.iter().flatten().count(),
+        pairs.len()
+    );
+    for (f, face) in body.record().faces.iter().enumerate() {
+        eprintln!(
+            "DIAG24360 face={f} definition={:?} parameters={:?} domain={:?}",
+            std::mem::discriminant(&face.surface),
+            std::mem::discriminant(face.parameters()),
+            face.domain
+        );
+        if let solidcraft_kernel::api::record::brep::Surface::Blend { definition } = &face.surface {
+            eprintln!("DIAG24360 face={f} blend_definition={:?}", std::mem::discriminant(definition.as_ref()));
+        }
+        let surface = match solidcraft_kernel::query::FaceSurface::of(body.record(), f) {
+            Ok(surface) => surface,
+            Err(error) => {
+                eprintln!("DIAG24360 face={f} exact_surface_refused={error:?}");
+                continue;
+            }
+        };
+        let [[u0, u1], [v0, v1]] = surface.domain();
+        let guess = [(u0 + u1) * 0.5, (v0 + v1) * 0.5];
+        for g in 0..n {
+            if f == g {
+                continue;
+            }
+            let Some(e) = face_edges(&q, g).first().copied() else { continue };
+            let Some([t0, t1]) = q.edge_interval(e) else { continue };
+            let Some((p, _)) = q.edge_at(e, (t0 + t1) * 0.5) else { continue };
+            match surface.closest_point(array(p), guess) {
+                Ok(hit) => eprintln!(
+                    "DIAG24360 target={f} source={g} distance={} uv={:?} normal={:?} contained={}",
+                    hit.distance,
+                    hit.uv,
+                    q.face_normal(f, hit.uv),
+                    q.face_contains(f, vec3(hit.point), tol)
+                ),
+                Err(error) => eprintln!("DIAG24360 target={f} source={g} closest_refused={error:?}"),
+            }
+        }
+    }
     rivalries(&mut pairs, tol)?;
     let in_pair = |f: usize| pairs.iter().any(|p| p.faces.contains(&f));
     let mut leftovers = Vec::new();
