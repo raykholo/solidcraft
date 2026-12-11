@@ -5279,6 +5279,25 @@ pub(crate) fn merge_vertex_into(
     survivor: VertexId,
     del_vertex: VertexId,
 ) -> Result<()> {
+    let diagnostic_edge = vertex::edges(b, survivor, None)
+        .ok()
+        .into_iter()
+        .flatten()
+        .chain(
+            vertex::edges(b, del_vertex, None)
+                .ok()
+                .into_iter()
+                .flatten(),
+        )
+        .find(|e| e.index() == 3);
+    if let Some(e) = diagnostic_edge {
+        k.diag_gaps(format_args!(
+            "DIAGGAPS merge survivor={survivor:?} deleted={del_vertex:?} positions={:?}/{:?}",
+            b.vertex(survivor).map(|v| v.point),
+            b.vertex(del_vertex).map(|v| v.point)
+        ));
+        crate::topology::edge::diag_gaps_snapshot(k, b, e, "merge-before");
+    }
     if survivor == del_vertex {
         return Ok(());
     }
@@ -5320,6 +5339,9 @@ pub(crate) fn merge_vertex_into(
     ))?;
     b.remove_from_vertex_list(del_vertex);
     b.remove_vertex_record(del_vertex)?;
+    if let Some(e) = diagnostic_edge {
+        crate::topology::edge::diag_gaps_snapshot(k, b, e, "merge-after");
+    }
     let _ = k;
     Ok(())
 }

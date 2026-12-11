@@ -854,7 +854,7 @@ pub fn find_radial_sector_between(
         }
     }
 
-    eprintln!("DIAGGAPS radial edge={e:?} classify={classify_eu:?} region={region:?} orientation={required_orientation:?} candidates={cands:?}");
+    k.diag_gaps(format_args!("DIAGGAPS radial edge={e:?} classify={classify_eu:?} region={region:?} orientation={required_orientation:?} candidates={cands:?}"));
     // no work - no candidate edgeuses after culling
     if cands.is_empty() {
         return Err(SolidError::topology(OP, TopologyFailure::NoRadialCandidate));
@@ -915,7 +915,7 @@ pub fn find_radial_sector_between(
                 }
             };
 
-            eprintln!("DIAGGAPS radial_read edge={e:?} candidate={eu:?} param={param:.17e} class={class:?}");
+            k.diag_gaps(format_args!("DIAGGAPS radial_read edge={e:?} candidate={eu:?} param={param:.17e} class={class:?}"));
             // branch on classification = in/out/coincident
             match class {
                 RadialSectorClass::Outside => {}
@@ -4231,5 +4231,24 @@ mod tests {
         assert_eq!(dydx[1], 1.0);
         assert_eq!(dydx[0], 0.0);
         assert!((dydx[2] - 2.0 * PI).abs() < 1e-15);
+    }
+}
+
+/// Temporary construction snapshot. Errors are printed, never propagated into modeling.
+pub(crate) fn diag_gaps_snapshot(k: &Kernel, b: &Brep, e: EdgeId, stage: &str) {
+    let vertices = (start_vertex(b, e), end_vertex(b, e));
+    let positions = [
+        vertices.0.as_ref().ok().copied().flatten(),
+        vertices.1.as_ref().ok().copied().flatten(),
+    ]
+    .map(|v| v.map(|v| b.vertex(v).map(|v| v.point)));
+    if let Ok(ed) = b.edge(e) {
+        let ends = ed.curve.as_ref().map(|c| {
+            [
+                c.evaluate_point(k, ed.interval.min()),
+                c.evaluate_point(k, ed.interval.max()),
+            ]
+        });
+        k.diag_gaps(format_args!("DIAGGAPS stage={stage} edge={e:?} vertices={vertices:?} positions={positions:?} interval={:?} curve_ends={ends:?} tolerance={:.17e}", ed.interval, ed.tolerance));
     }
 }

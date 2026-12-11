@@ -1141,6 +1141,12 @@ pub(crate) fn make_vertex_split_edge_with_curve_identity_state(
     state: &mut edge::NotifyState<'_>,
     curve_identity: CurveIdentity<'_>,
 ) -> Result<SplitEdgeOutput> {
+    if edge_id.index() == 3 {
+        k.diag_gaps(format_args!(
+            "DIAGGAPS split_request edge={edge_id:?} parameter={parameter:.17e}"
+        ));
+        edge::diag_gaps_snapshot(k, b, edge_id, "split-entry");
+    }
     let out = SplitEdgeOutput::default();
     if !b.editing_enabled() {
         return Ok(out);
@@ -1312,6 +1318,10 @@ pub(crate) fn make_vertex_split_edge_with_curve_identity_state(
                 Some(edge_ref),
             ))
         })?;
+        if edge_id.index() == 3 {
+            edge::diag_gaps_snapshot(k, b, edge_id, "split-before-trim-parent");
+            edge::diag_gaps_snapshot(k, b, new_edge, "split-before-trim-child");
+        }
         let split_parameter;
         if same {
             let curve = required(
@@ -1537,6 +1547,13 @@ pub(crate) fn make_vertex_split_edge_with_curve_identity_state(
             );
             Ok(())
         })?;
+        if edge_id.index() == 3 {
+            k.diag_gaps(format_args!(
+                "DIAGGAPS split_result parent={edge_id:?} child={new_edge:?} vertex={new_vertex:?}"
+            ));
+            edge::diag_gaps_snapshot(k, b, edge_id, "split-after-parent");
+            edge::diag_gaps_snapshot(k, b, new_edge, "split-after-child");
+        }
         Ok(SplitEdgeOutput {
             split: true,
             edges: Some([edge_id, new_edge]),
@@ -1710,6 +1727,10 @@ pub fn make_edge_in_face_with_vu_with_curve_identity(
     };
 
     let edge_id = b.add_edge_record(crate::topology::Edge::new([start_vertex, end_vertex]))?;
+    if edge_id.index() == 3 {
+        k.diag_gaps(format_args!("DIAGGAPS create edge={edge_id:?} vertices={start_vertex:?}/{end_vertex:?} positions={:?}/{:?} interval={:?} curve_ends={:?}/{:?}", b.vertex(start_vertex).map(|v| v.point), b.vertex(end_vertex).map(|v| v.point), input.interval, curve.evaluate_point(k, input.interval.min()), curve.evaluate_point(k, input.interval.max())));
+    }
+
     let mut uses = Vec::new();
     let mut vertexuses = Vec::new();
     for _ in 0..4 {
@@ -2174,6 +2195,9 @@ pub fn make_edge_in_face_with_vu_with_curve_identity(
         sync_face_cache(b, face)?;
     }
     sync_edge_cache(b, edge_id)?;
+    if edge_id.index() == 3 {
+        edge::diag_gaps_snapshot(k, b, edge_id, "insert-complete");
+    }
     Ok(output)
 }
 

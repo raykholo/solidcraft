@@ -1304,12 +1304,6 @@ pub struct TopologyIntersector<O> {
     pub(super) coincident_line_edges: Vec<(O, O, f64)>,
 }
 
-fn diagnostic_rejected_growth(tolerance: f64, reach: &[(f64, f64)]) {
-    eprintln!(
-        "DIAGGAPS rejected tolerance={tolerance:.17e} reach_distance_and_grown_tolerance={reach:?}"
-    );
-}
-
 /// Not upstream: the tolerances vertex `v` and its edges need to cover the gaps between
 /// the vertex and the curve ends and planes incident to it or to `mates` (the other
 /// operand's vertex of the same definition, which the merge makes one with `v` at either
@@ -1366,7 +1360,7 @@ fn certified_vertex_gaps<O: ClassObject>(
                 min2(rounded(point, ends[0]), rounded(point, ends[1]))
             };
             if edge_gap > ed.tolerance {
-                eprintln!("DIAGGAPS endpoint vertex={vid:?} mate={ovid:?} edge={e:?} point={point:?} start={start:?} end={end:?} ends={ends:?} gap={edge_gap:.17e} edge_tolerance={:.17e}", ed.tolerance);
+                k.diag_gaps(format_args!("DIAGGAPS endpoint vertex={vid:?} mate={ovid:?} edge={e:?} point={point:?} start={start:?} end={end:?} ends={ends:?} gap={edge_gap:.17e} edge_tolerance={:.17e}", ed.tolerance));
                 if let Some(h) = brep.topology_handle_in(ob, EntityRef::Edge(e)) {
                     out.push((h, edge_gap));
                     for x in [start, end].into_iter().flatten() {
@@ -1502,7 +1496,6 @@ pub(crate) fn first_reaching<K: Copy + PartialEq>(
             .iter()
             .all(|&(apart, far_tol)| g.tolerance + far_tol < apart)
         {
-            diagnostic_rejected_growth(g.tolerance, &reach);
             return Some((g.vertex, g.tolerance, room_left(&reach)));
         }
     }
@@ -2794,7 +2787,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         finals.push(v);
                     }
                 }
-                eprintln!(
+                k.diag_gaps(format_args!(
                     "DIAGGAPS definition exact={exact} sources={:?}/{:?} final_count={}",
                     def.src_topo(1)
                         .and_then(|o| ClassGeometry::topology_entity(&*brep, o))
@@ -2803,7 +2796,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         .and_then(|o| ClassGeometry::topology_entity(&*brep, o))
                         .map(|(_, e)| e),
                     finals.len()
-                );
+                ));
                 definitions.push((exact, finals));
             }
         }
@@ -3906,6 +3899,8 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         let v1 = ci.start.vertex_object();
         let v2 = ci.end.vertex_object();
         let (copy, uv_copy) = copy_intersection_edge_curves(k, brep, cc)?;
+        k.diag_gaps(format_args!("DIAGGAPS intersection-trace interval={:?} vertices={v1:?}/{v2:?} positions={:?}/{:?} curve_ends={:?}/{:?}", ci.interval, v1.and_then(|v| ClassGeometry::point(&*brep, v)), v2.and_then(|v| ClassGeometry::point(&*brep, v)), copy.evaluate_point(k, ci.interval.min()), copy.evaluate_point(k, ci.interval.max())));
+
         let copy_c = brep
             .insert_curve(copy)
             .ok_or(dangling("curve store is full"))?;
@@ -3935,6 +3930,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             OrientType::Same,
             self.this_approx_tol_3d,
         )?;
+        k.diag_gaps(format_args!("DIAGGAPS intersection-insert edge={new_edge:?} vertices={v1:?}/{v2:?} interval={ivl:?}"));
         Ok((new_edge, new_face))
     }
 

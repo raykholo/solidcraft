@@ -2095,6 +2095,8 @@ impl CancelToken {
 /// independent kernels never interfere.
 #[derive(Debug)]
 pub struct Kernel {
+    /// Temporary construction diagnostic line budget.
+    diag_gaps_lines: Cell<usize>,
     /// Geometric tolerances.
     pub tolerances: Tolerances,
     /// The seed of every generator a call makes for its random draws
@@ -2509,8 +2511,18 @@ impl Kernel {
 
     /// Creates a kernel from options.
     #[must_use]
+    /// Temporary #19253 construction trace; all sites share a 95-line budget per kernel (two replay centres).
+    pub(crate) fn diag_gaps(&self, message: std::fmt::Arguments<'_>) {
+        let n = self.diag_gaps_lines.get();
+        if n < 95 {
+            self.diag_gaps_lines.set(n + 1);
+            eprintln!("{message}");
+        }
+    }
+
     pub fn new(options: &KernelOptions) -> Self {
         Self {
+            diag_gaps_lines: Cell::new(0),
             tolerances: options.tolerances,
             seed: options.seed,
             caches: Caches::default(),
