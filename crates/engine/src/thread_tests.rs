@@ -5875,3 +5875,40 @@ fn saved_iso_metric_design_with_filter_designation_rebuilds() {
         assert_eq!(st.threads[0].series, ThreadItem::CameraFilter);
     }
 }
+
+/// Refs #8951: an internal modelled thread must keep the stock's curved faces.
+/// The annular stock has radii 15 and 4.25; even removing a full radius-5 bore
+/// throughout its 20 mm height bounds the material removed by an M10 groove.
+#[test]
+fn modelled_m10_hole_keeps_cylindrical_stock() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius":15,"height":20}));
+    run(&mut s, "solid.cylinder", json!({"radius":4.25,"height":20,"operation":"cut"}));
+    run(&mut s, "solid.thread", json!({"face":[4.25,0,19],"designation":"M10","modeled":true,"length":10}));
+    let measured = run(&mut s, "inspect.measure", json!({}));
+    assert_eq!(measured["body_count"], 1);
+    let body = &measured["bodies"][0];
+    assert_eq!(body["closed"], true);
+    assert!(body["face_types"]["cylinder"].as_u64().unwrap_or(0) >= 2);
+    let volume = body["volume_mm3"].as_f64().unwrap();
+    assert!(volume > PI * (225.0 - 25.0) * 20.0);
+    assert!(volume < PI * (225.0 - 4.25 * 4.25) * 20.0);
+}
+
+/// Refs #9030: a partial external thread leaves cylindrical faces to pick.
+/// M20 coarse has pitch 2.5 and radial depth 0.613435 P < 2 mm:
+/// a radius-8 core remains, and the groove removes material from radius-10 stock.
+#[test]
+fn modelled_partial_m20_thread_keeps_cylindrical_faces() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius":10,"height":30}));
+    run(&mut s, "solid.thread", json!({"face":[10,0,29],"designation":"M20","modeled":true,"length":5}));
+    let measured = run(&mut s, "inspect.measure", json!({}));
+    assert_eq!(measured["body_count"], 1);
+    let body = &measured["bodies"][0];
+    assert_eq!(body["closed"], true);
+    assert!(body["face_types"]["cylinder"].as_u64().unwrap_or(0) >= 1);
+    let volume = body["volume_mm3"].as_f64().unwrap();
+    assert!(volume > PI * 64.0 * 30.0);
+    assert!(volume < PI * 100.0 * 30.0);
+}
