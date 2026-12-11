@@ -964,3 +964,32 @@ fn an_edge_picked_on_a_swept_spline_wall_survives_a_change_of_the_spline() {
     assert!(ok(&s), "the fillet still finds its edge");
     assert_eq!(s.world_state().unwrap().body("Swept").unwrap().body.face_count(), before, "the same faces, one of them the round");
 }
+
+/// Temporary diagnostic, not a fixing PR. Hand-built torus and circular tube;
+/// no reported design data. Released 0.60.2 refuses the cut with face test #36.
+#[test]
+#[allow(non_snake_case)]
+fn DIAG4280_tilted_tube_cut_near_torus_seam() {
+    let mut s = Session::default();
+    let recipe: Value = serde_json::from_str(r#"{"commands":[{"command":"solid.torus","params":{"major":30,"minor":10}},{"command":"sketch.create","params":{"plane":{"origin":[0,0,0],"x_dir":[0,1,0],"y_dir":[1e-05,0,1]},"name":"Path"}},{"command":"sketch.line","params":{"points":[[30,20],[30,5]]}},{"command":"sketch.arc.three_point","params":{"start":[30,5],"through":[31.464466094067262,1.4644660940672627],"end":[35,0]}},{"command":"sketch.line","params":{"points":[[35,0],[45,0]]}},{"command":"sketch.finish","params":{}},{"command":"sketch.create","params":{"plane":{"origin":[0,30,20],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"Profile"}},{"command":"sketch.circle.center","params":{"center":[0,0],"radius":2}},{"command":"sketch.finish","params":{}},{"command":"solid.sweep","params":{"sketch":"Profile","path_sketch":"Path","path":["l1","a1","l2"],"operation":"cut"}}]}"#).unwrap();
+    run(&mut s, "diagnostics.validation", json!({"mode":"off"}));
+    for step in recipe["commands"].as_array().unwrap() {
+        run(&mut s, step["command"].as_str().unwrap(), step["params"].clone());
+    }
+    let faces = run(&mut s, "model.faces", json!({"body":"Body1"}));
+    for f in faces["faces"].as_array().unwrap().iter().take(12) {
+        let info = run(&mut s, "inspect.face_kernel_info", json!({"body":"Body1", "face":f["index"]}));
+        eprintln!("DIAG4280 face={} center={} kind={} seams={}", f["index"], f["centroid"], info["kind"], info["seam_edges"]);
+    }
+    let edges = run(&mut s, "model.edges", json!({"body":"Body1"}));
+    for e in edges["edges"].as_array().unwrap().iter().take(20) {
+        eprintln!("DIAG4280 edge={} name={} start={} end={}", e["index"], e["name"], e["start"], e["end"]);
+    }
+    run(&mut s, "diagnostics.validation", json!({"mode":"each_step"}));
+    let result = s.execute("timeline.compute_all", &json!({}));
+    eprintln!("DIAG4280 recompute={}", format!("{result:?}").replace('\n', " "));
+    // Observe both a refusal and a kept failing feature, without requiring a future
+    // kernel to retain the defect. The owning session compares the diagnostic output.
+    let timeline = run(&mut s, "timeline.inspect", json!({"feature":"Sweep1"}));
+    eprintln!("DIAG4280 timeline={}", timeline.to_string().replace('\n', " "));
+}

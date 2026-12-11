@@ -2235,6 +2235,8 @@ pub fn move_seam_notified<O: LoopObject>(
     props: Option<&FaceProps<O>>,
     resolve: &dyn Fn(O) -> Option<EntityRef>,
 ) -> Result<MoveSeamResult> {
+    // DIAG4280 topology/face/p1.rs:2239: before rebuilding the periodic surface trim.
+    diag4280_face(k, b, f, "before move_seam");
     use SurfParamType as Sp;
     // (the seam problem is passed by value; HasSeamProblem updates this copy)
     let mut problem = problem;
@@ -2827,7 +2829,9 @@ pub fn split_at_seam_notified<O: LoopObject>(
     props: Option<&FaceProps<O>>,
     resolve: &dyn Fn(O) -> Option<EntityRef>,
 ) -> Result<SeamSplit> {
-    split_at_seam_depth(
+    // DIAG4280 topology/face/p1.rs:2833: split_at_seam_notified, before seam trim.
+    diag4280_face(k, b, f, "before split_at_seam");
+    let result = split_at_seam_depth(
         k,
         b,
         env,
@@ -2839,7 +2843,9 @@ pub fn split_at_seam_notified<O: LoopObject>(
         resolve,
         (true, true),
         0,
-    )
+    );
+    diag4280_face(k, b, f, "after split_at_seam");
+    result
 }
 
 /// WR-599 (the fork's tangency-labs/smlib@16bf1cb): a face just merged with a face its surface covers across a
@@ -4918,6 +4924,44 @@ mod seam_completion_fault_tests {
                 (sep - u_period).abs() < 1e-6,
                 "seam edge {e:?} uses lie on the same side: {p0:?} vs {p1:?}"
             );
+        }
+    }
+}
+
+// DIAG4280: temporary observation only. Called at seam split/trim and test #36.
+// This thread-name gate keeps ordinary operations silent; no global diagnostic state.
+pub(crate) fn diag4280_face(k: &Kernel, b: &Brep, f: FaceId, stage: &str) {
+    if !std::thread::current()
+        .name()
+        .is_some_and(|n| n.contains("DIAG4280"))
+    {
+        return;
+    }
+    let emit = |line: String| {
+        let limit = if stage.starts_with("FAIL") { 90 } else { 70 };
+        let count = k.diag4280_lines.fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |n| (n < limit).then_some(n + 1),
+        );
+        if count.is_ok() {
+            eprintln!("DIAG4280 {line}");
+        }
+    };
+    let Ok(record) = b.face(f) else { return };
+    emit(format!(
+        "{stage} face={f:?} kind={:?} domain={:?}",
+        record.surface.as_ref().map(|s| s.kind()),
+        record.uv_domain
+    ));
+    if let Ok(edges) = crate::topology::face::p4::edges(b, f, None, false, None) {
+        for e in edges.into_iter().take(8) {
+            let Ok(edge) = b.edge(e) else { continue };
+            let ends = edge.vertices.map(|v| b.vertex(v).map(|r| r.point));
+            let seam = crate::topology::vertex::is_seam_edge(b, e);
+            emit(format!(
+                "{stage} edge={e:?} seam={seam:?} endpoints={ends:?}"
+            ));
         }
     }
 }

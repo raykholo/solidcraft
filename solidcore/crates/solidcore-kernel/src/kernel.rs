@@ -2095,6 +2095,8 @@ impl CancelToken {
 /// independent kernels never interfere.
 #[derive(Debug)]
 pub struct Kernel {
+    /// Temporary DIAG4280 output budget; never participates in modelling decisions.
+    pub(crate) diag4280_lines: Arc<std::sync::atomic::AtomicUsize>,
     /// Geometric tolerances.
     pub tolerances: Tolerances,
     /// The seed of every generator a call makes for its random draws
@@ -2417,6 +2419,7 @@ impl Kernel {
             blend_face_log: None,
             // (building cache trees makes no corner patches)
             coons_tangency_log: RefCell::new(None),
+            diag4280_lines: k.diag4280_lines.clone(),
             // (the caller's profiler: the copy's scopes record into its tree)
             #[cfg(feature = "profile")]
             profiler: k.profiler.clone(),
@@ -2539,6 +2542,7 @@ impl Kernel {
             work_counters: WorkCounters::default(),
             blend_face_log: None,
             coons_tangency_log: RefCell::new(None),
+            diag4280_lines: Arc::default(),
             #[cfg(feature = "profile")]
             profiler: crate::profile::Profiler::default(),
             #[cfg(test)]

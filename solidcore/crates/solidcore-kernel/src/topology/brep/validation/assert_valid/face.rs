@@ -359,6 +359,9 @@ fn face_seams(
     rtn &= cx.rep.this_bool(b, C, this, 31, ok)?;
     // 36: FaceSeams must not have near miss
     let ok = !cx.rep.need(2) || problem.near_miss == SurfParamType::Neither;
+    if !ok {
+        crate::topology::face::p1::diag4280_face(k, b, f, "FAIL test36");
+    }
     rtn &= cx.rep.this_bool(b, C, this, 36, ok)?;
 
     // when the face has a surface: Check Face->Surface
