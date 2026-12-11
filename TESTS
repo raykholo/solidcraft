@@ -1,0 +1,6 @@
+solidcraft-engine boolean_regression_tests
+solidcore-ops boolean
+solidcore assert_tests
+solidcore-ops
+solidcore-sweep
+solidcore face
