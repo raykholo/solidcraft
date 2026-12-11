@@ -2477,3 +2477,25 @@ fn saved_symmetric_thicken_skin_names_nested_copy() {
         }
     }
 }
+
+/// The name, rather than a tessellated pick equally near two edges, decides the round.
+#[test]
+fn saved_verified_blend_name_wins_over_a_nearby_edge_tie() {
+    let mut s = crate::session();
+    block(&mut s);
+    run(&mut s, "solid.fillet", json!({"edges": [[40, 15, 10]], "radius": 2, "name": "Round"}));
+    let mut saved: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    let round = saved["features"].as_array_mut().unwrap().iter_mut().find(|f| f["name"] == "Round").unwrap();
+    // Inside the display pick reach of both top edges at the corner, but on neither.
+    round["edges"] = json!([[39.98, 0.02, 10]]);
+    let mut cold = crate::session_new(solidcraft_doc::Document::from_json(&saved.to_string()).unwrap());
+    run(&mut cold, "model.faces", json!({"body": "Block"}));
+    assert_eq!(error(&cold, "Round"), None);
+    let state = cold.model.state();
+    let body = state.body("Block").unwrap();
+    // A radius-2 quarter round removes (r² - pi*r²/4) along the 30 mm edge.
+    let expected = 40.0 * 30.0 * 10.0 - (4.0 - std::f64::consts::PI) * 30.0;
+    assert!((solidcraft_kernel::measure(&body.body).unwrap().volume - expected).abs() < 1e-6);
+    assert!(solid_at(&cold, [20.0, 0.01, 9.99]), "the other top edge stays square");
+    assert!(!solid_at(&cold, [39.99, 15.0, 9.99]), "the named edge is rounded");
+}

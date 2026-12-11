@@ -15639,7 +15639,17 @@ pub(crate) fn blend_edges_on(
         if let Some(note) = hit.note(stored) {
             notes.push(note);
         }
-        out.push((i, if moved { off_the_ends(mb, hit.edge, hit.point) } else { hit.point }));
+        // A verified name identifies the edge independently of the saved display pick.
+        // That pick may be within the pick tolerance of two edges; passing it to the
+        // kernel would discard the exact lookup and ask the spatial picker again (#4499).
+        let point = if hit.verified && !mb.body.is_mesh() {
+            kernel::edge_middle(&mb.body, hit.edge)?.ok_or_else(|| DocError::reselect(stored.as_str()))?
+        } else if moved {
+            off_the_ends(mb, hit.edge, hit.point)
+        } else {
+            hit.point
+        };
+        out.push((i, point));
     }
     if out.is_empty() && suppressed_count == 0 && !collect_lost {
         let why = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join("; ")) };
