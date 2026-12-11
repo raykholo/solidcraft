@@ -290,6 +290,47 @@ impl TessPlan {
             positions.push(p);
             normals.push(if f.flip { -n } else { n });
         }
+        // Diagnostic only: compare the display evaluator with the kernel evaluator.
+        if let Some(s) = surface {
+            let exact = crate::mesher::poles::kernel_form(s);
+            let mut compared = 0usize;
+            let mut refused = 0usize;
+            let mut worst_chord = 0.0_f64;
+            let mut worst_seam_chord = 0.0_f64;
+            let mut shared = 0usize;
+            let mut seen = std::collections::BTreeMap::new();
+            for ((uv, p), n) in f.uv.iter().zip(&positions).zip(&normals) {
+                match exact.eval(uv[0], uv[1]) {
+                    Ok(pn) => {
+                        let (_, mut want) = solidcore_convert::record_pair(pn);
+                        if f.flip {
+                            want = -want;
+                        }
+                        let d = *n - want;
+                        worst_chord = worst_chord.max(d.x * d.x + d.y * d.y + d.z * d.z);
+                        compared += 1;
+                    }
+                    Err(_) => refused += 1,
+                }
+                let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+                if let Some(previous) = seen.insert(key, *n) {
+                    let d = *n - previous;
+                    worst_seam_chord = worst_seam_chord.max(d.x * d.x + d.y * d.y + d.z * d.z);
+                    shared += 1;
+                }
+            }
+            eprintln!(
+                "DIAG29149 face={} nodes={} compared={} refused={} max_normal_chord_squared={:e} duplicate_positions={} max_duplicate_normal_chord_squared={:e} pole_nodes={}",
+                f.face,
+                positions.len(),
+                compared,
+                refused,
+                worst_chord,
+                shared,
+                worst_seam_chord,
+                f.poles.len()
+            );
+        }
         FaceNodes {
             positions,
             normals,
