@@ -48,6 +48,7 @@ pub(super) struct Made {
 }
 
 /// What reading an item noted.
+#[derive(Debug)]
 pub(super) enum Note {
     /// Repaired on the way (the reader's notes).
     Repaired(String),
