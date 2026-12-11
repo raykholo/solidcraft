@@ -280,3 +280,16 @@ fn saved_design_and_disabled_preference_do_not_signal_a_save_nudge() {
         assert_eq!(mask, crate::cat_signals::mask_of(&h.app));
     }
 }
+
+#[test]
+fn agent_cat_preference_accepts_only_contract_modes() {
+    let mut h = harness();
+    for mode in ["cat", "chase", "ignore"] {
+        let r = h.call("ui.prefs", serde_json::json!({"cat_agent": mode}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(h.app.preferences.cat_agent, mode);
+    }
+    let r = h.call("ui.prefs", serde_json::json!({"cat_agent": "other"}));
+    assert_eq!(r["ok"], false, "{r}");
+    assert_eq!(h.app.preferences.cat_agent, "ignore");
+}

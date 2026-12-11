@@ -962,13 +962,27 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     // Whether the click target has been riding the pointer (it then takes no clicks).
     let pointer = ctx.input(|i| i.pointer.hover_pos().filter(|p| i.focused && rect.contains(*p))).map(|p| p - rect.min).map(|v| v.to_pos2());
     let target = sprites.iter().find(|s| s.show && s.clicks).map(|s| s.rect);
-    app.plugin_shaders.overlay_input.riding.track(now, pointer, target);
+    #[cfg(feature = "cat")]
+    let agent_pointer = if plugin == crate::cat_overlay::ID {
+        app.agent.overlay_pointer(app.ui.agent_cursor.show, &app.preferences.cat_agent, app.now).map(|p| (p - rect.min).to_pos2())
+    } else {
+        None
+    };
+    #[cfg(not(feature = "cat"))]
+    let agent_pointer: Option<egui::Pos2> = None;
+    // Synthetic pointer motion must never look like a person carrying the cat.
+    let human_pointer = app.agent.human_pos.filter(|p| focused && rect.contains(*p)).map(|p| (p - rect.min).to_pos2());
+    app.plugin_shaders.overlay_input.riding.track(now, human_pointer, if agent_pointer.is_some() { None } else { target });
+    #[cfg(feature = "cat")]
+    let pointer = if plugin == crate::cat_overlay::ID { agent_pointer.or(human_pointer) } else { pointer };
     let key = (ctx.viewport_id(), app.viewport.scene_slot());
     // The clock a `time` value entry stamps is the one `sc.time` counts, and the plugin's values
     // reach only its own overlay shader (never plugin code).
     app.session.plugin_state.shader_values.set_clock((now % 3600.0) as f32);
     let mut frame_values = crate::plugin_shaders::view_frame_values(app, &ctx, rect);
     frame_values.values = app.session.plugin_state.shader_values.get(&plugin);
+    frame_values.pointer = pointer.map_or([-1.0; 2], |p| [p.x * ppp, p.y * ppp]);
+
     #[cfg(feature = "cat")]
     let energy = crate::cat_signals::effective_energy(app);
     let Some(active) = app.plugin_shaders.overlay.active.as_mut() else { return };
@@ -1754,4 +1768,11 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         eprintln!("the cat's slowest frame took {} ms on the window thread", slowest.as_millis());
         assert!(slowest < std::time::Duration::from_millis(16), "a cat frame took {} ms", slowest.as_millis());
     }
+}
+
+/// Whether the cat overlay is loaded and drawing, rather than merely selected.
+#[cfg(feature = "cat")]
+pub(crate) fn cat_ready(app: &SolveApp) -> bool {
+    crate::cat_overlay::is_on(app)
+        && app.plugin_shaders.overlay.active.as_ref().is_some_and(|a| a.key == crate::cat_overlay::ANIMATED || a.key == crate::cat_overlay::STILL)
 }
