@@ -5875,3 +5875,50 @@ fn saved_iso_metric_design_with_filter_designation_rebuilds() {
         assert_eq!(st.threads[0].series, ThreadItem::CameraFilter);
     }
 }
+
+/// Refs #9320, #9345: threading one hole must preserve the other cylinders and the
+/// plate's corner rounds, so a second hole can still receive a modelled thread.
+#[test]
+fn modelled_plate_threads_preserve_other_holes_and_corner_rounds() {
+    for rounded in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length":100,"width":60,"height":10,"corner":[0,0,0]}));
+        for (x, y) in [(20, 20), (80, 20), (20, 40), (80, 40)] {
+            run(&mut s, "solid.hole", json!({"position":[x,y,10],"diameter":8.5}));
+        }
+        if rounded {
+            run(&mut s, "solid.fillet", json!({"edges":[[0,0,5],[100,0,5],[0,60,5],[100,60,5]],"radius":3}));
+        }
+        let stock = exact_volume(&s, "Body1");
+        // Four r=3 corner rounds remove four (r² - πr²/4) prisms.
+        let expected_stock = 60000.0 - 4.0 * PI * 4.25 * 4.25 * 10.0 - if rounded { (4.0 - PI) * 9.0 * 10.0 } else { 0.0 };
+        assert!((stock - expected_stock).abs() < 1e-5);
+        let designation = if rounded { "M9x1" } else { "M10" };
+        run(&mut s, "solid.thread", json!({"face":[24.25,20,5],"designation":designation,"modeled":true}));
+        // Check the actual unthreaded faces, rather than merely accepting the command.
+        {
+            let state = s.model.state();
+            let body = &state.body("Body1").unwrap().body;
+            for p in [Vec3::new(84.25, 20.0, 5.0), Vec3::new(24.25, 40.0, 5.0), Vec3::new(84.25, 40.0, 5.0)] {
+                assert!(kernel::cylinder_face_at(body, p).is_some(), "other hole lost its cylinder");
+            }
+        }
+        if rounded {
+            let radii = cylinder_radii(&s, "Body1");
+            assert_eq!(radii.iter().filter(|r| (**r - 3.0).abs() < 1e-6).count(), 4);
+        } else {
+            run(&mut s, "solid.thread", json!({"face":[84.25,20,5],"designation":"M10","modeled":true}));
+        }
+        let measured = run(&mut s, "inspect.measure", json!({}));
+        assert_eq!(measured["body_count"], 1);
+        assert_eq!(measured["bodies"][0]["closed"], true);
+        let actual = exact_volume(&s, "Body1");
+        // Internal threads can fill an oversized pilot down to the ISO minor radius.
+        // Bound the final hole between full minor- and major-diameter cylinders.
+        let (count, major_radius, pitch) = if rounded { (1.0, 4.5, 1.0) } else { (2.0, 5.0, 1.5) };
+        let minor_radius = major_radius - 5.0 * cad_geom::det::sqrt(3.0) * pitch / 16.0;
+        let lower = stock - count * PI * (major_radius * major_radius - 4.25 * 4.25) * 10.0;
+        let upper = stock + count * PI * (4.25 * 4.25 - minor_radius * minor_radius) * 10.0;
+        assert!((actual - stock).abs() > 1e-3 && actual > lower && actual < upper, "{designation}: {actual}, envelope {lower}..{upper}");
+    }
+}
