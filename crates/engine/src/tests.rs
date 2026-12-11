@@ -362,6 +362,28 @@ fn edge_picks_at_a_corner_are_refused() {
     }
 }
 
+/// Refs #2797: an open circular plane–cylinder edge accepts two chamfer distances.
+#[test]
+fn two_distance_chamfer_on_a_partial_revolve_rim() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XZ"}));
+    run(&mut s, "sketch.line", json!({"points": [[20, 0], [24, 0], [24, 10], [20, 10]], "closed": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.revolve", json!({"axis": "Z", "angle": "170 deg", "body_name": "Ring"}));
+    run(&mut s, "solid.chamfer", json!({"edges": [[0, 24, -10]], "distance": 1, "distance2": 0.5}));
+    // Annular sector: theta * (24² - 20²) / 2 * 10.
+    // The bottom outer bevel removes a triangular radial section of height 1 and width 0.5.
+    // Integrating theta*r over it removes theta * (24*1*0.5/2 - 1*0.5²/6).
+    let theta = 170.0 * PI / 180.0;
+    let expected = theta * (880.0 - (6.0 - 0.25 / 6.0));
+    let measured = run(&mut s, "inspect.measure", json!({}));
+    let bodies = measured["bodies"].as_array().unwrap();
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0]["closed"], true);
+    let actual = bodies[0]["volume_mm3"].as_f64().unwrap();
+    assert!((actual - expected).abs() < 0.01, "{actual} vs {expected}");
+}
+
 /// Edge picks on bodies apart: one pick keeps its body on the feature (the model has two), and
 /// picks on both keep none, each found where it lies.
 #[test]
