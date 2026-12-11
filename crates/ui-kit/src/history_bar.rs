@@ -108,6 +108,8 @@ pub trait Contents {
 /// The strip drawn: what was chosen, and the step under the pointer.
 #[derive(Debug, Default)]
 pub struct StripOut {
+    /// Painted marker bounds, for non-interactive host decoration.
+    pub marker_rect: Option<Rect>,
     pub actions: Vec<Action>,
     pub hovered: Option<u64>,
 }
@@ -349,7 +351,7 @@ fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents)
         }
     });
     actions.extend(edit.map(Action::Edit));
-    StripOut { actions, hovered }
+    StripOut { actions, hovered, marker_rect }
 }
 
 /// The marker's rect at `x` in the bar `rect`.
