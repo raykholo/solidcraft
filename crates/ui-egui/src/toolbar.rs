@@ -267,7 +267,13 @@ const APP_BAR_HANDLES: app_bar::Handles<'static> = app_bar::Handles {
 };
 
 pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
-    let preview_layout = crate::app_bar_custom::preview(app, ui.ctx());
+    let mut preview_layout = crate::app_bar_custom::preview(app, ui.ctx());
+    if crate::edition::SOLIDCAT {
+        let at = preview_layout.items.iter().position(|p| p.id == "settings").unwrap_or(preview_layout.items.len());
+        preview_layout
+            .items
+            .insert(at, ui_kit::app_bar_items::Placement { id: "solidcat".into(), zone: ui_kit::app_bar_items::Zone::End, shown: true });
+    }
     let customizing = app.toolbar_custom.app_bar_customizing;
     let bar_height = crate::app_bar::height(customizing);
     crate::plugin_slots::set_context(app, ui.ctx());
@@ -310,6 +316,14 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
             let action = |id, icon, tip, enabled, wide_only| app_bar::BarButton { id, icon, tip, enabled, narrow: true, wide_only };
             let palette_shortcut = crate::keymap::display_for(app, "ui.palette");
             // Narrow windows retain Save; Undo and Redo remain available from their shortcuts and menus.
+            let mut actions = vec![
+                action("save", "save", &save_tip, shown, false),
+                action("undo", "undo", &undo_tip, shown, true),
+                action("redo", "redo", &redo_tip, shown, true),
+            ];
+            if crate::edition::SOLIDCAT {
+                actions.push(action("solidcat", "", crate::edition::NAME, idle, false));
+            }
             let bar = app_bar::AppBar {
                 items: Some(&preview_layout),
                 quick_ids: &quick_ids,
@@ -319,11 +333,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 home: app_bar::BarButton { id: "home", icon: "home", tip: tr!(app, "ui.start_page"), enabled: idle, narrow: false, wide_only: false },
                 file: tr!(app, "ui.file"),
                 file_open,
-                actions: vec![
-                    action("save", "save", &save_tip, shown, false),
-                    action("undo", "undo", &undo_tip, shown, true),
-                    action("redo", "redo", &redo_tip, shown, true),
-                ],
+                actions,
                 quick: quick_ids.len(),
                 help: app_bar::BarButton { id: "help", icon: "help", tip: tr!(app, "ui.help"), enabled: true, narrow: false, wide_only: false },
                 settings: app_bar::BarButton { id: "settings", icon: "settings", tip: &prefs_tip, enabled: true, narrow: false, wide_only: false },
@@ -383,6 +393,9 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 d.insert_temp(egui::Id::unique("sc_file_menu_x"), out.file.left());
                 d.insert_temp(egui::Id::unique("sc_file_menu_anchor"), out.file);
             });
+            if crate::edition::SOLIDCAT {
+                solidcat_menu(app, ui);
+            }
             let editing = customizing;
             if editing {
                 out.actions.clear();
@@ -408,6 +421,16 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                         "undo" => FileAction::Undo.run(app),
                         "redo" => FileAction::Redo.run(app),
                         "settings" => crate::prefs::open_at(app, 0),
+                        "solidcat" => {
+                            let id = egui::Id::new("solidcat.menu");
+                            let open = ui.ctx().data(|d| d.get_temp::<bool>(id).unwrap_or(false));
+                            let pass = ui.ctx().cumulative_pass_nr();
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(id, !open);
+                                d.insert_temp(id.with("opened"), pass + 1);
+                            });
+                            ui.ctx().request_repaint();
+                        }
                         _ => {}
                     },
                     app_bar::BarAction::Help { x } => {
@@ -510,6 +533,81 @@ fn draw_bar_offers(app: &mut SolveApp, ui: &mut egui::Ui, out: &app_bar::BarOut)
         Some(rect)
     });
     (update, badge)
+}
+
+/// Edition-local settings use the same appearance host as Preferences.
+fn solidcat_pick(app: &mut SolveApp, id: &str, _now: f64) {
+    if !crate::edition::SOLIDCAT {
+        return;
+    }
+    if let Some(slug) = id.strip_prefix("solidcat:background:") {
+        let theme = match slug {
+            "cream" => "solidcat",
+            "peach" => "solidcat-peach",
+            "apricot" => "solidcat-apricot",
+            "orange" => "solidcat-orange",
+            "night" => "solidcat-dark",
+            _ => return,
+        };
+        if slug != "night" {
+            app.preferences.theme_day = theme.into();
+        }
+        ui_kit::prefs_appearance_themes::choose(app, slug == "night", theme);
+        // An explicit menu choice is visible immediately, even during the other system slot.
+        ui_kit::prefs_appearance_page::AppearanceHost::select_theme(app, theme);
+    } else if let Some(energy) = id.strip_prefix("solidcat:energy:") {
+        if ["calm", "playful", "zoomies", "chaos", "background"].contains(&energy) {
+            app.preferences.cat_energy = energy.into();
+        }
+    } else {
+        #[cfg(feature = "solidcat")]
+        if id == "solidcat:pet" || id == "solidcat:feed" {
+            app.help.cat_helper.menu_reaction(_now, id == "solidcat:feed");
+        }
+    }
+}
+
+fn solidcat_menu(app: &mut SolveApp, ui: &mut egui::Ui) {
+    use ui_kit::Item;
+    let ctx = ui.ctx();
+    let Some(rect) = crate::scenario::rect_of("titlebar:solidcat") else { return };
+    crate::edition::brand_mark(ui.painter(), rect.center());
+    let id = egui::Id::new("solidcat.menu");
+    if !ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
+        return;
+    }
+    let mut rows: Vec<Item> = vec![Item::heading(app.tr("cat.menu.background"))];
+    for (slug, theme) in [
+        ("cream", "solidcat"),
+        ("peach", "solidcat-peach"),
+        ("apricot", "solidcat-apricot"),
+        ("orange", "solidcat-orange"),
+        ("night", "solidcat-dark"),
+    ] {
+        let id = format!("solidcat:background:{slug}");
+        rows.push(Item::action(&id, app.tr(&format!("cat.menu.{slug}")), "").checked(app.preferences.theme == theme).alias(&format!("menu:{id}")));
+    }
+    rows.push(Item::heading(app.tr("cat.prefs.energy")));
+    for energy in ["calm", "playful", "zoomies", "chaos", "background"] {
+        let id = format!("solidcat:energy:{energy}");
+        rows.push(
+            Item::action(&id, app.tr(&format!("cat.energy.{energy}")), "").checked(app.preferences.cat_energy == energy).alias(&format!("menu:{id}")),
+        );
+    }
+    rows.push(Item::sep());
+    for action in ["pet", "feed"] {
+        let id = format!("solidcat:{action}");
+        rows.push(Item::action(&id, app.tr(&format!("cat.menu.{action}")), "").alias(&format!("menu:{id}")));
+    }
+    let just_opened = ctx.data(|d| d.get_temp::<u64>(id.with("opened"))) == Some(ctx.cumulative_pass_nr());
+    let out = ui_kit::Menu::popup(ctx, id.with("popup"), ui_kit::MenuAnchor::Rect(rect), &rows, just_opened);
+    if let Some(item) = out.picked {
+        solidcat_pick(app, &item.id, ctx.input(|i| i.time));
+        ctx.request_repaint();
+    }
+    if out.close {
+        ctx.data_mut(|d| d.insert_temp(id, false));
+    }
 }
 
 /// Closed bar search shares item displacement; an open/closing command sheet stays anchored.
@@ -7030,6 +7128,45 @@ mod dropdown_toggle_tests {
 
 #[cfg(test)]
 mod app_bar_tests {
+    #[test]
+    fn solidcat_button_exists_only_in_solidcat() {
+        let mut h = crate::scenario::Harness::new();
+        h.frames(3);
+        assert_eq!(crate::scenario::handle_at("titlebar:solidcat").is_some(), crate::edition::SOLIDCAT);
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn solidcat_soft_peach_changes_day_theme() {
+        let mut h = crate::scenario::Harness::new();
+        h.frames(3);
+        h.step(&json!({"click":{"handle":"titlebar:solidcat"}})).unwrap();
+        h.frames(3);
+        h.step(&json!({"click":{"handle":"menu:solidcat:background:peach"}})).unwrap();
+        assert_eq!(h.app.preferences.theme_day, "solidcat-peach");
+        assert_eq!(h.app.preferences.theme, "solidcat-peach");
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn solidcat_chaos_changes_energy() {
+        let mut h = crate::scenario::Harness::new();
+        h.frames(3);
+        h.step(&json!({"click":{"handle":"titlebar:solidcat"}})).unwrap();
+        h.frames(3);
+        h.step(&json!({"click":{"handle":"menu:solidcat:energy:chaos"}})).unwrap();
+        assert_eq!(h.app.preferences.cat_energy, "chaos");
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn solidcat_pet_triggers_reaction() {
+        let mut h = crate::scenario::Harness::new();
+        super::solidcat_pick(&mut h.app, "solidcat:pet", 10.0);
+        assert!(h.app.help.cat_helper.open);
+        assert!(h.app.help.cat_helper.petting(10.1));
+    }
+
     use super::*;
 
     /// Plugin entries still appear in the menu after their individual buttons are removed.
