@@ -722,3 +722,21 @@ fn a_curve_pick_in_a_mixed_list_is_not_grown_to_the_drawn_profile() {
     let mixed = volume_of(json!([{"curves": piece}, {"point": [65, 5]}]));
     assert!((mixed - 200.0 * 5.0).abs() < 1e-3, "{mixed}");
 }
+
+/// Refs #12767: extrude the corner region between a rectangle and a conic joining
+/// two side midpoints, rather than replacing the reported conic with an arc.
+#[test]
+fn a_rectangle_corner_bounded_by_a_conic_extrudes() {
+    let mut s = crate::session();
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 20]}));
+    run(&mut s, "sketch.conic", json!({"start": [10, 0], "end": [20, 10], "apex": [20, 0], "rho": 0.5}));
+    run(&mut s, "solid.extrude", json!({"sketch": 1, "profiles": [1], "exact_regions": true, "distance": "10 mm", "operation": "new"}));
+    assert_eq!(last_error(&s), None);
+    assert_eq!(s.model.state().bodies.len(), 1);
+    let body = &s.model.state().bodies[0].body;
+    let measured = solidcraft_kernel::measure(body).unwrap();
+    // The quadratic Bezier is x=10+20t-10t², y=10t². Integrating
+    // (20-x) dy from 0 to 1 gives 50/3 mm²; extruding 10 mm gives 500/3.
+    assert!((measured.volume - 500.0 / 3.0).abs() < 1e-6, "{measured:?}");
+}
