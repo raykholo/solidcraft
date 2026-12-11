@@ -384,6 +384,8 @@ fn card(helper: &mut Helper, ctx: &egui::Context, now: f64) {
             });
         });
     crate::scenario::publish_rect("cat_helper", shown.response.rect);
+    // The cat is told where the card is, so it sits on top of it rather than walking under it.
+    solidcraft_ui_kit::overlay_edges::record(ctx, shown.response.layer_id, shown.response.rect, solidcraft_ui_kit::overlay_edges::kinds::PANEL);
     if let Some(answer) = answer {
         helper.answer(answer, now);
     }
