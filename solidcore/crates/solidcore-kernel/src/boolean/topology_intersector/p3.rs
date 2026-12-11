@@ -239,6 +239,9 @@ fn succeeded(r: Result<()>) -> Result<bool> {
 /// keeps the step's error under it.
 #[track_caller]
 fn or_sm_err(r: Result<()>, op: &'static str, step: ClassificationStep) -> Result<()> {
+    if let Err(ref error) = r {
+        eprintln!("DIAG24200 classification {step:?}: {error:?}");
+    }
     split_soft(r)?.map_err(|cause| {
         Failure::new(op, BooleanFailure::ClassificationStepFailed { step })
             .caused_by(cause)
