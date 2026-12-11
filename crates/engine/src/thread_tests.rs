@@ -5875,3 +5875,31 @@ fn saved_iso_metric_design_with_filter_designation_rebuilds() {
         assert_eq!(st.threads[0].series, ThreadItem::CameraFilter);
     }
 }
+
+/// Refs #11529: threading one of two bores must leave the other cylindrical.
+#[test]
+fn modelled_thread_preserves_the_unselected_bore() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":40,"width":20,"height":20}));
+    for x in [10, 30] {
+        run(&mut s, "solid.cylinder", json!({"radius":4.25,"height":20,"base":[x,10,0],"operation":"cut"}));
+    }
+    let before = 40.0 * 20.0 * 20.0 - 2.0 * PI * 4.25 * 4.25 * 20.0;
+    assert!((exact_volume(&s, "Body1") - before).abs() < 1e-5);
+    run(&mut s, "solid.thread", json!({"face":[34.25,10,10],"designation":"M10","modeled":true,"from":[30,10,20]}));
+    let faces = run(&mut s, "model.faces", json!({"body":"Body1"}));
+    let untouched: Vec<_> =
+        faces["faces"].as_array().unwrap().iter().filter(|f| f["cylinder"]["origin"][0].as_f64().is_some_and(|x| (x - 10.0).abs() < 1e-6)).collect();
+    assert_eq!(untouched.len(), 1, "the untouched bore must remain one cylinder");
+    let face = untouched[0];
+    assert_eq!(face["exact"], true);
+    assert!((face["cylinder"]["radius"].as_f64().unwrap() - 4.25).abs() < 1e-6);
+    assert!((face["area"].as_f64().unwrap() - 2.0 * PI * 4.25 * 20.0).abs() < 1e-5);
+    let state = s.model.state();
+    let body = &state.body("Body1").unwrap().body;
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    // Even removing the entire annulus out to the M10 major radius cannot remove more.
+    let after = exact_volume(&s, "Body1");
+    assert!(after < before);
+    assert!(after > before - PI * (5.0 * 5.0 - 4.25 * 4.25) * 20.0);
+}
