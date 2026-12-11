@@ -178,3 +178,49 @@ fn face_at_z(b: &Body, o: &Order, z: f64) -> usize {
         })
         .unwrap()
 }
+
+/// Either exact line constructor bounds the same 10 x 20 sheet. Thickening by
+/// two units must close its four walls and enclose 10 * 20 * 2 = 400.
+#[test]
+fn planar_rectangle_thicken_with_uncached_lines() {
+    use solidcore::curve::curve::Curve as KernelCurve;
+    use solidcore::curve::line::Line;
+    use solidcore::math::Point3;
+    use solidcore::primitive::api_trim_ops::create_planar_faces_with_edges;
+    use solidcore_ops::check::CheckLevel;
+
+    for cached in [false, true] {
+        for (thickness, symmetric) in [(2.0, false), (-2.0, false), (2.0, true)] {
+            let corners = [
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(10.0, 0.0, 0.0),
+                Point3::new(10.0, 20.0, 0.0),
+                Point3::new(0.0, 20.0, 0.0),
+            ];
+            let edges: Vec<KernelCurve> = (0..4)
+                .map(|i| {
+                    let a = corners[i];
+                    let b = corners[(i + 1) % 4];
+                    KernelCurve::from(if cached {
+                        Line::create_line_segment(3, a, b, None).unwrap()
+                    } else {
+                        Line::from_points(a, b, 3)
+                    })
+                })
+                .collect();
+            let mut brep = session::run("rectangle", |k| {
+                create_planar_faces_with_edges(k, &edges).map(Some)
+            })
+            .unwrap()
+            .unwrap();
+            brep.refresh_cached_topology();
+            let body = Body::new(brep);
+            assert!(body.check(CheckLevel::All).unwrap().is_valid());
+            thicken(&body, thickness, symmetric).unwrap_or_else(|e| {
+                panic!("cached={cached}, thickness={thickness}, symmetric={symmetric}: {e:?}")
+            });
+            assert!(body.check(CheckLevel::All).unwrap().is_valid());
+            assert!(near(body.volume(1e-9).unwrap(), 400.0, 1e-9));
+        }
+    }
+}

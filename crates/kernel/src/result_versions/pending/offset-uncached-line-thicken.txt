@@ -1,0 +1,1 @@
+offset: planar sheets bounded by uncached analytic lines thicken into closed solids

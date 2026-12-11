@@ -133,7 +133,7 @@
 
 pub mod edge_form;
 
-use crate::curve::curve::{Curve, CurveKind};
+use crate::curve::curve::Curve;
 use crate::error::topology::TopologyFailure;
 use crate::error::{ignore_status, EntityRef, Failure, Result, SolidError};
 use crate::geom::a_object;
@@ -657,21 +657,6 @@ pub fn is_closed(b: &Brep, e: EdgeId) -> Result<bool> {
     Ok(v0 == v1)
 }
 
-/// `new SmBSplineCurve(*SM_CAST_PTR(SmBSplineCurve, pCurve))`: the copy constructor of
-/// the `SmBSplineCurve` part of a curve of a B-spline-derived kind (a slicing copy),
-/// `None` for other kinds (the cast is null).
-fn bspline_slice(curve: &Curve) -> Option<Curve> {
-    let base = match curve.kind() {
-        CurveKind::BSpline(c) => c.clone(),
-        CurveKind::Line(c) => c.base.clone(),
-        CurveKind::Ellipse(c) => c.base().clone(),
-        CurveKind::Hyperbola(c) => c.base().clone(),
-        CurveKind::Parabola(c) => c.base().clone(),
-        _ => return None,
-    };
-    Some(Curve::from(base))
-}
-
 /// `CreateTrimmedNURBSCurve`: a B-spline copy of the edge's curve (its
 /// `SmBSplineCurve` part) trimmed to the edge interval; `None` when the edge has no
 /// B-spline curve (`NERN`) or the trim fails.
@@ -688,9 +673,12 @@ pub(crate) fn create_trimmed_nurbs_curve_in_interval(
     c: &Curve,
     mut ivl: Extent1d,
 ) -> Result<Option<Curve>> {
-    let Some(mut copy) = bspline_slice(c) else {
+    // Analytic curves may not have a cached NURB yet (notably Line::from_points).
+    // Build their exact B-spline form before trimming, without changing the source.
+    let Some(base) = c.bspline_part(k)? else {
         return Ok(None);
     };
+    let mut copy = Curve::from(base.into_owned());
     let status = copy.trim(k, &mut ivl, TrimMode::Notify);
     trimmed_nurbs_result(status, copy)
 }
