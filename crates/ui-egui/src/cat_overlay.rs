@@ -92,10 +92,24 @@ fn compute(app: &SolveApp) -> Option<bool> {
 /// Every frame, before the view is drawn: gives a new profile the cat, follows reduced motion, and
 /// notices when the person turned the overlay off or changed it elsewhere.
 pub(crate) fn sync(app: &mut SolveApp, ctx: &egui::Context) {
+    move_calm_to_playful(app);
     let (reduced, compute) = (reduced_motion(app, ctx), compute(app));
     apply(app, reduced, compute);
     log_state(app, compute);
     tell(app);
+}
+
+/// Once in SolidCat: a cat saved as calm, the old default at which it only naps, becomes playful,
+/// the default now, so it follows the pointer. Picking calm again afterwards sticks.
+fn move_calm_to_playful(app: &mut SolveApp) {
+    if !crate::edition::SOLIDCAT || app.preferences.cat_energy_playful_moved {
+        return;
+    }
+    app.preferences.cat_energy_playful_moved = true;
+    if app.preferences.cat_energy == "calm" {
+        app.preferences.cat_energy = "playful".into();
+        log::info!("cat: energy calm -> playful (the new default)");
+    }
 }
 
 /// Why the cat shows or does not, in words for the log.
