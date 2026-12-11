@@ -1596,6 +1596,12 @@ mod web {
                     }
                 });
             }
+            #[cfg(feature = "cat")]
+            {
+                self.app.cat_overlay.os_reduced_motion = web_sys::window()
+                    .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
+                    .is_some_and(|query| query.matches());
+            }
             self.app.ui(ui);
             self.app.retain_view_pictures(frame.wgpu_render_state());
             self.files.suppress_recovery_after_leave.set(crate::suppress_recovery_after_leave(&self.app.preferences));

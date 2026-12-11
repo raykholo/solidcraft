@@ -127,6 +127,7 @@ pub(crate) fn prepare(app: &mut SolveApp, ctx: &egui::Context) {
         settings[1] = crate::cat_signals::effective_energy(app);
     }
     let bytes = crate::plugin_shaders::host_uniforms(size, time, ppp, &app.cam, &solidcraft_theme::Tokens::get(), (0.0, [0.0, 0.0]), settings);
+    let Ok(bytes) = crate::plugin_shaders::frame_values(ctx, None).uniforms(&bytes, ShaderKind::Panel) else { return };
     app.blur.set_panel_hook_globals(&bytes);
 }
 
