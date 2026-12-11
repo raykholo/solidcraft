@@ -44,6 +44,12 @@ pub fn brand_mark(painter: &egui::Painter, at: egui::Pos2) {
 }
 
 /// The label of the About command and the About window's title.
+/// `text` with the product name this build ships as: SolidCat says "SolidCat" where a message names the app.
+pub fn named(text: impl AsRef<str>) -> String {
+    let text = text.as_ref();
+    if SOLIDCAT { text.replace("SolidCraft", NAME) } else { text.to_owned() }
+}
+
 pub fn about_label() -> &'static str {
     if SOLIDCAT { "About SolidCat" } else { solidcraft_ui_text::tr_label("About SolidCraft") }
 }
@@ -85,6 +91,12 @@ pub fn english_list(items: &[&str], conj: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_uses_this_builds_product_name() {
+        let text = super::named("SolidCraft closed unexpectedly");
+        assert_eq!(text, if super::SOLIDCAT { "SolidCat closed unexpectedly" } else { "SolidCraft closed unexpectedly" });
+    }
 
     #[test]
     fn english_lists_use_serial_commas() {
