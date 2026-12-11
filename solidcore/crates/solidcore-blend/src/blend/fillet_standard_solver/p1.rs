@@ -2749,6 +2749,32 @@ fn reparameterize_to_rail(surface: &mut BSplineSurface, rail1: &BSplineCurve) ->
     surface.reparameterize(&domain)
 }
 
+// Temporary construction provenance for the collapsed fillet in #24642.
+fn diag24642_skin(stage: &str, surface: &BSplineSurface) {
+    if let Some(net) = surface.gw_nurb() {
+        let (n, m) = (net.n(), net.m());
+        eprintln!(
+            "DIAG24642 skin stage={stage} degrees={:?} size=({n},{m})",
+            net.degrees()
+        );
+        for (i, j) in [
+            (0, 0),
+            (n, 0),
+            (0, m),
+            (n, m),
+            (n / 2, 0),
+            (0, m / 2),
+            (n / 2, 1.min(m)),
+            (1.min(n), m / 2),
+        ] {
+            eprintln!(
+                "DIAG24642 control stage={stage} ij=({i},{j}) euclidean={:?}",
+                surface.control_point(ControlPointForm::EuclideanRational, i, j)
+            );
+        }
+    }
+}
+
 /// Makes the first interior control point row next to a `u` side that is
 /// (approximately) singular exactly equal when its end points are within the zone
 /// tolerance (`[B597]` of `SmCircularCrossSectionFSG::CreateSurfaceFromCurves`).
@@ -3287,6 +3313,7 @@ impl CircularCrossSectionFsg {
             section_params: None,
         };
         let fillet_surface = BSplineSurface::create_skinned_surface(k, &sections, opts)?;
+        diag24642_skin("raw_skin", &fillet_surface);
 
         // We have a case where the rail curves start off in the same direction,
         // because the surfaces are not only tangent at one end but also both locally
@@ -3296,7 +3323,10 @@ impl CircularCrossSectionFsg {
         // by making them all the same.  This means that all of the u-derivatives at the
         // singularity will be parallel: that's legal and doesn't cause problems. [B597]
         let fillet_surface = equalise_singular_rows(k, fillet_surface, OP)?;
-        equalise_closed_seam_rows(k, fillet_surface, approx_tol_3d, OP)
+        diag24642_skin("after_singular_rows", &fillet_surface);
+        let fillet_surface = equalise_closed_seam_rows(k, fillet_surface, approx_tol_3d, OP)?;
+        diag24642_skin("after_seam_rows", &fillet_surface);
+        Ok(fillet_surface)
     }
 
     /// One cross section of `CreateSurfaceFromCurves` (the body of its loop over

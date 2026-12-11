@@ -448,3 +448,16 @@ fn cut_into_shelled_spline_extrusion_void() {
     assert_eq!(state.bodies.len(), 1);
     assert!(state.bodies[0].body.validity().is_empty(), "{:?}", state.bodies[0].body.validity());
 }
+
+/// Diagnostic replay of #24642; the shell is expected to fail before the source fix.
+#[test]
+fn shell_stadium_tangent_boss_two_fillets_diagnostic() {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 24, "height": 8, "corner": [-20, -12, 0], "body_name": "P"}));
+    run(&mut s, "solid.cylinder", json!({"base": [-20, 0, 0], "radius": 12, "height": 8, "operation": "join", "targets": ["P"]}));
+    run(&mut s, "solid.cylinder", json!({"base": [20, 0, 0], "radius": 12, "height": 8, "operation": "join", "targets": ["P"]}));
+    run(&mut s, "solid.cylinder", json!({"base": [-20, 0, 8], "radius": 12, "height": 8, "operation": "join", "targets": ["P"]}));
+    run(&mut s, "solid.fillet", json!({"edges": [[32, 0, 8], [-8, 0, 8]], "radius": 2}));
+    run(&mut s, "solid.shell", json!({"faces": [[0, 0, 0]], "thickness": 1.5}));
+    sound(&s);
+}

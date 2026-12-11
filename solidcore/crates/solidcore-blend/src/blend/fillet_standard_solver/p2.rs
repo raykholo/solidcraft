@@ -3389,7 +3389,10 @@ impl CircularCrossSectionFsg {
         let corners =
             fillet_curve_corners(center_line, rail1, rail2, corner_angle(ball.ang_tol_rad))?;
         if !corners.is_empty() {
-            return Ok(None);
+            {
+                eprintln!("DIAG24642 definition_skip original_line=3392");
+                return Ok(None);
+            }
         }
         let arcs = ArcSection {
             approximate_arcs: self.approximate_arcs,
@@ -3401,10 +3404,16 @@ impl CircularCrossSectionFsg {
         let (SurfaceKind::OffsetSurface(o1), SurfaceKind::OffsetSurface(o2)) =
             (s1.kind(), s2.kind())
         else {
-            return Ok(None);
+            {
+                eprintln!("DIAG24642 definition_skip original_line=3404");
+                return Ok(None);
+            }
         };
         if !arcs.is_exact_circle() {
-            return Ok(None);
+            {
+                eprintln!("DIAG24642 definition_skip original_line=3407");
+                return Ok(None);
+            }
         }
         let rolled = [rolled_on(o1), rolled_on(o2)];
         let bases = [rolled[0].as_ref(), rolled[1].as_ref()];
@@ -3425,7 +3434,10 @@ impl CircularCrossSectionFsg {
                 _ => false,
             };
             if !nurbs {
-                return Ok(None);
+                {
+                    eprintln!("DIAG24642 definition_skip original_line=3428");
+                    return Ok(None);
+                }
             }
         }
         // the ball's radius: the constant radius solver's, the same for both faces; or the
@@ -3437,7 +3449,10 @@ impl CircularCrossSectionFsg {
             (FilletSolverType::ConstRadius, Some([r0, r1]), _) => {
                 let above_tol = r0 > approx_tol_3d;
                 if !above_tol || r1 != r0 {
-                    return Ok(None);
+                    {
+                        eprintln!("DIAG24642 definition_skip original_line=3440");
+                        return Ok(None);
+                    }
                 }
                 radius = r0;
             }
@@ -3621,7 +3636,10 @@ impl CircularCrossSectionFsg {
                     law_curves = Some((leader, law, kept, Some(range)));
                 }
             }
-            _ => return Ok(None),
+            _ => {
+                eprintln!("DIAG24642 definition_skip original_line=3624");
+                return Ok(None);
+            }
         }
         let cl = Curve::from(center_line.clone());
         let (sweep, revolve, _) =
@@ -3640,12 +3658,19 @@ impl CircularCrossSectionFsg {
         for t in ends {
             let end1 = rail1.evaluate_point(t)?;
             let end2 = rail2.evaluate_point(t)?;
+            eprintln!("DIAG24642 definition_end t={t:?} end1={end1:?} end2={end2:?} gap={:?} tolerance={approx_tol_3d:?}", end1.distance(end2));
             if end1.distance(end2) < approx_tol_3d {
-                return Ok(None);
+                {
+                    eprintln!("DIAG24642 definition_skip original_line=3644");
+                    return Ok(None);
+                }
             }
         }
         if sweep || revolve {
-            return Ok(None);
+            {
+                eprintln!("DIAG24642 definition_skip original_line=3648");
+                return Ok(None);
+            }
         }
         // a ball of one radius between a plane and a wall pushed straight out of it: the
         // round on the profile's own parameter, its rows in closed form and its edges one
