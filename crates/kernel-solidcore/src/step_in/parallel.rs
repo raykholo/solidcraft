@@ -581,6 +581,7 @@ fn record_part_with(
     };
     // Conversion may split a face, but losing one must enter the existing named
     // face recovery path so the import warning carries its STEP entity id.
+    eprintln!("DIAG28946 conversion sources={face_origin:?} retained={of_record:?}");
     let retained: std::collections::HashSet<usize> = of_record.iter().copied().collect();
     for (face, origin) in face_origin.iter().enumerate() {
         if !retained.contains(&face) {
@@ -706,6 +707,7 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
     let _span = solidcraft_profile::span("import", "step.refused_surfaces").arg("item", format_args!("#{item}"));
     let trims = &solidcraft_smlib::pcurves::SmlibImportTrims;
     let Ok(faces) = solidcore_step::topology::read_faces_with(ex, item, units, trims) else { return Err(refused) };
+    eprintln!("DIAG28946 recovery item={item} original={}", refused.msg);
     let of_solid: std::collections::HashSet<u64> = faces.iter().map(|f| f.face).collect();
     // The faces left out, each with the refusal that names it, in the order they were found.
     let mut left_out: Vec<(u64, String)> = faces.iter().filter_map(|f| f.record.as_ref().err().map(|m| (f.face, m.clone()))).collect();
@@ -720,8 +722,12 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
             continue;
         }
         match f.record.clone().map_err(KernelError::Failed).and_then(Body::from_record) {
-            Ok(b) => pieces.push((f.face, b)),
+            Ok(b) => {
+                eprintln!("DIAG28946 piece face={} built={}", f.face, b.face_count());
+                pieces.push((f.face, b));
+            }
             Err(e) => {
+                eprintln!("DIAG28946 piece face={} failed={e}", f.face);
                 notes.push(Note::LeftOut(format!("left out: face #{}: {}", f.face, e.to_string().trim_start_matches("the operation failed: "))))
             }
         }
@@ -764,6 +770,7 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
             Ok((part, solid.notes.into_iter().map(Note::Repaired).collect::<Vec<_>>()))
         }) {
             Ok((mut part, mut notes)) => {
+                eprintln!("DIAG28946 recovered item={item} origins={:?} left_out={left_out:?} notes={notes:?}", part.face_origin);
                 part.file_faces = faces.len();
                 part.refused = Some(refused.msg);
                 notes.extend(left_out.iter().map(|(_, m)| Note::LeftOut(format!("left out: {m}"))));
@@ -792,6 +799,7 @@ fn surface_part(ex: &Exchange, item: u64, units: Units, refused: Failure) -> std
         log::debug!(target: "step", "item #{item}: its faces not stitched ({e})");
         refused
     })?;
+    eprintln!("DIAG28946 stitched item={item} origins={:?} left_out={left_out:?} notes={notes:?}", part.face_origin);
     Ok((part, notes))
 }
 

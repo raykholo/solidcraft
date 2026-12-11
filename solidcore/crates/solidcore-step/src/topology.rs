@@ -640,6 +640,10 @@ fn read_at<'a>(
             Ok(solid)
         },
     );
+    eprintln!(
+        "DIAG28946 read item={item} skipped={left_out:?} result={:?}",
+        solid.as_ref().map(|s| (&s.face_origin, &s.notes)).map_err(|e| e.as_str())
+    );
     if solidcore_ops::cancel::is_cancelled() {
         return Err("STEP import cancelled".into());
     }
@@ -676,6 +680,7 @@ pub fn read_faces_with(ex: &Exchange, item: u64, context: units::Context, trims:
             let mut b = Builder::new(ex, &mut reader, tolerance(&context), &mut budget, Some(trims), &edge_partners);
             let read = b.face(f, 0).and_then(|(face, forward)| b.finish(item, String::new(), vec![vec![(face, forward != flip)]], Kind::Model));
             let named = |m: String| if m.starts_with(&format!("face #{f}")) { m } else { format!("face #{f}: {m}") };
+            eprintln!("DIAG28946 alone item={item} face={f} result={:?}", read.as_ref().map(|s| (&s.face_origin, &s.notes)).map_err(|e| e.as_str()));
             out.push(match read {
                 Ok(s) => FaceRead { face: s.face_origin.first().copied().unwrap_or(f), record: Ok(s.brep) },
                 Err(m) => FaceRead { face: f, record: Err(named(m)) },
