@@ -1017,7 +1017,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let (step, stepping) = active.gpu.step_values(now);
     let legacy = crate::plugin_shaders::host_uniforms(size, time, ppp, &app.cam, tokens, step, settings);
     frame_values.clicks = clicks;
-    frame_values.buttons = held_buttons(ctx, rect);
+    frame_values.buttons = held_buttons(&ctx, rect);
     let Ok(uniforms) = frame_values.uniforms(&legacy, ShaderKind::Overlay) else { return };
     for stale in active.targets.take_stale(now, TARGET_KEEP_SECS) {
         rs.renderer.write().free_texture(&stale.id);
