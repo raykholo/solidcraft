@@ -20,7 +20,7 @@ use crate::SolveApp;
 use crate::plugin_shaders::{FORMAT, FORMAT_STATE, Loaded, Slots, TARGET_KEEP_SECS, TargetKey};
 
 /// An overlay read and built on the loader thread: its package, then its GPU pipelines. Building
-/// the pipelines compiles the shader for the graphics API, which can take seconds or minutes (a
+/// the pipelines compiles the shader for the graphics API, which can take minutes (a
 /// long shader on Direct3D), so it never runs on the window thread.
 type Pending = Arc<Mutex<Option<Result<(Loaded, Gpu), String>>>>;
 
