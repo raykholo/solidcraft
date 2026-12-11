@@ -197,7 +197,9 @@ fn chord_scale(k: &Kernel, [a, b]: &[Curve; 2], run: Vec3, normal: Vec3) -> Resu
     };
     let mut scale = 1.0_f64;
     // Stop when a hull separates from zero rather than solving for an exact
-    // closest point. Bound subdivision even if the two rims actually touch.
+    // closest point. Allow one significand of dyadic refinement, rather than a
+    // fixed geometric resolution. Actual contact still fails the positive bound;
+    // the depth limit and strictly interior midpoint bound work at rounding.
     let mut todo: Vec<_> = a
         .knots()
         .windows(2)
@@ -209,10 +211,10 @@ fn chord_scale(k: &Kernel, [a, b]: &[Curve; 2], run: Vec3, normal: Vec3) -> Resu
     while let Some((lo, hi, depth)) = todo.pop() {
         k.check_cancelled(OP)?;
         let lower = bound(lo, hi).filter(|x| x.is_finite()).unwrap_or(0.0);
+        let mid = lo + (hi - lo) * 0.5;
         if lower > 0.0 {
             scale = scale.min(lower);
-        } else if depth < 10 {
-            let mid = lo + (hi - lo) * 0.5;
+        } else if depth < f64::MANTISSA_DIGITS && lo < mid && mid < hi {
             todo.extend([(lo, mid, depth + 1), (mid, hi, depth + 1)]);
         } else {
             return Err(SolidError::NotConverged {
@@ -256,25 +258,47 @@ fn patch([a, b]: [Curve; 2], end: DerivEnd, d: Vec3) -> Result<Net> {
     refine_control_net(net)
 }
 
-/// Sharply turning control polygons can misrepresent a regular span (e.g. a
-/// tall parabola). Refine only transversely, where the source geometry may
-/// turn sharply, without changing the surface or the quadratic run. Three
-/// bisections per original span bound the extra controls; topology still
-/// validates the result without adjusting its tolerances.
+/// A reversing control polygon need not mean a folded surface. Refine the
+/// supports of reversing triples until the existing net check can distinguish
+/// the positive gap. Knot insertion preserves the surface and the wall count.
+/// One significand of refinement and a storage budget bound work for actual
+/// folds; the ordinary face validator still checks the resulting net.
 fn refine_control_net(mut net: Net) -> Result<Net> {
-    for _ in 0..3 {
-        let points: Vec<_> = net.rows().flatten().map(|p| p.to_euclid()).collect();
-        if !grid_has_non_monotonic_points_to_rounding(&points, net.m() + 1, false, false)? {
+    const MAX_COLUMNS: usize = 32_768; // Storage budget, not a geometric tolerance.
+    for _ in 0..f64::MANTISSA_DIGITS {
+        let rows: Vec<Vec<_>> = net
+            .rows()
+            .map(|r| r.iter().map(|p| p.to_euclid()).collect())
+            .collect();
+        let count = net.m() + 1;
+        let points: Vec<_> = rows.iter().flatten().copied().collect();
+        if !grid_has_non_monotonic_points_to_rounding(&points, count, false, false)? {
             break;
         }
-        let midpoints: Vec<_> = net
-            .v_knots()
-            .windows(2)
-            .filter_map(|pair| {
-                let &[a, b] = pair else { return None };
-                (a < b).then_some(a + (b - a) * 0.5)
-            })
-            .collect();
+        let mut midpoints = Vec::new();
+        for j in 0..count.saturating_sub(2) {
+            let triple: Vec<_> = rows
+                .iter()
+                .flat_map(|r| r.iter().skip(j).take(3).copied())
+                .collect();
+            if !grid_has_non_monotonic_points_to_rounding(&triple, 3, false, false)? {
+                continue;
+            }
+            // N_j,q has support [v_j,v_(j+q+1)]. The union for
+            // controls j,j+1,j+2 therefore contains q+3 knot intervals.
+            for pair in net.v_knots().windows(2).skip(j).take(net.q() + 3) {
+                let &[a, b] = pair else { continue };
+                let mid = a + (b - a) * 0.5;
+                if a < mid && mid < b {
+                    midpoints.push(mid);
+                }
+            }
+        }
+        midpoints.sort_by(f64::total_cmp);
+        midpoints.dedup();
+        if midpoints.is_empty() || count.saturating_add(midpoints.len()) > MAX_COLUMNS {
+            break;
+        }
         net = insert_knots(&net, &midpoints, Direction::V)?;
     }
     Ok(net)

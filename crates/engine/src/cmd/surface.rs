@@ -3222,6 +3222,47 @@ mod tests {
     }
 
     #[test]
+    fn surface_loft_separated_parabolic_rims_both_tangent_orders() {
+        for m in [0.0001, 0.002, 1.0, 4.0, 0.0, -0.0001] {
+            for ends in [["g1", "g0"], ["g0", "g1"]] {
+                let mut s = Session::default();
+                for (name, z, rise, scale) in [("A", 0.0, 0, 1.0), ("B", m, 1, std::f64::consts::SQRT_2)] {
+                    // Sketch axes are normalised. Scale the tilted sketch's local Y
+                    // coordinates so its world rim is exactly (x,y,y+m).
+                    run(&mut s, "sketch.create", json!({"name":name,"plane":{"origin":[0,0,z],"x_dir":[1,0,0],"y_dir":[0,1,rise]}}));
+                    let a = [0.0, 1000.0 / 9.0 * scale];
+                    let b = [100.0, 4000.0 / 9.0 * scale];
+                    run(&mut s, "sketch.conic", json!({"start":a,"apex":[50.0,-2000.0/9.0*scale],"end":b,"rho":0.5}));
+                    run(&mut s, "sketch.line", json!({"points":[b,[100.0,500.0*scale],[0.0,500.0*scale],a]}));
+                    run(&mut s, "sketch.finish", json!({}));
+                }
+                let params = json!({"sections":[{"sketch":"A","profiles":[0]},{"sketch":"B","profiles":[0]}],"body_name":"Sheet","continuity":ends,"sampled_ends":true});
+                if m <= 0.0 {
+                    assert!(s.execute("surface.loft", &params).is_err(), "contact or crossing at gap {m}, ends {ends:?}");
+                    continue;
+                }
+                run(&mut s, "surface.loft", params);
+                assert_eq!(s.world_state().unwrap().body("Sheet").unwrap().body.face_count(), 4);
+                for sketch in ["A", "B"] {
+                    run(&mut s, "surface.patch", json!({"sketch":sketch,"profiles":[0],"body_name":format!("Cap{sketch}")}));
+                }
+                run(&mut s, "surface.stitch", json!({"bodies":["Sheet","CapA","CapB"]}));
+                let state = s.world_state().unwrap();
+                let body = &state.body("Sheet").unwrap().body;
+                assert_eq!(body.open_edge_count().unwrap(), 0);
+                assert!(!body.is_surface());
+                assert_eq!(body.face_count(), 6);
+                // x=100t, y=1000(t-1/3)^2. The vertical ruled generators cover
+                // z=0..y+m, independent of the quadratic run parameterisation.
+                // V = 100 integral_0^1 [(500²-y²)/2 + m(500-y)] dt.
+                // integral y dt=1000/9; integral y² dt=11000000/405.
+                let want = 100.0 * (125_000.0 - 11_000_000.0 / 810.0 + m * 3500.0 / 9.0);
+                assert!((volume(&s, "Sheet") - want).abs() < want * 1e-7, "gap {m}, ends {ends:?}");
+            }
+        }
+    }
+
+    #[test]
     fn surface_loft_g1_sews_the_authored_conic_caps() {
         // At small rho, place the apex far enough that the curve's end curvature
         // is resolvable at the same model tolerance, rather than an almost-kink.
