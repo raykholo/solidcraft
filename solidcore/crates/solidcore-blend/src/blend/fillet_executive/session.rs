@@ -778,6 +778,10 @@ impl SessionObjects<'_> {
         if sample_off_face(k, self.target, contact.face, contact.at)? {
             return Ok(false);
         }
+        eprintln!(
+            "DIAG20515 planar_contact face={:?} at={:?} overlapping={}",
+            contact.face, contact.at, contact.overlapping
+        );
         Ok(contact.overlapping)
     }
     /// `pFilletSolver->CalcFilletGeom()`; the solver's `RecordFilletError` notes are
@@ -7846,6 +7850,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                 continue;
                             }
                             if !sample_off_face(k, self.target, *face_a, p)? {
+                                eprintln!("DIAG20515 band_rejection site=1");
                                 return Ok(false);
                             }
                         }
@@ -7976,6 +7981,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                     solvers,
                                 )?
                             {
+                                eprintln!("DIAG20515 band_rejection site=2");
                                 return Ok(false);
                             }
                         }
@@ -8282,6 +8288,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                         )? {
                                             continue;
                                         }
+                                        eprintln!("DIAG20515 band_rejection site=3");
                                         return Ok(false);
                                     }
                                     // Not the fork's (#22798): past a free end of edge `b`
@@ -8301,6 +8308,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                         tol,
                                     );
                                     if !matches!(past_a, Ok(true)) {
+                                        eprintln!("DIAG20515 band_rejection site=4");
                                         return Ok(false);
                                     }
                                     let pair = [edge_a, edge_b];
@@ -8426,6 +8434,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                                         Ok(true)
                                     );
                                 if !near_a {
+                                    eprintln!("DIAG20515 band_rejection site=5");
                                     return Ok(false);
                                 }
                                 let pair = [edge_a, edge_b];
@@ -8451,6 +8460,7 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
                 }
             }
             self.bands_meeting_at_free_ends = near_ends;
+            eprintln!("DIAG20515 band_rejection site=6");
             return Ok(false);
         }
         self.run_ons_along_rails = run_ons;
