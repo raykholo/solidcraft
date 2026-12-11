@@ -254,3 +254,27 @@ fn the_built_in_cat_shaders_compile_against_this_host() {
         }
     }
 }
+
+#[test]
+fn save_target_keeps_its_kind_and_position_outside_the_view() {
+    use solidcraft_ui_kit::overlay_edges::{Edge, kinds, list};
+    let rect = egui::Rect::from_min_size(egui::pos2(100.0, 10.0), egui::vec2(28.0, 28.0));
+    let view = egui::Rect::from_min_size(egui::pos2(0.0, 200.0), egui::vec2(1000.0, 600.0));
+    let edges = list(&[Edge { rect, kind: kinds::SAVE, layer: egui::LayerId::background() }], view);
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].kind, 4);
+    assert_eq!(edges[0].rect, [100.0, -190.0, 28.0, 28.0]);
+}
+
+#[test]
+fn saved_design_and_disabled_preference_do_not_signal_a_save_nudge() {
+    let mut h = harness();
+    h.app.preferences.cat_save_nudge = false;
+    assert!(!crate::cat_helper::save_nudge(&h.app));
+    h.app.session.mark_saved();
+    h.app.preferences.cat_save_nudge = true;
+    assert!(!crate::cat_helper::save_nudge(&h.app));
+    if crate::edition::SOLIDCAT {
+        assert_eq!(crate::cat_signals::current(&h.app)[14], 0.0);
+    }
+}

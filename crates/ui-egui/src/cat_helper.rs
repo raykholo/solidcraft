@@ -87,6 +87,9 @@ pub struct Helper {
     pet_at: Option<f64>,
     textures: Option<Textures>,
     menu_feed: Option<bool>,
+    snooze_until: f64,
+    nudge_minutes: Option<u32>,
+    nudge_answer: Option<bool>,
 }
 
 struct Textures {
@@ -200,6 +203,7 @@ pub fn blocked(app: &SolveApp, ctx: &egui::Context) -> bool {
         || app.delete_check.is_some()
         || app.saving.is_some()
         || app.file_picker.is_some()
+        || app.disk_prompt
         || !app.rebuild_queue.is_empty()
         || app.session.provisional
         || app.prefs_window.shell.open
@@ -240,6 +244,23 @@ fn textures(ctx: &egui::Context) -> Textures {
     }
 }
 
+pub(crate) fn nudge_due(dirty: bool, minutes: f32, enabled: bool, threshold: u32, now: f64, snooze: f64) -> bool {
+    dirty && enabled && minutes >= threshold.clamp(1, 120) as f32 && now >= snooze
+}
+
+pub(crate) fn save_nudge(app: &SolveApp) -> bool {
+    let (dirty, minutes) = crate::plugin_shaders::unsaved_values(app);
+    crate::edition::SOLIDCAT
+        && nudge_due(
+            dirty != 0,
+            minutes,
+            app.preferences.cat_save_nudge,
+            app.preferences.cat_save_nudge_minutes,
+            crate::now_ms() / 1000.0,
+            app.help.cat_helper.snooze_until,
+        )
+}
+
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let frame = Frame {
         now: ctx.input(|i| i.time),
@@ -254,6 +275,15 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         app.help.cat_helper.active = 0.0;
         app.help.cat_helper.idle = 0.0;
     }
+    let due = save_nudge(app);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("cat_save_nudge"), due));
+    let sprite = crate::plugin_overlay::cat_sprite(app, ctx);
+    let near_save = solidcraft_ui_kit::overlay_edges::edges(ctx).iter().any(|e| {
+        e.kind == solidcraft_ui_kit::overlay_edges::kinds::SAVE
+            && sprite.is_some_and(|s| (s.center().x - e.rect.center().x).abs() <= 40.0 && (s.top() - e.rect.bottom()).abs() <= 40.0)
+    });
+    app.help.cat_helper.nudge_minutes =
+        if due && near_save && !frame.blocked { Some(crate::plugin_shaders::unsaved_values(app).1.floor() as u32) } else { None };
     let mut greeted = app.preferences.cat_helper_greeted;
     app.help.cat_helper.tick(frame, &mut greeted);
     if greeted != app.preferences.cat_helper_greeted {
@@ -261,12 +291,21 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     crate::scenario::publish_count("cat_helper:on", if app.help.cat_helper.open { 1.0 } else { 0.0 });
     crate::scenario::publish_count("cat_helper:frame", app.help.cat_helper.pet_frame(frame.now).map_or(-1.0, |n| n as f64));
-    if !app.help.cat_helper.open {
+    if !app.help.cat_helper.open && app.help.cat_helper.nudge_minutes.is_none() {
         return;
     }
     // The clocks run while the window is focused, even with nothing else moving.
     ctx.request_repaint_after(std::time::Duration::from_millis(if app.help.cat_helper.petting(frame.now) { 50 } else { 500 }));
-    card(&mut app.help.cat_helper, ctx, frame.now);
+    card(&mut app.help.cat_helper, ctx, frame.now, sprite);
+    if let Some(save) = app.help.cat_helper.nudge_answer.take() {
+        app.help.cat_helper.snooze_until = crate::now_ms() / 1000.0 + f64::from(app.preferences.cat_save_nudge_minutes.clamp(1, 120)) * 60.0;
+        if save {
+            log::info!("cat: save nudge -> save");
+            crate::toolbar::save(app);
+        } else {
+            log::info!("cat: save nudge -> later");
+        }
+    }
     if let Some(pet) = app.help.cat_helper.signal.take() {
         if pet {
             on_pet(app);
@@ -330,7 +369,13 @@ fn corner(screen: egui::Rect, toasts: &[egui::Rect], actions: Option<egui::Rect>
     at
 }
 
-fn card(helper: &mut Helper, ctx: &egui::Context, now: f64) {
+fn card(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: Option<egui::Rect>) {
+    if crate::edition::SOLIDCAT {
+        if let Some(sprite) = sprite {
+            bubble(helper, ctx, now, sprite);
+        }
+        return;
+    }
     let t = solidcraft_theme::Tokens::get();
     let screen = ctx.content_rect();
     let current = ctx.cumulative_frame_nr();
@@ -413,6 +458,101 @@ fn card(helper: &mut Helper, ctx: &egui::Context, now: f64) {
     crate::scenario::publish_rect("cat_helper", shown.response.rect);
     // The cat is told where the card is, so it sits on top of it rather than walking under it.
     solidcraft_ui_kit::overlay_edges::record(ctx, shown.response.layer_id, shown.response.rect, solidcraft_ui_kit::overlay_edges::kinds::PANEL);
+    if let Some(answer) = answer {
+        helper.answer(answer, now);
+    }
+}
+
+/// Choose a body beside the head. Flip at the screen edge.
+fn bubble_rect(screen: egui::Rect, head: egui::Pos2, size: egui::Vec2) -> egui::Rect {
+    let x = if head.x + size.x + 25.0 <= screen.right() { head.x + 25.0 } else { head.x - size.x - 25.0 };
+    let y = if head.y - size.y - 25.0 >= screen.top() { head.y - size.y - 25.0 } else { head.y + 25.0 };
+    let min = egui::pos2(
+        x.max(screen.left()).min((screen.right() - size.x).max(screen.left())),
+        y.max(screen.top()).min((screen.bottom() - size.y).max(screen.top())),
+    );
+    egui::Rect::from_min_size(min, size)
+}
+
+fn bubble_tail(body: egui::Rect, head: egui::Pos2) -> Vec<egui::Pos2> {
+    let x = head.x.clamp(body.left() + 16.0, body.right() - 16.0);
+    let y = if head.y < body.center().y { body.top() } else { body.bottom() };
+    vec![egui::pos2(x - 10.0, y), head, egui::pos2(x + 10.0, y)]
+}
+
+fn bubble(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: egui::Rect) {
+    let t = solidcraft_theme::Tokens::get();
+    // Retain the last facing direction when the cat stops moving.
+    let key = egui::Id::new("cat_bubble_facing");
+    let (last, mut right) = ctx.data(|d| d.get_temp::<(f32, bool)>(key)).unwrap_or((sprite.center().x, false));
+    if (last - sprite.center().x).abs() > 0.1 {
+        right = sprite.center().x > last;
+    }
+    ctx.data_mut(|d| d.insert_temp(key, (sprite.center().x, right)));
+    let head = egui::pos2(sprite.left() + sprite.width() * if right { 0.8 } else { 0.2 }, sprite.top() + sprite.height() * 0.22);
+    let text = if let Some(n) = helper.nudge_minutes {
+        crate::tr!("cat.nudge.question", n = n)
+    } else {
+        match helper.menu_feed {
+            Some(true) => crate::tr!("cat.menu.fed"),
+            Some(false) => crate::tr!("cat.menu.purr"),
+            None => crate::tr!("cat.helper.hello"),
+        }
+    };
+    let footnote = crate::tr!("cat.helper.parody");
+    let style = ctx.style();
+    let body_font = egui::TextStyle::Body.resolve(&style);
+    let small_font = egui::TextStyle::Small.resolve(&style);
+    let width = ctx.fonts_mut(|f| {
+        let foot = f.layout_no_wrap(footnote.clone(), small_font, t.text_dim).size().x;
+        let line = text.lines().map(|line| f.layout_no_wrap(line.to_owned(), body_font.clone(), t.text_dim).size().x).fold(0.0_f32, f32::max);
+        foot.max(line).max(300.0)
+    });
+    let size_key = egui::Id::new("cat_bubble_size");
+    let size = ctx.data(|d| d.get_temp::<egui::Vec2>(size_key)).unwrap_or(egui::vec2(width + 24.0, 150.0));
+    let body = bubble_rect(ctx.content_rect().shrink(8.0), head, size);
+    let mut answer = None;
+    let shown = ui_kit::Container::new(ctx, ui_kit::Surface::Popup)
+        .area(egui::Id::unique("cat_helper"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(body.min)
+        .show(ctx, |ui| {
+            let popup = ui_kit::Container::popup_frame(ui.style());
+            ui_kit::Container::show_backing(ui, popup, |ui| {
+                ui.set_width(width);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                let text = ui.label(&text);
+                crate::scenario::publish_rect("cat_helper:text", text.rect);
+                ui.horizontal(|ui| {
+                    if helper.nudge_minutes.is_some() {
+                        if button(ui, "cat.nudge.save", ui_kit::Button::Primary, "cat_helper:save") {
+                            helper.nudge_answer = Some(true);
+                        }
+                        if button(ui, "cat.nudge.later", ui_kit::Button::Normal, "cat_helper:later") {
+                            helper.nudge_answer = Some(false);
+                        }
+                    } else if helper.menu_feed.is_none() {
+                        if button(ui, "cat.helper.pet", ui_kit::Button::Primary, "cat_helper:pet") {
+                            answer = Some(Answer::Pet);
+                        }
+                        if button(ui, "cat.helper.not_now", ui_kit::Button::Normal, "cat_helper:not_now") {
+                            answer = Some(Answer::NotNow);
+                        }
+                        if button(ui, "cat.helper.feed", ui_kit::Button::Normal, "cat_helper:feed") {
+                            answer = Some(Answer::Feed);
+                        }
+                    }
+                });
+                ui.label(egui::RichText::new(&footnote).small().color(t.text_dim));
+            });
+        });
+    let rect = shown.response.rect;
+    ctx.data_mut(|d| d.insert_temp(size_key, rect.size()));
+    let popup = ui_kit::Container::popup_frame(&style);
+    ctx.layer_painter(shown.response.layer_id).add(egui::Shape::convex_polygon(bubble_tail(rect, head), popup.fill, popup.stroke));
+    crate::scenario::publish_rect("cat_helper", rect);
+    crate::scenario::publish_rect("cat_helper:face", sprite);
+    solidcraft_ui_kit::overlay_edges::record(ctx, shown.response.layer_id, rect, solidcraft_ui_kit::overlay_edges::kinds::PANEL);
     if let Some(answer) = answer {
         helper.answer(answer, now);
     }
