@@ -1,6 +1,7 @@
 {
   "en": {
     "prefs.overlay_shader": "View overlay",
-    "prefs.overlay_shader_failed": "Couldn't draw the view overlay"
+    "prefs.overlay_shader_failed": "Couldn't draw the view overlay",
+    "prefs.overlay_shader_slow": "it was turned off because each frame took {ms} ms to draw it (the limit is 50 ms)"
   }
 }

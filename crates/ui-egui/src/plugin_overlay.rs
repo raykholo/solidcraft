@@ -17,7 +17,19 @@ use egui_wgpu::wgpu;
 use solidcraft_engine::plugin::shader::{self, PLACE_TEXELS_PER_SPRITE, PlacePath, STATE_BINDING, ShaderKind, Sprite};
 
 use crate::SolveApp;
-use crate::plugin_shaders::{FORMAT, FORMAT_STATE, Loaded, Pending, Slots, TARGET_KEEP_SECS, TargetKey};
+use crate::plugin_shaders::{FORMAT, FORMAT_STATE, Loaded, Slots, TARGET_KEEP_SECS, TargetKey};
+
+/// An overlay read and built on the loader thread: its package, then its GPU pipelines. Building
+/// the pipelines compiles the shader for the graphics API, which can take seconds or minutes (a
+/// long shader on Direct3D), so it never runs on the window thread.
+type Pending = Arc<Mutex<Option<Result<(Loaded, Gpu), String>>>>;
+
+/// A drawn overlay that takes longer than this a frame, several frames running, is turned off.
+#[cfg(not(target_arch = "wasm32"))]
+const SLOW_FRAME: std::time::Duration = std::time::Duration::from_millis(50);
+/// How many slow frames running turn it off: the first frames after it loads may be slow.
+#[cfg(not(target_arch = "wasm32"))]
+const SLOW_FRAMES: u8 = 3;
 
 /// The status line's message when an overlay can't be drawn.
 const FAILED: solidcraft_ui_text::Msg = msg!("prefs.overlay_shader_failed");
@@ -38,6 +50,9 @@ pub(crate) struct State {
     active: Option<Active>,
     /// The key that failed, so it is not tried again every frame; a new choice clears it.
     failed: Option<String>,
+    /// Frames running in which drawing the overlay took longer than [`SLOW_FRAME`].
+    #[cfg(not(target_arch = "wasm32"))]
+    slow: u8,
     /// A picture drawn where the overlay's picture goes, for tests of what is drawn over it (the
     /// test harness has no graphics device to draw a real one).
     #[cfg(test)]
@@ -739,8 +754,17 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
             let pending: Pending = Arc::default();
             let (slot, repaint, k, limit) = (pending.clone(), ctx.clone(), shader.clone(), rs.device.limits().max_texture_dimension_2d);
             let path = place_path(Caps::of(&rs.adapter));
+            let (adapter, device, queue) = (rs.adapter.clone(), rs.device.clone(), rs.queue.clone());
             let load = move || {
-                let result = crate::plugin_shaders::load_placed(folder, k, Default::default(), limit, path);
+                let result = crate::plugin_shaders::load_placed(folder, k.clone(), Default::default(), limit, path).and_then(|loaded| {
+                    check(Some(&adapter), &loaded)?;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let started = std::time::Instant::now();
+                    let gpu = build(&device, &queue, &loaded)?;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    log::info!("overlay {k}: built in {} ms", started.elapsed().as_millis());
+                    Ok((loaded, gpu))
+                });
                 *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
                 repaint.request_repaint();
             };
@@ -764,11 +788,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         let done = state.loading.as_ref().and_then(|(_, p)| p.lock().unwrap_or_else(PoisonError::into_inner).take());
         let Some(done) = done else { return };
         state.loading = None;
-        let built = done.and_then(|loaded| {
-            check(Some(&rs.adapter), &loaded)?;
-            build(&rs.device, &rs.queue, &loaded).map(|gpu| (loaded, gpu))
-        });
-        match built {
+        match done {
             Ok((loaded, gpu)) => {
                 app.plugin_shaders.overlay.active = Some(Active {
                     key: shader.clone(),
@@ -922,6 +942,29 @@ fn fail(app: &mut SolveApp, key: &str, error: &str) {
     let message = format!("{} {}: {error}", solidcraft_ui_text::tr(FAILED), crate::plugin_shaders::shown(key));
     log::warn!("{message}");
     app.set_status(message, true);
+}
+
+/// After [`paint`]: an overlay that drew slower than [`SLOW_FRAME`] for [`SLOW_FRAMES`] frames
+/// running is turned off, and the person is told why, so a costly overlay can't make the app crawl.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn guard(app: &mut SolveApp, took: std::time::Duration) {
+    let state = &mut app.plugin_shaders.overlay;
+    let Some(key) = state.active.as_ref().map(|a| a.key.clone()) else {
+        state.slow = 0;
+        return;
+    };
+    if took <= SLOW_FRAME {
+        state.slow = 0;
+        return;
+    }
+    state.slow += 1;
+    log::warn!("overlay {key}: a frame took {} ms", took.as_millis());
+    if state.slow >= SLOW_FRAMES {
+        state.slow = 0;
+        let ms = took.as_millis().to_string();
+        let error = tr!("prefs.overlay_shader_slow", ms = &ms);
+        fail(app, &key, &error);
+    }
 }
 
 /// Drops the overlay, drawn, or loading, its pictures, and its click target.
