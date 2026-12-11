@@ -1568,6 +1568,11 @@ impl BSplineCurve {
                 jj += 1;
             }
 
+            if test {
+                eprintln!("DIAG30534 pole dim={} degree={} span_index={} span={:?} next={:?} cp_index={} points={:?}",
+                    self.dim, degree, ii, unique_knots.get(ii), unique_knots.get(ii + 1),
+                    cp_index, pw.get(cp_index..=cp_index + degree));
+            }
             // remember when ivl is degenerate
             rtn |= test;
             ii += 1;
@@ -3107,6 +3112,12 @@ impl BSplineCurve {
             .as_ref()
             .unwrap_or(self)
             .has_internal_pole(k, pole_tol)?;
+        if has_internal_pole {
+            eprintln!("DIAG30534 check dim={} metric_mapped={} raw_pole={} interval={:?} raw_net={:?} mapped_net={:?}",
+                self.dim, pole_curve.is_some(), self.has_internal_pole(k, pole_tol)?,
+                interval, self.nurb.as_ref().map(|c| (c.cpts(), c.knots())),
+                pole_curve.as_ref().and_then(|c| c.nurb.as_ref()).map(|c| (c.cpts(), c.knots())));
+        }
         rtn &= report(
             &mut list,
             key,
