@@ -298,8 +298,8 @@ fn bubble_footnote_uses_one_line_at_the_default_font() {
     let _language = solidcraft_ui_text::scope("en");
     let ctx = egui::Context::default();
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
-        let font = egui::TextStyle::Small.resolve(&ctx.style());
-        let galley = ctx.fonts_mut(|f| f.layout_no_wrap(crate::tr!("cat.helper.parody"), font, egui::Color32::WHITE));
+        let font = egui::TextStyle::Small.resolve(&ctx.global_style());
+        let galley = ctx.fonts_mut(|f| f.layout_no_wrap(crate::tr!("cat.helper.parody").to_string(), font, egui::Color32::WHITE));
         assert_eq!(galley.rows.len(), 1);
         assert!(galley.size().x > 0.0);
     });
