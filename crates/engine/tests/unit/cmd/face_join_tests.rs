@@ -767,3 +767,21 @@ fn face_fillet_infers_body_in_multi_body_model() {
     let vol_b_after = solidcraft_kernel::measure(&s.model.state().body("B").unwrap().body).unwrap().volume;
     assert!((vol_b_after - vol_b).abs() < 1e-6, "B volume changed: {vol_b} -> {vol_b_after}");
 }
+
+/// A disconnected Join is a valid multi-region union, but must not report silent success.
+#[test]
+fn rim_join_reports_disconnected_regions() {
+    let mut s = crate::schema::tests::session_at(crate::schema::ParamCheck::Strict);
+    run(&mut s, "solid.box", json!({"length":42,"width":42,"height":3,"body_name":"Base"}));
+    run(&mut s, "sketch.create", json!({"plane":"XY","offset":3.25}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[294,252]}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[3,3],"p1":[291,249]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance":5,"operation":"join","profiles":[0],"targets":["Base"]}));
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    assert!(s.model.results.iter().any(|r| r.warning.as_ref().is_some_and(|w| w.contains("disconnected"))), "{:?}", s.model.results);
+    // There is a 0.25 mm gap: no intersection volume. Base + rectangular annulus.
+    let expected = 42.0 * 42.0 * 3.0 + (294.0 * 252.0 - 288.0 * 246.0) * 5.0;
+    let got: f64 = s.model.state().bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).unwrap().volume).sum();
+    assert!((got - expected).abs() < 1e-6, "expected {expected}, got {got}");
+}

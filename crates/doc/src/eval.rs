@@ -1881,6 +1881,8 @@ impl GrownFaces {
 /// pieces it was joined with: the most any such piece shared with another, least first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum KeptSeparate {
+    /// The union retained disconnected material regions.
+    Disconnected,
     /// A point.
     AtPoint,
     /// A line or a point their boundaries don't hold (a face tangent to another): found on the
@@ -1894,6 +1896,7 @@ impl KeptSeparate {
     /// Its id in a feature's result: `at_point`, `touching` or `along_edge`.
     pub fn id(self) -> &'static str {
         match self {
+            KeptSeparate::Disconnected => "disconnected",
             KeptSeparate::AtPoint => "at_point",
             KeptSeparate::Touching => "touching",
             KeptSeparate::AlongEdge => "along_edge",
@@ -1903,6 +1906,7 @@ impl KeptSeparate {
     /// What a feature's result says about it.
     pub fn notice(self) -> &'static str {
         match self {
+            KeptSeparate::Disconnected => "Join left disconnected solid regions; check that the tool touches or overlaps the target.",
             KeptSeparate::AtPoint => "These bodies only touch at a point, so they were kept as separate bodies.",
             KeptSeparate::Touching => "These bodies only touch along a line or at a point, so they were kept as separate bodies.",
             KeptSeparate::AlongEdge => "These bodies only touch along an edge, so they were kept as separate bodies.",
@@ -13465,6 +13469,9 @@ fn apply_traced_with(
     match op {
         Operation::Join => {
             let joined = join(state, tools, &target_idx)?;
+            if joined.all_apart {
+                state.kept_separate.insert(f.id, KeptSeparate::Disconnected);
+            }
             if f.touching == crate::Touching::Separate && !joined.all_apart {
                 let mut kept = None;
                 for name in joined.names {
@@ -14037,7 +14044,11 @@ fn separate_touching(state: &mut ModelState, name: &str) -> Result<Option<KeptSe
             most = most.max(Some(KeptSeparate::Touching));
         }
     }
-    let Some(most) = most else { return Ok(None) };
+    // Multiple face-connected groups with no edge/point contacts are disconnected.
+    // Keep the valid multi-region union, but never present it as a completed join.
+    let Some(most) = most else {
+        return Ok((groups.len() > 1).then_some(KeptSeparate::Disconnected));
+    };
     // What stays in the joined body: the groups that touch nothing, and those of the body before
     // the feature, each unless it touches one already kept.
     let mut anchor = groups_from_body(mb, &groups).filter(|a| a.contains(&true)).unwrap_or_default();
@@ -29220,6 +29231,12 @@ pub(crate) fn without_retained_notes(warning: Option<String>) -> Option<String> 
 /// from `st`, the state after it: a saved model or a rename cannot leave an old one.
 pub(crate) fn with_retained_notes(doc: &Document, warning: Option<String>, f: &Feature, st: &ModelState) -> Option<String> {
     let mut warning = without_retained_notes(warning);
+    if st.kept_separate(f.id) == Some(KeptSeparate::Disconnected) {
+        let note = KeptSeparate::Disconnected.notice();
+        if !warning.as_ref().is_some_and(|w| w.contains(note)) {
+            append_warning(&mut warning, note.into());
+        }
+    }
     for note in retained_outline_notes(doc, f, st) {
         append_warning(&mut warning, note);
     }
