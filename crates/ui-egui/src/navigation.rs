@@ -884,7 +884,7 @@ pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, resp: &e
 /// The idle view turn's step: the camera turns by `radians` about the view's vertical axis through
 /// its orbit centre (the target), as an orbit with the pointer would, and nothing else changes.
 /// The turn's own state and its limits are `crate::idle_turn`'s; this is the camera path it takes.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
 pub(crate) fn idle_orbit(app: &mut SolveApp, radians: f64) {
     if radians.is_finite() {
         app.cam.orbit(radians / ORBIT_RADIANS_PER_PIXEL, 0.0);
@@ -892,7 +892,7 @@ pub(crate) fn idle_orbit(app: &mut SolveApp, radians: f64) {
 }
 
 /// [`Camera::orbit`] turns this many radians for each pixel of drag.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
 const ORBIT_RADIANS_PER_PIXEL: f64 = 0.008;
 
 /// Run `navigate` with `cam` as the camera it moves (a 2D page's: the drawing sheet, the
