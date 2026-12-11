@@ -448,3 +448,40 @@ fn cut_into_shelled_spline_extrusion_void() {
     assert_eq!(state.bodies.len(), 1);
     assert!(state.bodies[0].body.validity().is_empty(), "{:?}", state.bodies[0].body.validity());
 }
+
+/// #8509: an uncertified offset is not evidence of a geometric wall limit.
+#[test]
+fn shell_thread_m10_reports_uncertified_geometry() {
+    let mut s = crate::session();
+    run(&mut s, "solid.cylinder", json!({"diameter": 10, "height": 10, "operation": "new", "body_name": "Base"}));
+    run(&mut s, "solid.thread", json!({"face": [5, 0, 5], "designation": "M10x1.5", "modeled": true, "extent": "full"}));
+    let error = s.execute("solid.shell", &json!({"faces": [], "thickness": 0.5, "body": "Base"})).unwrap_err().to_string();
+    assert!(error.contains("no largest wall is certified"), "{error}");
+    assert!(error.contains("neither proved regular nor proved to fold"), "{error}");
+}
+
+/// #8509: an uncertified offset is not evidence of a geometric wall limit.
+#[test]
+fn shell_thread_m1_long_reports_uncertified_geometry() {
+    let mut s = crate::session();
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"radius": 0.5, "height": 1000.0, "base": [0.0, 0.0, 0.0], "axis": "Z", "operation": "new", "body_name": "Part"}),
+    );
+    run(
+        &mut s,
+        "solid.cylinder",
+        json!({"radius": 0.5, "height": 0.5, "base": [0.0, 0.0, 1000.0], "axis": "Z", "operation": "join", "targets": ["Part"]}),
+    );
+    run(&mut s, "solid.chamfer", json!({"edges": [[0.0, -0.5, 1000.5]], "distance": 0.25}));
+    run(
+        &mut s,
+        "solid.thread",
+        json!({"face": [0.0, -0.5, 1000.125], "designation": "M1x0.25", "modeled": true, "extent": "length", "length": 0.25, "from": [0.0, -0.5, 1000.25]}),
+    );
+    let error = s.execute("solid.shell", &json!({"faces": [], "thickness": 0.06, "body": "Part"})).unwrap_err().to_string();
+    assert!(error.contains("no largest wall is certified"), "{error}");
+    assert!(error.contains("a wall of 0.015 mm builds"), "{error}");
+    assert!(!error.contains("does not fit"), "{error}");
+}

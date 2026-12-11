@@ -1161,7 +1161,10 @@ impl std::fmt::Display for OffsetRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             OffsetRefusal::NotCertified { distance } => {
-                write!(f, "its offset by {distance} is not proved regular")
+                write!(
+                    f,
+                    "its offset by {distance} is neither proved regular nor proved to fold; no largest wall is certified"
+                )
             }
             OffsetRefusal::Collapses { distance, radius } => write!(
                 f,
@@ -1235,7 +1238,7 @@ impl std::fmt::Display for OffsetRefusal {
             OffsetRefusal::LoopGapUncertified => {
                 write!(
                     f,
-                    "a gap in its offset's loops cannot be bridged within tolerance"
+                    "a bridge across a gap in its offset's loops is not certified within tolerance; no largest wall is certified"
                 )
             }
             OffsetRefusal::SideMissesFace {
