@@ -2698,7 +2698,11 @@ pub(crate) fn from_arrays(a: &Arrays) -> Result<Body> {
 /// Reuse an enclosing shell order only for trusted arrays exported from a checked body.
 pub(crate) fn from_arrays_with_shell_order(a: &Arrays, shell_order_proven: bool) -> Result<(Body, bool)> {
     let f = In(a);
-    let s = validate(&f).ok_or(Error::Record(crate::import::Unsupported::Invalid("flat arrays")))?;
+    let s = validate(&f).ok_or_else(|| {
+        // Failed inputs only. Keep this output private when importing private data.
+        eprintln!("DIAG28946 rejected flat arrays ints={:?} reals={:?}", a.ints, a.reals);
+        Error::Record(crate::import::Unsupported::Invalid("flat arrays"))
+    })?;
     let (b, proven) = run("BrepFromFlat", |k| Ok(brep_from_flat(k, &f, &s, shell_order_proven)))??;
     Ok((Body::from_kernel(b), proven))
 }
