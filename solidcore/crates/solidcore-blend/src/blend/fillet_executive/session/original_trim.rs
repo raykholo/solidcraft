@@ -223,6 +223,11 @@ impl OriginalSurfaceTrimAccess<FilletObject, FaceId> for TrimAccess<'_, '_> {
         // 'leaked' outside the fillet's boundaries are an error. The trim used to be
         // dropped then, and the fillet's faces merged into the body left whole.
         if leaked {
+            eprintln!(
+                "DIAG5061 {}:{} raising trim_leaks (TrimLoopDoesNotSeparate)",
+                file!(),
+                line!()
+            );
             executive.error.note_error(
                 FilletErrorType::BadMerge,
                 Some(

@@ -2900,6 +2900,8 @@ impl FilletBrep {
             .ok_or_else(|| invalid(OP_TRIM, "no mark locks"))?
             .mark_type();
         let mut bad_trim = false;
+        // Temporary #5061 diagnostic: bounded per fillet geometry, no global state.
+        let mut diag5061_rows = 0usize;
 
         let mut del_faces: Vec<FaceId> = Vec::new();
         let mut collected_faces: Vec<FaceId> = Vec::new();
@@ -3134,6 +3136,10 @@ impl FilletBrep {
                     };
                     Ok(other.and_then(|o| fillet_side_at_rail(mid_pnt, fillet_eval.tangent, o)))
                 })?;
+                if diag5061_rows < 8 {
+                    eprintln!("DIAG5061 {}:{} rail_side={ii} fillet_edge={fb_edge:?} target_edge={brep_edge:?} midpoint={mid_pnt:?} interval={ivl2:?} original_face={orig_face:?} split_faces={:?} pieces={pieces:?} chosen={inside:?}", file!(), line!(), splt_faces.iter().take(8).collect::<Vec<_>>());
+                    diag5061_rows += 1;
+                }
                 // (a loop, not a lookup, so the marking below keeps upstream's shape)
                 for (index, &eu) in edgeuses.iter().enumerate().step_by(2) {
                     // The inside piece (and all Faces connected to it) get marked for
@@ -3177,6 +3183,9 @@ impl FilletBrep {
                         for &f in &collected_faces {
                             // check for faces that 'leaked out' of the closed loop
                             if Some(f) == adj_orig_face {
+                                if !bad_trim {
+                                    eprintln!("DIAG5061 {}:{} NONSEPARATING rail_side={ii} target_edge={brep_edge:?} seed={matched_orig_face:?} opposite={adj_orig_face:?} reached={:?} mark_type={orig_mark_type:?}", file!(), line!(), collected_faces.iter().take(16).collect::<Vec<_>>());
+                                }
                                 bad_trim = true;
                             }
 

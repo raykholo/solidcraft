@@ -1092,3 +1092,28 @@ fn bench_fillet_edge_index_counts() {
         println!("| {what}: bodies' edges listed | {before} | {after} | {:.1}x |", before as f64 / after.max(1) as f64);
     }
 }
+
+// Command-built annular wall and radial notch; no private design inputs.
+#[test]
+#[allow(non_snake_case)]
+fn DIAG5061_command_built_trim_leaks() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": "39.5"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": "36.5"}));
+    run(&mut s, "solid.extrude", json!({"distance": "60", "operation": "new"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "offset": "25"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [30, -66.66666666666667], [-30, -66.66666666666667]], "closed": true}));
+    run(&mut s, "solid.extrude", json!({"distance": "40", "operation": "cut"}));
+    let result = s.execute(
+        "solid.fillet",
+        &json!({
+            "edges": [[0, -39.5, 25], [16.20940475448746, -36.02089945441672, 42.5]],
+            "radius": "0.5"
+        }),
+    );
+    match result {
+        Ok(value) => eprintln!("DIAG5061 fillet built: {value}"),
+        Err(error) => eprintln!("DIAG5061 fillet refused: {error}"),
+    }
+}
