@@ -1,0 +1,5 @@
+solidcraft-engine cone_rim_round_lands_on_bore_rim
+solidcraft-engine fillet
+solidcore-ops blend::
+solidcore-kernel intersect::curve_class
+solidcore-ops fillet
