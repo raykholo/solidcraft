@@ -175,6 +175,9 @@ pub fn locate_edge(b: &ModelBody, name: &str, near: Vec3) -> Result<EdgeHit, Str
     };
     let numbered = wanted.len() != name.len();
     let Some((_, cands)) = best else {
+        if let Some(hit) = recover_numbered_round_edge(b, &faces, wanted, near) {
+            return Ok(hit);
+        }
         if let Some(hit) = recover_numbered_sphere_edge(b, &faces, wanted, near) {
             return hit;
         }
@@ -1859,6 +1862,26 @@ fn recover_numbered_sphere_face<'a>(bodies: impl Iterator<Item = (usize, &'a Mod
         }
     }
     found.ok_or(Miss::Gone)
+}
+
+/// An old numbered round wall may now be whole. Recover only its unique verified
+/// whole wall and an exactly named neighbour, sharing one exact edge at the saved pick.
+/// Unlike a thread, an edge consumer must also prove which boundary of the wall it meant.
+fn recover_numbered_round_edge(b: &ModelBody, names: &Names, wanted: &str, near: Vec3) -> Option<EdgeHit> {
+    let parts = split_top_level_bars(wanted);
+    let [a, z] = parts.as_slice() else { return None };
+    let mut found = None;
+    for (round, other) in [(a, z), (z, a)] {
+        let Some((face, _)) = recover_numbered_round_face(b, round, near) else { continue };
+        let neighbours: Vec<_> =
+            (0..names.faces.len()).filter(|&f| names.verified(f) && crate::history_names::matches(names, f, other).is_some_and(exactly)).collect();
+        let Some(hit) = edge_at_saved_pick(b, &[face], &neighbours, near, saved_point_tolerance(b)) else { continue };
+        if found.is_some() {
+            return None;
+        }
+        found = Some(hit);
+    }
+    found
 }
 
 /// An edge touching a sphere face saved by its old boolean result index. If the name has such

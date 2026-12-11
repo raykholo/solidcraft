@@ -2477,3 +2477,31 @@ fn saved_symmetric_thicken_skin_names_nested_copy() {
         }
     }
 }
+
+#[test]
+fn numbered_round_wall_pattern_axis_reopens_on_the_same_rim() {
+    let mut s = crate::session();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Circle"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 10, "id": "c1"}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": 5, "operation": "new", "name": "Cylinder"}));
+    run(&mut s, "solid.pattern.circular", json!({"features": ["Cylinder"], "axis": {"edge": [10, 0, 5]}, "count": 2, "name": "Pattern"}));
+    let cylinder = id(&s, "Cylinder");
+    let mut doc: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    let pattern = doc["features"].as_array_mut().unwrap().iter_mut().find(|f| f["name"] == "Pattern").unwrap();
+    pattern["pattern"]["axis_ref"]["name"] = json!(format!("F{cylinder}:side:c1#2|F{cylinder}:top"));
+    let cold = crate::session_new(solidcraft_doc::Document::from_json(&doc.to_string()).unwrap());
+    assert!(error(&cold, "Pattern").is_none(), "{:?}", error(&cold, "Pattern"));
+    let state = cold.model.state();
+    let body = &state.bodies[0];
+    let pick = Vec3::new(10., 0., 5.);
+    let whole = format!("F{cylinder}:side:c1|F{cylinder}:top");
+    let old = format!("F{cylinder}:side:c1#2|F{cylinder}:top");
+    let expected = solidcraft_doc::naming::locate_edge(body, &whole, pick).unwrap();
+    let recovered = solidcraft_doc::naming::locate_edge(body, &old, pick).unwrap();
+    assert_eq!(recovered.edge, expected.edge);
+    assert!(solidcraft_doc::naming::locate_edge(body, &old, Vec3::new(10., 0., 0.)).is_err());
+    // Analytic cylinder volume: pi r² h = 500 pi mm³; pattern leaves the seed unchanged.
+    let volume = solidcraft_kernel::measure(&body.body).unwrap().volume;
+    assert!((volume - 500. * std::f64::consts::PI).abs() < 1e-6, "{volume}");
+}
