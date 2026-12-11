@@ -70,6 +70,8 @@ struct Active {
     in_flight: Option<Arc<Mutex<Option<bool>>>>,
     /// Whether any sprite showed in the last placement read back, for the log.
     shown: Option<bool>,
+    /// When the pointer line last went to the log: once a second while the pointer moves over it.
+    pointer_logged: (f64, Option<egui::Pos2>),
 }
 
 struct Target {
@@ -835,6 +837,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
                     targets: Slots::default(),
                     in_flight: None,
                     shown: None,
+                    pointer_logged: (0.0, None),
                 });
                 log::info!("overlay {shader}: loaded");
                 app.plugin_shaders.overlay_input = crate::plugin_shaders::OverlayInput { key: shader.clone(), ..Default::default() };
@@ -902,6 +905,17 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     #[cfg(feature = "cat")]
     let energy = crate::cat_signals::effective_energy(app);
     let Some(active) = app.plugin_shaders.overlay.active.as_mut() else { return };
+    // Once a second while the pointer moves over the view: what the overlay is given and where it
+    // put its sprites, so a cat that doesn't follow can be told apart from one that isn't asked to.
+    if pointer.is_some() && pointer != active.pointer_logged.1 && now - active.pointer_logged.0 >= 1.0 {
+        active.pointer_logged = (now, pointer);
+        let first = sprites.iter().find(|s| s.show).map(|s| s.rect);
+        #[cfg(feature = "cat")]
+        let logged_energy = Some(energy);
+        #[cfg(not(feature = "cat"))]
+        let logged_energy: Option<f32> = None;
+        log::info!("overlay {}: pointer at {:?}, energy {:?}, first sprite at {:?}", active.key, pointer.map(|p| [p.x, p.y]), logged_energy, first);
+    }
     // An overlay follows the pointer: it is drawn again while one is on, slower behind another window.
     ctx.request_repaint_after(std::time::Duration::from_millis(if focused { 33 } else { 100 }));
     let time = if active.animated { (now % 3600.0) as f32 } else { 0.0 };
