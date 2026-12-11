@@ -494,13 +494,13 @@ fn bubble(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: egui::Rect
         crate::tr!("cat.nudge.question", n = &n.to_string())
     } else {
         match helper.menu_feed {
-            Some(true) => crate::tr!("cat.menu.fed"),
-            Some(false) => crate::tr!("cat.menu.purr"),
-            None => crate::tr!("cat.helper.hello"),
+            Some(true) => crate::tr!("cat.menu.fed").to_string(),
+            Some(false) => crate::tr!("cat.menu.purr").to_string(),
+            None => crate::tr!("cat.helper.hello").to_string(),
         }
     };
-    let footnote = crate::tr!("cat.helper.parody");
-    let style = ctx.style();
+    let footnote = crate::tr!("cat.helper.parody").to_string();
+    let style = ctx.global_style();
     let body_font = egui::TextStyle::Body.resolve(&style);
     let small_font = egui::TextStyle::Small.resolve(&style);
     let width = ctx.fonts_mut(|f| {
