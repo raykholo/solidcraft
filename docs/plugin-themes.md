@@ -83,3 +83,9 @@ choice falls back to `cat`. **Include my pointer and cat**, off by default,
 includes these settings when exporting the current theme.
 
 [Complete portable example](examples/theme-pointers.json).
+
+In SolidCat, open Preferences > Appearance and choose **Cat Chases Mouse**
+in the theme picker. This bundled warm cream and orange theme includes an
+original mouse pointer with its hotspot at the nose, the cat agent, and the
+default orange coat. New SolidCat profiles include the companion and night
+naps; existing companion and night nap preferences remain yours to change.
