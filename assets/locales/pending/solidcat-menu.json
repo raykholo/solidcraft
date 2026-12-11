@@ -1,0 +1,26 @@
+{
+  "de": {
+    "cat.menu.apricot": "Aprikose",
+    "cat.menu.background": "Hintergrund",
+    "cat.menu.cream": "Creme",
+    "cat.menu.fed": "Ein Leckerli für Purrcy!",
+    "cat.menu.feed": "Purrcy füttern",
+    "cat.menu.night": "Nacht",
+    "cat.menu.orange": "Kräftiges Orange",
+    "cat.menu.peach": "Sanftes Pfirsich",
+    "cat.menu.pet": "Purrcy streicheln",
+    "cat.menu.purr": "Schnurr…"
+  },
+  "en": {
+    "cat.menu.apricot": "Apricot",
+    "cat.menu.background": "Background",
+    "cat.menu.cream": "Cream",
+    "cat.menu.fed": "A treat for Purrcy!",
+    "cat.menu.feed": "Feed Purrcy",
+    "cat.menu.night": "Night",
+    "cat.menu.orange": "Bold orange",
+    "cat.menu.peach": "Soft peach",
+    "cat.menu.pet": "Pet Purrcy",
+    "cat.menu.purr": "Purr…"
+  }
+}

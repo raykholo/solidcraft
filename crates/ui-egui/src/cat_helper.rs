@@ -81,6 +81,7 @@ pub struct Helper {
     /// When (the clock's seconds) Pet me was pressed, while the animation plays or lingers.
     pet_at: Option<f64>,
     textures: Option<Textures>,
+    menu_feed: Option<bool>,
 }
 
 struct Textures {
@@ -140,10 +141,23 @@ impl Helper {
         self.forced = true;
     }
 
+    /// A short explicit title-bar reaction, independent of idle visits.
+    #[cfg(feature = "solidcat")]
+    pub(crate) fn menu_reaction(&mut self, now: f64, feed: bool) {
+        self.close();
+        self.open = true;
+        self.menu_feed = Some(feed);
+        self.answer(Answer::Pet, now);
+        if feed {
+            on_feed();
+        }
+    }
+
     /// Close the card; she does not come back this run.
     pub fn close(&mut self) {
         self.open = false;
         self.pet_at = None;
+        self.menu_feed = None;
     }
 
     /// The pet animation's frame at `now`: none before Pet me, the last one after it ends.
@@ -229,7 +243,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         focused: ctx.input(|i| i.focused),
         input: ctx.input(|i| !i.events.is_empty() || i.pointer.delta() != egui::Vec2::ZERO),
         blocked: blocked(app, ctx),
-        enabled: app.preferences.cat_helper,
+        enabled: app.preferences.cat_helper || (crate::edition::SOLIDCAT && app.help.cat_helper.menu_feed.is_some()),
     };
     // Preferences owns a transaction. Wait for fresh quiet time after it closes too,
     // so Cancel cannot immediately be followed by an unrelated preference write.
@@ -320,19 +334,40 @@ fn card(helper: &mut Helper, ctx: &egui::Context, now: f64) {
                     ui.vertical(|ui| {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                         ui.label(egui::RichText::new(crate::tr!("cat.helper.name")).strong().color(t.accent));
-                        let text = ui.label(crate::tr!("cat.helper.hello"));
-                        crate::scenario::publish_rect("cat_helper:text", text.rect);
-                        ui.horizontal_wrapped(|ui| {
-                            if button(ui, "cat.helper.pet", ui_kit::Button::Primary, "cat_helper:pet") {
-                                answer = Some(Answer::Pet);
-                            }
-                            if button(ui, "cat.helper.not_now", ui_kit::Button::Normal, "cat_helper:not_now") {
-                                answer = Some(Answer::NotNow);
-                            }
-                            if button(ui, "cat.helper.feed", ui_kit::Button::Normal, "cat_helper:feed") {
-                                answer = Some(Answer::Feed);
-                            }
+                        if helper.menu_feed == Some(true) {
+                            let (bowl, _) = ui.allocate_exact_size(egui::vec2(t.space_24, t.space_16), egui::Sense::hover());
+                            let stroke = egui::Stroke::new(1.5, t.accent);
+                            let rim = bowl.top() + t.space_4;
+                            ui.painter().line_segment([egui::pos2(bowl.left(), rim), egui::pos2(bowl.right(), rim)], stroke);
+                            ui.painter().add(egui::Shape::line(
+                                vec![
+                                    egui::pos2(bowl.left(), rim),
+                                    egui::pos2(bowl.left() + t.space_4, bowl.bottom()),
+                                    egui::pos2(bowl.right() - t.space_4, bowl.bottom()),
+                                    egui::pos2(bowl.right(), rim),
+                                ],
+                                stroke,
+                            ));
+                        }
+                        let text = ui.label(match helper.menu_feed {
+                            Some(true) => crate::tr!("cat.menu.fed"),
+                            Some(false) => crate::tr!("cat.menu.purr"),
+                            None => crate::tr!("cat.helper.hello"),
                         });
+                        crate::scenario::publish_rect("cat_helper:text", text.rect);
+                        if helper.menu_feed.is_none() {
+                            ui.horizontal_wrapped(|ui| {
+                                if button(ui, "cat.helper.pet", ui_kit::Button::Primary, "cat_helper:pet") {
+                                    answer = Some(Answer::Pet);
+                                }
+                                if button(ui, "cat.helper.not_now", ui_kit::Button::Normal, "cat_helper:not_now") {
+                                    answer = Some(Answer::NotNow);
+                                }
+                                if button(ui, "cat.helper.feed", ui_kit::Button::Normal, "cat_helper:feed") {
+                                    answer = Some(Answer::Feed);
+                                }
+                            });
+                        }
                         ui.label(egui::RichText::new(crate::tr!("cat.helper.parody")).small().color(t.text_dim));
                     });
                 });
