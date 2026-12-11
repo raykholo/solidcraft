@@ -404,6 +404,7 @@ Plugins declare placement in their manifests and supply no widget, menu or ribbo
 | `menu` named `File` or `Help` | The existing File or Help menu; each item includes the plugin's name |
 | Any other `menu` name | No host menu item; the entry remains in the Plugins menu |
 | `ribbon` named for an existing Design ribbon tab | A group named for the plugin in that tab |
+| `ribbon` naming this plugin’s declared tab | Its own host-drawn tab |
 | Any other `ribbon` name | One Plugins ribbon tab, with a group per plugin |
 
 The Design tab names are Model, Surface, Assemble, Insert, Inspect, Manage, View, Sketch,
@@ -476,6 +477,34 @@ not "hidden".
 Releases before this field existed refuse a manifest that sets it, like any unknown entry field,
 so the plugin does not load there; set `min_host_version` to match. The field is meant for
 command entries: an importer or exporter keeps its File › Open or Export row.
+
+### Declaring a ribbon tab
+
+Add required capability `tools@0.1` and one optional `runtime.ribbon_tab`:
+
+```json
+{
+  "capabilities": ["commands@0.2", "tools@0.1"],
+  "runtime": {
+    "module": "plugin.wasm",
+    "commands": [],
+    "ribbon_tab": {"name": "Joinery", "after": "Weldments"},
+    "entries": [{"name": "mortise", "label": "Mortise", "slots": [{"kind": "ribbon", "name": "Joinery"}]}]
+  }
+}
+```
+
+`name` and `after` are limited to 80 printable characters. Use UK English for the label.
+`after` names a Design tab, ignoring case; omission, unknown names and hidden anchors append
+after the last visible built-in tab. Optional `icon` uses the same package-relative SVG
+rules as entry icons; missing or invalid artwork uses the plugin badge. The host shows plugin
+identity beside the label. Disabling the plugin hides its tab. Drawing and Render do not show it.
+Use `ribbon_groups` as below; do not mix entries for different tabs in one group.
+There is one tab, at most 32 groups and 32 entries per plugin. Bad declarations refuse installation.
+Without `ribbon_tab`, placement stays unchanged (this host draws fallback entries in Model’s
+Plugins group). Older hosts refuse only the plugin requiring `tools@0.1`; other plugins keep loading.
+See RFC 0015 amendment 4 and the original Joinery fixture under
+`crates/ui-egui/tests/fixtures/joinery/`.
 
 ### Grouping ribbon buttons
 

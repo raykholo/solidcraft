@@ -2723,3 +2723,25 @@ fn a_screen_frame_is_at_most_the_declared_size_with_four_bytes_a_pixel() {
     assert!(screen::Frame { width: 2, height: 2, rgba: vec![0; 15] }.check(&spec).is_err());
     assert!(screen::Frame { width: 0, height: 2, rgba: Vec::new() }.check(&spec).is_err());
 }
+
+#[test]
+fn own_ribbon_tab_is_additive_bounded_and_requires_tools() {
+    let mut value = manifest();
+    assert!(parse(&value).is_ok());
+    value["runtime"]["ribbon_tab"] = json!({"name":"Joinery","after":"Weldments"});
+    assert!(parse(&value).is_err());
+    value["capabilities"] = json!(["commands@0.1", "tools@0.1"]);
+    assert!(parse(&value).is_ok());
+    for bad in [
+        json!({"name":""}),
+        json!({"name":"x".repeat(81)}),
+        json!({"name":"bad\nname"}),
+        json!({"name":"Joinery","icon":"../x.svg"}),
+        json!({"name":"Joinery","after":42}),
+        json!([{"name":"one"},{"name":"two"}]),
+    ] {
+        value["runtime"]["ribbon_tab"] = bad;
+        assert!(parse(&value).is_err(), "{value}");
+    }
+    assert!(check_capabilities(&["tools@0.2".into()], "SolidCraft").is_err());
+}

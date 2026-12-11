@@ -656,11 +656,17 @@ pub fn toolbar_items(app: &SolveApp) -> Vec<Item> {
     let mut v = Vec::new();
     if !crate::render_workspace::active(app) {
         v.push(Item::heading(tr!(app, "prefs.toolbar_tabs")));
-        for tab in crate::workspace::choosable_tabs() {
+        for tab in crate::workspace::choosable_tabs().chain(
+            app.plugin_menu.listed.iter().filter(|p| p.ribbon_tab.is_some() && crate::plugin_menu::shown(app, p)).map(|p| p.ribbon_tab_key.as_str()),
+        ) {
             let on = crate::workspace::tab_turned_on(app, tab);
             // The row reads as the tab does, in every language.
-            let item = Item::action("ui.toolbarTab", &crate::toolbar::ribbon_label(app, tab), crate::workspace::tab_icon(tab))
-                .with(json!({ "tab": tab, "shown": !on }));
+            let item = Item::action(
+                "ui.toolbarTab",
+                &crate::toolbar::ribbon_label(app, tab),
+                crate::plugin_menu::tab_icon(app, tab).unwrap_or_else(|| crate::workspace::tab_icon(tab)),
+            )
+            .with(json!({ "tab": tab, "shown": !on }));
             v.push(if on { item.key("current") } else { item });
         }
         // With every tab hidden there is no tab to customise.

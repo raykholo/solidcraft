@@ -694,7 +694,11 @@ impl Harness {
     pub fn step(&mut self, s: &Value) -> Result<(), String> {
         let flag = |k: &str| s.get(k).and_then(Value::as_bool).unwrap_or(false);
         let res =
-            if let Some(params) = s.get("panel_fixture") {
+            if s.get("joinery_fixture").and_then(Value::as_bool) == Some(true) {
+                #[cfg(all(not(target_arch = "wasm32"), any(target_arch = "x86_64", target_arch = "aarch64")))]
+                crate::plugin_menu::tests::install_joinery(self);
+                json!({"ok":true})
+            } else if let Some(params) = s.get("panel_fixture") {
                 self.call("ui.panel_fixture", params.clone())
             } else if let Some(id) = s.get("start").and_then(Value::as_str) {
                 self.call("ui.start", json!({ "command": id }))
