@@ -2394,9 +2394,10 @@ fn rim_of(k: &Kernel, target: &Brep, solver: &SolverObject) -> Result<Option<Rim
         return Ok(None);
     };
     let ball = offset_a.surface.offset_distance().abs();
-    if !(ball.is_finite() && ball > 0.0)
-        || !((offset_b.surface.offset_distance().abs() - ball).abs() <= EFF_ZERO * (1.0 + ball))
-        || !edge::is_closed(target, edge)?
+    if !(ball.is_finite()
+        && ball > 0.0
+        && (offset_b.surface.offset_distance().abs() - ball).abs() <= EFF_ZERO * (1.0 + ball)
+        && edge::is_closed(target, edge)?)
     {
         return Ok(None);
     }
