@@ -1017,6 +1017,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let (step, stepping) = active.gpu.step_values(now);
     let legacy = crate::plugin_shaders::host_uniforms(size, time, ppp, &app.cam, tokens, step, settings);
     frame_values.clicks = clicks;
+    frame_values.buttons = held_buttons(ctx, rect);
     let Ok(uniforms) = frame_values.uniforms(&legacy, ShaderKind::Overlay) else { return };
     for stale in active.targets.take_stale(now, TARGET_KEEP_SECS) {
         rs.renderer.write().free_texture(&stale.id);
@@ -1691,6 +1692,38 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         h.frames(2);
     }
 
+    #[test]
+    fn sprite_press_keeps_drag_and_primary_held() {
+        let (mut h, _) = dot_over_a_box();
+        let view = h.app.viewport.rect.unwrap();
+        let at = view.min + egui::vec2(30.0, view.height() - 30.0);
+        h.app.plugin_shaders.overlay_input.sprites[0].rect = [15.0, view.height() - 45.0, 30.0, 30.0];
+        h.app.synthetic.push(egui::Event::PointerMoved(at));
+        h.app.synthetic.push(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        });
+        h.frame();
+        h.frame();
+        assert_eq!(held_buttons(&h.ctx, view), 1);
+        let yaw = h.app.cam.yaw;
+        let to = at + egui::vec2(150.0, -50.0);
+        h.app.synthetic.push(egui::Event::PointerMoved(to));
+        h.frame();
+        assert_eq!(h.app.cam.yaw, yaw);
+        h.app.synthetic.push(egui::Event::PointerButton {
+            pos: to,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        });
+        h.frame();
+        assert_eq!(h.app.cam.yaw, yaw);
+        assert_eq!(held_buttons(&h.ctx, view), 0);
+    }
+
     /// In empty view with nothing running, a plain sprite click goes to the overlay, and picks nothing.
     #[test]
     fn overlay_inputs_click_in_empty_view_goes_to_overlay() {
@@ -1775,4 +1808,9 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
 pub(crate) fn cat_ready(app: &SolveApp) -> bool {
     crate::cat_overlay::is_on(app)
         && app.plugin_shaders.overlay.active.as_ref().is_some_and(|a| a.key == crate::cat_overlay::ANIMATED || a.key == crate::cat_overlay::STILL)
+}
+
+/// Primary held over the view, independent of the click counter.
+fn held_buttons(ctx: &egui::Context, rect: egui::Rect) -> u32 {
+    u32::from(ctx.input(|i| i.focused && i.pointer.primary_down() && i.pointer.hover_pos().is_some_and(|p| rect.contains(p))))
 }

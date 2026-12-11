@@ -837,6 +837,24 @@ pub(crate) struct CameraInput {
 /// selectable, so a press that would start a selection navigates as on empty space; with
 /// `caps.orbit` off, bindings that orbit do nothing and pan and zoom work as usual.
 pub(crate) fn handle(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, resp: &egui::Response, caps: NavCaps) -> CameraInput {
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+    if crate::plugin_shaders::overlay_drag(app, ui, rect) {
+        return CameraInput {
+            hover: None,
+            scroll: 0.0,
+            mods: ui.input(|i| i.modifiers),
+            middle: false,
+            secondary_down: false,
+            primary_down: false,
+            primary_pressed: false,
+            inside: false,
+            axes: Rect::NOTHING,
+            pinch: 1.0,
+            pan: egui::Vec2::ZERO,
+            primary_nav: None,
+            mode: None,
+        };
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if caps.orbit {
         // While nobody is there an overlay may have the view turn slowly (`crate::idle_turn`).

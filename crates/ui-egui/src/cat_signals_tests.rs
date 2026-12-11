@@ -232,3 +232,19 @@ fn agent_pointer_mask_tracks_mode_clicks_and_timeout() {
     h.app.now = 12.01;
     assert_eq!(agent_mask(&h.app), 0);
 }
+
+#[test]
+fn yarn_times_out_two_minutes_after_last_touch() {
+    let mut signals = CatSignals::default();
+    signals.toggle_yarn(10.0);
+    assert!(signals.yarn_out(129.9));
+    signals.touch_yarn(129.0);
+    assert!(signals.yarn_out(130.0));
+    assert!(!signals.yarn_out(249.0));
+    signals.toggle_yarn(250.0);
+    assert!(signals.yarn_out(250.0));
+    signals.toggle_yarn(251.0);
+    assert!(!signals.yarn_out(251.0));
+    signals.touch_yarn(252.0);
+    assert!(!signals.yarn_out(252.0));
+}
