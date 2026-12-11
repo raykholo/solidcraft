@@ -153,9 +153,7 @@ impl Helper {
         self.open = true;
         self.menu_feed = Some(feed);
         self.answer(Answer::Pet, now);
-        if feed {
-            on_feed();
-        }
+        // The interactive cat itself is petted or fed by the caller (`cat_overlay::action`).
     }
 
     /// Close the card; she does not come back this run.
