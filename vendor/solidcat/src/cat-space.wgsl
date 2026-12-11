@@ -1,6 +1,20 @@
 // The host's occupied regions: its panels, bars, menus, and gizmo, each [x, y, width, height] in view points (sc_edge).
 fn cat_occupied_count() -> u32 { return min(sc.edge_count, 16u); }
 fn cat_occupied(j: u32) -> vec4<f32> { return sc_edge(j).rect; }
+// Sweep the whole body interval, including steps whose endpoint clears an edge.
+fn floor_obstacle(x: f32, next: f32) -> vec4<f32> {
+    let half = cat_size().x*0.5+8.0;
+    let paws = cat_y()+GROUND*clamp(sc.settings.x,0.25,1.5);
+    var hit = vec4<f32>(0.0); var near = 1.0e9;
+    for (var j = 0u; j < cat_occupied_count(); j++) {
+        let e = sc_edge(j); let r = cat_occupied(j);
+        if (e.kind > 3u || r.z <= 0.0 || r.w <= 0.0 || paws <= r.y+1.0 || r.y+r.w < paws) { continue; }
+        if (max(x,next)+half <= r.x || min(x,next)-half >= r.x+r.z) { continue; }
+        let d = abs(x-clamp(x,r.x-half,r.x+r.z+half));
+        if (d < near) { near = d; hit = r; }
+    }
+    return hit;
+}
 // Shared by animated and still overlays. Occupied rects are xy/width/height, points.
 fn view_pt() -> vec2<f32> { return max(sc.size / max(sc.scale, 0.01), vec2<f32>(1.0)); }
 fn cat_size() -> vec2<f32> { return vec2<f32>(170.0, 110.0)*clamp(sc.settings.x, 0.25, 1.5); }
