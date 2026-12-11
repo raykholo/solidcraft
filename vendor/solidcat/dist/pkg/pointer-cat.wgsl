@@ -1297,7 +1297,7 @@ if (mode == 11.0 && b.y == mode && age >= groom_len()) { mode = select(2.0,10.0,
 if (mode == 10.0 && b.y == mode && age > 8.0+6.0*jump.z) {
 if (visit > 30.0) { mode = 3.0; } else { mode = select(2.0,11.0,r < 0.5); }
 }
-if (night_nap() && (mode == 2.0 || mode == 10.0) && visit > 10.0) { mode = 3.0; }
+if (night_nap() && (mode == 2.0 || mode == 10.0) && visit > 10.0 && quiet >= 4.0) { mode = 3.0; }
 if (energy > 0.0 && (mode == 1.0 || mode == 2.0) && visit < 14.0 && quiet > 1.0 && abs(pointer.y-(cat_y()+s.y*0.5)) < s.y*0.5) {
 let aim = pointer.x-select(-1.0,1.0,pointer.x >= x)*(s.x*0.5+12.0);
 if (free_at(aim)) { mode = 8.0; jump.y = aim/v.x; jump.w = step(0.5,rnd(6.0)); face = select(-1.0,1.0,pointer.x >= x); }
