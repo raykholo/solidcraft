@@ -1597,9 +1597,9 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         assert_ne!(*after, before, "the click picked for the tool: {after:?}");
     }
 
-    /// The built-in cat, built and drawn on a real device the way the app does it: every frame's
-    /// CPU side (what the window thread waits for) stays well inside a 60 Hz frame. How long
-    /// building took is printed, since it runs on the loader thread and only delays the cat.
+    /// The built-in cat on a real device, drawn the way the app draws it: the CPU side of every
+    /// frame (what the window thread waits for) stays inside a 60 Hz frame. The build time is
+    /// printed too; the loader thread builds it, so a slow build only delays the cat.
     #[cfg(feature = "cat")]
     #[test]
     fn the_built_in_cat_draws_each_frame_inside_16_ms() {
