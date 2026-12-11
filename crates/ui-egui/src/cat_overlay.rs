@@ -49,6 +49,8 @@ pub struct State {
     reduced: Option<bool>,
     /// The state the log last reported, so each change is written once.
     logged: Option<String>,
+    /// Why the built-in package can't be read, checked once (`Some(None)`: it reads).
+    unreadable: Option<Option<String>>,
 }
 
 fn ours(key: &str) -> bool {
@@ -99,7 +101,9 @@ pub(crate) fn sync(app: &mut SolveApp, ctx: &egui::Context) {
 /// Why the cat shows or does not, in words for the log.
 fn state(app: &SolveApp, compute: Option<bool>) -> String {
     let overlay = app.preferences.overlay_shader.as_str();
-    if !crate::plugins::enabled(app, ID) {
+    if let Some(Some(error)) = &app.cat_overlay.unreadable {
+        format!("disabled because its built-in plugin is unreadable: {error}")
+    } else if !crate::plugins::enabled(app, ID) {
         "disabled because its plugin is turned off on the Plugins page".to_owned()
     } else if ours(overlay) {
         match compute {
@@ -121,6 +125,14 @@ fn state(app: &SolveApp, compute: Option<bool>) -> String {
 
 /// Writes `cat: <state>` to the log when the state changes.
 fn log_state(app: &mut SolveApp, compute: Option<bool>) {
+    if app.cat_overlay.unreadable.is_none() {
+        let error = crate::builtin_plugins::manifest(ID).err();
+        if let Some(error) = &error {
+            // Say it where it is seen, not only in the log: the cat can't run until the app is fixed.
+            app.set_status(format!("The built-in cat could not be loaded: {error}"), true);
+        }
+        app.cat_overlay.unreadable = Some(error);
+    }
     let now = state(app, compute);
     if app.cat_overlay.logged.as_deref() != Some(now.as_str()) {
         if now.starts_with("disabled") {
