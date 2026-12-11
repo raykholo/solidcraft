@@ -384,6 +384,9 @@ fn prove_offset_neither_collapses_nor_folds(
     let resolution = original.tolerance();
     check_reach(distance, resolution)?;
     let least = least_wall(base, distance, Some(uv_box))?;
+    eprintln!(
+        "DIAG30078 reach face={face:?} distance={distance} uv_box={uv_box:?} least={least:?}"
+    );
     if let Some(singular) = least.and_then(|radius| singular_at(radius, distance, resolution)) {
         if singular.collapses {
             return Err(Failure::new(
@@ -398,7 +401,10 @@ fn prove_offset_neither_collapses_nor_folds(
         }
     }
     match face_regularity(kernel, original, face, base, distance, uv_box, least)? {
-        Regularity::Regular => Ok(()),
+        Regularity::Regular => {
+            eprintln!("DIAG30078 regular face={face:?}");
+            Ok(())
+        }
         Regularity::Folds { largest, at } => Err(Failure::new(
             operation,
             OffsetFailure::Folds {
@@ -1457,6 +1463,33 @@ pub fn offset_brep(
     Ok(result)
 }
 
+// Read-only stage diagnostics: no extra geometry solves or edits.
+fn diag30078_stage(stage: &str, b: &Brep) {
+    eprintln!(
+        "DIAG30078 stage={stage} faces={} regions={:?}",
+        bp1::num_faces(b),
+        bp1::regions(b, None)
+    );
+    if let Ok(faces) = bp1::faces(b, None) {
+        for face in faces {
+            let kind = crate::topology::face::p2::surface(b, face)
+                .map(|s| s.map(|s| std::mem::discriminant(s.kind())));
+            eprintln!("DIAG30078 stage={stage} face={face:?} kind={kind:?}");
+        }
+    }
+    if let Ok(edges) = bp1::edges(b, None) {
+        eprintln!("DIAG30078 stage={stage} edges={}", edges.len());
+        for edge in edges {
+            if !matches!(crate::topology::edge::is_manifold(b, edge), Ok(true)) {
+                eprintln!(
+                    "DIAG30078 stage={stage} edge={edge:?} faces={:?}",
+                    crate::topology::edge::faces(b, edge, None)
+                );
+            }
+        }
+    }
+}
+
 impl OffsetExecutive {
     /// Ownership-reporting static shell entry point (the thin overload needs no
     /// separate Rust method). `faces` are ids in the owned input, not in a copy.
@@ -1529,6 +1562,7 @@ impl OffsetExecutive {
                 None => &mut *original,
             };
             let mut shell = run_shell_offset(kernel, source, options, faces, notifications)?;
+            diag30078_stage("shell_offset", &shell);
             // Not upstream (WR-454, #380; tangency-labs/smlib@fbe43bb): an inset of a solid
             // whose offset leaves nothing has no cavity to take away (the difference would
             // hand the input back unhollowed). Its non-empty non-manifold case is the shell
@@ -1612,6 +1646,8 @@ impl OffsetExecutive {
                         }
                     }
                 }
+                diag30078_stage("sheet_copied", &shell);
+                eprintln!("DIAG30078 sheet_faces={sheet_faces:?}");
                 // delete pBrepToShell; rbInputOwnershipTransferred = TRUE
                 input = None;
 
@@ -1654,6 +1690,10 @@ impl OffsetExecutive {
                         },
                     )??
                     .lamina_edges;
+                    eprintln!(
+                        "DIAG30078 stitch iteration={ii} tolerance={stitch_tol_3d} lamina={lamina}"
+                    );
+                    diag30078_stage("sheet_stitched", &shell);
                     stitch_tol_3d *= 10.0;
                     if stitch_tol_3d > options.offset.distance.abs() / 2.0 {
                         break;
@@ -1668,7 +1708,9 @@ impl OffsetExecutive {
                     options.merge_sheet_side_walls,
                     notifications,
                 )?;
+                diag30078_stage("walls_merged", &shell);
                 make_shell_edges_exact(kernel, &mut shell, notifications)?;
+                diag30078_stage("edges_exact", &shell);
                 return Ok(shell);
             }
 
@@ -1872,7 +1914,11 @@ impl OffsetExecutive {
             }
 
             // cpp:887–902: a failed merge drops its partial result.
+            if let Some(built) = self.offset_brep() {
+                diag30078_stage("before_piecewise", built);
+            }
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
+            diag30078_stage("piecewise_merged", &result);
             // cpp:965: the stitch status is only asserted.
             crate::error::ignore_status(stitch::stitch_into_solid(kernel, &mut result))?;
             // cpp:1009–1027: label the regions only when MakeManifold succeeds.
@@ -2446,7 +2492,11 @@ impl OffsetExecutive {
                 }
             }
 
+            if let Some(built) = self.offset_brep() {
+                diag30078_stage("before_piecewise", built);
+            }
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
+            diag30078_stage("piecewise_merged", &result);
             // (WR-341: this also runs for a solid input whatever `m_bCreateOffsetSolid`
             // says: a sheet's side walls, built for an offset solid, run from the sheet
             // itself and would be taken for excess; a solid has none)
@@ -2464,6 +2514,7 @@ impl OffsetExecutive {
             // WR-455 (#855; tangency-labs/smlib@601d804): [`stitch_merged_offset`].
             let to_be_solid = self.create_offset_solid() || brep_is_manifold_solid(original)?;
             stitch_merged_offset(kernel, &mut result, to_be_solid)?;
+            diag30078_stage("offset_stitched", &result);
             // WR-667 (tangency-labs/smlib@37af643): an inset keeps the regions that are
             // cavity, not every finite region (upstream's TODO here: "we will need to
             // select regions to keep"). Where the body is no thicker than the wall, the
@@ -4537,7 +4588,9 @@ pub(crate) fn stitch_merged_offset(
     one_pass.fast_edge_compare = true;
     one_pass.split_edges_with_vertices = false;
     one_pass.making_manifold_solid = true;
+    diag30078_stage("before_offset_stitch", result);
     one_pass.do_stitching(kernel, result, None, None, MinGapRequest::default())?;
+    diag30078_stage("after_one_pass", result);
     if !to_be_solid || brep_is_closed_manifold(result)? {
         return Ok(());
     }
@@ -4547,7 +4600,9 @@ pub(crate) fn stitch_merged_offset(
         .any(|region| infinite.is_some_and(|outside| region != outside));
     if !closes_a_region {
         // nothing would survive `MakeManifold`: the body's own seams are open
-        return crate::error::ignore_status(stitch::stitch_into_solid(kernel, result));
+        let status = crate::error::ignore_status(stitch::stitch_into_solid(kernel, result));
+        diag30078_stage("after_stitch_into_solid", result);
+        return status;
     }
     let lease = kernel.context.take_notify_lease()?;
     let trial = widening_trial(kernel, result);
