@@ -682,3 +682,12 @@ behaviour mask in `sc_value(14)` then has bit 32 set; the bit is clear otherwise
 including during a Later snooze. The other behaviour bits stay as they are.
 The host owns Save and Later actions; an overlay cannot save a document itself.
 See [the proposal notes](plugin-api-notes/unsaved-and-save-edge.md).
+
+### Held pointer buttons
+
+Overlay shaders can read `sc.buttons: u32`: bit 0 is set while the primary
+button is held over the focused view. It is zero for other shader kinds.
+`sc.clicks` counts presses accepted by a click-taking sprite. Such a press
+retains input through the drag and release, keeping camera navigation still.
+The new field is appended at byte 576 (the frame buffer is now 592 bytes,
+including alignment padding); all earlier uniform offsets stay unchanged.

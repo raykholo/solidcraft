@@ -784,7 +784,7 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool, path: PlacePath) ->
     if frame {
         let pointer = if matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) { "pointer" } else { "sc_pointer_unused" };
         prelude = prelude
-            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,\n    activity: u32,\n    edge_count: u32,\n    unsaved: u32,\n    unsaved_minutes: f32,\n    sc_edges: array<vec4<f32>, 16>,\n    sc_edge_kinds: array<vec4<u32>, 4>,\n    sc_values: array<vec4<f32>, 4>,"));
+            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,\n    activity: u32,\n    edge_count: u32,\n    unsaved: u32,\n    unsaved_minutes: f32,\n    sc_edges: array<vec4<f32>, 16>,\n    sc_edge_kinds: array<vec4<u32>, 4>,\n    sc_values: array<vec4<f32>, 4>,\n    buttons: u32,"));
     }
     if frame && !matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) {
         prelude = prelude.replace("    activity:", "    sc_activity_unused:");
@@ -1025,8 +1025,9 @@ mod tests;
 /// reduced_motion (f32), activity and edge count (u32), then unsaved (u32) at byte 184 and unsaved minutes (f32) at byte 188, sixteen edge
 /// rectangles in points aligned at byte 192 and sixteen edge kinds (u32, four to a 16-byte row)
 /// at byte 448, then the plugin's sixteen values (f32, four 16-byte rows) at byte 512. Use (-1,-1)
-/// outside/unfocused. Never upload view inputs for other kinds.
-pub const FRAME_HOST_UNIFORM_BYTES: usize = 576;
+/// outside/unfocused. Buttons (u32) follow at byte 576 with twelve padding bytes.
+/// Never upload view inputs for other kinds.
+pub const FRAME_HOST_UNIFORM_BYTES: usize = 592;
 
 /// The most host UI outlines (`sc_edge`) an overlay is told about.
 pub const MAX_EDGES: usize = 16;
@@ -1147,6 +1148,8 @@ pub fn depth_bytes(depths: &[Option<f32>]) -> Vec<u8> {
 pub struct FrameValues {
     pub pointer: [f32; 2],
     pub clicks: u32,
+    /// Primary held (bit 0); overlay input only.
+    pub buttons: u32,
     pub reduced_motion: bool,
     pub activity: u32,
     /// Whether the open design has unsaved changes; overlays only.
@@ -1201,6 +1204,8 @@ impl FrameValues {
             let value = if kind == ShaderKind::Overlay && value.is_finite() { value.clamp(-VALUE_LIMIT, VALUE_LIMIT) } else { 0.0 };
             out.extend_from_slice(&value.to_le_bytes());
         }
+        out.extend_from_slice(&(if kind == ShaderKind::Overlay { self.buttons & 1 } else { 0 }).to_le_bytes());
+        out.extend_from_slice(&[0; 12]);
         Ok(out)
     }
 }

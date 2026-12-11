@@ -45,11 +45,14 @@ pub const PAW_PRINTS: u32 = 8;
 pub const NIGHT_NAP: u32 = 16;
 /// SolidCat's save reminder is due: the cat walks to the Save button (an edge of kind SAVE).
 pub const SAVE_NUDGE: u32 = 32;
+/// The yarn ball is out.
+pub const YARN: u32 = 256;
 
 /// When things last happened, in seconds on the app's clock.
 #[derive(Clone, Debug, Default)]
 pub struct CatSignals {
     saved_at: Option<f64>,
+    yarn_touched_at: Option<f64>,
     refused_at: Option<f64>,
     /// Where the refusal's message was last seen, in view points.
     refused_at_point: Option<(f32, f32)>,
@@ -61,6 +64,20 @@ pub struct CatSignals {
 }
 
 impl CatSignals {
+    pub fn yarn_out(&self, now: f64) -> bool {
+        self.yarn_touched_at.is_some_and(|at| now - at < 120.0)
+    }
+
+    pub fn toggle_yarn(&mut self, now: f64) {
+        self.yarn_touched_at = if self.yarn_out(now) { None } else { Some(now) };
+    }
+
+    pub fn touch_yarn(&mut self, now: f64) {
+        if self.yarn_out(now) {
+            self.yarn_touched_at = Some(now);
+        }
+    }
+
     /// A save finished.
     pub fn saved(&mut self, now: f64) {
         self.saved_at = Some(now);
@@ -173,6 +190,9 @@ pub fn current(app: &SolveApp) -> [f32; SLOTS] {
         if crate::cat_helper::save_nudge(app) {
             v[14] = (mask_of(app) | SAVE_NUDGE) as f32;
         }
+    }
+    if crate::edition::SOLIDCAT && app.cat_signals.yarn_out(now / 1000.0) {
+        v[14] = ((v[14] as u32) | YARN) as f32;
     }
     v[15] = effective_energy(app);
     v

@@ -213,3 +213,19 @@ fn a_refused_command_and_a_save_are_noticed_by_the_app() {
     let saved = current(&h.app)[8];
     assert!((0.0..60.0).contains(&saved), "Ctrl+S is a successful save: {saved}");
 }
+
+#[test]
+fn yarn_times_out_two_minutes_after_last_touch() {
+    let mut signals = CatSignals::default();
+    signals.toggle_yarn(10.0);
+    assert!(signals.yarn_out(129.9));
+    signals.touch_yarn(129.0);
+    assert!(signals.yarn_out(130.0));
+    assert!(!signals.yarn_out(249.0));
+    signals.toggle_yarn(250.0);
+    assert!(signals.yarn_out(250.0));
+    signals.toggle_yarn(251.0);
+    assert!(!signals.yarn_out(251.0));
+    signals.touch_yarn(252.0);
+    assert!(!signals.yarn_out(252.0));
+}

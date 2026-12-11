@@ -41,6 +41,7 @@ pub enum Answer {
     Pet,
     NotNow,
     Feed,
+    Yarn,
 }
 
 /// The overlay cat is petted: it purrs and slow-blinks. The built-in overlay receives the action.
@@ -79,6 +80,8 @@ pub struct Helper {
     /// The card is shown.
     pub open: bool,
     signal: Option<bool>,
+    yarn_signal: bool,
+    yarn_out: bool,
     /// She has come this run: she comes once.
     visited: bool,
     /// [`Helper::visit_now`]: come even if the window is not focused.
@@ -191,6 +194,7 @@ impl Helper {
                 self.signal = Some(false);
                 self.close();
             }
+            Answer::Yarn => self.yarn_signal = true,
             Answer::NotNow => self.close(),
         }
     }
@@ -296,7 +300,11 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     // The clocks run while the window is focused, even with nothing else moving.
     ctx.request_repaint_after(std::time::Duration::from_millis(if app.help.cat_helper.petting(frame.now) { 50 } else { 500 }));
+    app.help.cat_helper.yarn_out = app.cat_signals.yarn_out(crate::now_ms() / 1000.0);
     card(&mut app.help.cat_helper, ctx, frame.now, sprite);
+    if std::mem::take(&mut app.help.cat_helper.yarn_signal) {
+        app.cat_signals.toggle_yarn(crate::now_ms() / 1000.0);
+    }
     if let Some(save) = app.help.cat_helper.nudge_answer.take() {
         app.help.cat_helper.snooze_until = crate::now_ms() / 1000.0 + f64::from(app.preferences.cat_save_nudge_minutes.clamp(1, 120)) * 60.0;
         if save {
@@ -445,6 +453,14 @@ fn card(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: Option<egui:
                                 if button(ui, "cat.helper.not_now", ui_kit::Button::Normal, "cat_helper:not_now") {
                                     answer = Some(Answer::NotNow);
                                 }
+                                if crate::edition::SOLIDCAT {
+                                    let label: &str = if helper.yarn_out { crate::tr!("cat.yarn.away") } else { crate::tr!("cat.yarn.ball") };
+                                    let response = ui_kit::button(ui, label, ui_kit::Button::Normal);
+                                    crate::scenario::publish_target("cat_helper:yarn", response.rect);
+                                    if response.clicked() {
+                                        answer = Some(Answer::Yarn);
+                                    }
+                                }
                                 if button(ui, "cat.helper.feed", ui_kit::Button::Normal, "cat_helper:feed") {
                                     answer = Some(Answer::Feed);
                                 }
@@ -537,6 +553,14 @@ fn bubble(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: egui::Rect
                         }
                         if button(ui, "cat.helper.not_now", ui_kit::Button::Normal, "cat_helper:not_now") {
                             answer = Some(Answer::NotNow);
+                        }
+                        if crate::edition::SOLIDCAT {
+                            let label: &str = if helper.yarn_out { crate::tr!("cat.yarn.away") } else { crate::tr!("cat.yarn.ball") };
+                            let response = ui_kit::button(ui, label, ui_kit::Button::Normal);
+                            crate::scenario::publish_target("cat_helper:yarn", response.rect);
+                            if response.clicked() {
+                                answer = Some(Answer::Yarn);
+                            }
                         }
                         if button(ui, "cat.helper.feed", ui_kit::Button::Normal, "cat_helper:feed") {
                             answer = Some(Answer::Feed);

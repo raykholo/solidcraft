@@ -315,3 +315,15 @@ fn save_nudge_respects_dirty_state_preference_and_snooze() {
     assert!(!nudge_due(false, 20.0, true, 10, 1200.0, 0.0));
     assert!(!nudge_due(true, 20.0, false, 10, 1200.0, 0.0));
 }
+
+#[cfg(feature = "solidcat")]
+#[test]
+fn yarn_button_sets_and_clears_mask() {
+    let mut h = harness();
+    h.app.help.cat_helper.open = true;
+    h.frames(2);
+    click(&mut h, "cat_helper:yarn");
+    assert_ne!(crate::cat_signals::current(&h.app)[14] as u32 & crate::cat_signals::YARN, 0);
+    click(&mut h, "cat_helper:yarn");
+    assert_eq!(crate::cat_signals::current(&h.app)[14] as u32 & crate::cat_signals::YARN, 0);
+}
