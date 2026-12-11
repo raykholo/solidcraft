@@ -1,0 +1,12 @@
+{"method": "ui.set", "params": {"dark": false}}
+{"method": "ui.home", "params": {"open": false}}
+{"method": "ui.prefs", "params": {"check_updates": true}}
+{"method": "ui.library", "params": {"open": true}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/1-local-light.png"}}
+{"click_handle": "library:find"}
+{"sleep": 10}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/2-find-light.png"}}
+{"method": "ui.set", "params": {"dark": true}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/2-find-dark.png"}}
