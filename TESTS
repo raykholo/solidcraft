@@ -1,0 +1,8 @@
+solidcraft-engine boolean_regression_tests
+solidcraft-engine extrude
+solidcraft-engine face
+solidcraft-engine replay
+solidcraft-doc extrude
+solidcraft-doc replay
+solidcraft-doc format
+solidcraft-ui-egui extrude
