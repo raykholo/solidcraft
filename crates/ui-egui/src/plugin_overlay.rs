@@ -361,8 +361,10 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         immediate_size: 0,
     });
     // Sprites overlap and the picture is shown over the view: premultiplied, as the fragment stage writes it.
-    let draw = pipeline(device, &module, &draw_layout, "sc_vertex", "sc_fragment", FORMAT, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING));
-    let step = loaded.state.map(|_| pipeline(device, &module, &draw_layout, "sc_vertex", "sc_state_fragment", FORMAT_STATE, None));
+    let draw = timed("draw", || {
+        pipeline(device, &module, &draw_layout, "sc_vertex", "sc_fragment", FORMAT, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING))
+    });
+    let step = loaded.state.map(|_| timed("state", || pipeline(device, &module, &draw_layout, "sc_vertex", "sc_state_fragment", FORMAT_STATE, None)));
     let buffer = |label: &str, size: u64, usage: wgpu::BufferUsages| {
         device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
     };
@@ -380,13 +382,15 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
                 bind_group_layouts: &[Some(&layout), Some(placed_layout)],
                 immediate_size: 0,
             });
-            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("sc_plugin_overlay_place"),
-                layout: Some(&place_layout),
-                module: &module,
-                entry_point: Some("sc_place_main"),
-                compilation_options: Default::default(),
-                cache: None,
+            let pipeline = timed("place", || {
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("sc_plugin_overlay_place"),
+                    layout: Some(&place_layout),
+                    module: &module,
+                    entry_point: Some("sc_place_main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
             });
             let placed = buffer("sc_plugin_overlay_placed", placed_bytes, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -397,7 +401,7 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
             Place::Compute { pipeline, placed, group }
         }
         None => {
-            let pipeline = pipeline(device, &module, &draw_layout, "sc_place_vertex", "sc_place_fragment", PLACE_FORMAT, None);
+            let pipeline = timed("place", || pipeline(device, &module, &draw_layout, "sc_place_vertex", "sc_place_fragment", PLACE_FORMAT, None));
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("sc_plugin_overlay_placed"),
                 size: wgpu::Extent3d {
@@ -470,6 +474,19 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         _ => None,
     };
     Ok(Gpu { draw, place, groups, uniforms, boxes, stride, sprites, readback, sim, grid_views: grids, binds })
+}
+
+/// Runs `make`, which builds one of an overlay's pipelines, and logs how long it took: compiling a
+/// long shader for Direct3D's older compiler can take minutes, and the log says which pipeline.
+fn timed<T>(what: &str, make: impl FnOnce() -> T) -> T {
+    #[cfg(not(target_arch = "wasm32"))]
+    let started = std::time::Instant::now();
+    let made = make();
+    #[cfg(not(target_arch = "wasm32"))]
+    log::info!("overlay: its {what} pipeline built in {} ms", started.elapsed().as_millis());
+    #[cfg(target_arch = "wasm32")]
+    let _ = what;
+    made
 }
 
 fn pipeline(
@@ -760,7 +777,27 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
                     check(Some(&adapter), &loaded)?;
                     #[cfg(not(target_arch = "wasm32"))]
                     let started = std::time::Instant::now();
-                    let gpu = build(&device, &queue, &loaded)?;
+                    // Say every 10 s that it is still building, so a long compile is not taken for a hang.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let building = {
+                        let (done, key) = (Arc::new(std::sync::atomic::AtomicBool::new(false)), k.clone());
+                        let watch = done.clone();
+                        let _ = crate::worker::spawn("overlay build progress", move || {
+                            let mut waited = 0;
+                            while !watch.load(std::sync::atomic::Ordering::Relaxed) {
+                                std::thread::sleep(std::time::Duration::from_millis(250));
+                                waited += 1;
+                                if waited % 40 == 0 && !watch.load(std::sync::atomic::Ordering::Relaxed) {
+                                    log::info!("overlay {key}: still building its GPU pipelines ({} s)", waited / 4);
+                                }
+                            }
+                        });
+                        done
+                    };
+                    let gpu = build(&device, &queue, &loaded);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    building.store(true, std::sync::atomic::Ordering::Relaxed);
+                    let gpu = gpu?;
                     #[cfg(not(target_arch = "wasm32"))]
                     log::info!("overlay {k}: built in {} ms", started.elapsed().as_millis());
                     Ok((loaded, gpu))
