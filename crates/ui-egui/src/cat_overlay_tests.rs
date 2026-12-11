@@ -218,3 +218,19 @@ fn energy_controls_the_packaged_visit_machine() {
         assert_eq!(crate::cat_signals::energy(setting, "", false), expected);
     }
 }
+
+#[test]
+#[cfg(feature = "solidcat")]
+fn pet_and_feed_say_so_when_no_cat_is_running() {
+    let mut h = harness();
+    apply(&mut h.app, false, Some(true));
+    set_on(&mut h.app, false, false);
+    assert!(!crate::cat_overlay::action(&mut h.app, true), "no overlay draws in a test, so no cat runs");
+    let asleep = h.app.tr_by_id("cat.overlay.asleep");
+    assert!(h.app.messages.iter().any(|m| m.text == asleep), "the off cat says it is asleep");
+    set_on(&mut h.app, true, false);
+    assert!(!crate::cat_overlay::action(&mut h.app, false));
+    let waiting = h.app.tr_by_id("cat.overlay.not_running");
+    assert!(h.app.messages.iter().any(|m| m.text == waiting), "an on cat that is not drawing says so");
+    assert!(h.app.cat_overlay.action < 0, "the treat is still queued for when it starts");
+}

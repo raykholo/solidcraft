@@ -263,8 +263,23 @@ fn size_slider(app: &mut SolveApp, ui: &mut egui::Ui) {
 mod tests;
 
 /// Signed sequence in value slot 15: positive pet, negative treat. Bounded for half floats.
-pub(crate) fn action(app: &mut SolveApp, pet: bool) {
+pub(crate) fn action(app: &mut SolveApp, pet: bool) -> bool {
     let next = app.cat_overlay.action.abs() % 1000 + 1;
     app.cat_overlay.action = if pet { next } else { -next };
     tell(app);
+    let what = if pet { "pet" } else { "treat" };
+    if running(app) {
+        log::info!("cat: {what} -> ok");
+        return true;
+    }
+    let off = !is_on(app);
+    log::warn!("cat: {what} -> no cat running ({})", if off { "it is off" } else { "it is on but its overlay is not drawing" });
+    let message = app.tr_by_id(if off { "cat.overlay.asleep" } else { "cat.overlay.not_running" });
+    app.set_status(message, false);
+    false
+}
+
+/// Whether the cat's overlay is the one drawing in the view now.
+pub(crate) fn running(app: &SolveApp) -> bool {
+    crate::plugin_overlay::drawing(app).is_some_and(ours)
 }
