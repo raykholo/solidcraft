@@ -45,6 +45,7 @@ mod brush_3d;
 pub(crate) mod builtin_plugins;
 pub mod canvas;
 mod card_resize;
+pub mod cat_coat;
 #[cfg(feature = "cat")]
 pub mod cat_helper;
 #[cfg(feature = "cat")]

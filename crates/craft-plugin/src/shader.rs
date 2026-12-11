@@ -134,6 +134,10 @@ pub struct Shader {
     /// One package PNG used by overlay sprites.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atlas: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub palette: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<String>,
     /// An overlay that may turn the view slowly while nobody is at the app, by way of its
     /// `fn idle_turn() -> f32` (`shaders@0.3`, `docs/plugin-shaders.md`). Overlays only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -229,6 +233,17 @@ pub fn validate(shaders: &[Shader]) -> Result<()> {
             }
             if !(1..=MAX_STATE_SIDE).contains(&state.width) || !(1..=MAX_STATE_SIDE).contains(&state.height) {
                 return Err(invalid(format!("{field}.state"), format!("width and height 1 to {MAX_STATE_SIDE} texels")));
+            }
+        }
+        if shader.palette && shader.kind != ShaderKind::Overlay {
+            return Err(invalid(format!("{field}.palette"), "only overlays may request a palette"));
+        }
+        if let Some(mask) = &shader.mask {
+            if shader.atlas.is_none() {
+                return Err(invalid(format!("{field}.mask"), "mask needs an atlas"));
+            }
+            if shader.kind != ShaderKind::Overlay || !plain_file(mask, &["png"]) {
+                return Err(invalid(format!("{field}.mask"), "use one lowercase .png file"));
             }
         }
         if let Some(atlas) = &shader.atlas
@@ -646,7 +661,7 @@ fn bindings(module: &naga::Module) -> Vec<(u32, Resource)> {
 fn host_functions(kind: ShaderKind) -> &'static [&'static str] {
     match kind {
         ShaderKind::Background | ShaderKind::Tint => &["sc_encode"],
-        ShaderKind::Overlay => &["sc_encode", "sc_atlas_sample", "sc_edge", "sc_value"],
+        ShaderKind::Overlay => &["sc_encode", "sc_atlas_sample", "sc_edge", "sc_value", "sc_palette", "sc_mask_load"],
         ShaderKind::Panel => &["sc_linear", "sc_gamma", "sc_backdrop", "sc_blurred"],
         ShaderKind::Screen => &["sc_frame", "sc_frame_texel"],
     }
@@ -742,6 +757,12 @@ fn overlay_prelude(shader: &Shader, prelude: &str, path: PlacePath) -> Result<St
         prelude = prelude.replace(anchor, replacement);
     }
     prelude.push_str(OVERLAY_PRELUDE);
+    if shader.palette {
+        prelude.push_str(PALETTE_PRELUDE);
+    }
+    if shader.mask.is_some() {
+        prelude.push_str(MASK_PRELUDE);
+    }
     // The answer to `idle_turn` is one element after the sprites, whichever path places them.
     let idle = if shader.idle_turn { "idle_turn()" } else { "0.0" };
     prelude.push_str(
@@ -833,6 +854,12 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool, path: PlacePath) ->
     let mut host: BTreeSet<&str> = ["sc", "sc_clamp", "sc_repeat"].into_iter().chain(shader.textures.iter().map(|t| t.name.as_str())).collect();
     if shader.kind == ShaderKind::Overlay {
         host.extend(["sc_sprite", "sc_atlas"]);
+        if shader.palette {
+            host.insert("sc_coat_palette");
+        }
+        if shader.mask.is_some() {
+            host.insert("sc_mask");
+        }
         if path == PlacePath::Compute {
             host.insert("sc_sprites");
         }
@@ -1225,4 +1252,28 @@ pub fn decode_atlas_within(bytes: &[u8], side: u32) -> std::result::Result<([u32
     }
     let rgba = image::DynamicImage::from_decoder(decoder).map_err(|e| format!("atlas PNG: {e}"))?.into_rgba8();
     Ok(([w, h], rgba.into_raw()))
+}
+
+/// Optional overlay palette binding (16 RGBA vectors).
+pub const PALETTE_BINDING: u32 = 12;
+pub const MASK_BINDING: u32 = 13;
+const PALETTE_PRELUDE: &str = r"
+@group(0) @binding(12) var<uniform> sc_coat_palette: array<vec4<f32>, 16>;
+fn sc_palette(i: u32) -> vec4<f32> { return sc_coat_palette[min(i, 15u)]; }
+";
+const MASK_PRELUDE: &str = r"
+@group(0) @binding(13) var sc_mask: texture_2d<f32>;
+fn sc_mask_load(cell: vec4<f32>, uv: vec2<f32>) -> vec4<u32> {
+    let pixel = cell.xy + clamp(uv * cell.zw, vec2<f32>(0.5), max(vec2<f32>(0.5), cell.zw - vec2<f32>(0.5)));
+    return vec4<u32>(round(textureLoad(sc_mask, vec2<i32>(pixel), 0) * 255.0));
+}
+";
+
+/// Decode mask IDs without resampling, checking the atlas dimensions first.
+pub fn decode_mask(bytes: &[u8], atlas: [u32; 2], limit: u32) -> std::result::Result<([u32; 2], Vec<u8>), String> {
+    let mask = decode_atlas_within(bytes, limit).map_err(|e| format!("mask: {e}"))?;
+    if mask.0 != atlas {
+        return Err("mask: dimensions must match atlas".into());
+    }
+    Ok(mask)
 }
