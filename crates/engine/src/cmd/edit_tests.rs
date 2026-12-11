@@ -5233,3 +5233,57 @@ fn going_back_to_a_checkpoint_never_gives_an_id_twice() {
         assert!(id != plane && id != component, "id {id} was given before: plane {plane}, component {component}");
     }
 }
+
+// Diagnostic: successful commands still need exact mass and validity checks.
+#[test]
+fn drafted_periodic_spline_top_round_diagnostic_25066() {
+    fn report(s: &Session, order: bool, stage: &str) -> Option<(f64, f64)> {
+        let bodies = &s.model.state().bodies;
+        eprintln!("DIAG25066 draft_first={order} stage={stage} bodies={}", bodies.len());
+        let body = &bodies.first()?.body;
+        let validity = solidcraft_kernel::validity(body);
+        eprintln!("DIAG25066 draft_first={order} stage={stage} validity={validity:?}");
+        match solidcraft_kernel::measure(body) {
+            Ok(m) => {
+                eprintln!(
+                    "DIAG25066 draft_first={order} stage={stage} volume={} area={} shells={} faces={} edges={} measured_by={} notes={:?}",
+                    m.volume, m.area, m.shells, m.faces, m.edges, m.measured_by, m.notes
+                );
+                Some((m.volume, m.area))
+            }
+            Err(error) => {
+                eprintln!("DIAG25066 draft_first={order} stage={stage} measure_error={error}");
+                None
+            }
+        }
+    }
+    for draft_first in [true, false] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "profile"}));
+        run(
+            &mut s,
+            "sketch.spline.fit_point",
+            json!({"periodic": true, "points": [
+                [30, 0], [22.7, 15.1], [0, 18], [-22.7, 15.1],
+                [-30, 0], [-19.7, -13.1], [0, -22], [19.7, -13.1]
+            ]}),
+        );
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "profile", "distance": 25, "operation": "new", "body_name": "part"}));
+        let _ = report(&s, draft_first, "extrude");
+        let draft = ("solid.draft", json!({"faces": [[0, -22, 12.5]], "angle": "3 deg", "neutral": "XY"}));
+        let round = ("solid.fillet", json!({"edges": [[0, -22, 25]], "radius": 1.6}));
+        let steps = if draft_first { [draft, round] } else { [round, draft] };
+        for (command, params) in steps {
+            match s.execute(command, &params) {
+                Ok(_) => {
+                    let _ = report(&s, draft_first, command);
+                }
+                Err(error) => {
+                    eprintln!("DIAG25066 draft_first={draft_first} command={command} error={error}");
+                    break;
+                }
+            }
+        }
+    }
+}
