@@ -2786,6 +2786,10 @@ pub fn open_tab_at(app: &mut SolveApp, mut session: Session, at: usize) -> Resul
 
 /// Is the active design an untouched new one (it can be replaced instead of opening a tab)?
 pub fn active_is_blank(app: &SolveApp) -> bool {
+    #[cfg(feature = "solidcat")]
+    if crate::home::untouched_launch_bowl(app) {
+        return true;
+    }
     let s = &app.session;
     s.path.is_none() && s.doc.features.is_empty() && s.doc.params.is_empty() && s.doc.components.is_empty() && !s.is_dirty()
 }
@@ -2910,6 +2914,10 @@ fn take_in_active(app: &mut SolveApp, mut session: Session, fresh: bool) -> bool
 /// Show `session` in a new tab after the active one, even when the active design is blank
 /// ([`adopt`] replaces a blank one). Whether it is shown (no tab left for it: the status says so).
 pub fn adopt_in_new_tab(app: &mut SolveApp, session: Session) -> bool {
+    #[cfg(feature = "solidcat")]
+    if crate::home::untouched_launch_bowl(app) {
+        return adopt(app, session);
+    }
     match open_tab(app, session) {
         Ok(()) => true,
         Err(e) => {

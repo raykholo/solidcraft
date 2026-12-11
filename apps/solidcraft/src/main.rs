@@ -2539,8 +2539,7 @@ fn main() -> eframe::Result {
         app.graphics_fallback = fallback_note.clone();
         let stored_ui = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(k)));
         restore_preferences(&mut app, stored_ui.as_deref(), graphics().as_ref(), safe_mode);
-        #[cfg(feature = "solidcat")]
-        solidcraft_ui_egui::home::open_first_design(&mut app, stored_ui.is_none() && !safe_mode);
+
         // Plugin approvals live in the plugins folder's grant store, shared with the command
         // line and headless MCP; safe mode keeps to its own empty preferences.
         if !safe_mode {
@@ -2666,6 +2665,8 @@ fn main() -> eframe::Result {
         // The 3D view's shader compile starts with the first step and runs beside the app: the
         // start page does not wait for it (#1210).
         let opening = sample || !files.is_empty();
+        #[cfg(feature = "solidcat")]
+        let bowl_blocked = opening || safe_mode || restore.is_some() || control_port.is_some();
         // Driven over the control channel, the app still waits for it before it takes commands:
         // clients take pictures of the view as soon as they are connected.
         let mut setup = solidcraft_ui_egui::starting::Starting::default();
@@ -2736,6 +2737,8 @@ fn main() -> eframe::Result {
                         app.recoverable.clear();
                     }
                 }
+                #[cfg(feature = "solidcat")]
+                solidcraft_ui_egui::home::open_first_design(app, bowl_blocked);
                 // Tell the user about crashes since the last start (after the recovery offer is set up).
                 // A start that restored the designs after a crash says so in its note instead of
                 // opening the crash report; the report is listed there as any other.

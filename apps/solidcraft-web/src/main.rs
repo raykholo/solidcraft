@@ -1589,6 +1589,17 @@ mod web {
         fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
             self.linked.tick(&mut self.app, ui.ctx());
             self.restored();
+            #[cfg(feature = "solidcat")]
+            if self.files.ready.get() {
+                let blocked = self.launch.open.is_some()
+                    || !self.launch.persists()
+                    || crate::query_flag(&query(), "sample")
+                    || self.files.recovery.borrow().is_some()
+                    || !self.files.keep_offered.borrow().is_empty()
+                    || self.restoring.is_some()
+                    || self.form_restoring.is_some();
+                solidcraft_ui_egui::home::open_first_design(&mut self.app, blocked);
+            }
             UNSAVED.with(|u| u.set(self.asks_before_unload()));
             if self.launch.embed {
                 ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Chrome).edge("embed_header", ui_kit::Edge::Top).show(ui, |ui| {
