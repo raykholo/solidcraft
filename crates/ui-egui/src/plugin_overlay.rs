@@ -879,7 +879,14 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
                 active.shown = Some(!visible.is_empty());
                 match visible.first() {
                     Some(first) => {
-                        log::info!("overlay {shader}: drawing {} sprite(s), the first at {:?} in a {:?} view", visible.len(), first.rect, rect.size())
+                        let listed = solidcraft_ui_kit::overlay_edges::list(&solidcraft_ui_kit::overlay_edges::edges(&ctx), rect);
+                        log::info!(
+                            "overlay {shader}: drawing {} sprite(s), the first at {:?} in a {:?} view; edges (kind, view rect): {:?}",
+                            visible.len(),
+                            first.rect,
+                            rect.size(),
+                            listed.iter().map(|e| (e.kind, e.rect)).collect::<Vec<_>>()
+                        )
                     }
                     None => log::info!("overlay {shader}: placed nothing to show"),
                 }
