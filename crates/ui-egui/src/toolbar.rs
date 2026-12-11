@@ -2561,11 +2561,16 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
                     crate::scenario::publish_rect(&format!("ribbon:cat:{action}"), b.whole);
                 }
             }
+            // The pass the Cat popup opened on: its opening click must not also close it.
+            let pass = ui.ctx().cumulative_pass_nr();
             out.actions.retain_mut(|action| match action {
                 ribbon::Action::Run { id, rect, .. } if id.starts_with("solidcat:") => {
                     if id == "solidcat:energy" || id == "solidcat:background" {
                         let mode = id.trim_start_matches("solidcat:").to_owned();
-                        ui.ctx().data_mut(|d| d.insert_temp(popup, (mode, *rect)));
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(popup, (mode, *rect));
+                            d.insert_temp(popup.with("opened"), pass);
+                        });
                     } else {
                         cat_ribbon_pick(app, ui.ctx(), id);
                     }
@@ -2574,7 +2579,10 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
                 ribbon::Action::Section { group } | ribbon::Action::Open { group } => {
                     if *group == index {
                         if let Some(g) = out.groups.iter().find(|g| g.group == index) {
-                            ui.ctx().data_mut(|d| d.insert_temp(popup, ("all".to_owned(), g.label)));
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(popup, ("all".to_owned(), g.label));
+                                d.insert_temp(popup.with("opened"), pass);
+                            });
                         }
                         false
                     } else {
@@ -2590,6 +2598,7 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
             });
             if let Some((mode, rect)) = ui.ctx().data(|d| d.get_temp::<(String, Rect)>(popup)) {
                 let items = cat_ribbon_rows(app, &mode);
+                let just_opened = ui.ctx().data(|d| d.get_temp::<u64>(popup.with("opened"))) == Some(pass);
                 let result = ui_kit::Menu::popup(ui.ctx(), popup.with("menu"), ui_kit::MenuAnchor::Rect(rect), &items, just_opened);
                 if let Some(item) = result.picked {
                     cat_ribbon_pick(app, ui.ctx(), &item.id);

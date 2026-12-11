@@ -175,7 +175,7 @@ mod i18n_painted_tests;
 mod i18n_ui_tests;
 pub mod icon_svg;
 pub mod icons;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
 pub(crate) mod idle_turn;
 pub mod import_options;
 pub mod inference;
