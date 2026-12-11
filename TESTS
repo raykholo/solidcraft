@@ -1,0 +1,3 @@
+solidcore-tess plan::tests
+solidcore-tess mesher::mesh_tests
+solidcraft-viewport-gpu a_regular_nurbs_patch_keeps_its_normal
