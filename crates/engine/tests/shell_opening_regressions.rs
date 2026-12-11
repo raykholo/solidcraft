@@ -108,7 +108,7 @@ fn revolved_semicircle_is_a_full_sphere_whose_only_face_cannot_be_opened() {
     // What the message suggests, and what #5848 wanted: the body with no faces
     // removed gives a closed hollow sphere, radii 50 and 40, as two shells.
     run(&mut s, "solid.shell", json!({"body": "Body1", "faces": [], "thickness": "10 mm"}));
-    let measured = run(&mut s, "inspect.measure", json!({}));
+    let measured = s.execute("inspect.measure", &json!({})).expect("measure the hollow sphere");
     let body = &measured["bodies"][0];
     assert_eq!(body["closed"], true, "{body}");
     assert_eq!(body["kernel"]["shells"], 2, "{body}");
