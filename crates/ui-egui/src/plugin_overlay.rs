@@ -53,6 +53,8 @@ struct Active {
     targets: Slots<TargetKey, Target>,
     /// The placement being read back: set once it can be read (true) or could not be (false).
     in_flight: Option<Arc<Mutex<Option<bool>>>>,
+    /// Whether any sprite showed in the last placement read back, for the log.
+    shown: Option<bool>,
 }
 
 struct Target {
@@ -775,7 +777,9 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
                     gpu,
                     targets: Slots::default(),
                     in_flight: None,
+                    shown: None,
                 });
+                log::info!("overlay {shader}: loaded");
                 app.plugin_shaders.overlay_input = crate::plugin_shaders::OverlayInput { key: shader.clone(), ..Default::default() };
             }
             Err(error) => {
@@ -797,6 +801,18 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
             if let Err(error) = shader::validate_sprites(&sprites) {
                 fail(app, &shader, &error.to_string());
                 return;
+            }
+            let visible: Vec<&shader::Sprite> = sprites.iter().filter(|s| s.show).collect();
+            if let Some(active) = app.plugin_shaders.overlay.active.as_mut()
+                && active.shown != Some(!visible.is_empty())
+            {
+                active.shown = Some(!visible.is_empty());
+                match visible.first() {
+                    Some(first) => {
+                        log::info!("overlay {shader}: drawing {} sprite(s), the first at {:?} in a {:?} view", visible.len(), first.rect, rect.size())
+                    }
+                    None => log::info!("overlay {shader}: placed nothing to show"),
+                }
             }
             app.plugin_shaders.overlay_input.sprites = sprites;
             // Only a shader whose manifest asked for the idle turn is ever turned for.
