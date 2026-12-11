@@ -229,7 +229,7 @@ pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
     ("forms", (0, 1)),
     ("host", (0, 1)),
     ("screen", (0, 1)),
-    ("shaders", (0, 2)),
+    ("shaders", (0, 3)),
     ("storage", (0, 1)),
     ("themes", (0, 1)),
     ("ui", (0, 1)),
@@ -237,7 +237,8 @@ pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
 ];
 /// Older versions of [`CAPABILITIES`] the host still serves: plugins built against
 /// `craft:plugin@0.1.0` ([`WIT_0_1`]) run unchanged.
-pub const OLDER_CAPABILITIES: &[(&str, (u32, u32))] = &[("commands", (0, 1)), ("evaluate", (0, 1)), ("formats", (0, 1)), ("shaders", (0, 1))];
+pub const OLDER_CAPABILITIES: &[(&str, (u32, u32))] =
+    &[("commands", (0, 1)), ("evaluate", (0, 1)), ("formats", (0, 1)), ("shaders", (0, 1)), ("shaders", (0, 2))];
 /// The WIT versions a host runs, newest first: [`API`]'s and the frozen 0.1 one.
 pub const WIT_VERSIONS: &[&str] = &["0.2.0", "0.1.0"];
 /// `craft:plugin@0.1.0`, unchanged, for plugins built before 0.2.
@@ -955,6 +956,15 @@ pub struct Manifest {
     /// View backgrounds and tints (`shaders@0.2`); a plugin may ship shaders and no runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shaders: Vec<shader::Shader>,
+    /// Up to sixteen named numbers the plugin's overlay shaders read as `sc_value(i)`, in this
+    /// order (`shaders@0.3`). Set by `"kind": "value"` entries and the `shaders.set-value` command;
+    /// view state, never saved in a design, and never given to plugin code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<shader::values::ShaderValue>,
+    /// Commands that set one of the values and need no runtime (`"kind": "value"`); the plugin's
+    /// runtime entries, if it has a runtime, are declared in `runtime.entries` as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<shader::values::ValueEntry>,
     /// Colour themes for the theme picker (`themes@0.1`); a plugin may ship themes and no runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<theme::ThemeDecl>,
@@ -989,6 +999,16 @@ pub fn valid_github_repo(text: &str) -> bool {
 }
 
 impl Manifest {
+    /// The place of the declared value `id` in `values` (what `sc_value` takes).
+    pub fn value_index(&self, id: &str) -> Option<usize> {
+        self.values.iter().position(|value| value.id == id)
+    }
+
+    /// The value entry named `name`, if the plugin declares one.
+    pub fn value_entry(&self, name: &str) -> Option<&shader::values::ValueEntry> {
+        self.entries.iter().find(|entry| entry.name == name)
+    }
+
     /// Required capabilities followed by the optional capabilities this host supports, retaining
     /// their declared strings and order. This describes API availability, not user permissions.
     pub fn granted_capabilities(&self) -> Vec<String> {
@@ -1705,16 +1725,26 @@ pub fn parse_manifest_with_layouts(
             ));
         }
         // Tints, settings and chosen pictures came with 0.2: a 0.1 plugin keeps exactly what 0.1 offered.
+        if manifest.shaders.iter().any(|s| s.kind == shader::ShaderKind::Overlay) && !manifest.capabilities.iter().any(|c| c == "shaders@0.3") {
+            return Err(invalid("capabilities", "overlays need \"shaders@0.3\"; update SolidCraft or the plugin"));
+        }
         let newer = manifest.shaders.iter().any(|s| {
             s.kind != shader::ShaderKind::Background || !s.settings.is_empty() || s.textures.iter().any(|t| t.choose.is_some()) || s.state.is_some()
         });
-        if newer && !manifest.capabilities.iter().any(|capability| capability == "shaders@0.2") {
+        if newer && !manifest.capabilities.iter().any(|capability| matches!(capability.as_str(), "shaders@0.2" | "shaders@0.3")) {
             return Err(invalid(
                 "capabilities",
                 "tints, shader settings, chosen pictures and state grids need \"shaders@0.2\"; update SolidCraft or the plugin",
             ));
         }
         shader::validate(&manifest.shaders)?;
+    }
+    if !manifest.values.is_empty() || !manifest.entries.is_empty() {
+        if !manifest.capabilities.iter().any(|capability| capability == "shaders@0.3") {
+            return Err(invalid("capabilities", "values and value entries need \"shaders@0.3\"; update SolidCraft or the plugin"));
+        }
+        let runtime_names = manifest.runtime.iter().flat_map(|runtime| runtime.entries.iter().map(|entry| entry.name.as_str()));
+        shader::values::validate(&manifest.values, &manifest.entries, runtime_names)?;
     }
     let themed = manifest.capabilities.iter().any(|capability| capability.starts_with("themes@"));
     if !manifest.themes.is_empty() {

@@ -3,7 +3,8 @@ use super::CommandSpec;
 use crate::schema::plugin::{
     CheckParams, EditParams, FormValidation, GrantStatus, GrantsParams, GrantsResult, ImportParams, ImportedDesign, InspectParams, InspectResult,
     InstallParams, InstallResult, LastFailureParams, LastFailureResult, ListParams, ListResult, ListedPlugin, MeshParams, MeshResult, PreviewParams,
-    PreviewResult, RemoveParams, RemoveResult, RevokeParams, RevokeResult, RunParams, RunResult, StoredGrant, ToolsParams, ToolsResult,
+    PreviewResult, RemoveParams, RemoveResult, RevokeParams, RevokeResult, RunParams, RunResult, SetValueParams, SetValueResult, StoredGrant,
+    ToolsParams, ToolsResult,
 };
 use crate::{
     Result, Session, checked,
@@ -65,10 +66,20 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("plugin.screens", "List Plugin Screens", checked!("plugin.screens", screens)).icon("inspect").noundo().read_only()
         .contract(&TypedContract::<crate::schema::plugin::ScreensParams>::new()).output(output_schema_for::<crate::schema::plugin::ScreensResult>)
         .params("No parameters → {screens: [{plugin, body, face, status: set | lost, problem?}]}: the faces live-screen plugins draw on (plugin.screen); lost: the face was cut away or its body removed. Read-only"),
+    CommandSpec::new("shaders.set-value", "Set Plugin Value", checked!("shaders.set-value", set_value)).icon("appearance").noundo().read_only().doc_only()
+        .contract(&TypedContract::<SetValueParams>::new()).output(output_schema_for::<SetValueResult>)
+        .params("plugin: id of an installed, turned-on plugin, id: one of the plugin's declared `values`, value: a finite number (kept within plus or minus a million) → {plugin, id, value}: sets the number its overlay shaders read as sc_value(i); view state for this session only, never in the design, undo, or a saved file, never given to plugin code. A plugin's own code sets only its own values. Needs no command group and opens nothing"),
     CommandSpec::new("plugin.tools", "List Plugin Tools", checked!("plugin.tools", tools)).icon("inspect").noundo().read_only().doc_only()
         .contract(&TypedContract::<ToolsParams>::new()).output(output_schema_for::<ToolsResult>)
         .params("name?: one tool, <plugin>.<entry>; every installed, enabled plugin's entries as tools for agents: name, kind (command, exporter or importer), the plugin's name, version and description, effect and strict input schema, and with name a command entry's approval hash; no plugin code runs"),
 ];
+fn set_value(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "shaders.set-value";
+    let p: SetValueParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let value = plugin::set_value(s, &p.plugin, &p.id, p.value)?;
+    serde_json::to_value(SetValueResult { plugin: p.plugin, id: p.id, value, param_warnings: vec![] }).map_err(|e| bad(cmd, e.to_string()))
+}
+
 fn check(s: &mut Session, p: &Value) -> Result<Value> {
     let p: CheckParams = serde_json::from_value(p.clone()).map_err(|e| bad("plugin.check", e.to_string()))?;
     serde_json::to_value(plugin::check::check(s, &p.path)).map_err(|e| bad("plugin.check", e.to_string()))
@@ -252,6 +263,7 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
         shaders: keys(craft_plugin::shader::ShaderKind::Background),
         tints: keys(craft_plugin::shader::ShaderKind::Tint),
         panel_shaders: keys(craft_plugin::shader::ShaderKind::Panel),
+        overlay_shaders: keys(craft_plugin::shader::ShaderKind::Overlay),
         themes: manifest.themes.clone(),
         replaces,
         installed,
@@ -436,7 +448,7 @@ fn list(s: &mut Session, _p: &Value) -> Result<Value> {
         // An installed plugin is listed whatever folders the caller may use: the plugins folder
         // is the app's own (an inspected package elsewhere is read through the caller's scope).
         if let Ok(package) = plugin::with_installed(s, path, || plugin::read_package(path)) {
-            let commands = package
+            let mut commands: Vec<String> = package
                 .manifest
                 .runtime
                 .as_ref()
@@ -444,6 +456,7 @@ fn list(s: &mut Session, _p: &Value) -> Result<Value> {
                     r.entries.iter().filter(|e| e.kind == plugin::EntryKind::Command).map(|e| format!("{}.{}", package.manifest.id, e.name)).collect()
                 })
                 .unwrap_or_default();
+            commands.extend(package.manifest.entries.iter().map(|e| format!("{}.{}", package.manifest.id, e.name)));
             plugins.push(ListedPlugin { disabled: s.disabled_plugins.contains(&package.manifest.id), manifest: package.manifest, commands });
         }
     }

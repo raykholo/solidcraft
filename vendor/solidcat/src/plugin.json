@@ -1,0 +1,114 @@
+{
+  "id": "cat-chases-mouse",
+  "name": "Cat chases mouse",
+  "version": "0.3.0",
+  "description": "A ginger atlas cat above the grid, animated or still, with day and night themes. It climbs panel and menu edges, rides the pointer, hides in holes of the model and, left alone, visits the view gizmo (or, in SolidCraft 3000, the cat tree in the view navigator).",
+  "capabilities": [
+    "themes@0.1",
+    "shaders@0.3"
+  ],
+  "values": [
+    {
+      "id": "perch-x"
+    },
+    {
+      "id": "perch-y"
+    },
+    {
+      "id": "door-x"
+    },
+    {
+      "id": "door-y"
+    },
+    {
+      "id": "door-faces"
+    },
+    {
+      "id": "hook-x"
+    },
+    {
+      "id": "hook-y"
+    },
+    {
+      "id": "zu"
+    },
+    {
+      "id": "saved-age"
+    },
+    {
+      "id": "refused-age"
+    },
+    {
+      "id": "refused-x"
+    },
+    {
+      "id": "refused-y"
+    },
+    {
+      "id": "orbit-spin"
+    },
+    {
+      "id": "local-hour"
+    },
+    {
+      "id": "behaviours"
+    },
+    {
+      "id": "spare"
+    }
+  ],
+  "themes": [
+    {
+      "id": "day",
+      "source": "day.json"
+    },
+    {
+      "id": "night",
+      "source": "night.json"
+    }
+  ],
+  "shaders": [
+    {
+      "id": "pointer-cat",
+      "name": "Cat chases mouse",
+      "kind": "overlay",
+      "source": "pointer-cat.wgsl",
+      "atlas": "cat-atlas.png",
+      "animated": true,
+      "sprites": 4,
+      "state": {
+        "width": 16,
+        "height": 17
+      },
+      "settings": [
+        {
+          "id": "size",
+          "name": "Size",
+          "min": 0.25,
+          "max": 1.5,
+          "default": 0.66
+        }
+      ],
+      "depth": true,
+      "idle_turn": true
+    },
+    {
+      "id": "cat-still",
+      "name": "Cat chases mouse, still",
+      "kind": "overlay",
+      "source": "cat-still.wgsl",
+      "atlas": "cat-atlas.png",
+      "animated": false,
+      "sprites": 1,
+      "settings": [
+        {
+          "id": "size",
+          "name": "Size",
+          "min": 0.25,
+          "max": 1.5,
+          "default": 0.66
+        }
+      ]
+    }
+  ]
+}

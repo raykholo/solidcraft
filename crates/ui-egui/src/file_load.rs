@@ -3433,6 +3433,9 @@ mod tests {
                 images: Default::default(),
                 swatches: Default::default(),
                 shaders: Vec::new(),
+                overlays: Vec::new(),
+                idle_turn_overlays: Default::default(),
+                depth_overlays: Vec::new(),
                 tints: Vec::new(),
                 panels: Vec::new(),
                 shader_settings: Default::default(),
@@ -3442,6 +3445,7 @@ mod tests {
                 screen: None,
                 screen_shader: None,
                 screen_frames: false,
+                value_entries: Default::default(),
             }];
             h.app.plugin_menu.loaded = true;
             crate::plugin_menu::open_entry(&mut h.app, 0, 0);

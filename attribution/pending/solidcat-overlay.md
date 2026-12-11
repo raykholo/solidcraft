@@ -1,0 +1,1 @@
+| vendor/solidcat | SolidCraft 3000 authors | Original art and code for the built-in cat of SolidCraft 3000 (an atlas overlay with day and night themes): the cat-chases-mouse package, compiled into the `cat` build; see vendor/solidcat/VENDORED.md; no third-party source or artwork | MIT OR Apache-2.0 |

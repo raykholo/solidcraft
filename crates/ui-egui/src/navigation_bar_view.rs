@@ -347,7 +347,10 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
         slot.text = format!("{zoom} %");
         slot.name = format!("{} ({zoom} %)", slot.name);
     }
+    let bar_rect = bar.rect;
     let action = nav_bar::show(ui, &bar, |id| menu(app, id, zoom));
+    // A plugin's view overlay is told of the view toolbar and may draw on its frame.
+    solidcraft_ui_kit::overlay_edges::record(ui.ctx(), ui.layer_id(), bar_rect, solidcraft_ui_kit::overlay_edges::kinds::BAR);
     if let Some(action) = action {
         run(app, ui.ctx(), action);
         // Rows of a menu that stays open show the new state on the next frame, without new input.

@@ -72,6 +72,11 @@ fn removed(theme: &str, plugins: &[crate::plugins::Plugin]) -> bool {
 /// A theme file's text, read whole if it is within its size limit.
 fn read(folder: &str, source: &str) -> Result<String, String> {
     let path = std::path::Path::new(folder).join(source);
+    // A package built into the app holds its theme files in memory.
+    if let Some(built_in) = crate::builtin_plugins::read(&path, solidcraft_engine::plugin::theme::MAX_THEME_BYTES) {
+        let bytes = built_in.map_err(|e| format!("{source}: {e}"))?;
+        return String::from_utf8(bytes).map_err(|e| format!("{source}: {e}"));
+    }
     let meta = std::fs::metadata(&path).map_err(|e| format!("{source}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{source}: not a file"));

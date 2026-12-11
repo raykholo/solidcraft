@@ -1769,6 +1769,21 @@ Preferences > General > Cat switches (also `ui.prefs` keys): `cat_stretch_after_
 (16); under SolidCat all on but `cat_paw_prints`, so 23, and under SolidCraft all off. 15: 0. The
 handles of the five rows are `prefs:<key>`.
 
+Host signals for the overlay cat (`cat_signals.rs`, the `cat` feature; data only, nothing sends
+them yet): sixteen numbers, `cat_signals::current(app)`. Slots 0 to 7 are the cat tree's anchors
+(`cat_tree:anchor:*`: perch x, y, door x, y, door visible, hook x, y, hook visible; -1 when not
+drawn). 8 `saved_age`: seconds since the last successful save, -1 never, at most 60. 9
+`refused_age`: seconds since an error message was shown (a command refused; any error status counts),
+-1 none, at most 60; 10 and 11 `refused_x` and `refused_y`: the centre of that message (the `toast`
+rect) in view points, -1 none or not yet seen. 12 `orbit_spin`: the camera's yaw rate, smoothed over
+0.2 s, -1 turning left to +1 turning right (yaw growing), 0 still; a quarter turn a second is full. 13
+`local_hour`: 0 to 23.99 (the local time; the web app reads the page's zone, a desktop app has no
+local-time source and gives UTC). 14: the bit mask of the cat's behaviours that are on, set by five
+Preferences > General > Cat switches (also `ui.prefs` keys): `cat_stretch_after_saving` (1),
+`cat_react_when_refused` (2), `cat_watch_view_turn` (4), `cat_paw_prints` (8) and `cat_night_naps`
+(16); under SolidCat all on but `cat_paw_prints`, so 23, and under SolidCraft all off. 15: 0. The
+handles of the five rows are `prefs:<key>`.
+
 Hold Shift during an orbit gesture to snap to the nearest standard or diagonal view. This applies to
 right-drag, the Orbit navigation tool, and dragging either view navigator. Under the default preset,
 Shift+middle also orbits with snapping; middle alone pans. The custom navigator's inward-pointing

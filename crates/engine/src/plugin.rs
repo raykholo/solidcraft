@@ -132,6 +132,9 @@ pub struct AppState {
     /// This session runs a plugin dialog's live preview, whose result is thrown away: what
     /// `plugin.preview` answers to the plugin.
     pub preview: bool,
+    /// What the plugins' commands set for their overlay shaders (`sc_value`): view state for this
+    /// session, shared by the copies the session makes, never in a design, undo, or a saved file.
+    pub shader_values: shader::values::ValueStore,
     /// Where `plugin.install` writes and `plugin.list` looks; `None`: the per-user
     /// `plugins` folder ([`crate::recovery::data_dir`]).
     pub plugins_dir: Option<PathBuf>,
@@ -1091,6 +1094,8 @@ pub use messages::PluginFailure;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod values;
+pub use values::{run_value_entry, set_value};
 pub use tools::{explain_importer, explain_named, missing_grant, structured_error as structured_tool_error, tools};
 
 /// The application adapter owns a scratch transaction. Wasmtime sees only PluginHost.
@@ -1549,6 +1554,10 @@ pub fn resolve_call(s: &Session, id: &str, params: &Value) -> Result<Option<Valu
     }
     if !valid_id(entry) {
         return Err(EngineError::UnknownCommand(id.into()));
+    }
+    // A value entry runs no plugin code and needs no approval: the session runs it itself.
+    if values::is_value_entry(s, package, entry) {
+        return Ok(None);
     }
     let approval =
         params.get("approval").and_then(Value::as_str).ok_or_else(|| crate::params::bad(id, "approval from plugin.inspect is required"))?;
