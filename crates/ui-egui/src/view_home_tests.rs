@@ -722,6 +722,47 @@ fn the_intent_is_drawn_on_the_cached_highlight_too() {
     assert_eq!(first.trans.len(), again.trans.len(), "and again from the cache");
 }
 
+/// Sectioned floors and criss-cross layers join the GPU cap pass only while shown.
+#[test]
+fn intent_section_caps_follow_visibility() {
+    let mut h = Harness::new();
+    let face = plate_with_a_bridge(&mut h);
+    h.app.intent_shown.set(true);
+    h.app.session.section =
+        vec![solidcraft_engine::SectionPlane { id: 1, origin: Vec3::new(15.0, 15.0, 4.1), normal: Vec3::new(1.0, 0.0, 0.0) }];
+    for style in ["floor", "criss_cross"] {
+        h.app
+            .run(
+                "intent.set",
+                json!({"kind": "print_bridge", "body": "Plate", "face": face, "state": "on", "value": {"mode": "fdm", "text": style}}),
+            )
+            .unwrap();
+        let mut scene = crate::gpu::GpuScene::default();
+        crate::dialogs_intent::scene(&h.app, &mut scene);
+        assert!(!scene.tris.is_empty(), "{style}: closed triangles for the cap");
+        assert!(!scene.trans.is_empty(), "{style}: surfaces remain translucent");
+        let again = crate::viewport::build_highlight(&h.app);
+        assert!(!again.tris.is_empty());
+        let again = crate::viewport::build_highlight(&h.app);
+        assert!(!again.tris.is_empty(), "cached highlight retains cap geometry");
+        let green = crate::viewport::c4(solidcraft_theme::Tokens::get().intent_floor);
+        for vertex in scene.tris.as_chunks::<{ crate::gpu::TRI_SIZE }>().0 {
+            let index = u32::from_le_bytes(vertex[24..28].try_into().unwrap());
+            assert_eq!(scene.palette.get(crate::gpu::PaletteIndex(index)), Some(green), "cap triangles use the intent token");
+        }
+        h.app.intent_shown.set(false);
+        let mut hidden = crate::gpu::GpuScene::default();
+        crate::dialogs_intent::scene(&h.app, &mut hidden);
+        assert!(hidden.tris.is_empty() && hidden.trans.is_empty());
+        h.app.intent_shown.set(true);
+    }
+    h.app.session.section.clear();
+    let mut uncut = crate::gpu::GpuScene::default();
+    crate::dialogs_intent::scene(&h.app, &mut uncut);
+    assert!(uncut.tris.is_empty());
+    assert!(!uncut.trans.is_empty());
+}
+
 /// Whether the panel layout holds the History timeline open, and how it is asked to be.
 fn timeline_layout_open(app: &crate::SolveApp) -> Option<bool> {
     app.panel_runtime()

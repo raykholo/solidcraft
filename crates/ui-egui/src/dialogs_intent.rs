@@ -173,8 +173,9 @@ pub(crate) fn scene_key(app: &SolveApp) -> usize {
 /// bottom and side faces in the `intent_floor` token and a darker line along its rims in
 /// `intent_floor_edge`. They go in the scene's translucent and line passes, which test depth
 /// against the model: the plate hides the floor where it is in front, and a section clips it as
-/// it clips the rest. The section's cap is the model's own fill and is not extended over the
-/// floor's cut. Not pickable, not snappable: the scene's pick lists never hear of it.
+/// it clips the rest. While sectioning, a cap-only copy of each closed solid joins the
+/// model's GPU crossing/fill/depth passes in the intent colour. Not pickable, not snappable:
+/// the scene's pick lists never hear of it.
 pub(crate) fn scene(app: &SolveApp, sc: &mut crate::gpu::GpuScene) {
     let mode = app.session.doc.fabrication_mode();
     if !shown(app) || mode.is_none() {
@@ -182,6 +183,7 @@ pub(crate) fn scene(app: &SolveApp, sc: &mut crate::gpu::GpuScene) {
     }
     let t = Tokens::get();
     let fill = sc.color(crate::viewport::c4(t.intent_floor));
+    let cap = (!crate::viewport::section_planes(app).is_empty()).then(|| sc.cap_color(crate::viewport::c4(t.intent_floor))).flatten();
     let edge = sc.color(crate::viewport::c4(t.intent_floor_edge));
     let picked = sc.color(crate::viewport::c4(t.accent));
     for item in computed(app).overlays.items.iter().filter(|i| i.active) {
@@ -195,7 +197,11 @@ pub(crate) fn scene(app: &SolveApp, sc: &mut crate::gpu::GpuScene) {
                         let mesh = body.mesh();
                         for corners in mesh.triangle_indices().iter().filter_map(|t| mesh.tri(t)) {
                             for p in corners {
-                                sc.trans_tri([p.x as f32, p.y as f32, p.z as f32], [0.0; 3], fill);
+                                let position = [p.x as f32, p.y as f32, p.z as f32];
+                                sc.trans_tri(position, [0.0; 3], fill);
+                                if let Some(cap) = cap {
+                                    sc.tri(position, [0.0; 3], cap);
+                                }
                             }
                         }
                     }
