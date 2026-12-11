@@ -234,3 +234,10 @@ fn pet_and_feed_say_so_when_no_cat_is_running() {
     assert!(h.app.messages.iter().any(|m| m.text == waiting), "an on cat that is not drawing says so");
     assert!(h.app.cat_overlay.action < 0, "the treat is still queued for when it starts");
 }
+
+#[test]
+fn the_built_in_cat_package_passes_the_plugin_checks() {
+    let _h = harness();
+    let manifest = crate::builtin_plugins::manifest(ID);
+    assert!(manifest.is_ok(), "the built-in cat's manifest: {:?}", manifest.err());
+}
