@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 
 use solidcore::eval::plan::EvalSurface;
 use solidcore_ops::boolean::boolean;
-use solidcore_ops::{BooleanOp, make_box, make_cylinder, make_sphere, make_torus};
-use solidcore_record::Vec3 as P;
+use solidcore_ops::{make_box, make_cylinder, make_sphere, make_torus, BooleanOp};
 use solidcore_record::brep;
+use solidcore_record::Vec3 as P;
 
 use crate::{Mesh, MeshSpec, PlanStats, PlanarFaces, TessError, TessPlan, WeldedMesh};
 
@@ -16,7 +16,10 @@ use solidcore::Vec3;
 
 use crate::vec::VecExt as _;
 
-use super::{Lenient, Planar, Planned, PoleCap, Purpose, Shape, Sides, SplitSide, cap_fan, cap_ring, edges, on_edges, plan_face, poles, ring_off_boundary, seam, size, uv};
+use super::{
+    cap_fan, cap_ring, edges, on_edges, plan_face, poles, ring_off_boundary, seam, size, uv,
+    Lenient, Planar, Planned, PoleCap, Purpose, Shape, Sides, SplitSide,
+};
 use solidcore::math::det;
 
 fn record(body: &solidcore_ops::Body) -> brep::Brep {
@@ -29,8 +32,13 @@ fn record(body: &solidcore_ops::Body) -> brep::Brep {
 fn sunk_ball() -> (brep::Brep, f64) {
     let plate = make_box([-30.0, -30.0, -10.0], [60.0, 60.0, 10.0]).expect("plate");
     let ball = make_sphere([0.0, 0.0, 19.9], 20.0).expect("ball");
-    let joined = boolean(plate, ball, BooleanOp::Union).expect("join").expect("a body");
-    (record(&joined), (2.0 * det::powi(60f64, 2) + det::powi(49.9f64, 2)).sqrt())
+    let joined = boolean(plate, ball, BooleanOp::Union)
+        .expect("join")
+        .expect("a body");
+    (
+        record(&joined),
+        (2.0 * det::powi(60f64, 2) + det::powi(49.9f64, 2)).sqrt(),
+    )
 }
 
 fn sub(a: P, b: P) -> [f64; 3] {
@@ -40,7 +48,11 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn length(a: [f64; 3]) -> f64 {
     dot(a, a).sqrt()
@@ -62,8 +74,19 @@ fn corners(m: &Mesh, t: &[u32; 3]) -> [P; 3] {
 
 /// The smallest angle of face `face`'s triangles (degrees), and how many it has.
 fn worst_of(m: &Mesh, face: u32) -> (f64, usize) {
-    let tris: Vec<&[u32; 3]> = m.triangles.iter().zip(&m.tri_face).filter(|(_, f)| **f == face).map(|(t, _)| t).collect();
-    (tris.iter().map(|t| smallest_angle(corners(m, t))).fold(180.0, f64::min), tris.len())
+    let tris: Vec<&[u32; 3]> = m
+        .triangles
+        .iter()
+        .zip(&m.tri_face)
+        .filter(|(_, f)| **f == face)
+        .map(|(t, _)| t)
+        .collect();
+    (
+        tris.iter()
+            .map(|t| smallest_angle(corners(m, t)))
+            .fold(180.0, f64::min),
+        tris.len(),
+    )
 }
 
 /// The smallest angle of any triangle (degrees), its face and its corners.
@@ -72,19 +95,33 @@ fn worst_anywhere(m: &Mesh) -> (f64, u32, [P; 3]) {
         .iter()
         .zip(&m.tri_face)
         .map(|(t, f)| (smallest_angle(corners(m, t)), *f, corners(m, t)))
-        .fold((180.0, u32::MAX, [P::ZERO; 3]), |w, x| if x.0 < w.0 { x } else { w })
+        .fold((180.0, u32::MAX, [P::ZERO; 3]), |w, x| {
+            if x.0 < w.0 {
+                x
+            } else {
+                w
+            }
+        })
 }
 
 /// A body on the mesh path at a side of 2 mm and a chord of 0.01 mm: every triangle keeps 20
 /// degrees in 3D, nothing folds and it is closed.
 fn shaped_in_3d(b: &brep::Brep, size: f64, what: &str) -> PlanStats {
-    let spec = MeshSpec { chord: 0.01, size: Some(2.0), min_angle: 25.0 };
+    let spec = MeshSpec {
+        chord: 0.01,
+        size: Some(2.0),
+        min_angle: 25.0,
+    };
     let (plan, stats) = meshed(b, &spec, size, None);
     let (m, refused) = plan.evaluate();
     assert!(refused.is_empty(), "{what}: {refused:?}");
     let (worst, face, at) = worst_anywhere(&m);
     eprintln!("{what} on the mesh path: smallest angle {worst} degrees (face {face}, corners {at:?}) over {} triangles", m.triangles.len());
-    assert!(worst >= 20.0, "{what}: smallest angle {worst} degrees, on face {face}, corners {at:?}; unshaped: {:?}", stats.unshaped);
+    assert!(
+        worst >= 20.0,
+        "{what}: smallest angle {worst} degrees, on face {face}, corners {at:?}; unshaped: {:?}",
+        stats.unshaped
+    );
     assert_nothing_folds(&m, what);
     let (w, refused) = plan.welded().unwrap();
     assert!(refused.is_empty(), "{what}: {refused:?}");
@@ -109,7 +146,11 @@ fn a_sphere_on_the_mesh_path_keeps_its_angle_at_its_poles() {
 #[test]
 fn a_torus_on_the_mesh_path_keeps_its_angle() {
     let b = record(&make_torus([0.0; 3], 20.0, 5.0).expect("torus"));
-    let _ = shaped_in_3d(&b, (det::powi(50f64, 2) * 2.0 + det::powi(10f64, 2)).sqrt(), "torus");
+    let _ = shaped_in_3d(
+        &b,
+        (det::powi(50f64, 2) * 2.0 + det::powi(10f64, 2)).sqrt(),
+        "torus",
+    );
 }
 
 /// A box with its top edges rounded: the fillets are strips a few sides wide, curved across
@@ -117,7 +158,11 @@ fn a_torus_on_the_mesh_path_keeps_its_angle() {
 #[test]
 fn rounded_edges_on_the_mesh_path_keep_their_angle() {
     let name = "box_with_filleted_top";
-    let _ = shaped_in_3d(&crate::fixtures::fixture(name), crate::fixtures::size_of(name), name);
+    let _ = shaped_in_3d(
+        &crate::fixtures::fixture(name),
+        crate::fixtures::size_of(name),
+        name,
+    );
 }
 
 /// Shaping at the edge budget can keep a complete mesh with poor angles.
@@ -126,15 +171,25 @@ fn rounded_edges_on_the_mesh_path_keep_their_angle() {
 #[test]
 fn an_edge_at_the_node_budget_keeps_its_existing_boundary() {
     let b = record(&make_box([0.0; 3], [10.0; 3]).expect("box"));
-    let edge = b.edges.iter().position(|e| matches!(e.curve, brep::Curve::Line { .. })).unwrap();
-    let mut nodes = edges::sample_edge(&b, edge, &size::Rules::new(0.01, 20.0, None), 100.0).unwrap();
+    let edge = b
+        .edges
+        .iter()
+        .position(|e| matches!(e.curve, brep::Curve::Line { .. }))
+        .unwrap();
+    let mut nodes =
+        edges::sample_edge(&b, edge, &size::Rules::new(0.01, 20.0, None), 100.0).unwrap();
     let [lo, hi] = b.edges[edge].interval;
-    let ts: Vec<_> = (1..edges::MAX_EDGE_NODES).map(|i| lo + (hi - lo) * i as f64 / edges::MAX_EDGE_NODES as f64).collect();
+    let ts: Vec<_> = (1..edges::MAX_EDGE_NODES)
+        .map(|i| lo + (hi - lo) * i as f64 / edges::MAX_EDGE_NODES as f64)
+        .collect();
     let (last, fill) = ts.split_last().unwrap();
     assert!(edges::insert_at(&b, edge, &mut nodes, fill).unwrap());
     let before = nodes.params.clone();
     assert_eq!(before.len(), edges::MAX_EDGE_NODES);
-    assert!(edges::insert_at(&b, edge, &mut nodes, fill).unwrap(), "existing parameters cost no nodes");
+    assert!(
+        edges::insert_at(&b, edge, &mut nodes, fill).unwrap(),
+        "existing parameters cost no nodes"
+    );
     assert!(!edges::insert_at(&b, edge, &mut nodes, &[*last]).unwrap());
     assert_eq!(nodes.params, before);
     assert!(edges::insert_crossings(&b, edge, &mut nodes, &[*last]).is_err());
@@ -148,19 +203,46 @@ fn an_edge_at_the_node_budget_keeps_its_existing_boundary() {
 fn two_faces_splitting_one_side_put_one_node_on_its_edge() {
     let b = record(&make_box([0.0; 3], [20.0, 10.0, 5.0]).expect("box"));
     let rules = size::Rules::new(0.01, 22.9, None);
-    let mut nodes: Vec<edges::Nodes> = (0..b.edges.len()).map(|e| edges::sample_edge(&b, e, &rules, 100.0).expect("nodes")).collect();
-    let ei = (0..b.edges.len()).find(|&e| matches!(b.edges[e].curve, brep::Curve::Line { .. })).expect("a line");
+    let mut nodes: Vec<edges::Nodes> = (0..b.edges.len())
+        .map(|e| edges::sample_edge(&b, e, &rules, 100.0).expect("nodes"))
+        .collect();
+    let ei = (0..b.edges.len())
+        .find(|&e| matches!(b.edges[e].curve, brep::Curve::Line { .. }))
+        .expect("a line");
     assert_eq!(nodes[ei].points.len(), 2, "one segment");
     let (p0, p1) = (nodes[ei].points[0], nodes[ei].points[1]);
     let faces: Vec<usize> = b.edges[ei].uses.iter().map(|u| u.face as usize).collect();
-    let [f, g] = faces.as_slice() else { panic!("two faces: {faces:?}") };
-    let mut ts = on_edges(&b.faces[*f], &nodes, &[SplitSide { from: p0, to: p1, at: vec![0.5] }]);
-    ts.extend(on_edges(&b.faces[*g], &nodes, &[SplitSide { from: p1, to: p0, at: vec![0.5 + 1e-13] }]));
+    let [f, g] = faces.as_slice() else {
+        panic!("two faces: {faces:?}")
+    };
+    let mut ts = on_edges(
+        &b.faces[*f],
+        &nodes,
+        &[SplitSide {
+            from: p0,
+            to: p1,
+            at: vec![0.5],
+        }],
+    );
+    ts.extend(on_edges(
+        &b.faces[*g],
+        &nodes,
+        &[SplitSide {
+            from: p1,
+            to: p0,
+            at: vec![0.5 + 1e-13],
+        }],
+    ));
     assert!(ts.len() == 2 && ts.iter().all(|(e, _)| *e == ei), "{ts:?}");
     let params: Vec<f64> = ts.iter().map(|(_, t)| *t).collect();
     assert!(params[0] != params[1], "apart by rounding: {params:?}");
     edges::insert_at(&b, ei, &mut nodes[ei], &params).expect("inserted");
-    assert_eq!(nodes[ei].points.len(), 3, "one node: {:?}", nodes[ei].params);
+    assert_eq!(
+        nodes[ei].points.len(),
+        3,
+        "one node: {:?}",
+        nodes[ei].params
+    );
 }
 
 /// The kernel rig's `surfaces/cov-ruled-cylinder-rim-tangent-to-the-top-is-a-flat-ring`, its
@@ -197,11 +279,16 @@ fn a_ring_bounded_by_a_slit_loop_follows_its_boundary_on_the_mesh_path() {
         let c = solidcore::eval::CurveEval::new(&curve).expect("evaluates");
         let [t0, t1] = e.interval;
         for i in 1..4 {
-            let p = c.point(t0 + (t1 - t0) * f64::from(i) / 4.0).expect("on the curve");
+            let p = c
+                .point(t0 + (t1 - t0) * f64::from(i) / 4.0)
+                .expect("on the curve");
             add([p.x, p.y, p.z]);
         }
     }
-    let size = length(sub(P::new(hi[0], hi[1], hi[2]), P::new(lo[0], lo[1], lo[2])));
+    let size = length(sub(
+        P::new(hi[0], hi[1], hi[2]),
+        P::new(lo[0], lo[1], lo[2]),
+    ));
     let chord = crate::MeshTolerance::export_of(size).chord;
     let (plan, _) = meshed(&b, &MeshSpec::chord(chord), size, None);
     let (m, refused) = plan.evaluate();
@@ -219,15 +306,26 @@ fn a_ring_bounded_by_a_slit_loop_follows_its_boundary_on_the_mesh_path() {
         }
     }
     let radius = |i: u32| length(sub(m.positions[i as usize], centre));
-    let circle = |i: u32| [10.0, 15.0].into_iter().find(|r| (radius(i) - r).abs() <= 1e-9 * 15.0);
+    let circle = |i: u32| {
+        [10.0, 15.0]
+            .into_iter()
+            .find(|r| (radius(i) - r).abs() <= 1e-9 * 15.0)
+    };
     // The slit: the line from the inner circle's vertex out to the outer one's.
-    let point = |v: usize| P::new(b.vertices[v].point[0], b.vertices[v].point[1], b.vertices[v].point[2]);
+    let point = |v: usize| {
+        P::new(
+            b.vertices[v].point[0],
+            b.vertices[v].point[1],
+            b.vertices[v].point[2],
+        )
+    };
     let (s0, s1) = (point(0), point(1));
     let along = sub(s1, s0);
     let on_slit = |i: u32| {
         let d = sub(m.positions[i as usize], s0);
         let f = dot(d, along) / dot(along, along);
-        (-1e-12..=1.0 + 1e-12).contains(&f) && length(cross(d, along)) / length(along) <= 1e-9 * 15.0
+        (-1e-12..=1.0 + 1e-12).contains(&f)
+            && length(cross(d, along)) / length(along) <= 1e-9 * 15.0
     };
     // The area the boundary's polygons bound, exactly: the annulus, less the segment each chord of
     // the outer circle cuts off it, plus the segment each chord of the inner circle cuts off the
@@ -250,12 +348,22 @@ fn a_ring_bounded_by_a_slit_loop_follows_its_boundary_on_the_mesh_path() {
             match (circle(i), circle(j)) {
                 (Some(r), Some(q)) if r == q && r > 12.5 => bounded -= segment(r, c),
                 (Some(r), Some(q)) if r == q => bounded += segment(r, c),
-                _ => panic!("side {i}-{j} is open off the circles: radii {} and {}", radius(i), radius(j)),
+                _ => panic!(
+                    "side {i}-{j} is open off the circles: radii {} and {}",
+                    radius(i),
+                    radius(j)
+                ),
             }
         }
     }
-    assert!((slit - along.iter().map(|x| x * x).sum::<f64>().sqrt()).abs() <= 1e-9 * 15.0, "the slit's sides add up to {slit}");
-    assert!((area - bounded).abs() <= 1e-9 * annulus, "area {area}, the boundary's polygons bound {bounded}");
+    assert!(
+        (slit - along.iter().map(|x| x * x).sum::<f64>().sqrt()).abs() <= 1e-9 * 15.0,
+        "the slit's sides add up to {slit}"
+    );
+    assert!(
+        (area - bounded).abs() <= 1e-9 * annulus,
+        "area {area}, the boundary's polygons bound {bounded}"
+    );
 }
 
 /// Every triangle's facet normal on the side of its corners' surface normals (nothing folded
@@ -264,8 +372,14 @@ fn assert_nothing_folds(m: &Mesh, what: &str) {
     for (t, f) in m.triangles.iter().zip(&m.tri_face) {
         let [a, b, c] = corners(m, t);
         let facet = cross(sub(b, a), sub(c, a));
-        let n = t.iter().map(|&i| m.normals[i as usize]).fold([0.0; 3], |s, n| [s[0] + n.x, s[1] + n.y, s[2] + n.z]);
-        assert!(dot(facet, n) > 0.0, "{what}: triangle {t:?} of face {f} folds over: facet {facet:?}, surface {n:?}");
+        let n = t
+            .iter()
+            .map(|&i| m.normals[i as usize])
+            .fold([0.0; 3], |s, n| [s[0] + n.x, s[1] + n.y, s[2] + n.z]);
+        assert!(
+            dot(facet, n) > 0.0,
+            "{what}: triangle {t:?} of face {f} folds over: facet {facet:?}, surface {n:?}"
+        );
     }
 }
 
@@ -275,7 +389,10 @@ fn assert_closed(w: &WeldedMesh, what: &str) {
     // Per side (its vertices in order): its uses, and the uses one way less the other.
     let mut sides: BTreeMap<(u32, u32), (u32, i32)> = BTreeMap::new();
     for t in &w.triangles {
-        assert!(t[0] != t[1] && t[1] != t[2] && t[2] != t[0], "{what}: triangle {t:?} has two corners on one vertex");
+        assert!(
+            t[0] != t[1] && t[1] != t[2] && t[2] != t[0],
+            "{what}: triangle {t:?} has two corners on one vertex"
+        );
         for k in 0..3 {
             let (a, b) = (t[k], t[(k + 1) % 3]);
             let s = sides.entry((a.min(b), a.max(b))).or_default();
@@ -283,11 +400,25 @@ fn assert_closed(w: &WeldedMesh, what: &str) {
             s.1 += if a < b { 1 } else { -1 };
         }
     }
-    let open: Vec<_> = sides.iter().filter(|(_, (uses, net))| *uses != 2 || *net != 0).collect();
-    assert!(open.is_empty(), "{what}: {} of {} sides are not shared by two triangles run opposite ways: {:?}", open.len(), sides.len(), &open[..open.len().min(8)]);
+    let open: Vec<_> = sides
+        .iter()
+        .filter(|(_, (uses, net))| *uses != 2 || *net != 0)
+        .collect();
+    assert!(
+        open.is_empty(),
+        "{what}: {} of {} sides are not shared by two triangles run opposite ways: {:?}",
+        open.len(),
+        sides.len(),
+        &open[..open.len().min(8)]
+    );
 }
 
-fn meshed(b: &brep::Brep, spec: &MeshSpec, size: f64, size_at: Option<&(dyn Fn(P) -> f64 + Sync)>) -> (TessPlan, PlanStats) {
+fn meshed(
+    b: &brep::Brep,
+    spec: &MeshSpec,
+    size: f64,
+    size_at: Option<&(dyn Fn(P) -> f64 + Sync)>,
+) -> (TessPlan, PlanStats) {
     match crate::mesh(b, spec, size, size_at) {
         Ok(done) => done,
         Err(e) => panic!("{e}"),
@@ -313,21 +444,40 @@ fn a_plate_a_ball_sinks_into_has_no_needles_on_the_mesh_path() {
         .triangles
         .iter()
         .zip(&m.tri_face)
-        .filter(|(t, _)| corners(&m, t).iter().all(|p| p.z.abs() < 1e-9) && corners(&m, t).iter().any(|p| p.x.abs() > 29.9))
+        .filter(|(t, _)| {
+            corners(&m, t).iter().all(|p| p.z.abs() < 1e-9)
+                && corners(&m, t).iter().any(|p| p.x.abs() > 29.9)
+        })
         .map(|(_, f)| *f)
         .collect();
     top.sort_unstable();
     top.dedup();
-    let [top] = top.as_slice() else { panic!("one top face: {top:?}") };
+    let [top] = top.as_slice() else {
+        panic!("one top face: {top:?}")
+    };
     let (worst, count) = worst_of(&m, *top);
-    assert!(worst >= 20.0, "the top face's smallest angle is {worst} degrees over {count} triangles; unshaped: {:?}", stats.unshaped);
+    assert!(
+        worst >= 20.0,
+        "the top face's smallest angle is {worst} degrees over {count} triangles; unshaped: {:?}",
+        stats.unshaped
+    );
     // The ball's face too, its pole included (FieldCraft's trial at e728f90e: 1.95 degrees at
     // the pole, shaped in (u, v) scaled by the mean speeds).
     let (worst, face, at) = worst_anywhere(&m);
-    assert!(worst >= 20.0, "smallest angle {worst} degrees, on face {face}, corners {at:?}; unshaped: {:?}", stats.unshaped);
+    assert!(
+        worst >= 20.0,
+        "smallest angle {worst} degrees, on face {face}, corners {at:?}; unshaped: {:?}",
+        stats.unshaped
+    );
     // The ball's pole is its cap's fan: the ball's face is not left short.
-    let ball: Vec<usize> = (0..plan.surfaces.len()).filter(|&f| !matches!(plan.surfaces[f], EvalSurface::Plane { .. })).collect();
-    assert!(stats.unshaped.iter().all(|u| !ball.contains(&u.face)), "the ball's faces {ball:?}; unshaped: {:?}", stats.unshaped);
+    let ball: Vec<usize> = (0..plan.surfaces.len())
+        .filter(|&f| !matches!(plan.surfaces[f], EvalSurface::Plane { .. }))
+        .collect();
+    assert!(
+        stats.unshaped.iter().all(|u| !ball.contains(&u.face)),
+        "the ball's faces {ball:?}; unshaped: {:?}",
+        stats.unshaped
+    );
     assert_nothing_folds(&m, "sunk ball");
     let (w, refused) = plan.welded().unwrap();
     assert!(refused.is_empty(), "{refused:?}");
@@ -364,11 +514,16 @@ fn chords_moved_by_the_shaping_rounds_are_untangled_on_the_mesh_path() {
         let c = solidcore::eval::CurveEval::new(&curve).expect("evaluates");
         let [t0, t1] = e.interval;
         for i in 1..4 {
-            let p = c.point(t0 + (t1 - t0) * f64::from(i) / 4.0).expect("on the curve");
+            let p = c
+                .point(t0 + (t1 - t0) * f64::from(i) / 4.0)
+                .expect("on the curve");
             add([p.x, p.y, p.z]);
         }
     }
-    let size = length(sub(P::new(hi[0], hi[1], hi[2]), P::new(lo[0], lo[1], lo[2])));
+    let size = length(sub(
+        P::new(hi[0], hi[1], hi[2]),
+        P::new(lo[0], lo[1], lo[2]),
+    ));
     let spec = MeshSpec::chord(crate::MeshTolerance::export_of(size).chord);
     let (plan, _) = meshed(&b, &spec, size, None);
     let (m, refused) = plan.evaluate();
@@ -387,16 +542,27 @@ fn chords_moved_by_the_shaping_rounds_are_untangled_on_the_mesh_path() {
 fn a_box_on_the_mesh_path_keeps_its_angle_and_its_side() {
     let b = record(&make_box([0.0; 3], [20.0, 10.0, 5.0]).expect("box"));
     let size = (det::powi(20f64, 2) + det::powi(10f64, 2) + det::powi(5f64, 2)).sqrt();
-    let spec = MeshSpec { chord: 0.01, size: Some(2.0), min_angle: 25.0 };
+    let spec = MeshSpec {
+        chord: 0.01,
+        size: Some(2.0),
+        min_angle: 25.0,
+    };
     let (plan, stats) = meshed(&b, &spec, size, None);
-    assert!(stats.over_tolerance.is_empty(), "{:?}", stats.over_tolerance);
+    assert!(
+        stats.over_tolerance.is_empty(),
+        "{:?}",
+        stats.over_tolerance
+    );
     assert_eq!((stats.planar, stats.structured, stats.delaunay), (6, 0, 0));
     let (m, refused) = plan.evaluate();
     assert!(refused.is_empty(), "{refused:?}");
     for t in &m.triangles {
         let c = corners(&m, t);
         let worst = smallest_angle(c);
-        assert!(worst >= 25.0 - 1e-9, "triangle {c:?}: smallest angle {worst}");
+        assert!(
+            worst >= 25.0 - 1e-9,
+            "triangle {c:?}: smallest angle {worst}"
+        );
         for k in 0..3 {
             let side = length(sub(c[k], c[(k + 1) % 3]));
             assert!(side <= 1.5 * 2.0 + 1e-9, "triangle {c:?}: a side of {side}");
@@ -436,11 +602,16 @@ fn a_sliver_narrower_than_its_pole_reach_meshes_on_the_mesh_path() {
         let c = solidcore::eval::CurveEval::new(&curve).expect("evaluates");
         let [t0, t1] = e.interval;
         for i in 1..4 {
-            let p = c.point(t0 + (t1 - t0) * f64::from(i) / 4.0).expect("on the curve");
+            let p = c
+                .point(t0 + (t1 - t0) * f64::from(i) / 4.0)
+                .expect("on the curve");
             add([p.x, p.y, p.z]);
         }
     }
-    let size = length(sub(P::new(hi[0], hi[1], hi[2]), P::new(lo[0], lo[1], lo[2])));
+    let size = length(sub(
+        P::new(hi[0], hi[1], hi[2]),
+        P::new(lo[0], lo[1], lo[2]),
+    ));
     let spec = MeshSpec::chord(crate::MeshTolerance::export_of(size).chord);
     let (plan, _) = meshed(&b, &spec, size, None);
     let (m, refused) = plan.evaluate();
@@ -476,15 +647,29 @@ fn a_small_cylinder_mesh_stays_closed_at_a_coarse_chord() {
 fn a_cylinder_wall_on_the_mesh_path_is_shaped() {
     let b = record(&make_cylinder([0.0; 3], 10.0, 20.0).expect("cylinder"));
     let size = (det::powi(20f64, 2) * 2.0 + det::powi(20f64, 2)).sqrt();
-    let spec = MeshSpec { chord: 0.01, size: Some(2.0), min_angle: 25.0 };
+    let spec = MeshSpec {
+        chord: 0.01,
+        size: Some(2.0),
+        min_angle: 25.0,
+    };
     let (plan, stats) = meshed(&b, &spec, size, None);
     let (m, refused) = plan.evaluate();
     assert!(refused.is_empty(), "{refused:?}");
-    let wall: Vec<u32> = (0..b.faces.len() as u32).filter(|&f| !matches!(plan.surfaces[f as usize], EvalSurface::Plane { .. })).collect();
-    let [wall] = wall.as_slice() else { panic!("one curved face: {wall:?}") };
+    let wall: Vec<u32> = (0..b.faces.len() as u32)
+        .filter(|&f| !matches!(plan.surfaces[f as usize], EvalSurface::Plane { .. }))
+        .collect();
+    let [wall] = wall.as_slice() else {
+        panic!("one curved face: {wall:?}")
+    };
     let (worst, count) = worst_of(&m, *wall);
-    eprintln!("cylinder wall on the mesh path: smallest angle {worst} degrees over {count} triangles");
-    assert!(worst >= 20.0, "the wall's smallest angle is {worst} degrees over {count} triangles; unshaped: {:?}", stats.unshaped);
+    eprintln!(
+        "cylinder wall on the mesh path: smallest angle {worst} degrees over {count} triangles"
+    );
+    assert!(
+        worst >= 20.0,
+        "the wall's smallest angle is {worst} degrees over {count} triangles; unshaped: {:?}",
+        stats.unshaped
+    );
     assert_nothing_folds(&m, "cylinder");
     let (w, _) = plan.welded().unwrap();
     assert_closed(&w, "cylinder");
@@ -499,22 +684,36 @@ fn a_short_cylinder_keeps_both_rims_when_its_vertices_have_a_larger_tolerance() 
     for vertex in &mut body.vertices {
         vertex.tolerance = 0.0018;
     }
-    let wall = body.faces.iter().position(|f| matches!(f.surface, brep::Surface::Cylinder { .. })).expect("cylinder wall");
+    let wall = body
+        .faces
+        .iter()
+        .position(|f| matches!(f.surface, brep::Surface::Cylinder { .. }))
+        .expect("cylinder wall");
     let middle = body.faces[wall].domain.map(|[lo, hi]| lo.midpoint(hi));
-    let prepared = super::prepare(&body, 0.01, None, Purpose::Display, &[]).expect("cylinder boundaries");
+    let prepared =
+        super::prepare(&body, 0.01, None, Purpose::Display, &[]).expect("cylinder boundaries");
     // The cylinder's NURBS runs from one rim to the other along v, even within the boundary's pole tolerance.
-    assert!(!prepared.evals[wall].pole(middle, 1, prepared.boundaries[wall].reach), "the axial generator has two distinct ends");
+    assert!(
+        !prepared.evals[wall].pole(middle, 1, prepared.boundaries[wall].reach),
+        "the axial generator has two distinct ends"
+    );
     let (plan, _) = meshed(&body, &MeshSpec::chord(0.01), 2.0, None);
     let (mesh, refused) = plan.welded().expect("welded cylinder");
     assert!(refused.is_empty(), "{refused:?}");
-    assert!(!mesh.triangles.is_empty(), "a solid cylinder needs triangles");
+    assert!(
+        !mesh.triangles.is_empty(),
+        "a solid cylinder needs triangles"
+    );
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     for &i in mesh.triangles.iter().flatten() {
         let z = mesh.positions[i as usize].z;
         lo = lo.min(z);
         hi = hi.max(z);
     }
-    assert!(lo.abs() < height * 1e-9 && (hi - height).abs() < height * 1e-9, "triangle heights {lo}..{hi}, expected 0..{height}");
+    assert!(
+        lo.abs() < height * 1e-9 && (hi - height).abs() < height * 1e-9,
+        "triangle heights {lo}..{hi}, expected 0..{height}"
+    );
     assert_closed(&mesh, "short cylinder");
 }
 
@@ -550,11 +749,16 @@ fn a_sliver_narrower_than_the_chord_is_not_split_without_end_on_the_mesh_path() 
         let c = solidcore::eval::CurveEval::new(&curve).expect("evaluates");
         let [t0, t1] = e.interval;
         for i in 1..4 {
-            let p = c.point(t0 + (t1 - t0) * f64::from(i) / 4.0).expect("on the curve");
+            let p = c
+                .point(t0 + (t1 - t0) * f64::from(i) / 4.0)
+                .expect("on the curve");
             add([p.x, p.y, p.z]);
         }
     }
-    let size = length(sub(P::new(hi[0], hi[1], hi[2]), P::new(lo[0], lo[1], lo[2])));
+    let size = length(sub(
+        P::new(hi[0], hi[1], hi[2]),
+        P::new(lo[0], lo[1], lo[2]),
+    ));
     let spec = MeshSpec::chord(crate::MeshTolerance::export_of(size).chord);
     let (plan, stats) = meshed(&b, &spec, size, None);
     let (m, refused) = plan.evaluate();
@@ -576,7 +780,10 @@ fn a_sliver_narrower_than_the_chord_is_not_split_without_end_on_the_mesh_path() 
         assert!(corner || u.smallest_angle > 25.05, "{u:?}");
     }
     let most = plan.edges.iter().map(Vec::len).max().unwrap_or(0);
-    assert!(most < edges::MAX_EDGE_NODES / 10, "an edge has {most} nodes");
+    assert!(
+        most < edges::MAX_EDGE_NODES / 10,
+        "an edge has {most} nodes"
+    );
 }
 
 /// A face its edges stand off by more than the chord but within their tolerance, as a STEP
@@ -602,14 +809,28 @@ fn edges_off_their_face_within_tolerance_are_not_split_without_end_on_the_mesh_p
         .faces
         .iter()
         .position(|f| match f.surface {
-            brep::Surface::Plane { origin, u_axis, v_axis } => (origin[2] - 5.0).abs() < 1e-9 && u_axis[2] == 0.0 && v_axis[2] == 0.0,
-            brep::Surface::PlaneThrough { origin, u_point, v_point } => [origin, u_point, v_point].iter().all(|p| (p[2] - 5.0).abs() < 1e-9),
+            brep::Surface::Plane {
+                origin,
+                u_axis,
+                v_axis,
+            } => (origin[2] - 5.0).abs() < 1e-9 && u_axis[2] == 0.0 && v_axis[2] == 0.0,
+            brep::Surface::PlaneThrough {
+                origin,
+                u_point,
+                v_point,
+            } => [origin, u_point, v_point]
+                .iter()
+                .all(|p| (p[2] - 5.0).abs() < 1e-9),
             _ => false,
         })
         .expect("the top face");
     match &mut lifted.faces[top].surface {
         brep::Surface::Plane { origin, .. } => origin[2] += gap,
-        brep::Surface::PlaneThrough { origin, u_point, v_point } => {
+        brep::Surface::PlaneThrough {
+            origin,
+            u_point,
+            v_point,
+        } => {
             for p in [origin, u_point, v_point] {
                 p[2] += gap;
             }
@@ -619,12 +840,20 @@ fn edges_off_their_face_within_tolerance_are_not_split_without_end_on_the_mesh_p
     let size = (det::powi(20f64, 2) + det::powi(10f64, 2) + det::powi(5f64, 2)).sqrt();
     // Under a tenth of the gap, so the edges' tolerance is what lets them stand off the face
     // (the boundary takes ten chords on top of it).
-    let spec = MeshSpec { chord: 0.0015, size: Some(2.0), min_angle: 25.0 };
+    let spec = MeshSpec {
+        chord: 0.0015,
+        size: Some(2.0),
+        min_angle: 25.0,
+    };
     let (flat_plan, _) = meshed(&flat, &spec, size, None);
     let (plan, stats) = meshed(&lifted, &spec, size, None);
     assert!(stats.edges_capped.is_empty(), "{:?}", stats.edges_capped);
     let nodes = |p: &TessPlan| p.edges.iter().map(Vec::len).collect::<Vec<_>>();
-    assert_eq!(nodes(&plan), nodes(&flat_plan), "nodes per edge, lifted top vs flat");
+    assert_eq!(
+        nodes(&plan),
+        nodes(&flat_plan),
+        "nodes per edge, lifted top vs flat"
+    );
     let (w, refused) = plan.welded().unwrap();
     assert!(refused.is_empty(), "{refused:?}");
     assert_closed(&w, "box with a lifted top");
@@ -637,13 +866,21 @@ fn edges_off_their_face_within_tolerance_are_not_split_without_end_on_the_mesh_p
 fn a_size_function_gives_shorter_sides_where_it_asks() {
     let b = record(&make_box([0.0; 3], [20.0, 10.0, 5.0]).expect("box"));
     let size = (det::powi(20f64, 2) + det::powi(10f64, 2) + det::powi(5f64, 2)).sqrt();
-    let spec = MeshSpec { chord: 0.01, size: Some(2.0), min_angle: 25.0 };
+    let spec = MeshSpec {
+        chord: 0.01,
+        size: Some(2.0),
+        min_angle: 25.0,
+    };
     let centre = P::new(10.0, 5.0, 5.0);
     let near = |p: P, r: f64| length(sub(p, centre)) < r;
     let half = move |p: P| if near(p, 3.0) { 1.0 } else { f64::INFINITY };
     let (plain, _) = meshed(&b, &spec, size, None);
     let (sized_plan, stats) = meshed(&b, &spec, size, Some(&half));
-    assert!(stats.over_tolerance.is_empty(), "{:?}", stats.over_tolerance);
+    assert!(
+        stats.over_tolerance.is_empty(),
+        "{:?}",
+        stats.over_tolerance
+    );
     let (plain, sized) = (plain.evaluate().0, sized_plan.evaluate().0);
     let inside = |m: &Mesh| {
         m.triangles
@@ -655,14 +892,21 @@ fn a_size_function_gives_shorter_sides_where_it_asks() {
             .count()
     };
     let (before, after) = (inside(&plain), inside(&sized));
-    assert!(after > before, "triangles inside the ball: {after} with the function, {before} without");
+    assert!(
+        after > before,
+        "triangles inside the ball: {after} with the function, {before} without"
+    );
     for t in &sized.triangles {
         let c = corners(&sized, t);
         for k in 0..3 {
             let (a, d) = (c[k], c[(k + 1) % 3]);
             let side = length(sub(a, d));
             if near((a + d) * 0.5, 2.5) {
-                assert!(side <= 1.5 * 1.0 + 1e-9, "a side of {side} at {:?}, inside the ball", (a + d) * 0.5);
+                assert!(
+                    side <= 1.5 * 1.0 + 1e-9,
+                    "a side of {side} at {:?}, inside the ball",
+                    (a + d) * 0.5
+                );
             }
         }
     }
@@ -678,13 +922,23 @@ fn the_mesh_path_gives_one_plan_on_any_number_of_threads() {
     let mut plate = make_box([0.0; 3], [40.0, 40.0, 10.0]).expect("plate");
     for (x, y) in [(10.0, 10.0), (30.0, 10.0), (10.0, 30.0), (30.0, 30.0)] {
         let hole = make_cylinder([x, y, -1.0], 3.0, 12.0).expect("hole");
-        plate = boolean(plate, hole, BooleanOp::Subtract).expect("cut").expect("a body");
+        plate = boolean(plate, hole, BooleanOp::Subtract)
+            .expect("cut")
+            .expect("a body");
     }
     let b = record(&plate);
     let size = (2.0 * det::powi(40f64, 2) + det::powi(10f64, 2)).sqrt();
-    let spec = MeshSpec { chord: 0.02, size: Some(3.0), min_angle: 25.0 };
+    let spec = MeshSpec {
+        chord: 0.02,
+        size: Some(3.0),
+        min_angle: 25.0,
+    };
     let on = |threads: usize| {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).stack_size(8 << 20).build().expect("a pool");
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .stack_size(8 << 20)
+            .build()
+            .expect("a pool");
         pool.install(|| meshed(&b, &spec, size, None))
     };
     let (one, eight) = (on(1), on(8));
@@ -697,12 +951,54 @@ fn the_mesh_path_gives_one_plan_on_any_number_of_threads() {
 fn a_spec_out_of_range_is_refused() {
     let b = record(&make_box([0.0; 3], [2.0, 2.0, 2.0]).expect("box"));
     for (spec, what) in [
-        (MeshSpec { chord: 0.0, size: None, min_angle: 25.0 }, "chord"),
-        (MeshSpec { chord: f64::NAN, size: None, min_angle: 25.0 }, "chord"),
-        (MeshSpec { chord: 0.01, size: Some(-1.0), min_angle: 25.0 }, "size"),
-        (MeshSpec { chord: 0.01, size: Some(f64::INFINITY), min_angle: 25.0 }, "size"),
-        (MeshSpec { chord: 0.01, size: None, min_angle: 0.0 }, "angle"),
-        (MeshSpec { chord: 0.01, size: None, min_angle: 31.0 }, "angle"),
+        (
+            MeshSpec {
+                chord: 0.0,
+                size: None,
+                min_angle: 25.0,
+            },
+            "chord",
+        ),
+        (
+            MeshSpec {
+                chord: f64::NAN,
+                size: None,
+                min_angle: 25.0,
+            },
+            "chord",
+        ),
+        (
+            MeshSpec {
+                chord: 0.01,
+                size: Some(-1.0),
+                min_angle: 25.0,
+            },
+            "size",
+        ),
+        (
+            MeshSpec {
+                chord: 0.01,
+                size: Some(f64::INFINITY),
+                min_angle: 25.0,
+            },
+            "size",
+        ),
+        (
+            MeshSpec {
+                chord: 0.01,
+                size: None,
+                min_angle: 0.0,
+            },
+            "angle",
+        ),
+        (
+            MeshSpec {
+                chord: 0.01,
+                size: None,
+                min_angle: 31.0,
+            },
+            "angle",
+        ),
     ] {
         match crate::mesh(&b, &spec, 3.5, None) {
             Err(TessError::Invalid(m)) => assert!(m.contains(what), "{spec:?}: {m}"),
@@ -716,9 +1012,24 @@ fn a_spec_out_of_range_is_refused() {
 /// Its parameters run unevenly round each arc.
 fn spline_sphere() -> EvalSurface {
     let w = std::f64::consts::FRAC_1_SQRT_2;
-    let round: [([f64; 2], f64); 9] =
-        [([1.0, 0.0], 1.0), ([1.0, 1.0], w), ([0.0, 1.0], 1.0), ([-1.0, 1.0], w), ([-1.0, 0.0], 1.0), ([-1.0, -1.0], w), ([0.0, -1.0], 1.0), ([1.0, -1.0], w), ([1.0, 0.0], 1.0)];
-    let meridian: [([f64; 2], f64); 5] = [([0.0, -1.0], 1.0), ([1.0, -1.0], w), ([1.0, 0.0], 1.0), ([1.0, 1.0], w), ([0.0, 1.0], 1.0)];
+    let round: [([f64; 2], f64); 9] = [
+        ([1.0, 0.0], 1.0),
+        ([1.0, 1.0], w),
+        ([0.0, 1.0], 1.0),
+        ([-1.0, 1.0], w),
+        ([-1.0, 0.0], 1.0),
+        ([-1.0, -1.0], w),
+        ([0.0, -1.0], 1.0),
+        ([1.0, -1.0], w),
+        ([1.0, 0.0], 1.0),
+    ];
+    let meridian: [([f64; 2], f64); 5] = [
+        ([0.0, -1.0], 1.0),
+        ([1.0, -1.0], w),
+        ([1.0, 0.0], 1.0),
+        ([1.0, 1.0], w),
+        ([0.0, 1.0], 1.0),
+    ];
     let mut ctrl = Vec::new();
     for ([r, z], wv) in meridian {
         for ([x, y], wu) in round {
@@ -726,7 +1037,9 @@ fn spline_sphere() -> EvalSurface {
             ctrl.push([10.0 * x * r * wt, 10.0 * y * r * wt, 10.0 * z * wt, wt]);
         }
     }
-    let knots_u = vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0];
+    let knots_u = vec![
+        0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+    ];
     let knots_v = vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0];
     EvalSurface::nurbs([2, 2], [knots_u, knots_v], [9, 5], ctrl)
 }
@@ -744,18 +1057,30 @@ fn a_pole_ring_is_even_round_the_pole_in_3d() {
     let (before, after, pole) = ([1.0, v], [0.0, v], [0.0, 1.0]);
     let uvs = vec![before, after, pole];
     let fixed = vec![point(before), point(after), point(pole)];
-    assert!(fixed[0].dist(fixed[1]) < 1e-9, "the seam's two copies are one point");
-    let cap = PoleCap { lp: 0, copies: vec![2], before: 0, after: 1 };
+    assert!(
+        fixed[0].dist(fixed[1]) < 1e-9,
+        "the seam's two copies are one point"
+    );
+    let cap = PoleCap {
+        lp: 0,
+        copies: vec![2],
+        before: 0,
+        after: 1,
+    };
     let min_angle = 25f64.to_radians();
-    let Ok(inner) = cap_ring(&s, &cap, &uvs, &fixed, 1.0, min_angle) else { panic!("a ring") };
+    let Ok(inner) = cap_ring(&s, &cap, &uvs, &fixed, 1.0, min_angle) else {
+        panic!("a ring")
+    };
     assert_eq!(inner.len() + 1, 14, "segments");
-    let ring: Vec<Vec3> = std::iter::once(fixed[0]).chain(inner.iter().map(|(_, p)| *p)).chain(std::iter::once(fixed[1])).collect();
+    let ring: Vec<Vec3> = std::iter::once(fixed[0])
+        .chain(inner.iter().map(|(_, p)| *p))
+        .chain(std::iter::once(fixed[1]))
+        .collect();
     for (k, w) in ring.windows(2).enumerate() {
         let turn = edges::turn(w[0] - fixed[2], w[1] - fixed[2]).to_degrees();
         assert!(turn >= 25.0, "pair {k} turns {turn} degrees at the pole");
     }
 }
-
 
 /// A face of a spline sphere whose only loop is 45 nodes all at its north pole (a manufacturer
 /// IGES fitting's face, #19469) has no area: the mesh path leaves the collapsed loop out and
@@ -766,14 +1091,36 @@ fn a_loop_collapsed_at_a_pole_bounds_no_area_on_the_mesh_path() {
     let s = spline_sphere();
     let face = poles::Face::new(s.clone(), 0.0);
     let nodes: Vec<[f64; 2]> = (0..45).map(|k| [f64::from(k) / 45.0, 1.0]).collect();
-    let pts: Vec<Vec3> = nodes.iter().map(|q| s.derivs(q[0], q[1]).expect("evaluates").0).collect();
+    let pts: Vec<Vec3> = nodes
+        .iter()
+        .map(|q| s.derivs(q[0], q[1]).expect("evaluates").0)
+        .collect();
     let collapsed = seam::Loop { uv: nodes, pts };
     let rules = size::Rules::new(0.05, 22.9, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Split, planar: Planar::Shaped };
+    let shape = Shape {
+        min_angle: 20.0,
+        side: None,
+        size_at: None,
+        sides: Sides::Split,
+        planar: Planar::Shaped,
+    };
     let mut stats = PlanStats::default();
-    let plan = plan_face(3, "rational spline", &face, std::slice::from_ref(&collapsed), &rules, (h, speed), 1e-6, &mut stats, Lenient::No, Purpose::Mesh(shape));
-    let Ok(Planned::Face(fp)) = plan else { panic!("the collapsed loop is left out") };
+    let plan = plan_face(
+        3,
+        "rational spline",
+        &face,
+        std::slice::from_ref(&collapsed),
+        &rules,
+        (h, speed),
+        1e-6,
+        &mut stats,
+        Lenient::No,
+        Purpose::Mesh(shape),
+    );
+    let Ok(Planned::Face(fp)) = plan else {
+        panic!("the collapsed loop is left out")
+    };
     assert_eq!(fp.face, 3);
     assert!(fp.triangles.is_empty() && fp.uv.is_empty());
 }
@@ -786,17 +1133,41 @@ fn a_loop_collapsed_at_a_pole_with_the_patch_on_its_left_is_refused() {
     let s = spline_sphere();
     let face = poles::Face::new(s.clone(), 0.0);
     let nodes: Vec<[f64; 2]> = (0..45).map(|k| [1.0 - f64::from(k) / 45.0, 1.0]).collect();
-    let pts: Vec<Vec3> = nodes.iter().map(|q| s.derivs(q[0], q[1]).expect("evaluates").0).collect();
+    let pts: Vec<Vec3> = nodes
+        .iter()
+        .map(|q| s.derivs(q[0], q[1]).expect("evaluates").0)
+        .collect();
     let collapsed = seam::Loop { uv: nodes, pts };
     let rules = size::Rules::new(0.05, 22.9, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Split, planar: Planar::Shaped };
+    let shape = Shape {
+        min_angle: 20.0,
+        side: None,
+        size_at: None,
+        sides: Sides::Split,
+        planar: Planar::Shaped,
+    };
     let mut stats = PlanStats::default();
-    let plan = plan_face(3, "rational spline", &face, std::slice::from_ref(&collapsed), &rules, (h, speed), 1e-6, &mut stats, Lenient::No, Purpose::Mesh(shape));
+    let plan = plan_face(
+        3,
+        "rational spline",
+        &face,
+        std::slice::from_ref(&collapsed),
+        &rules,
+        (h, speed),
+        1e-6,
+        &mut stats,
+        Lenient::No,
+        Purpose::Mesh(shape),
+    );
     match plan {
         Err(why) => {
             let why = format!("{why:?}");
-            assert!(why.contains("all at one pole") || why.contains("boundary winds around the surface"), "refused for another reason: {why}");
+            assert!(
+                why.contains("all at one pole")
+                    || why.contains("boundary winds around the surface"),
+                "refused for another reason: {why}"
+            );
         }
         Ok(_) => panic!("a face whose boundary is one point was planned"),
     }
@@ -816,7 +1187,8 @@ fn an_all_pole_loop_is_refused_when_one_point_and_left_to_its_nodes_when_spread(
     let why = super::pole_caps(&face, &uvs, &one_point, ranges, 1e-3).err();
     assert_eq!(why.as_deref(), Some("a loop of 45 nodes all at one pole"));
     let spread: Vec<Vec3> = (0..45).map(|k| Vec3::new(f64::from(k), 0.0, 1.0)).collect();
-    let caps = super::pole_caps(&face, &uvs, &spread, ranges, 1e-3).expect("a sliver is not refused");
+    let caps =
+        super::pole_caps(&face, &uvs, &spread, ranges, 1e-3).expect("a sliver is not refused");
     assert!(caps.is_empty());
 }
 
@@ -830,7 +1202,16 @@ fn cusp_patch() -> EvalSurface {
     let rows: [([[f64; 3]; 5], f64); 3] = [
         ([[5.0, 0.0, 0.0]; 5], 1.0),
         ([[0.0; 3]; 5], w),
-        ([[0.0, -5.0, 0.0], [0.0, -5.0, 2.331538290775], [0.0, -3.213938048433, 3.830222215595], [0.0, -1.427876096865, 5.328906140415], [0.0, 0.868240888335, 4.924038765061]], 1.0),
+        (
+            [
+                [0.0, -5.0, 0.0],
+                [0.0, -5.0, 2.331538290775],
+                [0.0, -3.213938048433, 3.830222215595],
+                [0.0, -1.427876096865, 5.328906140415],
+                [0.0, 0.868240888335, 4.924038765061],
+            ],
+            1.0,
+        ),
     ];
     let along: [f64; 5] = [1.0, c, 1.0, c, 1.0];
     let mut ctrl = Vec::new();
@@ -842,7 +1223,16 @@ fn cusp_patch() -> EvalSurface {
     }
     let half = std::f64::consts::FRAC_PI_2;
     let knots_u = vec![0.0, 0.0, 0.0, half, half, half];
-    let knots_v = vec![0.0, 0.0, 0.0, 0.5 * CUSP_V, 0.5 * CUSP_V, CUSP_V, CUSP_V, CUSP_V];
+    let knots_v = vec![
+        0.0,
+        0.0,
+        0.0,
+        0.5 * CUSP_V,
+        0.5 * CUSP_V,
+        CUSP_V,
+        CUSP_V,
+        CUSP_V,
+    ];
     EvalSurface::nurbs([2, 2], [knots_u, knots_v], [3, 5], ctrl)
 }
 
@@ -869,7 +1259,10 @@ fn cusp_loop(s: &EvalSurface, pole_v: f64, before: bool, after: bool) -> seam::L
         uv.push([0.0245, CUSP_V]);
     }
     uv.push([0.0, pole_v]);
-    let pts = uv.iter().map(|q| s.derivs(q[0], q[1]).expect("evaluates").0).collect();
+    let pts = uv
+        .iter()
+        .map(|q| s.derivs(q[0], q[1]).expect("evaluates").0)
+        .collect();
     seam::Loop { uv, pts }
 }
 
@@ -877,8 +1270,12 @@ fn cusp_loop(s: &EvalSurface, pole_v: f64, before: bool, after: bool) -> seam::L
 /// no end cross, or a node lies inside a side it is no end of.
 fn area_and_crossing(uv: &[[f64; 2]]) -> (f64, bool) {
     let n = uv.len();
-    let turn = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    let area = (0..n).map(|k| uv[k][0] * uv[(k + 1) % n][1] - uv[(k + 1) % n][0] * uv[k][1]).sum();
+    let turn = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let area = (0..n)
+        .map(|k| uv[k][0] * uv[(k + 1) % n][1] - uv[(k + 1) % n][0] * uv[k][1])
+        .sum();
     let mut crossing = false;
     for i in 0..n {
         for j in i + 2..n {
@@ -888,7 +1285,8 @@ fn area_and_crossing(uv: &[[f64; 2]]) -> (f64, bool) {
             let (a, b, c, d) = (uv[i], uv[(i + 1) % n], uv[j], uv[(j + 1) % n]);
             crossing |= turn(a, b, c) * turn(a, b, d) < 0.0 && turn(c, d, a) * turn(c, d, b) < 0.0;
             let inside = |p: [f64; 2], x: [f64; 2], y: [f64; 2]| {
-                turn(x, y, p).abs() < 1e-12 && (p[0] - x[0]) * (p[0] - y[0]) + (p[1] - x[1]) * (p[1] - y[1]) < -1e-12
+                turn(x, y, p).abs() < 1e-12
+                    && (p[0] - x[0]) * (p[0] - y[0]) + (p[1] - x[1]) * (p[1] - y[1]) < -1e-12
             };
             crossing |= inside(c, a, b) || inside(d, a, b) || inside(a, c, d) || inside(b, c, d);
         }
@@ -913,10 +1311,15 @@ fn a_node_within_reach_beside_a_pole_keeps_its_own_parameter() {
     for (before, after) in [(true, false), (false, true), (true, true), (false, false)] {
         for pole_v in [0.0, 0.8, CUSP_V] {
             for reach in [3.6e-3, 1e-7] {
-                let what = format!("before {before}, after {after}, the pole's v {pole_v}, reach {reach}");
+                let what =
+                    format!("before {before}, after {after}, the pole's v {pole_v}, reach {reach}");
                 let l = cusp_loop(&s, pole_v, before, after);
-                let Ok(p) = super::polygons(&face, std::slice::from_ref(&l), &rules, h, reach) else { panic!("{what}: polygons") };
-                let near: Vec<[f64; 2]> = p.uvs.iter().copied().filter(|q| q[0] == 0.0245).collect();
+                let Ok(p) = super::polygons(&face, std::slice::from_ref(&l), &rules, h, reach)
+                else {
+                    panic!("{what}: polygons")
+                };
+                let near: Vec<[f64; 2]> =
+                    p.uvs.iter().copied().filter(|q| q[0] == 0.0245).collect();
                 let mut expected = Vec::new();
                 if after {
                     expected.push([0.0245, 0.0]);
@@ -926,11 +1329,22 @@ fn a_node_within_reach_beside_a_pole_keeps_its_own_parameter() {
                 }
                 assert_eq!(near, expected, "{what}: the nodes beside the pole");
                 let pole: Vec<[f64; 2]> = p.uvs.iter().copied().filter(|q| q[0] == 0.0).collect();
-                assert_eq!(pole, [[0.0, CUSP_V], [0.0, 0.0]], "{what}: the pole's copies");
-                assert_eq!(p.uvs.len(), l.uv.len() + 1, "{what}: one node more than the loop, the pole's second copy");
+                assert_eq!(
+                    pole,
+                    [[0.0, CUSP_V], [0.0, 0.0]],
+                    "{what}: the pole's copies"
+                );
+                assert_eq!(
+                    p.uvs.len(),
+                    l.uv.len() + 1,
+                    "{what}: one node more than the loop, the pole's second copy"
+                );
                 let (area, crossing) = area_and_crossing(&p.uvs);
                 assert!(!crossing, "{what}: the polygon crosses itself: {:?}", p.uvs);
-                assert!((area - box_area).abs() < 1e-9, "{what}: twice the polygon's area {area}, the box's {box_area}");
+                assert!(
+                    (area - box_area).abs() < 1e-9,
+                    "{what}: twice the polygon's area {area}, the box's {box_area}"
+                );
             }
         }
     }
@@ -949,14 +1363,33 @@ fn a_cusp_at_a_pole_is_fanned_on_the_mesh_path() {
     let face = poles::Face::new(s.clone(), 0.0);
     let rules = size::Rules::new(3.6e-3, 18.0, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped };
+    let shape = Shape {
+        min_angle: 20.0,
+        side: None,
+        size_at: None,
+        sides: Sides::Kept,
+        planar: Planar::Shaped,
+    };
     for (before, after) in [(true, false), (false, true), (true, true)] {
         let l = cusp_loop(&s, 0.0, before, after);
         let mut stats = PlanStats::default();
-        let plan = plan_face(0, "rational spline", &face, std::slice::from_ref(&l), &rules, (h, speed), 3.6e-3, &mut stats, Lenient::No, Purpose::Mesh(shape));
+        let plan = plan_face(
+            0,
+            "rational spline",
+            &face,
+            std::slice::from_ref(&l),
+            &rules,
+            (h, speed),
+            3.6e-3,
+            &mut stats,
+            Lenient::No,
+            Purpose::Mesh(shape),
+        );
         let fp = match plan {
             Ok(Planned::Face(fp)) => fp,
-            Ok(Planned::Split(_)) => panic!("before {before}, after {after}: sides split though they are kept"),
+            Ok(Planned::Split(_)) => {
+                panic!("before {before}, after {after}: sides split though they are kept")
+            }
             Err(why) => panic!("before {before}, after {after}: {why:?}"),
         };
         assert!(!fp.triangles.is_empty());
@@ -964,7 +1397,10 @@ fn a_cusp_at_a_pole_is_fanned_on_the_mesh_path() {
         for t in &fp.triangles {
             let [a, b, c] = t.map(|i| fp.uv[i as usize]);
             let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-            assert!(area > 0.0, "before {before}, after {after}: triangle {t:?} has the area {area} in (u, v)");
+            assert!(
+                area > 0.0,
+                "before {before}, after {after}: triangle {t:?} has the area {area} in (u, v)"
+            );
             sum += area;
         }
         let covered = 2.0 * std::f64::consts::FRAC_PI_2 * CUSP_V - 0.049 * CUSP_V;
@@ -979,8 +1415,18 @@ fn a_cusp_at_a_pole_is_fanned_on_the_mesh_path() {
 /// instead of refusing it with "a loop of nodes all at one pole".
 #[test]
 fn a_sliver_narrower_than_the_reach_is_meshed_by_its_boundary_nodes() {
-    let ctrl = vec![[0.0, 0.0, 0.0, 1.0], [5.6, 0.0, 0.0, 1.0], [0.0, 0.0, 2e-4, 1.0], [5.6, 0.0, 2e-4, 1.0]];
-    let s = EvalSurface::nurbs([1, 1], [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]], [2, 2], ctrl);
+    let ctrl = vec![
+        [0.0, 0.0, 0.0, 1.0],
+        [5.6, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 2e-4, 1.0],
+        [5.6, 0.0, 2e-4, 1.0],
+    ];
+    let s = EvalSurface::nurbs(
+        [1, 1],
+        [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
+        [2, 2],
+        ctrl,
+    );
     let face = poles::Face::new(s.clone(), 0.0);
     let mut nodes: Vec<[f64; 2]> = Vec::new();
     for k in 0..4 {
@@ -995,13 +1441,33 @@ fn a_sliver_narrower_than_the_reach_is_meshed_by_its_boundary_nodes() {
         let t = f64::from(k) / 4.0;
         nodes.push([1.0 - t, 1.0 - t]);
     }
-    let pts: Vec<Vec3> = nodes.iter().map(|q| s.derivs(q[0], q[1]).expect("evaluates").0).collect();
+    let pts: Vec<Vec3> = nodes
+        .iter()
+        .map(|q| s.derivs(q[0], q[1]).expect("evaluates").0)
+        .collect();
     let sliver = seam::Loop { uv: nodes, pts };
     let rules = size::Rules::new(0.001, 22.9, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped };
+    let shape = Shape {
+        min_angle: 20.0,
+        side: None,
+        size_at: None,
+        sides: Sides::Kept,
+        planar: Planar::Shaped,
+    };
     let mut stats = PlanStats::default();
-    let plan = plan_face(7, "spline", &face, std::slice::from_ref(&sliver), &rules, (h, speed), 1e-3, &mut stats, Lenient::No, Purpose::Mesh(shape));
+    let plan = plan_face(
+        7,
+        "spline",
+        &face,
+        std::slice::from_ref(&sliver),
+        &rules,
+        (h, speed),
+        1e-3,
+        &mut stats,
+        Lenient::No,
+        Purpose::Mesh(shape),
+    );
     let fp = match plan {
         Ok(Planned::Face(fp)) => fp,
         Ok(Planned::Split(sides)) => panic!("the sliver asked for {} sides split", sides.len()),
@@ -1018,19 +1484,61 @@ fn a_sliver_narrower_than_the_reach_is_meshed_by_its_boundary_nodes() {
 /// run round: the mesh path never gives it an empty plan (it meshes it or refuses it).
 #[test]
 fn a_tiny_open_patch_within_the_reach_is_never_given_an_empty_plan() {
-    let ctrl = vec![[0.0, 0.0, 0.0, 1.0], [5e-4, 0.0, 0.0, 1.0], [0.0, 2e-4, 0.0, 1.0], [5e-4, 2e-4, 0.0, 1.0]];
-    let s = EvalSurface::nurbs([1, 1], [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]], [2, 2], ctrl);
+    let ctrl = vec![
+        [0.0, 0.0, 0.0, 1.0],
+        [5e-4, 0.0, 0.0, 1.0],
+        [0.0, 2e-4, 0.0, 1.0],
+        [5e-4, 2e-4, 0.0, 1.0],
+    ];
+    let s = EvalSurface::nurbs(
+        [1, 1],
+        [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
+        [2, 2],
+        ctrl,
+    );
     let face = poles::Face::new(s.clone(), 0.0);
-    let nodes: Vec<[f64; 2]> = vec![[0.0, 0.0], [0.5, 0.0], [1.0, 0.0], [1.0, 0.5], [1.0, 1.0], [0.5, 1.0], [0.0, 1.0], [0.0, 0.5]];
-    let pts: Vec<Vec3> = nodes.iter().map(|q| s.derivs(q[0], q[1]).expect("evaluates").0).collect();
+    let nodes: Vec<[f64; 2]> = vec![
+        [0.0, 0.0],
+        [0.5, 0.0],
+        [1.0, 0.0],
+        [1.0, 0.5],
+        [1.0, 1.0],
+        [0.5, 1.0],
+        [0.0, 1.0],
+        [0.0, 0.5],
+    ];
+    let pts: Vec<Vec3> = nodes
+        .iter()
+        .map(|q| s.derivs(q[0], q[1]).expect("evaluates").0)
+        .collect();
     let tiny = seam::Loop { uv: nodes, pts };
     let rules = size::Rules::new(0.001, 22.9, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped };
+    let shape = Shape {
+        min_angle: 20.0,
+        side: None,
+        size_at: None,
+        sides: Sides::Kept,
+        planar: Planar::Shaped,
+    };
     let mut stats = PlanStats::default();
-    let plan = plan_face(9, "spline", &face, std::slice::from_ref(&tiny), &rules, (h, speed), 1e-3, &mut stats, Lenient::No, Purpose::Mesh(shape));
+    let plan = plan_face(
+        9,
+        "spline",
+        &face,
+        std::slice::from_ref(&tiny),
+        &rules,
+        (h, speed),
+        1e-3,
+        &mut stats,
+        Lenient::No,
+        Purpose::Mesh(shape),
+    );
     if let Ok(Planned::Face(fp)) = plan {
-        assert!(!fp.triangles.is_empty(), "a face with area was given an empty plan");
+        assert!(
+            !fp.triangles.is_empty(),
+            "a face with area was given an empty plan"
+        );
     }
 }
 
@@ -1039,20 +1547,60 @@ fn a_tiny_open_patch_within_the_reach_is_never_given_an_empty_plan() {
 /// mesh path never gives it an empty plan.
 #[test]
 fn an_open_patch_with_a_span_under_a_billionth_of_its_domain_is_never_given_an_empty_plan() {
-    let ctrl = vec![[0.0, 0.0, 0.0, 1.0], [5e-4, 0.0, 0.0, 1.0], [0.0, 2e-4, 0.0, 1.0], [5e-4, 2e-4, 0.0, 1.0]];
-    let s = EvalSurface::nurbs([1, 1], [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]], [2, 2], ctrl);
+    let ctrl = vec![
+        [0.0, 0.0, 0.0, 1.0],
+        [5e-4, 0.0, 0.0, 1.0],
+        [0.0, 2e-4, 0.0, 1.0],
+        [5e-4, 2e-4, 0.0, 1.0],
+    ];
+    let s = EvalSurface::nurbs(
+        [1, 1],
+        [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
+        [2, 2],
+        ctrl,
+    );
     let face = poles::Face::new(s.clone(), 0.0);
     let top = 1e-10;
-    let nodes: Vec<[f64; 2]> = vec![[0.0, 0.0], [0.5, 0.0], [1.0, 0.0], [1.0, top], [0.5, top], [0.0, top]];
-    let pts: Vec<Vec3> = nodes.iter().map(|q| s.derivs(q[0], q[1]).expect("evaluates").0).collect();
+    let nodes: Vec<[f64; 2]> = vec![
+        [0.0, 0.0],
+        [0.5, 0.0],
+        [1.0, 0.0],
+        [1.0, top],
+        [0.5, top],
+        [0.0, top],
+    ];
+    let pts: Vec<Vec3> = nodes
+        .iter()
+        .map(|q| s.derivs(q[0], q[1]).expect("evaluates").0)
+        .collect();
     let thin = seam::Loop { uv: nodes, pts };
     let rules = size::Rules::new(0.001, 22.9, None);
     let (h, speed) = size::face_size(&s, &uv::domain(&s), &rules);
-    let shape = Shape { min_angle: 20.0, side: None, size_at: None, sides: Sides::Kept, planar: Planar::Shaped };
+    let shape = Shape {
+        min_angle: 20.0,
+        side: None,
+        size_at: None,
+        sides: Sides::Kept,
+        planar: Planar::Shaped,
+    };
     let mut stats = PlanStats::default();
-    let plan = plan_face(9, "spline", &face, std::slice::from_ref(&thin), &rules, (h, speed), 1e-3, &mut stats, Lenient::No, Purpose::Mesh(shape));
+    let plan = plan_face(
+        9,
+        "spline",
+        &face,
+        std::slice::from_ref(&thin),
+        &rules,
+        (h, speed),
+        1e-3,
+        &mut stats,
+        Lenient::No,
+        Purpose::Mesh(shape),
+    );
     if let Ok(Planned::Face(fp)) = plan {
-        assert!(!fp.triangles.is_empty(), "a face with area was given an empty plan");
+        assert!(
+            !fp.triangles.is_empty(),
+            "a face with area was given an empty plan"
+        );
     }
 }
 
@@ -1079,7 +1627,10 @@ fn assert_fan_covers(tris: &[[u32; 3]], ring: &[usize], run: &[usize], uv: &[[f6
         0.5 * ((qb[0] - qa[0]) * (qc[1] - qa[1]) - (qb[1] - qa[1]) * (qc[0] - qa[0]))
     };
     for w in ring.windows(2) {
-        let uses = tris.iter().filter(|t| t.contains(&(w[0] as u32)) && t.contains(&(w[1] as u32))).count();
+        let uses = tris
+            .iter()
+            .filter(|t| t.contains(&(w[0] as u32)) && t.contains(&(w[1] as u32)))
+            .count();
         assert_eq!(uses, 1, "ring segment {w:?} in {uses} triangles: {tris:?}");
     }
     let mut sum = 0.0;
@@ -1089,12 +1640,21 @@ fn assert_fan_covers(tris: &[[u32; 3]], ring: &[usize], run: &[usize], uv: &[[f6
         sum += a;
     }
     // The polygon: the ring from its start to its end, then the run back.
-    let poly: Vec<usize> = ring.iter().copied().chain(run.iter().rev().copied()).collect();
-    let whole: f64 = (0..poly.len()).map(|k| {
-        let (p, q) = (uv[poly[k]], uv[poly[(k + 1) % poly.len()]]);
-        0.5 * (p[0] * q[1] - q[0] * p[1])
-    }).sum();
-    assert!((sum - whole).abs() <= 1e-12, "the fan covers {sum}, the cap {whole}");
+    let poly: Vec<usize> = ring
+        .iter()
+        .copied()
+        .chain(run.iter().rev().copied())
+        .collect();
+    let whole: f64 = (0..poly.len())
+        .map(|k| {
+            let (p, q) = (uv[poly[k]], uv[poly[(k + 1) % poly.len()]]);
+            0.5 * (p[0] * q[1] - q[0] * p[1])
+        })
+        .sum();
+    assert!(
+        (sum - whole).abs() <= 1e-12,
+        "the fan covers {sum}, the cap {whole}"
+    );
 }
 
 /// A run of poles at two points is fanned from each to an even share of the ring's inner nodes,
@@ -1107,7 +1667,11 @@ fn a_pole_run_at_two_points_is_fanned_evenly() {
     let tris = cap_fan(&[10, 11], &ring, &uv, &pos).expect("fanned");
     assert_fan_covers(&tris, &ring, &[10, 11], &uv);
     // Four inner segments, two each, then the ring's last segment from the last point.
-    let from = |c: u32| tris.iter().filter(|t| t.contains(&c) && !t.contains(&(if c == 10 { 11 } else { 10 }))).count();
+    let from = |c: u32| {
+        tris.iter()
+            .filter(|t| t.contains(&c) && !t.contains(&(if c == 10 { 11 } else { 10 })))
+            .count()
+    };
     assert_eq!((from(10), from(11)), (2, 3), "{tris:?}");
 }
 
@@ -1151,7 +1715,12 @@ fn ring_hits(rest: &[[f64; 2]], hole: &[[f64; 2]], pole: [f64; 2]) -> Vec<SplitS
     uvs.extend_from_slice(hole);
     let ranges = [outer.clone(), outer.end..uvs.len()];
     let fixed: Vec<Vec3> = uvs.iter().map(|q| Vec3::new(q[0], q[1], 0.0)).collect();
-    let cap = PoleCap { lp: 0, copies: vec![1], before: 0, after: 2 };
+    let cap = PoleCap {
+        lp: 0,
+        copies: vec![1],
+        before: 0,
+        after: 2,
+    };
     ring_off_boundary(&cap, &uvs, &fixed, &ranges)
 }
 
@@ -1160,17 +1729,42 @@ fn ring_hits(rest: &[[f64; 2]], hole: &[[f64; 2]], pole: [f64; 2]) -> Vec<SplitS
 #[test]
 fn a_pole_ring_is_moved_only_off_a_boundary_it_meets() {
     let below = [[0.5, -1.0]];
-    assert!(ring_hits(&below, &[], [0.5, 1.0]).is_empty(), "the rest of the loop lies across the ring");
-    assert_eq!(ring_hits(&[[1.5, 0.0], [0.5, -1.0], [-0.5, 0.0]], &[], [0.5, 1.0]).len(), 0, "nodes beyond its ends");
-    assert_eq!(ring_hits(&[[0.0, -1.0], [0.0, 0.0]], &[], [0.5, 1.0]).len(), 0, "a node at its start (t = 0)");
+    assert!(
+        ring_hits(&below, &[], [0.5, 1.0]).is_empty(),
+        "the rest of the loop lies across the ring"
+    );
+    assert_eq!(
+        ring_hits(&[[1.5, 0.0], [0.5, -1.0], [-0.5, 0.0]], &[], [0.5, 1.0]).len(),
+        0,
+        "nodes beyond its ends"
+    );
+    assert_eq!(
+        ring_hits(&[[0.0, -1.0], [0.0, 0.0]], &[], [0.5, 1.0]).len(),
+        0,
+        "a node at its start (t = 0)"
+    );
     let on = ring_hits(&[[0.5, 0.0], [0.5, -1.0]], &[], [0.5, 1.0]);
     assert_eq!(on.len(), 2, "a node on the ring");
     assert!(on.iter().all(|s| s.at == [0.5]));
-    assert_eq!(ring_hits(&below, &[[0.5, 0.3], [0.6, 0.4], [0.4, 0.4]], [0.5, 1.0]).len(), 2, "a hole on the pole's side");
+    assert_eq!(
+        ring_hits(&below, &[[0.5, 0.3], [0.6, 0.4], [0.4, 0.4]], [0.5, 1.0]).len(),
+        2,
+        "a hole on the pole's side"
+    );
     // Its upper nodes past the ring's ends, its lower one across it: only its sides cross.
-    assert_eq!(ring_hits(&below, &[[-0.1, 0.2], [1.1, 0.2], [0.5, -0.1]], [0.5, 1.0]).len(), 2, "a hole reaching over the ring");
-    assert!(ring_hits(&[[0.5, 0.0]], &[], [0.5, f64::NAN]).is_empty(), "no pole side: no split");
-    assert!(ring_hits(&[[0.5, 0.0]], &[], [0.5, 0.0]).is_empty(), "the pole on the ring line: no split");
+    assert_eq!(
+        ring_hits(&below, &[[-0.1, 0.2], [1.1, 0.2], [0.5, -0.1]], [0.5, 1.0]).len(),
+        2,
+        "a hole reaching over the ring"
+    );
+    assert!(
+        ring_hits(&[[0.5, 0.0]], &[], [0.5, f64::NAN]).is_empty(),
+        "no pole side: no split"
+    );
+    assert!(
+        ring_hits(&[[0.5, 0.0]], &[], [0.5, 0.0]).is_empty(),
+        "the pole on the ring line: no split"
+    );
 }
 
 /// SolidCraft #26953: a rod Ø16 × 3000 meshed at a chord of its diameter or more. Its wall's
@@ -1194,7 +1788,10 @@ fn a_thin_rod_meshes_closed_at_a_chord_of_its_diameter_or_more() {
         assert!(refused.is_empty(), "chord {chord}: {refused:?}");
         assert_closed(&w, &format!("rod at chord {chord}"));
         for f in 0..body.faces.len() as u32 {
-            assert!(w.tri_face.contains(&f), "chord {chord}: face {f} has no triangles");
+            assert!(
+                w.tri_face.contains(&f),
+                "chord {chord}: face {f} has no triangles"
+            );
         }
         let volume: f64 = w
             .triangles
@@ -1205,7 +1802,10 @@ fn a_thin_rod_meshes_closed_at_a_chord_of_its_diameter_or_more() {
             })
             .sum();
         let rod = std::f64::consts::PI * r * r * len;
-        assert!(volume > 0.0 && volume <= rod * (1.0 + 1e-9), "chord {chord}: volume {volume}, the rod's {rod}");
+        assert!(
+            volume > 0.0 && volume <= rod * (1.0 + 1e-9),
+            "chord {chord}: volume {volume}, the rod's {rod}"
+        );
     }
 }
 
@@ -1225,11 +1825,15 @@ fn a_plan_through_its_plain_data_is_the_same_plan() {
     let bodies = [
         (ball, size),
         (record(&drilled), 54.0),
-        (record(&make_torus([0.0; 3], 20.0, 5.0).expect("torus")), 51.0),
+        (
+            record(&make_torus([0.0; 3], 20.0, 5.0).expect("torus")),
+            51.0,
+        ),
     ];
     let mut kinds = [0usize; 3];
     for (b, size) in &bodies {
-        let (plan, _) = crate::plan(b, &crate::MeshTolerance::display_of(*size), *size).expect("plan");
+        let (plan, _) =
+            crate::plan(b, &crate::MeshTolerance::display_of(*size), *size).expect("plan");
         for s in &plan.surfaces {
             kinds[match s {
                 EvalSurface::Plane { .. } => 0,
@@ -1238,21 +1842,44 @@ fn a_plan_through_its_plain_data_is_the_same_plan() {
             }] += 1;
         }
         let data = plan.to_data();
-        assert_eq!(cad_mesh::DisplayPlan::vertex_count(&data), cad_mesh::DisplayPlan::vertex_count(&plan));
+        assert_eq!(
+            cad_mesh::DisplayPlan::vertex_count(&data),
+            cad_mesh::DisplayPlan::vertex_count(&plan)
+        );
         let back = TessPlan::from_data(&data);
         assert_eq!(back, plan);
         let (a, b) = (plan.evaluate().0, back.evaluate().0);
-        let bits = |m: &Mesh| m.positions.iter().chain(&m.normals).flat_map(|v| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]).collect::<Vec<_>>();
+        let bits = |m: &Mesh| {
+            m.positions
+                .iter()
+                .chain(&m.normals)
+                .flat_map(|v| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()])
+                .collect::<Vec<_>>()
+        };
         assert_eq!(bits(&a), bits(&b));
         assert_eq!(a.triangles, b.triangles);
         // The data evaluated and moved where it is gives what the plan does, bit for bit.
         let c = TessPlan::evaluate_data(&data).0;
-        assert_eq!((bits(&a), &a.triangles, &a.tri_face, &a.edges, &a.edge_faces), (bits(&c), &c.triangles, &c.tri_face, &c.edges, &c.edge_faces));
-        let m = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [3.0, -2.0, 7.5, 1.0]];
-        assert_eq!(TessPlan::transformed_data(&data, &m), plan.transformed(&m).to_data());
+        assert_eq!(
+            (bits(&a), &a.triangles, &a.tri_face, &a.edges, &a.edge_faces),
+            (bits(&c), &c.triangles, &c.tri_face, &c.edges, &c.edge_faces)
+        );
+        let m = [
+            [0.0, 1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [3.0, -2.0, 7.5, 1.0],
+        ];
+        assert_eq!(
+            TessPlan::transformed_data(&data, &m),
+            plan.transformed(&m).to_data()
+        );
         assert_eq!(plan.clone().into_data(), data);
     }
-    assert!(kinds[0] > 0 && kinds[1] + kinds[2] > 0, "surface kinds covered: {kinds:?}");
+    assert!(
+        kinds[0] > 0 && kinds[1] + kinds[2] > 0,
+        "surface kinds covered: {kinds:?}"
+    );
 }
 
 /// The volume a closed welded mesh encloses (the divergence theorem over its triangles).
@@ -1275,17 +1902,26 @@ fn a_box_with_compact_planar_faces_is_twelve_triangles() {
     let b = record(&make_box([0.0; 3], [20.0, 10.0, 5.0]).expect("box"));
     let size = (det::powi(20f64, 2) + det::powi(10f64, 2) + det::powi(5f64, 2)).sqrt();
     let spec = MeshSpec::chord(size * 2e-4);
-    let (plan, stats) = crate::mesh_with_planar(&b, &spec, PlanarFaces::Compact, size, None).expect("compact");
+    let (plan, stats) =
+        crate::mesh_with_planar(&b, &spec, PlanarFaces::Compact, size, None).expect("compact");
     // each face is counted once, by the fill that meshed it (#29115 review: it was counted twice)
     assert_eq!((stats.planar, stats.structured, stats.delaunay), (6, 0, 0));
     let (w, refused) = plan.welded().expect("welded");
     assert!(refused.is_empty(), "{refused:?}");
     assert_eq!((w.triangles.len(), w.positions.len()), (12, 8));
     assert_closed(&w, "compact box");
-    assert!((enclosed_volume(&w) - 1000.0).abs() < 1e-9, "{}", enclosed_volume(&w));
+    assert!(
+        (enclosed_volume(&w) - 1000.0).abs() < 1e-9,
+        "{}",
+        enclosed_volume(&w)
+    );
     let (shaped, _) = meshed(&b, &spec, size, None);
     let (w, _) = shaped.welded().expect("welded");
-    assert!(w.triangles.len() > 12, "the default path shapes the faces: {}", w.triangles.len());
+    assert!(
+        w.triangles.len() > 12,
+        "the default path shapes the faces: {}",
+        w.triangles.len()
+    );
     assert!((enclosed_volume(&w) - 1000.0).abs() < 1e-9);
 }
 
@@ -1298,11 +1934,14 @@ fn a_compact_disc_is_its_rims_nodes_alone() {
     let b = record(&make_cylinder([0.0; 3], 10.0, 5.0).expect("cylinder"));
     let size = (det::powi(20f64, 2) + det::powi(20f64, 2) + det::powi(5f64, 2)).sqrt();
     let spec = MeshSpec::chord(size * 1e-5);
-    let (plan, _) = crate::mesh_with_planar(&b, &spec, PlanarFaces::Compact, size, None).expect("compact");
+    let (plan, _) =
+        crate::mesh_with_planar(&b, &spec, PlanarFaces::Compact, size, None).expect("compact");
     let (w, refused) = plan.welded().expect("welded");
     assert!(refused.is_empty(), "{refused:?}");
     assert_closed(&w, "compact cylinder");
-    let discs: Vec<u32> = (0..b.faces.len() as u32).filter(|&f| matches!(b.faces[f as usize].surface, brep::Surface::Plane { .. })).collect();
+    let discs: Vec<u32> = (0..b.faces.len() as u32)
+        .filter(|&f| matches!(b.faces[f as usize].surface, brep::Surface::Plane { .. }))
+        .collect();
     assert_eq!(discs.len(), 2);
     for f in discs {
         let mut nodes = std::collections::BTreeSet::new();
@@ -1337,22 +1976,44 @@ fn a_flat_spline_face_is_shaped_in_compact_mode_as_a_curved_face() {
         .iter()
         .position(|f| matches!(f.surface, brep::Surface::Plane { origin, .. } if origin[2] == 5.0))
         .expect("the top face");
-    let brep::Surface::Plane { origin, u_axis, v_axis } = b.faces[top].surface.clone() else { unreachable!() };
+    let brep::Surface::Plane {
+        origin,
+        u_axis,
+        v_axis,
+    } = b.faces[top].surface.clone()
+    else {
+        unreachable!()
+    };
     // linear in each parameter over [-100, 100]: the plane's own (u, v), so the trims still fit
     let at = |u: f64, v: f64| [0, 1, 2].map(|i| origin[i] + u * u_axis[i] + v * v_axis[i]);
     b.faces[top].surface = brep::Surface::Spline {
         u_knots: vec![-100.0, -100.0, 100.0, 100.0],
         v_knots: vec![-100.0, -100.0, 100.0, 100.0],
-        points: vec![vec![at(-100.0, -100.0), at(-100.0, 100.0)], vec![at(100.0, -100.0), at(100.0, 100.0)]],
+        points: vec![
+            vec![at(-100.0, -100.0), at(-100.0, 100.0)],
+            vec![at(100.0, -100.0), at(100.0, 100.0)],
+        ],
     };
     let size = (det::powi(20f64, 2) + det::powi(10f64, 2) + det::powi(5f64, 2)).sqrt();
     let spec = MeshSpec::chord(size * 2e-4);
-    let (plan, stats) = crate::mesh_with_planar(&b, &spec, PlanarFaces::Compact, size, None).expect("compact");
-    assert!(!stats.unshaped.iter().any(|u| u.limits.contains(&crate::ShapeLimit::Seeds)), "{:?}", stats.unshaped);
+    let (plan, stats) =
+        crate::mesh_with_planar(&b, &spec, PlanarFaces::Compact, size, None).expect("compact");
+    assert!(
+        !stats
+            .unshaped
+            .iter()
+            .any(|u| u.limits.contains(&crate::ShapeLimit::Seeds)),
+        "{:?}",
+        stats.unshaped
+    );
     let (w, refused) = plan.welded().expect("welded");
     assert!(refused.is_empty(), "{refused:?}");
     assert_closed(&w, "box with a spline top");
-    assert!((enclosed_volume(&w) - 1000.0).abs() < 1e-6, "{}", enclosed_volume(&w));
+    assert!(
+        (enclosed_volume(&w) - 1000.0).abs() < 1e-6,
+        "{}",
+        enclosed_volume(&w)
+    );
 }
 
 /// #24520: compact planar faces beside curved ones: the plate with a ball sunk into it. The
@@ -1363,7 +2024,8 @@ fn a_flat_spline_face_is_shaped_in_compact_mode_as_a_curved_face() {
 fn compact_planar_faces_beside_a_curved_one_keep_the_mesh_closed() {
     let (b, size) = sunk_ball();
     let spec = MeshSpec::chord(size * 2e-4);
-    let (compact, _) = crate::mesh_with_planar(&b, &spec, PlanarFaces::Compact, size, None).expect("compact");
+    let (compact, _) =
+        crate::mesh_with_planar(&b, &spec, PlanarFaces::Compact, size, None).expect("compact");
     let (shaped, _) = meshed(&b, &spec, size, None);
     let (wc, refused) = compact.welded().expect("welded");
     assert!(refused.is_empty(), "{refused:?}");
@@ -1377,12 +2039,117 @@ fn compact_planar_faces_beside_a_curved_one_keep_the_mesh_closed() {
         n
     };
     let (nc, ns) = (per_face(&wc), per_face(&ws));
-    let curved: Vec<u32> = (0..b.faces.len() as u32).filter(|&f| !matches!(b.faces[f as usize].surface, brep::Surface::Plane { .. })).collect();
+    let curved: Vec<u32> = (0..b.faces.len() as u32)
+        .filter(|&f| !matches!(b.faces[f as usize].surface, brep::Surface::Plane { .. }))
+        .collect();
     assert!(!curved.is_empty());
     for f in &curved {
         assert_eq!(nc.get(f), ns.get(f), "curved face {f}");
     }
-    assert!(wc.triangles.len() < ws.triangles.len(), "{} against {}", wc.triangles.len(), ws.triangles.len());
+    assert!(
+        wc.triangles.len() < ws.triangles.len(),
+        "{} against {}",
+        wc.triangles.len(),
+        ws.triangles.len()
+    );
     let (vc, vs) = (enclosed_volume(&wc), enclosed_volume(&ws));
     assert!((vc - vs).abs() < 1e-6 * vs, "{vc} against {vs}");
+}
+
+/// Diagnostic only: the reported sketch coordinates, before the cut and mirror.
+#[test]
+fn diagnostic_22908_mitred_sweep_display() {
+    use solidcore::curve::curve::Curve;
+    use solidcore::math::Point3;
+    use solidcore::primitive::api_curves::create_circle;
+    use solidcore::sweep::cornered::cornered_sweep;
+    use solidcore::sweep::stations::{Laws, Path, Piece};
+    let points = [
+        Point3::new(60.0, 0.0, 0.0),
+        Point3::new(60.0, 0.0, -30.0),
+        Point3::new(0.0, 0.0, -90.0),
+        Point3::new(0.0, 0.0, -145.0),
+    ];
+    let path = Path {
+        pieces: points
+            .windows(2)
+            .map(|p| Piece::Line { a: p[0], b: p[1] })
+            .collect(),
+    };
+    for radius in [50.0, 47.6] {
+        let mut k = solidcore::Kernel::default();
+        let circle = Curve::from(create_circle(points[0], radius).expect("circle"));
+        let body = cornered_sweep(&mut k, &[circle], -Vec3::Z, &path, &Laws::default())
+            .expect("reported sweep");
+        let b = record(&solidcore_ops::Body::from_kernel(body));
+        let size = det::sqrt(160.0 * 160.0 + 100.0 * 100.0 + 145.0 * 145.0);
+        for (label, tolerance) in [
+            ("display", crate::MeshTolerance::display_of(size)),
+            ("export", crate::MeshTolerance::export_of(size)),
+        ] {
+            let (plan, stats) = match super::plan(&b, &tolerance, size) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("DIAG22908 radius={radius} path={label} plan_error={e:?}");
+                    continue;
+                }
+            };
+            eprintln!("DIAG22908 radius={radius} path={label} stats={stats:?}");
+            let (m, refused) = plan.evaluate();
+            eprintln!("DIAG22908 radius={radius} path={label} evaluation_refused={refused:?}");
+            for fi in 0..b.faces.len() {
+                let mut count = 0;
+                let mut area = 0.0;
+                let mut degenerate = 0;
+                let mut flipped = 0;
+                let mut min_cos = 1.0_f64;
+                for (t, f) in m.triangles.iter().zip(&m.tri_face) {
+                    if *f as usize != fi {
+                        continue;
+                    }
+                    count += 1;
+                    let [a, b, c] = corners(&m, t);
+                    let facet = cross(sub(b, a), sub(c, a));
+                    let norm = length(facet);
+                    area += norm / 2.0;
+                    if norm == 0.0 || !norm.is_finite() {
+                        degenerate += 1;
+                    }
+                    for i in t {
+                        let n = m.normals[*i as usize];
+                        let n = [n.x, n.y, n.z];
+                        let cosine = dot(facet, n) / (norm * length(n));
+                        min_cos = min_cos.min(cosine);
+                        if cosine <= 0.0 {
+                            flipped += 1;
+                        }
+                    }
+                }
+                eprintln!(
+                    "DIAG22908 radius={radius} path={label} face={fi} triangles={count} area={area} degenerate={degenerate} flipped_corners={flipped} min_normal_cos={min_cos}"
+                );
+            }
+            match plan.welded() {
+                Err(e) => eprintln!("DIAG22908 radius={radius} path={label} weld_error={e:?}"),
+                Ok((w, refused)) => {
+                    let mut sides = BTreeMap::<(u32, u32), (usize, i32)>::new();
+                    for t in &w.triangles {
+                        for i in 0..3 {
+                            let (a, b) = (t[i], t[(i + 1) % 3]);
+                            let s = sides.entry((a.min(b), a.max(b))).or_default();
+                            s.0 += 1;
+                            s.1 += if a < b { 1 } else { -1 };
+                        }
+                    }
+                    let bad = sides
+                        .values()
+                        .filter(|(n, balance)| *n != 2 || *balance != 0)
+                        .count();
+                    eprintln!(
+                        "DIAG22908 radius={radius} path={label} nonmanifold_sides={bad} weld_refused={refused:?}"
+                    );
+                }
+            }
+        }
+    }
 }
