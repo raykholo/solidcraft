@@ -481,7 +481,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, shown: cra
     #[cfg(feature = "cat")]
     if shape.builtin.is_some() {
         let anchors = (shape.builtin == Some(crate::cat_tree::TREE)).then(|| cat_anchors(mesh, &cam, side, image, step)).flatten();
-        crate::cat_tree::drawn(app, &shape, anchors, &handles);
+        crate::cat_tree::drawn(app, &shape, outer.center(), anchors, &handles);
     }
     crate::scenario::publish_count("axis_view_highlights", f64::from(u8::from(hovered.is_some())));
     if let Some(tri) = hovered {

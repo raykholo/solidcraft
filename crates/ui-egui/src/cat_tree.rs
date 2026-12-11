@@ -300,7 +300,7 @@ fn publish_anchors(a: &[f32; 8]) {
 
 /// A built-in navigator was drawn: for the tree its anchors (view points, in slot order), and the
 /// test handles. `faces` is each visible face's handle point on screen (`body_gizmo:face:<n>`).
-pub fn drawn(app: &mut SolveApp, shape: &Shape, anchors: Option<[f32; 8]>, faces: &[(u32, Pos2)]) {
+pub fn drawn(app: &mut SolveApp, shape: &Shape, centre: Pos2, anchors: Option<[f32; 8]>, faces: &[(u32, Pos2)]) {
     let Some(builtin) = shape.builtin.and_then(find) else { return };
     if let Some(a) = anchors {
         app.cat_tree.anchors = a;
@@ -321,6 +321,8 @@ pub fn drawn(app: &mut SolveApp, shape: &Shape, anchors: Option<[f32; 8]>, faces
         crate::scenario::publish_handle(&format!("cat_nav:{name}"), at);
         crate::scenario::publish_handle(&format!("{}:{name}", builtin.tag), at);
     }
+    crate::scenario::publish_handle("cat_nav:on", centre);
+    crate::scenario::publish_handle(&format!("{}:on", builtin.tag), centre);
     crate::scenario::publish_count("cat_nav:on", 1.0);
     crate::scenario::publish_count(&format!("{}:on", builtin.tag), 1.0);
 }
@@ -394,6 +396,37 @@ mod tests {
         assert!(!h.app.cat_tree.chosen, "applying the default is not a choice");
         assert_eq!(crate::scenario::count_of("cat_tree:on"), Some(1.0), "the tree is drawn");
         assert_eq!(crate::scenario::count_of("cat_nav:on"), Some(1.0));
+    }
+
+    #[test]
+    fn cat_drawn_navigator_handles_follow_the_current_frame() {
+        let mut h = crate::scenario::Harness::new();
+        apply_default(&mut h.app);
+        h.frames(2);
+        let outer = crate::scenario::rect_of("axis_view:outer").expect("the tree navigator rect");
+        let tree = crate::scenario::handle_at("cat_tree:on").expect("the drawn tree has a handle");
+        assert!(outer.contains(tree));
+        assert_eq!(tree, outer.center());
+        assert_eq!(crate::scenario::handle_at("cat_nav:on"), Some(tree));
+        assert!(crate::scenario::handle_at("cat_cube:on").is_none());
+
+        choose(&mut h.app, CUBE);
+        h.frames(2);
+        let outer = crate::scenario::rect_of("axis_view:outer").expect("the cube navigator rect");
+        let cube = crate::scenario::handle_at("cat_cube:on").expect("the drawn cube has a handle");
+        assert!(outer.contains(cube));
+        assert_eq!(cube, outer.center());
+        assert_eq!(crate::scenario::handle_at("cat_nav:on"), Some(cube));
+        assert!(crate::scenario::handle_at("cat_tree:on").is_none(), "the previous frame's tree handle is cleared");
+        assert_eq!(crate::scenario::count_of("cat_cube:on"), Some(1.0));
+        assert_eq!(crate::scenario::count_of("cat_tree:on"), Some(0.0));
+
+        h.call("ui.prefs", json!({"navigator_style": "axes"}));
+        h.frames(2);
+        for tag in ["cat_nav:on", "cat_tree:on", "cat_cube:on"] {
+            assert!(crate::scenario::handle_at(tag).is_none(), "{tag} is absent when no built-in is drawn");
+            assert_eq!(crate::scenario::count_of(tag), Some(0.0));
+        }
     }
 
     #[test]
