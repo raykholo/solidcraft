@@ -4981,6 +4981,10 @@ impl OffsetGeometryCreation {
         uv_curve_other_base: Option<O>,
         mark: MarkType,
     ) -> Result<Option<Extent1d>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_trim =
+            crate::offset::offset_executive::p2::ShellStageTimer::new("trim_extended_edge");
+
         let _ = (offset_edgeuse, other_offset_edgeuse);
         Ok(self
             .trim_extended_edge_ends(
@@ -5713,6 +5717,12 @@ impl OffsetGeometryCreation {
         uv_curve_other_base: Option<O>,
         mark: MarkType,
     ) -> Result<Option<TrimmedEdge<O>>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_trim =
+            crate::offset::offset_executive::p2::ShellStageTimer::new("trim_extended_edge_ends");
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_counts = crate::offset::offset_executive::p2::ShellLoopCounts::default();
+
         // locals
         let mut trim_ivl = Extent1d::new();
         let tan_tol_deg = self.tangency_tol_degrees();
@@ -5764,6 +5774,12 @@ impl OffsetGeometryCreation {
         let mut edge_middle: Option<Option<f64>> = None;
         // for two iterations - find a one 3DCurve trim point
         for i in 0..2 {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("trim_extended_edge_ends:loop1");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration = crate::offset::offset_executive::p2::ShellStageTimer::new(
+                "trim_extended_edge_ends:loop1",
+            );
             let mut solutions: SolutionArray<O> = SolutionArray::with_capacity(16);
 
             // Let's first try to take care of start vertex of pBaseEdgeuse
@@ -6035,6 +6051,13 @@ impl OffsetGeometryCreation {
                             same_tol,
                         )?;
                         for index in kept {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            diag_counts.tick("trim_extended_edge_ends:loop2");
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let _diag_iteration =
+                                crate::offset::offset_executive::p2::ShellStageTimer::new(
+                                    "trim_extended_edge_ends:loop2",
+                                );
                             if let Some(passage) = on_curve.get(index) {
                                 solutions.add(passage);
                             }
@@ -6049,6 +6072,12 @@ impl OffsetGeometryCreation {
             let mut crossing_ends: Option<SolutionArray<O>> = None;
             // Tangent sector handling - extend parameter space and intersect it for one or two curves.
             for (itry, &tan_eu) in tan_eus.iter().enumerate() {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("trim_extended_edge_ends:loop3");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration = crate::offset::offset_executive::p2::ShellStageTimer::new(
+                    "trim_extended_edge_ends:loop3",
+                );
                 if vertex_image {
                     break;
                 }
@@ -6066,6 +6095,13 @@ impl OffsetGeometryCreation {
                         .edgeuse_edge(tan_eu)?
                         .ok_or(dangling("edge use without edge"))?;
                     for eu in brep.edge_edgeuses(tan_edge)? {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        diag_counts.tick("trim_extended_edge_ends:loop4");
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let _diag_iteration =
+                            crate::offset::offset_executive::p2::ShellStageTimer::new(
+                                "trim_extended_edge_ends:loop4",
+                            );
                         if brep.edgeuse_vertex(eu)? != Some(base_vertex) {
                             continue;
                         }
@@ -6111,6 +6147,13 @@ impl OffsetGeometryCreation {
                     }
                     let all_eus = brep.edge_edgeuses(tan_edge)?;
                     for eu in all_eus {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        diag_counts.tick("trim_extended_edge_ends:loop5");
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let _diag_iteration =
+                            crate::offset::offset_executive::p2::ShellStageTimer::new(
+                                "trim_extended_edge_ends:loop5",
+                            );
                         // skip
                         let Some(off_eu) = executive.offset_edgeuse(eu) else {
                             continue;
@@ -6254,6 +6297,12 @@ impl OffsetGeometryCreation {
             // nowhere
             let mut uncut: Vec<(O, Extent2d)> = Vec::new();
             for &off_adj_eu in &off_adj_eus {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("trim_extended_edge_ends:loop6");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration = crate::offset::offset_executive::p2::ShellStageTimer::new(
+                    "trim_extended_edge_ends:loop6",
+                );
                 let f = brep
                     .edgeuse_face(off_adj_eu)?
                     .ok_or(dangling("edge use without face"))?;
@@ -6292,6 +6341,12 @@ impl OffsetGeometryCreation {
                 // Test the solutions to see if they are not nearly tangent.
                 face_solutions.push((solutions.len(), solutions.len()));
                 for sol in sols2.as_slice() {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("trim_extended_edge_ends:loop7");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = crate::offset::offset_executive::p2::ShellStageTimer::new(
+                        "trim_extended_edge_ends:loop7",
+                    );
                     // Not upstream (WR-495): a curve that lies on the surface all the way
                     // (the exact circle on a neighbour's offset plane, its one coincident
                     // range the whole curve) is not cut by it anywhere: the range's ends are
@@ -6473,6 +6528,12 @@ impl OffsetGeometryCreation {
             // as the first trim point again
             let mut again_dist = BIG_DOUBLE;
             for (ix, sol) in solutions.as_slice().iter().enumerate() {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("trim_extended_edge_ends:loop8");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration = crate::offset::offset_executive::p2::ShellStageTimer::new(
+                    "trim_extended_edge_ends:loop8",
+                );
                 let t = sol.start.param(0)?;
                 let twin = if closed_second {
                     seam_twin(k, curve_of(brep, curve_3d)?, t, same_tol)?
@@ -6480,6 +6541,12 @@ impl OffsetGeometryCreation {
                     None
                 };
                 for (t, is_twin) in std::iter::once((t, false)).chain(twin.map(|t| (t, true))) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("trim_extended_edge_ends:loop9");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = crate::offset::offset_executive::p2::ShellStageTimer::new(
+                        "trim_extended_edge_ends:loop9",
+                    );
                     let pnt = curve_of(brep, curve_3d)?.evaluate_point(k, t)?;
 
                     // search for the best solution
@@ -8325,6 +8392,11 @@ impl OffsetGeometryCreation {
         other_offset_edgeuse: Option<O>,
         mark: MarkType,
     ) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_mate = crate::offset::offset_executive::p2::ShellStageTimer::new("mate_edges");
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_counts = crate::offset::offset_executive::p2::ShellLoopCounts::default();
+
         // These can't be Null (the caller's arguments: `edgeuse_offset` mates no edge without
         // them, and the executive passes all four):
         let missing = || failed(OP_MATE, OffsetFailure::EdgeuseNotGiven);
@@ -8364,6 +8436,11 @@ impl OffsetGeometryCreation {
             let shell_faces = executive.shell_faces();
             let mut open_use = None;
             for u in [edgeuse, other_edgeuse] {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("mate_edges:loop1");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    crate::offset::offset_executive::p2::ShellStageTimer::new("mate_edges:loop1");
                 if brep
                     .edgeuse_face(u)?
                     .is_some_and(|f| contains(&shell_faces, &f))
@@ -8430,6 +8507,8 @@ impl OffsetGeometryCreation {
             None
         };
 
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_mate.next("mate extensions");
         let (ext_surface1, domain1) = executive.get_create_extended_surface(k, brep, surf1)?;
         let (ext_surface2, domain2) = executive.get_create_extended_surface(k, brep, surf2)?;
 
@@ -8485,6 +8564,8 @@ impl OffsetGeometryCreation {
             None => None,
         };
         let from_ahead = made.is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_mate.next("mate intersection");
         let mut ssi = match made {
             Some(ssi) => ssi,
             None => mate_intersection(
@@ -8507,6 +8588,8 @@ impl OffsetGeometryCreation {
         let analytic2 = create_analytic_extension(k, surface_of(brep, surf2)?, margin2)?;
         let tol = brep.brep_tolerance(edge)?;
         let tangency = self.tangency_tol_radians();
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_mate.next("mate intersection finishing");
         let finished = match ahead.as_mut() {
             Some(a) if from_ahead => a.take_finished(k, [&analytic1, &analytic2], tol, tangency),
             _ => None,
@@ -8529,15 +8612,30 @@ impl OffsetGeometryCreation {
         let mut surface1_uv_curves: Vec<Option<O>> = Vec::new();
         let mut surface2_uv_curves: Vec<Option<O>> = Vec::new();
         for c in ssi.curves_3d {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("mate_edges:loop2");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                crate::offset::offset_executive::p2::ShellStageTimer::new("mate_edges:loop2");
             curves_3d.push(store_curve(brep, c)?);
         }
         for c in ssi.surface1_uv_curves {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("mate_edges:loop3");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                crate::offset::offset_executive::p2::ShellStageTimer::new("mate_edges:loop3");
             surface1_uv_curves.push(match c {
                 Some(c) => Some(store_curve(brep, c)?),
                 None => None,
             });
         }
         for c in ssi.surface2_uv_curves {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("mate_edges:loop4");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                crate::offset::offset_executive::p2::ShellStageTimer::new("mate_edges:loop4");
             surface2_uv_curves.push(match c {
                 Some(c) => Some(store_curve(brep, c)?),
                 None => None,
@@ -8561,7 +8659,14 @@ impl OffsetGeometryCreation {
         let mut periodic_claims: Vec<PeriodicClaim<O>> = Vec::new();
 
         // for every intersection solution
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_mate.next("mate trim candidates");
         for ii in 0..curves_3d.len() {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("mate_edges:loop5");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                crate::offset::offset_executive::p2::ShellStageTimer::new("mate_edges:loop5");
             let c3 = *curves_3d.get(ii).ok_or(dangling("curve index"))?;
 
             // skip degenerate curve solutions
@@ -8595,6 +8700,8 @@ impl OffsetGeometryCreation {
             // Trim the extended Surf/Surf intersection (not upstream: a curve that does not
             // end at a crossing tangent neighbour's vertex is no candidate, and is the
             // refusal when no curve is one)
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_mate.next("mate trim ends");
             let my_trim = match self.trim_extended_edge_ends(
                 k,
                 brep,
@@ -8768,6 +8875,11 @@ impl OffsetGeometryCreation {
             OP_MATE,
         )?;
         for h in [curve_3d_found, uv_curve1_found, uv_curve2_found] {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("mate_edges:loop6");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                crate::offset::offset_executive::p2::ShellStageTimer::new("mate_edges:loop6");
             let c = brep
                 .curve_mut(h)
                 .ok_or(dangling("curve handle cannot be resolved"))?;
@@ -8817,6 +8929,11 @@ impl OffsetGeometryCreation {
         )?;
         if inverted {
             for off in [offset_edgeuse, other_offset_edgeuse] {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("mate_edges:loop7");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    crate::offset::offset_executive::p2::ShellStageTimer::new("mate_edges:loop7");
                 if let Some(face) = brep.edgeuse_face(off)? {
                     executive.note_inverted_face(face);
                 }
@@ -8830,9 +8947,19 @@ impl OffsetGeometryCreation {
             executive.note_unreached_edgeuse(other_edgeuse);
         }
         for v in dropped_vertices {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("mate_edges:loop8");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                crate::offset::offset_executive::p2::ShellStageTimer::new("mate_edges:loop8");
             executive.note_dropped_end(edgeuse, v);
         }
         for event in periodic_ends {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("mate_edges:loop9");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                crate::offset::offset_executive::p2::ShellStageTimer::new("mate_edges:loop9");
             executive.note_periodic_boundary_end(event)?;
         }
 

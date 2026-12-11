@@ -1660,6 +1660,10 @@ pub(super) fn work_out_mates_ahead(
     pairs: &[(EdgeuseId, EdgeuseId)],
     offset_key_of: &dyn Fn(EntityRef) -> ObjectRef,
 ) -> Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _diag_stage = super::p2::ShellStageTimer::new("work_out_mates_ahead");
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut diag_counts = super::p2::ShellLoopCounts::default();
     executive.mate_ssis_ahead.clear();
     // (a thread's supports are extended and marched otherwise: left to their mates)
     if !executive.extend_convex_edges()
@@ -1676,6 +1680,11 @@ pub(super) fn work_out_mates_ahead(
         let mut seen = BTreeSet::new();
         let mut mates = Vec::new();
         for &(edgeuse, radial) in pairs {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("edgeuse.rs:work_out_mates_ahead:loop1");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("edgeuse.rs:work_out_mates_ahead:loop1");
             let (Some(off1), Some(off2)) =
                 (exec.offset_edgeuse(edgeuse), exec.offset_edgeuse(radial))
             else {
@@ -1691,6 +1700,11 @@ pub(super) fn work_out_mates_ahead(
             let mut margins = Vec::new();
             let mut extensions = Vec::new();
             for f in [f1, f2] {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("edgeuse.rs:work_out_mates_ahead:loop2");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("edgeuse.rs:work_out_mates_ahead:loop2");
                 let Some(surface) = offset.face(f)?.surface.as_ref() else {
                     break;
                 };
@@ -1767,6 +1781,11 @@ pub(super) fn work_out_mates_ahead(
             .collect::<Vec<_>>()
     };
     for ([f1, f2], ahead) in made {
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_counts.tick("edgeuse.rs:work_out_mates_ahead:loop3");
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_iteration =
+            super::p2::ShellStageTimer::new("edgeuse.rs:work_out_mates_ahead:loop3");
         executive.mate_ssis_ahead.insert((f1, f2), ahead);
     }
     Ok(())

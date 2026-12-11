@@ -328,6 +328,9 @@ impl OffsetExecutive {
         original: &Brep,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Vec<Point3>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_stage = super::p2::ShellStageTimer::new("close_loop_gaps");
+
         let mut b = self
             .take_offset_brep()
             .ok_or_else(|| null("no offset B-rep"))?;
@@ -345,6 +348,10 @@ impl OffsetExecutive {
         b: &mut Brep,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Vec<GapSegment>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_stage = super::p2::ShellStageTimer::new("close_loop_gaps_in");
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_counts = super::p2::ShellLoopCounts::default();
         let approx_tol = self.approximation_tol_3d();
         let mut segments: Vec<GapSegment> = Vec::new();
         // (WR-657) the corners whose offset planes no longer meet in one point
@@ -396,6 +403,11 @@ impl OffsetExecutive {
         // offset faces, which the step walls close: no vertex polygon
         let mut kept: Vec<GapSegment> = Vec::new();
         for s in segments {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:close_loop_gaps_in:loop1");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:close_loop_gaps_in:loop1");
             let on_open = match s.vertex {
                 Some(v) => on_a_face_of(original, v, self.shell_faces())?,
                 None => false,
@@ -625,7 +637,16 @@ impl OffsetExecutive {
         closed_edges: &mut Vec<(FaceId, Option<(EdgeId, FaceId)>)>,
         segments: &mut Vec<GapSegment>,
     ) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_stage = super::p2::ShellStageTimer::new("close_gaps_of_faces");
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_counts = super::p2::ShellLoopCounts::default();
         for f in bp1::faces(b, None)? {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:close_gaps_of_faces:loop1");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:close_gaps_of_faces:loop1");
             // (not upstream, #27064) a kept face of a local operation has the input's loops,
             // its edges and vertices unmoved and none shared with a moved face: no gap.
             if self.is_kept_offset_face(f) {
@@ -636,6 +657,11 @@ impl OffsetExecutive {
             let mut passes = 0;
             let mut closed = true;
             while closed {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:close_gaps_of_faces:loop2");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:close_gaps_of_faces:loop2");
                 closed = false;
                 passes += 1;
                 if passes > MAX_GAP_PASSES {
@@ -653,8 +679,19 @@ impl OffsetExecutive {
                     face2::upward_faceuse(b, f)?.ok_or_else(|| null("face without face use"))?;
                 let loopuses = b.faceuse(fu)?.loopuses.clone();
                 'loops: for lu in loopuses {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("step_gaps.rs:close_gaps_of_faces:loop3");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration =
+                        super::p2::ShellStageTimer::new("step_gaps.rs:close_gaps_of_faces:loop3");
                     let eus = eu::loopuse_edgeuses(b, lu)?;
                     for (kk, &this) in eus.iter().enumerate() {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        diag_counts.tick("step_gaps.rs:close_gaps_of_faces:loop4");
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let _diag_iteration = super::p2::ShellStageTimer::new(
+                            "step_gaps.rs:close_gaps_of_faces:loop4",
+                        );
                         // the next use round the loop (the first after the last)
                         let next = *eus
                             .get(kk + 1)
@@ -956,6 +993,9 @@ impl OffsetExecutive {
         notifications: &mut OffsetNotifications<'_>,
         closed_edges: &mut Vec<(FaceId, Option<(EdgeId, FaceId)>)>,
     ) -> Result<Option<(Point3, Point3, Option<BSplineCurve>)>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_gap = super::p2::ShellStageTimer::new("close_loop_gap");
+
         let Gap {
             u,
             at_start,
@@ -978,6 +1018,8 @@ impl OffsetExecutive {
         // starts there.
         let same = eu::orientation(b, u)? == OrientType::Same;
         let at_curve_start = at_start == same;
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_gap.next("gap trim curve");
         let trimmed = edge::create_trimmed_nurbs_curve(kernel, b, e)?
             .ok_or_else(|| null("edge without NURBS curve"))?;
         let mut curve = match trimmed.kind() {
@@ -989,6 +1031,8 @@ impl OffsetExecutive {
 
         // A vertex that moved along the edge into it (a step down): the edge is trimmed to
         // it.
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_gap.next("gap closest vertex");
         if let Some((at, value)) = closest_on(kernel, &curve, &ivl, vertex_point, tol)? {
             if value <= tol {
                 let mut keep = if at_curve_start {
@@ -1085,6 +1129,8 @@ impl OffsetExecutive {
         // The straight segment must lie on the face's surface (as extended for the offset:
         // the face's own surface ends at its old boundary). Its far end is no farther past
         // the face than its length.
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_gap.next("gap extension");
         let key = (notifications.result_key_of)(EntityRef::Face(f)).key.0;
         let margin = self
             .offset_extension_margin(f)
@@ -1094,11 +1140,15 @@ impl OffsetExecutive {
             .clone();
         let ext_domain = ext.natural_uv_domain_with_nurb(kernel)?;
         let chord = BSplineCurve::create_line_segment(3, vertex_point, gap_end)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_gap.next("gap chord certificate");
         let straight = chord_on_surface(kernel, &ext, &ext_domain, &chord, tol)?;
 
         // The segment, from the vertex to the gap end, joined at the gap end: straight
         // where that lies on the face's surface, else the face's section by the plane of
         // the offset face that holds both ends (#21215).
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_gap.next("gap section bridge");
         let (mut segment, bridge) = if straight {
             (chord, None)
         } else if pinched {
@@ -1124,10 +1174,14 @@ impl OffsetExecutive {
                 }
             }
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_gap.next("gap join curve");
         curve.join_with(kernel, !at_curve_start, &mut segment, true, Some(tol))?;
 
         // Where they join: the parameter of the gap end on the joined curve.
         let joined = curve.natural_interval();
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_gap.next("gap closest joint");
         let joint = closest_on(kernel, &curve, &joined, gap_end, tol)?
             .ok_or_else(|| {
                 gap_failure(
@@ -1156,6 +1210,8 @@ impl OffsetExecutive {
             key_of: notifications.result_key_of,
         };
         let mut state = NotifyState::from_kernel_stores(&mut stores);
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_gap.next("gap split edge");
         let output = make_vertex_split_edge_with_state(
             kernel,
             b,
@@ -1233,6 +1289,9 @@ impl OffsetExecutive {
         tol: f64,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<bool> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_stage = super::p2::ShellStageTimer::new("trim_other_to_gap_end");
+
         let e = eu::edge(b, other)?.ok_or_else(|| null("edge use without edge"))?;
         let Some(trimmed) = edge::create_trimmed_nurbs_curve(kernel, b, e)? else {
             return Ok(false);
@@ -1315,17 +1374,31 @@ impl OffsetExecutive {
         tol: f64,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Option<BSplineCurve>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_stage = super::p2::ShellStageTimer::new("plane_section_bridge");
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_counts = super::p2::ShellLoopCounts::default();
         let Some(v0) = original_vertex else {
             return Ok(None);
         };
         let at_vertex = crate::topology::vertex::faces(original, v0)?;
         let [from, to] = ends;
         for g in bp1::faces(b, None)? {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:plane_section_bridge:loop1");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:plane_section_bridge:loop1");
             if g == f {
                 continue;
             }
             let mut of_vertex = false;
             for fu in self.faceuse_to_faces.firsts(g) {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:plane_section_bridge:loop2");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:plane_section_bridge:loop2");
                 if eu::faceuse_face(original, fu)?.is_some_and(|o| at_vertex.contains(&o)) {
                     of_vertex = true;
                 }
@@ -1386,11 +1459,21 @@ impl OffsetExecutive {
         }
         // Second pass: non-planar offset faces at `original_vertex` that hold both ends.
         for g in bp1::faces(b, None)? {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:plane_section_bridge:loop3");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:plane_section_bridge:loop3");
             if g == f {
                 continue;
             }
             let mut of_vertex = false;
             for fu in self.faceuse_to_faces.firsts(g) {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:plane_section_bridge:loop4");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:plane_section_bridge:loop4");
                 if eu::faceuse_face(original, fu)?.is_some_and(|o| at_vertex.contains(&o)) {
                     of_vertex = true;
                 }
@@ -1454,6 +1537,11 @@ impl OffsetExecutive {
             let mut found: Option<BSplineCurve> = None;
             let mut ambiguous = false;
             for c in &curves {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:plane_section_bridge:loop5");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:plane_section_bridge:loop5");
                 let CurveKind::BSpline(section) = c.kind() else {
                     continue;
                 };
@@ -2284,6 +2372,10 @@ impl OffsetExecutive {
         segments: &[GapSegment],
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_stage = super::p2::ShellStageTimer::new("cap_vertex_gaps");
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_counts = super::p2::ShellLoopCounts::default();
         if segments.len() < 2 {
             return Ok(());
         }
@@ -2292,12 +2384,22 @@ impl OffsetExecutive {
             let b = self.offset_brep().ok_or_else(|| null("no offset B-rep"))?;
             let mut open: Vec<GapSegment> = Vec::new();
             for s in segments {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:cap_vertex_gaps:loop1");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:cap_vertex_gaps:loop1");
                 if !bordered_elsewhere(b, s)? {
                     open.push(s.clone());
                 }
             }
             let mut used: BTreeSet<usize> = BTreeSet::new();
             for (first, s) in open.iter().enumerate() {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:cap_vertex_gaps:loop2");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:cap_vertex_gaps:loop2");
                 if !used.insert(first) {
                     continue;
                 }
@@ -2310,6 +2412,11 @@ impl OffsetExecutive {
                 // two segments meet within the larger of their own tolerances
                 let (mut first_tol, mut last_tol) = (s.tol, s.tol);
                 while let Some(j) = only(&open, &used, |c| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("step_gaps.rs:cap_vertex_gaps:loop3");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration =
+                        super::p2::ShellStageTimer::new("step_gaps.rs:cap_vertex_gaps:loop3");
                     c.to.distance(end) <= max2(last_tol, c.tol)
                 }) {
                     let Some(c) = open.get(j) else { break };
@@ -2323,6 +2430,11 @@ impl OffsetExecutive {
                     }
                 }
                 while !closed {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("step_gaps.rs:cap_vertex_gaps:loop4");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration =
+                        super::p2::ShellStageTimer::new("step_gaps.rs:cap_vertex_gaps:loop4");
                     let Some(j) = only(&open, &used, |c| {
                         c.from.distance(start) <= max2(first_tol, c.tol)
                     }) else {
@@ -2347,6 +2459,11 @@ impl OffsetExecutive {
                 // side i runs from corner i to the next: segment i backwards
                 let mut sides: Vec<Option<BSplineCurve>> = Vec::new();
                 for c in &chain {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("step_gaps.rs:cap_vertex_gaps:loop5");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration =
+                        super::p2::ShellStageTimer::new("step_gaps.rs:cap_vertex_gaps:loop5");
                     sides.push(reversed(c.bridge.clone())?);
                 }
                 let mut along = None;
@@ -2378,6 +2495,11 @@ impl OffsetExecutive {
             }
         }
         for polygon in polygons {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:cap_vertex_gaps:loop6");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:cap_vertex_gaps:loop6");
             if let Some(e) = polygon.along.filter(|_| !polygon.pinched) {
                 let mut b = self
                     .take_offset_brep()
@@ -3121,10 +3243,24 @@ impl OffsetExecutive {
         approx_tol: f64,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_stage = super::p2::ShellStageTimer::new("split_corner_vertices");
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_counts = super::p2::ShellLoopCounts::default();
         // the offset face of each original face
         let mut sheet_of: BTreeMap<FaceId, FaceId> = BTreeMap::new();
         for f in bp1::faces(b, None)? {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:split_corner_vertices:loop1");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop1");
             for fu in self.faceuse_to_faces.firsts(f) {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:split_corner_vertices:loop2");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop2");
                 if let Some(of) = eu::faceuse_face(original, fu)? {
                     sheet_of.insert(of, f);
                 }
@@ -3133,6 +3269,11 @@ impl OffsetExecutive {
         let tol = 10.0 * max2(original.tolerance(), approx_tol);
         let mut corners: BTreeMap<VertexId, CornerSplit> = BTreeMap::new();
         for v0 in bp1::vertices(original, None)? {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:split_corner_vertices:loop3");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop3");
             if let Some(split) = corner_split(original, b, v0, &sheet_of, tol)? {
                 corners.insert(v0, split);
             } else if let Some(split) =
@@ -3148,19 +3289,44 @@ impl OffsetExecutive {
         let mut flips: BTreeMap<EdgeId, EdgeFlip> = BTreeMap::new();
         if self.operation() == OffsetOperation::LocalOperation {
             for e0 in bp1::edges(original, None)? {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:split_corner_vertices:loop4");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop4");
                 if let Some(flip) = edge_flip(original, b, e0, &sheet_of, tol)? {
                     flips.insert(e0, flip);
                 }
             }
             let mut uses: BTreeMap<VertexId, usize> = BTreeMap::new();
             for flip in flips.values() {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:split_corner_vertices:loop5");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop5");
                 for v in flip.ends {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("step_gaps.rs:split_corner_vertices:loop6");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration =
+                        super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop6");
                     *uses.entry(v).or_default() += 1;
                 }
             }
             flips.retain(|_, flip| flip.ends.iter().all(|v| uses.get(v) == Some(&1)));
             for flip in flips.values() {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:split_corner_vertices:loop7");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop7");
                 for v in flip.ends {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("step_gaps.rs:split_corner_vertices:loop8");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration =
+                        super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop8");
                     corners.insert(
                         v,
                         CornerSplit {
@@ -3178,13 +3344,29 @@ impl OffsetExecutive {
         let mut plans: BTreeMap<VertexId, CornerEdits> = BTreeMap::new();
         let mut ends_of: BTreeMap<EdgeId, (Point3, Point3)> = BTreeMap::new();
         for f in bp1::faces(b, None)? {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:split_corner_vertices:loop9");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop9");
             let Some(fu) = face2::upward_faceuse(b, f)? else {
                 continue;
             };
             for lu in b.faceuse(fu)?.loopuses.clone() {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:split_corner_vertices:loop10");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop10");
                 let eus = eu::loopuse_edgeuses(b, lu)?;
                 let num = eus.len();
                 for (kk, &this) in eus.iter().enumerate() {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("step_gaps.rs:split_corner_vertices:loop11");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = super::p2::ShellStageTimer::new(
+                        "step_gaps.rs:split_corner_vertices:loop11",
+                    );
                     let next = *eus
                         .get((kk + 1) % num)
                         .ok_or_else(|| null("loop without edge uses"))?;
@@ -3226,6 +3408,12 @@ impl OffsetExecutive {
                     let (t_this, t_next) = (end_of(o_this)?, end_of(o_next)?);
                     let plan = plans.entry(v0).or_default();
                     for (u, o, target) in [(this, o_this, t_this), (next, o_next, t_next)] {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        diag_counts.tick("step_gaps.rs:split_corner_vertices:loop12");
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let _diag_iteration = super::p2::ShellStageTimer::new(
+                            "step_gaps.rs:split_corner_vertices:loop12",
+                        );
                         // a flipped edge keeps its curve; its vertices move, and
                         // `close_loop_gap` squeezes it
                         if flips.contains_key(&o) {
@@ -3264,7 +3452,18 @@ impl OffsetExecutive {
         let lines = loop {
             let mut lines = ends_of.clone();
             for plan in plans.values() {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:split_corner_vertices:loop13");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop13");
                 for &(e, at_start, target) in &plan.ends {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("step_gaps.rs:split_corner_vertices:loop14");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = super::p2::ShellStageTimer::new(
+                        "step_gaps.rs:split_corner_vertices:loop14",
+                    );
                     if let Some(line) = lines.get_mut(&e) {
                         if at_start {
                             line.0 = target;
@@ -3292,7 +3491,17 @@ impl OffsetExecutive {
         let mut moved: BTreeSet<EdgeId> = BTreeSet::new();
         let mut moved_curved: BTreeSet<(EdgeId, bool)> = BTreeSet::new();
         for plan in plans.values() {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:split_corner_vertices:loop15");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop15");
             for &(e, ..) in &plan.ends {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:split_corner_vertices:loop16");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop16");
                 if !moved.insert(e) {
                     continue;
                 }
@@ -3308,6 +3517,11 @@ impl OffsetExecutive {
                 edge::set_interval(b, e, &ivl)?;
             }
             for &(e, at_start, target, sf1, sf2) in &plan.curved_ends {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:split_corner_vertices:loop17");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop17");
                 if !moved_curved.insert((e, at_start)) {
                     continue;
                 }
@@ -3324,6 +3538,11 @@ impl OffsetExecutive {
                 )?;
             }
             for &(v, point) in &plan.vertices {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:split_corner_vertices:loop18");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:split_corner_vertices:loop18");
                 if b.vertex(v)?.point.distance(point) <= tol {
                     continue;
                 }
@@ -3359,6 +3578,10 @@ impl OffsetExecutive {
         tol: f64,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Option<CornerSplit>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_stage = super::p2::ShellStageTimer::new("curved_corner_split");
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_counts = super::p2::ShellLoopCounts::default();
         if pinches_an_outline(original, v0)? {
             return Ok(None);
         }
@@ -3372,6 +3595,11 @@ impl OffsetExecutive {
         let mut faces: Vec<FaceId> = Vec::new();
         let mut pairs: Vec<[FaceId; 2]> = Vec::new();
         for &e in &edges {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:curved_corner_split:loop1");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:curved_corner_split:loop1");
             let [f1, f2] = edge::faces(original, e, None)?[..] else {
                 return Ok(None);
             };
@@ -3379,6 +3607,11 @@ impl OffsetExecutive {
                 return Ok(None);
             }
             for f in [f1, f2] {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:curved_corner_split:loop2");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:curved_corner_split:loop2");
                 if !faces.contains(&f) {
                     faces.push(f);
                 }
@@ -3391,6 +3624,11 @@ impl OffsetExecutive {
         let mut sheets = Vec::with_capacity(4);
         let mut all_planar = true;
         for &f in &faces {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:curved_corner_split:loop3");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:curved_corner_split:loop3");
             let Some(&sheet) = sheet_of.get(&f) else {
                 return Ok(None);
             };
@@ -3409,12 +3647,27 @@ impl OffsetExecutive {
         let mut edge_end_pts: Vec<Point3> = Vec::new();
         let mut max_margin = 0.0_f64;
         for &sheet in &sheets {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:curved_corner_split:loop4");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:curved_corner_split:loop4");
             max_margin = max2(max_margin, self.offset_extension_margin(sheet));
             let Some(fu) = face2::upward_faceuse(b, sheet)? else {
                 continue;
             };
             for lu in &b.faceuse(fu)?.loopuses {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:curved_corner_split:loop5");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:curved_corner_split:loop5");
                 for u in eu::loopuse_edgeuses(b, *lu)? {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("step_gaps.rs:curved_corner_split:loop6");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration =
+                        super::p2::ShellStageTimer::new("step_gaps.rs:curved_corner_split:loop6");
                     if let Some(oe) = self.original_edge(original, b, u)? {
                         if edges.contains(&oe) {
                             let e_id = eu::edge(b, u)?.ok_or_else(|| null("eu without edge"))?;
@@ -3449,6 +3702,11 @@ impl OffsetExecutive {
         let mut doms = Vec::with_capacity(4);
         let mut outward_signs = Vec::with_capacity(4);
         for (&of, &sheet) in faces.iter().zip(&sheets) {
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_counts.tick("step_gaps.rs:curved_corner_split:loop7");
+            #[cfg(not(target_arch = "wasm32"))]
+            let _diag_iteration =
+                super::p2::ShellStageTimer::new("step_gaps.rs:curved_corner_split:loop7");
             let srf = b
                 .face(sheet)?
                 .surface
@@ -3519,73 +3777,89 @@ impl OffsetExecutive {
             Ok(n.dot(pt - foot) < -tol)
         };
 
-        let triple_point =
-            |kernel: &mut Kernel, i: usize, j: usize, k_idx: usize| -> Result<Option<Point3>> {
-                let mut best: Option<(f64, Point3)> = None;
-                for &pt in &edge_end_pts {
+        let triple_point = |kernel: &mut Kernel,
+                            i: usize,
+                            j: usize,
+                            k_idx: usize|
+         -> Result<Option<Point3>> {
+            let mut best: Option<(f64, Point3)> = None;
+            for &pt in &edge_end_pts {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:curved_corner_split:loop8");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:curved_corner_split:loop8");
+                let d = pt.distance(ref_pt);
+                if d > search_radius {
+                    continue;
+                }
+                if on_surf(kernel, i, pt)?
+                    && on_surf(kernel, j, pt)?
+                    && on_surf(kernel, k_idx, pt)?
+                    && best.is_none_or(|(bd, _)| d < bd)
+                {
+                    best = Some((d, pt));
+                }
+            }
+            if let Some((_, pt)) = best {
+                return Ok(Some(pt));
+            }
+            let cost = |idx: usize| -> u8 {
+                match exts.get(idx).map(Surface::kind) {
+                    Some(SurfaceKind::Plane(_)) => 0,
+                    Some(SurfaceKind::OffsetSurface(_) | SurfaceKind::ProceduralBlend(_)) => 3,
+                    Some(SurfaceKind::BSpline(_)) => 2,
+                    _ => 1,
+                }
+            };
+            let mut idxs = [i, j, k_idx];
+            idxs.sort_by_key(|&x| cost(x));
+            let [s1, s2, s3] = idxs;
+            let (Some(e1), Some(e2), Some(e3)) = (exts.get(s1), exts.get(s2), exts.get(s3)) else {
+                return Ok(None);
+            };
+            let (curves, status) = crate::intersect::api_intersectors::intersect_surfaces_within(
+                kernel,
+                e1,
+                e2,
+                Some(0.25 * tol),
+            );
+            if status.is_err() {
+                return Ok(None);
+            }
+            let mut best: Option<(f64, Point3)> = None;
+            for c in &curves {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("step_gaps.rs:curved_corner_split:loop9");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    super::p2::ShellStageTimer::new("step_gaps.rs:curved_corner_split:loop9");
+                let Ok(hits) =
+                    crate::intersect::api_intersectors::intersect_curve_surface(kernel, c, e3)
+                else {
+                    continue;
+                };
+                for &pt in &hits.points {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("step_gaps.rs:curved_corner_split:loop10");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration =
+                        super::p2::ShellStageTimer::new("step_gaps.rs:curved_corner_split:loop10");
                     let d = pt.distance(ref_pt);
                     if d > search_radius {
                         continue;
                     }
-                    if on_surf(kernel, i, pt)?
-                        && on_surf(kernel, j, pt)?
-                        && on_surf(kernel, k_idx, pt)?
+                    if on_surf(kernel, s1, pt)?
+                        && on_surf(kernel, s2, pt)?
+                        && on_surf(kernel, s3, pt)?
                         && best.is_none_or(|(bd, _)| d < bd)
                     {
                         best = Some((d, pt));
                     }
                 }
-                if let Some((_, pt)) = best {
-                    return Ok(Some(pt));
-                }
-                let cost = |idx: usize| -> u8 {
-                    match exts.get(idx).map(Surface::kind) {
-                        Some(SurfaceKind::Plane(_)) => 0,
-                        Some(SurfaceKind::OffsetSurface(_) | SurfaceKind::ProceduralBlend(_)) => 3,
-                        Some(SurfaceKind::BSpline(_)) => 2,
-                        _ => 1,
-                    }
-                };
-                let mut idxs = [i, j, k_idx];
-                idxs.sort_by_key(|&x| cost(x));
-                let [s1, s2, s3] = idxs;
-                let (Some(e1), Some(e2), Some(e3)) = (exts.get(s1), exts.get(s2), exts.get(s3))
-                else {
-                    return Ok(None);
-                };
-                let (curves, status) =
-                    crate::intersect::api_intersectors::intersect_surfaces_within(
-                        kernel,
-                        e1,
-                        e2,
-                        Some(0.25 * tol),
-                    );
-                if status.is_err() {
-                    return Ok(None);
-                }
-                let mut best: Option<(f64, Point3)> = None;
-                for c in &curves {
-                    let Ok(hits) =
-                        crate::intersect::api_intersectors::intersect_curve_surface(kernel, c, e3)
-                    else {
-                        continue;
-                    };
-                    for &pt in &hits.points {
-                        let d = pt.distance(ref_pt);
-                        if d > search_radius {
-                            continue;
-                        }
-                        if on_surf(kernel, s1, pt)?
-                            && on_surf(kernel, s2, pt)?
-                            && on_surf(kernel, s3, pt)?
-                            && best.is_none_or(|(bd, _)| d < bd)
-                        {
-                            best = Some((d, pt));
-                        }
-                    }
-                }
-                Ok(best.map(|(_, p)| p))
-            };
+            }
+            Ok(best.map(|(_, p)| p))
+        };
 
         for (a, c, bb, d) in [
             (0, 1, 2, 3),

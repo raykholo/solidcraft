@@ -1968,17 +1968,31 @@ impl OffsetExecutive {
         }
         #[cfg(not(target_arch = "wasm32"))]
         drop(face_timer);
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_counts = ShellLoopCounts::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_after = ShellStageTimer::new("after face loop");
         // Not upstream (solidcraft#13704): the tangent edges of open faces whose wall's
         // offset, run straight on, crosses the open face are mated, not bridged
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_after.next("open face crossings");
         self.record_open_face_crossings(kernel, original)?;
 
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_after.next("remove extinct branches");
         let extinct = self.remove_extinct_branches(kernel, original, notifications)?;
         if let Some((meeting, wall)) = &meeting {
             meeting.refuse(&extinct, *wall, OP_EXTENDED)?;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_after.next("mapped edge ordering");
         let mapped = order_edgeuses_by_brep(original, &self.mapped_original_edgeuses())?;
         // (not upstream) a local operation's edges whose surfaces all stay are kept
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_after.next("keep unmoved edges");
         self.keep_unmoved_edges(original)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        diag_after.next("edge construction");
         with_mark_lock(kernel, ALL_MARKS, |kernel, mark_type| {
             // The same claimed mark reaches both mapped-edge passes. Source and
             // result keys stay disjoint through p1's synchronization and Copy calls.
@@ -1988,8 +2002,14 @@ impl OffsetExecutive {
             // TrimExtendedEdge, which also looks across collapsed faces).
             // the first collapsed face the mating could not bridge
             let mut unbridged: Option<FaceId> = None;
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("collapsed rails");
             if !self.collapsed_faces.is_empty() {
                 for &edgeuse in &mapped {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("extended after faces loop1");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = ShellStageTimer::new("extended after faces loop1");
                     kernel.check_cancelled(OP_EXTENDED)?;
                     let Some(radial) = eu::radial(original, edgeuse)? else {
                         continue;
@@ -2053,6 +2073,8 @@ impl OffsetExecutive {
             // Not upstream (solidcraft#13704): where the kept face's offset, run straight
             // on, crosses the open face (`record_open_face_crossings`), there is no step:
             // the edge is mated with the others.
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("shell tangent setup");
             let shell_faces_list = self.shell_faces().to_vec();
             let tan_tol = self.tangency_tol_degrees();
             let is_inset = self.inset();
@@ -2080,8 +2102,14 @@ impl OffsetExecutive {
                     Ok(tan)
                 };
 
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("convex edge mating");
             if self.extend_convex_edges() {
                 for &edgeuse in &mapped {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("extended after faces loop2");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = ShellStageTimer::new("extended after faces loop2");
                     kernel.check_cancelled(OP_EXTENDED)?;
                     let radial = input_edgeuse_radial(original, edgeuse, OP_EXTENDED)?;
                     // (WR-346: mated across it above)
@@ -2129,10 +2157,16 @@ impl OffsetExecutive {
             // a pair that is not mated, or is mated otherwise, is only work done for
             // nothing. Nothing here writes to the B-reps, and a failed read only leaves
             // the mates to work their intersections out themselves.
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("intersection pair selection");
             if let Ok(pairs) = (|| -> Result<Vec<(EdgeuseId, EdgeuseId)>> {
                 let mut will_mark = marked.clone();
                 let mut pairs = Vec::new();
                 for &edgeuse in &mapped {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("extended after faces loop3");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = ShellStageTimer::new("extended after faces loop3");
                     let radial = input_edgeuse_radial(original, edgeuse, OP_EXTENDED)?;
                     if self.radial_collapsed_face(original, radial)?.is_some() {
                         continue;
@@ -2152,6 +2186,8 @@ impl OffsetExecutive {
                 }
                 Ok(pairs)
             })() {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_after.next("intersection prework");
                 let _ = super::edgeuse::work_out_mates_ahead(
                     kernel,
                     self,
@@ -2161,11 +2197,17 @@ impl OffsetExecutive {
                 );
             }
 
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("mapped edge mating");
             let mut deferred_shell_tangents = Vec::new();
             let open_lenses = self.open_lens_candidates(original)?;
             let mut after_open_lenses = Vec::new();
             let mut opening_tubes = Vec::new();
             for &edgeuse in &mapped {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("extended after faces loop4");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration = ShellStageTimer::new("extended after faces loop4");
                 kernel.check_cancelled(OP_EXTENDED)?;
                 let mut radial = input_edgeuse_radial(original, edgeuse, OP_EXTENDED)?;
                 // (WR-346: mated across it above)
@@ -2194,6 +2236,10 @@ impl OffsetExecutive {
                 }
                 let mut spans = false;
                 for lens in &open_lenses {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("extended after faces loop5");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = ShellStageTimer::new("extended after faces loop5");
                     spans = spans || lens.spans(original, edge)?;
                 }
                 if spans {
@@ -2213,8 +2259,14 @@ impl OffsetExecutive {
 
             // (not upstream, #24625) an edge where an open face's tangent step and another
             // neighbour part: the edges between its ends run on past it, trimmed once it is
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("deferred lens mating");
             self.note_open_lenses(original, &open_lenses)?;
             for (edgeuse, radial) in after_open_lenses {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("extended after faces loop6");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration = ShellStageTimer::new("extended after faces loop6");
                 kernel.check_cancelled(OP_EXTENDED)?;
                 self.mapped_edge_prefix(
                     kernel,
@@ -2226,7 +2278,13 @@ impl OffsetExecutive {
                     notifications,
                 )?;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("deferred tangent mating");
             for (edgeuse, radial) in deferred_shell_tangents {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("extended after faces loop7");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration = ShellStageTimer::new("extended after faces loop7");
                 kernel.check_cancelled(OP_EXTENDED)?;
                 if self.around_open_lens(original, edgeuse, radial)? {
                     self.open_lens_steps.push((edgeuse, radial));
@@ -2243,6 +2301,8 @@ impl OffsetExecutive {
                 )?;
             }
 
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("pending periodic mating");
             self.mate_pending_periodic_edges(
                 kernel,
                 original,
@@ -2254,7 +2314,13 @@ impl OffsetExecutive {
             // (those no mate took)
             self.mate_ssis_ahead.clear();
 
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("opening tubes");
             for tube in opening_tubes {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("extended after faces loop8");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration = ShellStageTimer::new("extended after faces loop8");
                 kernel.check_cancelled(OP_EXTENDED)?;
                 self.build_opening_tube(kernel, &tube, notifications)?;
             }
@@ -2263,8 +2329,14 @@ impl OffsetExecutive {
             // runs from the corner where the mated faces meet back to that corner: squeeze
             // it out. A collapsed face that could not be bridged leaves the offset open:
             // refuse it rather than build a body with holes.
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("collapsed rails");
             if !self.collapsed_faces.is_empty() {
                 for &edgeuse in &mapped {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("extended after faces loop9");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = ShellStageTimer::new("extended after faces loop9");
                     kernel.check_cancelled(OP_EXTENDED)?;
                     let Some(radial) = eu::radial(original, edgeuse)? else {
                         continue;
@@ -2295,11 +2367,17 @@ impl OffsetExecutive {
 
             // (not upstream) a face of two edges whose offset is empty is taken out, its
             // neighbours' offsets mated across it (the offset eliminates it)
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("eliminate empty lenses");
             self.eliminate_empty_lenses(kernel, original, mark_type, &marked, notifications)?;
             // (not upstream, #24625) past an edge where an open face's tangent step and
             // another neighbour part, the offsets rebuilt with the step carried on
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("rebuild open lenses");
             self.rebuild_around_open_lenses(kernel, original, notifications)?;
             // (not upstream, solidcraft#18252) the recesses the move covers, closed
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("rebuild covered recesses");
             self.rebuild_covered_recesses(kernel, original, notifications)?;
 
             // (not upstream, the executor's own split flags are the only path since
@@ -2308,7 +2386,11 @@ impl OffsetExecutive {
             // offset's vertex where two consecutive edges' offsets run parallel), then split
             // the edges that run past a step wall's corner or a gap segment's end (after
             // WR-531's caps below, in the fork's order)
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("periodic boundaries");
             self.reconstruct_periodic_boundaries(kernel, original, notifications)?;
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("close loop gaps");
             let gap_ends = self.close_loop_gaps(kernel, original, notifications)?;
 
             // Not upstream (WR-531; the fork's tangency-labs/smlib@d5dadaa): a vertex where
@@ -2320,12 +2402,18 @@ impl OffsetExecutive {
             // to blend), a face of its whole surface the merge joins to the offset face along
             // the circle. (A local operation moves faces onto new surfaces and builds no
             // vertex offsets: there is no offset distance about a point to cap.)
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("vertex caps");
             let capped = if self.operation() == OffsetOperation::LocalOperation {
                 Vec::new()
             } else {
                 bp1::vertices(original, None)?
             };
             for vertex in capped {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("extended after faces loop10");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration = ShellStageTimer::new("extended after faces loop10");
                 kernel.check_cancelled(OP_EXTENDED)?;
                 let edges = crate::topology::vertex::edges(original, vertex, None)?;
                 let [only] = edges.as_slice() else {
@@ -2339,6 +2427,10 @@ impl OffsetExecutive {
                 let uses = crate::topology::edge::edgeuses(original, *only, None, None)?;
                 let mut open = !uses.is_empty();
                 for edgeuse in uses {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("extended after faces loop11");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = ShellStageTimer::new("extended after faces loop11");
                     open &= eu::face(original, edgeuse)?
                         .is_some_and(|f| self.shell_faces().contains(&f));
                 }
@@ -2365,6 +2457,8 @@ impl OffsetExecutive {
                 self.relate_vertex_face(vertex, new_face);
             }
 
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("split step corners");
             if self.operation() == OffsetOperation::LocalOperation {
                 self.split_edges_at_step_corners(kernel, &gap_ends, notifications)?;
             }
@@ -2375,8 +2469,14 @@ impl OffsetExecutive {
             // offset face is not trimmed yet, so one that bounds the offset can have an edge
             // inside the excess and be taken.
 
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("side walls");
             if self.create_offset_solid() {
                 for &edgeuse in &mapped {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("extended after faces loop12");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = ShellStageTimer::new("extended after faces loop12");
                     kernel.check_cancelled(OP_EXTENDED)?;
                     let edge = input_edgeuse_edge(original, edgeuse, OP_EXTENDED)?;
                     if eu::edge_is_lamina(original, edge)? {
@@ -2400,19 +2500,27 @@ impl OffsetExecutive {
             // cpp:1613–1703: retain owning-list order and the active face mark.
             // Temporarily replace each eligible surface before computing unrestricted
             // trim bounds; restore the original before reporting an out-of-domain error.
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("extend result faces");
             self.extend_result_faces_prefix(kernel, mark_type, notifications)?;
 
             // Not upstream (WR-345, tangency-labs/solidcore#854): an offset face whose loops
             // cross (an inner loop's offset grown past the outer loop's) is rebuilt from the
             // stretches of its loops that bound it, before the merge sees it.
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("resolve crossing loops");
             self.resolve_crossing_loops(kernel, original, notifications)?;
 
             // (not upstream) each kept edge is the original edge on both its faces
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("restore kept edges");
             self.restore_kept_edges(kernel, original, notifications)?;
 
             // Opposing inset patches contribute no cavity where they coincide.
             // Preserve their non-overlapping regions before stitching the sheets.
             // Only a merged result trims: the stitch-only path takes its sheets as given.
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("coincident opposites");
             if self.inset()
                 && self.merge_results()
                 && self.operation() == OffsetOperation::SolidOffset
@@ -2431,6 +2539,8 @@ impl OffsetExecutive {
             // Not upstream (#21674): unmerged, an inset whose opposite planar walls' insets
             // crossed (a floor thinner than two walls) would keep the input's topology with
             // its faces crossing; it is refused, as walls meeting exactly are above.
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("coincident opposites");
             if self.inset()
                 && !self.merge_results()
                 && self.local_faces.is_empty()
@@ -2438,6 +2548,10 @@ impl OffsetExecutive {
             {
                 let mut offsets: Vec<(FaceId, Vec<FaceId>)> = Vec::new();
                 for faceuse in self.faceuse_to_faces.all_firsts() {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("extended after faces loop13");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = ShellStageTimer::new("extended after faces loop13");
                     let Some(face) = original.faceuse(faceuse)?.face else {
                         continue;
                     };
@@ -2460,10 +2574,14 @@ impl OffsetExecutive {
                 }
             }
 
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("piecewise merge");
             let mut result = self.piecewise_merge(kernel, original, Some(&mut *notifications))?;
             // (WR-341: this also runs for a solid input whatever `m_bCreateOffsetSolid`
             // says: a sheet's side walls, built for an offset solid, run from the sheet
             // itself and would be taken for excess; a solid has none)
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("remove excess faces");
             let remove_after_merge =
                 !self.create_offset_solid() || brep_is_manifold_solid(original)?;
             if remove_after_merge {
@@ -2476,6 +2594,8 @@ impl OffsetExecutive {
             // refresh regions, set void flags by infinite-region identity, then
             // transfer result ownership and clear the executive temporary.
             // WR-455 (#855; tangency-labs/smlib@601d804): [`stitch_merged_offset`].
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("stitch merged offset");
             let to_be_solid = self.create_offset_solid() || brep_is_manifold_solid(original)?;
             stitch_merged_offset(kernel, &mut result, to_be_solid)?;
             // WR-667 (tangency-labs/smlib@37af643): an inset keeps the regions that are
@@ -2490,21 +2610,28 @@ impl OffsetExecutive {
             // region is every region; a lone other region leaves no cavity to keep), so
             // the body's point solves are not run for it, nor the live classification
             // whose trims, caches and tolerance growth they would leave on `result`.
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("cavity validity and classification");
             let mut cavities = Vec::new();
             let mut select = false;
-            let finite: Vec<RegionId> =
-                if self.inset() && self.operation() == OffsetOperation::SolidOffset {
-                    let infinite = result.infinite_region();
-                    bp1::regions(&result, None)?
-                        .into_iter()
-                        .filter(|&region| Some(region) != infinite)
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+            let finite: Vec<RegionId> = #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("coincident opposites");
+            if self.inset() && self.operation() == OffsetOperation::SolidOffset {
+                let infinite = result.infinite_region();
+                bp1::regions(&result, None)?
+                    .into_iter()
+                    .filter(|&region| Some(region) != infinite)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             if finite.len() > 1 {
                 let cache = super::p1::make_original_brep_cache(kernel, original)?;
                 for region in finite {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("extended after faces loop14");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = ShellStageTimer::new("extended after faces loop14");
                     let cavity = super::cavity::is_cavity_region(
                         kernel,
                         original,
@@ -2529,6 +2656,8 @@ impl OffsetExecutive {
             // among them, which filled the cavity in. The regions kept are the material
             // ones, read from the faces ([`p5::alternating_void_flags`]); the cavity's
             // walls stay, between a kept region and one that is not.
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("material regions");
             let material: Vec<RegionId> =
                 if !select && self.operation() == OffsetOperation::LocalOperation {
                     crate::topology::brep::p5::alternating_void_flags(&result)?
@@ -2554,6 +2683,8 @@ impl OffsetExecutive {
             // MakeManifold exists in p5, but its remaining metadata/topology
             // adapters must still propagate Unported even though native ignores
             // ordinary errors. Do not turn that partial path into empty success.
+            #[cfg(not(target_arch = "wasm32"))]
+            diag_after.next("make manifold and final validity");
             if crate::error::ignored(crate::topology::brep::p5::make_manifold(
                 kernel,
                 &mut result,
@@ -2576,6 +2707,10 @@ impl OffsetExecutive {
                     status?;
                 }
                 for region in bp1::regions(&result, None)? {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    diag_counts.tick("extended after faces loop15");
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _diag_iteration = ShellStageTimer::new("extended after faces loop15");
                     let is_void = Some(region) == result.infinite_region();
                     result.region_mut(region)?.is_void = i32::from(is_void);
                 }
@@ -3543,6 +3678,9 @@ impl OffsetExecutive {
         marked: &BTreeSet<EdgeuseId>,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_stage = ShellStageTimer::new("mapped_edge_prefix");
+
         let mut stores = NotificationStores {
             records: &mut *notifications.records,
             attributes: &mut *notifications.attributes,
@@ -3567,10 +3705,19 @@ impl OffsetExecutive {
         mark_type: MarkType,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _diag_stage = ShellStageTimer::new("extend_result_faces_prefix");
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut diag_counts = super::p2::ShellLoopCounts::default();
         let mut temporary = present(self.take_offset_brep(), OP_EXTENDED, NO_OFFSET)?;
         let status = (|| {
             let faces = bp1::faces(&temporary, None)?;
             for id in faces {
+                #[cfg(not(target_arch = "wasm32"))]
+                diag_counts.tick("p2.rs:extend_result_faces_prefix:loop1");
+                #[cfg(not(target_arch = "wasm32"))]
+                let _diag_iteration =
+                    ShellStageTimer::new("p2.rs:extend_result_faces_prefix:loop1");
                 kernel.check_cancelled(OP_EXTENDED)?;
                 let key = (notifications.result_key_of)(EntityRef::Face(id));
                 let record = notifications.records.or_default(key.key);
@@ -4345,14 +4492,24 @@ pub(super) fn configured_shell_executive(
 // Temporary native-only stage totals for the slow threaded-shell replay (#21873).
 // Drop reports error exits too; wasm keeps the same construction without clocks.
 #[cfg(not(target_arch = "wasm32"))]
-struct ShellStageTimer {
+pub(crate) struct ShellStageTimer {
     stage: &'static str,
     start: std::time::Instant,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl ShellStageTimer {
-    fn new(stage: &'static str) -> Self {
+    pub(crate) fn next(&mut self, stage: &'static str) {
+        eprintln!(
+            "DIAG21873 stage={} elapsed={:?}",
+            self.stage,
+            self.start.elapsed()
+        );
+        self.stage = stage;
+        self.start = std::time::Instant::now();
+    }
+
+    pub(crate) fn new(stage: &'static str) -> Self {
         Self {
             stage,
             start: std::time::Instant::now(),
@@ -4368,6 +4525,28 @@ impl Drop for ShellStageTimer {
             self.stage,
             self.start.elapsed()
         );
+    }
+}
+
+// Temporary diagnostic counters: Drop preserves counts on refusal and cancellation.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub(crate) struct ShellLoopCounts(BTreeMap<&'static str, usize>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ShellLoopCounts {
+    pub(crate) fn tick(&mut self, label: &'static str) {
+        let count = self.0.entry(label).or_default();
+        *count = count.saturating_add(1);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for ShellLoopCounts {
+    fn drop(&mut self) {
+        for (label, count) in &self.0 {
+            eprintln!("DIAG21873 iterations={} count={}", label, count);
+        }
     }
 }
 
