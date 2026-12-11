@@ -324,6 +324,9 @@ pub fn run() -> ExitCode {
     if args.first().is_some_and(|arg| arg == "--cli") {
         args.remove(0);
     }
+    if args.first().is_some_and(|s| s == "cat") && args.get(1).is_some_and(|s| s == "check-coat") {
+        return check_coat(args.get(2).map(String::as_str));
+    }
     logger::init(&mut args);
     let kernel_flags = match kernel_flags(&mut args) {
         Ok(flags) => flags,
@@ -2931,5 +2934,24 @@ mod dispatch_tests {
         // Unsupported script forms fall back conservatively to keeping step evaluations.
         assert!(script_may_undo(&json!({"other": []})));
         assert!(script_may_undo(&json!("not-a-script")));
+    }
+}
+
+/// Validate a coat without creating a window or loading a kernel.
+pub fn check_coat(path: Option<&str>) -> ExitCode {
+    let result = path.ok_or_else(|| "coat: provide a FILE".to_owned()).and_then(|path| {
+        let bytes = solidcraft_engine::io::vfs::read(path, 8192).map_err(|e| format!("coat: {}", e.to_string().replace(['\n', '\r'], " ")))?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| "coat: expected UTF-8".to_owned())?;
+        solidcraft_engine::plugin::cat_coat::Coat::parse(text)
+    });
+    match result {
+        Ok(coat) => {
+            println!("OK: {}", coat.name);
+            ExitCode::SUCCESS
+        }
+        Err(reason) => {
+            eprintln!("{reason}");
+            ExitCode::FAILURE
+        }
     }
 }

@@ -494,7 +494,21 @@ pub(crate) fn load_placed(
         } else {
             ([1, 1], vec![0; 4])
         };
-        textures.push(vec![atlas]);
+        if let Some(name) = &shader.mask {
+            let path = dir.join(name);
+            if !crate::builtin_plugins::owns(dir) {
+                let root = dir.canonicalize().map_err(|e| e.to_string())?;
+                if !path.canonicalize().map_err(|e| e.to_string())?.starts_with(root) {
+                    return Err("mask: leaves the plugin package".into());
+                }
+            }
+            let bytes = read_file(&path, 4 * 1024 * 1024)?;
+            let mask = solidcraft_engine::plugin::shader::decode_mask(&bytes, atlas.0, limit)?;
+            textures.push(vec![atlas]);
+            textures.push(vec![mask]);
+        } else {
+            textures.push(vec![atlas]);
+        }
     }
     Ok(Loaded {
         wgsl: compiled.wgsl,
@@ -1083,6 +1097,15 @@ fn group(
 }
 
 pub(crate) fn upload(device: &wgpu::Device, queue: &wgpu::Queue, levels: &[([u32; 2], Vec<u8>)]) -> wgpu::TextureView {
+    upload_format(device, queue, levels, wgpu::TextureFormat::Rgba8UnormSrgb)
+}
+
+pub(crate) fn upload_format(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    levels: &[([u32; 2], Vec<u8>)],
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
     let [w, h] = levels.first().map_or([1, 1], |(size, _)| *size);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("sc_plugin_background_picture"),
@@ -1090,7 +1113,7 @@ pub(crate) fn upload(device: &wgpu::Device, queue: &wgpu::Queue, levels: &[([u32
         mip_level_count: levels.len().max(1) as u32,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });

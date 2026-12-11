@@ -1,0 +1,12 @@
+{
+  "en": {
+    "cat.coat.calico": "Calico",
+    "cat.coat.default": "Default",
+    "cat.coat.error": "This coat file can't be used: {reason}",
+    "cat.coat.file": "From file\u2026",
+    "cat.coat.label": "Cat coat",
+    "cat.coat.make": "Make one that looks like your cat",
+    "cat.coat.tabby": "Tabby",
+    "cat.coat.tuxedo": "Tuxedo"
+  }
+}

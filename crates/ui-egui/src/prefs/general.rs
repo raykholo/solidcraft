@@ -240,6 +240,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                     });
                 });
             }
+            crate::cat_coat::control(app, ui);
             let helper = setting::cat_helper(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.helper_help"));
             crate::scenario::publish_target("prefs:cat_helper", helper.rect);
             if crate::edition::SOLIDCAT {

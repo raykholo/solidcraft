@@ -108,6 +108,8 @@ struct Binds {
     repeat: wgpu::Sampler,
     pictures: Vec<wgpu::TextureView>,
     atlas: wgpu::TextureView,
+    palette: Option<wgpu::Buffer>,
+    mask: Option<wgpu::TextureView>,
     uniforms: wgpu::Buffer,
     boxes: wgpu::Buffer,
     /// `Some` when the manifest asked for `sc_depth`: the picture it holds.
@@ -134,6 +136,12 @@ fn make_groups(device: &wgpu::Device, binds: &Binds, grids: &[wgpu::TextureView]
             },
             wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&binds.atlas) },
         ];
+        if let Some(palette) = &binds.palette {
+            bindings.push(wgpu::BindGroupEntry { binding: shader::PALETTE_BINDING, resource: palette.as_entire_binding() });
+        }
+        if let Some(mask) = &binds.mask {
+            bindings.push(wgpu::BindGroupEntry { binding: shader::MASK_BINDING, resource: wgpu::BindingResource::TextureView(mask) });
+        }
         if let Some(depth) = &binds.depth {
             bindings.push(wgpu::BindGroupEntry {
                 binding: shader::DEPTH_BINDING,
@@ -298,6 +306,24 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
             wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: true, min_binding_size: box_size },
         ),
     ];
+    if loaded.shader.palette {
+        entries.push(entry(
+            shader::PALETTE_BINDING,
+            shared,
+            wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+        ));
+    }
+    if loaded.shader.mask.is_some() {
+        entries.push(entry(
+            shader::MASK_BINDING,
+            shared,
+            wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+        ));
+    }
     for i in 0..loaded.shader.textures.len() {
         entries.push(entry(
             shader::FIRST_TEXTURE_BINDING + i as u32,
@@ -434,7 +460,18 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         })
     };
     let (clamp, repeat) = (sampler(wgpu::AddressMode::ClampToEdge), sampler(wgpu::AddressMode::Repeat));
-    let views: Vec<wgpu::TextureView> = loaded.textures.iter().map(|levels| crate::plugin_shaders::upload(device, queue, levels)).collect();
+    let views: Vec<wgpu::TextureView> = loaded
+        .textures
+        .iter()
+        .enumerate()
+        .map(|(i, levels)| {
+            if loaded.shader.mask.is_some() && i == loaded.shader.textures.len() + 1 {
+                crate::plugin_shaders::upload_format(device, queue, levels, wgpu::TextureFormat::Rgba8Unorm)
+            } else {
+                crate::plugin_shaders::upload(device, queue, levels)
+            }
+        })
+        .collect();
     let fallback = crate::plugin_shaders::upload(device, queue, &[([1, 1], vec![0; 4])]);
     let atlas = views.get(loaded.shader.textures.len()).unwrap_or(&fallback);
     let grids: Vec<wgpu::TextureView> =
@@ -457,10 +494,23 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         repeat,
         pictures: views.iter().take(loaded.shader.textures.len()).cloned().collect(),
         atlas: atlas.clone(),
+        palette: loaded.shader.palette.then(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sc_coat_palette"),
+                size: 256,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        }),
+        mask: loaded.shader.mask.as_ref().and_then(|_| views.get(loaded.shader.textures.len() + 1).cloned()),
         uniforms: uniforms.clone(),
         boxes: boxes.clone(),
         depth: loaded.shader.depth.then_some(Depth { zero: zero_depth, bound: None }),
     };
+    if let Some(buffer) = &binds.palette {
+        let bytes: Vec<u8> = crate::cat_coat::Coat::default().palette().iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        queue.write_buffer(buffer, 0, &bytes);
+    }
     let groups = make_groups(device, &binds, &grids);
     let mut error = None;
     for scope in scopes.into_iter().rev() {
@@ -945,6 +995,11 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         }
         values
     };
+    if let Some(buffer) = &active.gpu.binds.palette {
+        let coat = crate::cat_coat::selected(&app.preferences, &plugin).0;
+        let bytes: Vec<u8> = coat.palette().iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        rs.queue.write_buffer(buffer, 0, &bytes);
+    }
     let (step, stepping) = active.gpu.step_values(now);
     let legacy = crate::plugin_shaders::host_uniforms(size, time, ppp, &app.cam, tokens, step, settings);
     frame_values.clicks = clicks;
