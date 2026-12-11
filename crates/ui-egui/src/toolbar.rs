@@ -555,6 +555,9 @@ fn solidcat_pick(app: &mut SolveApp, id: &str, _now: f64) {
         ui_kit::prefs_appearance_themes::choose(app, slug == "night", theme);
         // An explicit menu choice is visible immediately, even during the other system slot.
         ui_kit::prefs_appearance_page::AppearanceHost::select_theme(app, theme);
+    } else if id == "solidcat:yarn" {
+        #[cfg(feature = "cat")]
+        app.cat_signals.toggle_yarn(crate::now_ms() / 1000.0);
     } else if let Some(energy) = id.strip_prefix("solidcat:energy:") {
         if ["calm", "playful", "zoomies", "chaos", "background"].contains(&energy) {
             app.preferences.cat_energy = energy.into();
@@ -656,6 +659,12 @@ fn solidcat_menu(app: &mut SolveApp, ui: &mut egui::Ui) {
         );
     }
     rows.push(Item::sep());
+    #[cfg(feature = "cat")]
+    {
+        let yarn_label: &str =
+            if app.cat_signals.yarn_out(crate::now_ms() / 1000.0) { crate::tr!("cat.yarn.away") } else { crate::tr!("cat.yarn.ball") };
+        rows.push(Item::action("solidcat:yarn", yarn_label, "").alias("menu:solidcat:yarn"));
+    }
     for action in ["pet", "feed"] {
         let id = format!("solidcat:{action}");
         rows.push(Item::action(&id, app.tr(&format!("cat.menu.{action}")), "").alias(&format!("menu:{id}")));
