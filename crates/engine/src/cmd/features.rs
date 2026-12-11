@@ -6427,9 +6427,33 @@ fn split_face(s: &mut Session, p: &Value) -> Result<Value> {
             wires: Vec::new(),
             direction: None,
             drawn_polylines: false,
+            curves: Vec::new(),
         }
     } else if p.get("sketch").is_some_and(|v| !v.is_null()) {
         let sketch = sketch_id(s, p.get("sketch"), cmd, "sketch")?;
+        // The curves of the sketch that split: `line` and `curves` (as Split Body), else every
+        // curve of the sketch that is not construction geometry.
+        let mut curves: Vec<String> = Vec::new();
+        if let Some(v) = p.get("line").filter(|v| !v.is_null()) {
+            curves.push(v.as_str().ok_or_else(|| bad(cmd, "`line` must name a curve of the sketch"))?.to_string());
+        }
+        if let Some(v) = p.get("curves").filter(|v| !v.is_null()) {
+            let list =
+                v.as_array().filter(|a| a.len() <= MAX_SPLIT_CURVES).ok_or_else(|| bad(cmd, "`curves` must be a list of curve ids of the sketch"))?;
+            for c in list {
+                curves.push(c.as_str().ok_or_else(|| bad(cmd, "`curves` must be a list of curve ids of the sketch"))?.to_string());
+            }
+        }
+        if curves.len() > MAX_SPLIT_CURVES {
+            return Err(bad(cmd, format!("a sketch tool takes at most {MAX_SPLIT_CURVES} curves")));
+        }
+        if curves.iter().enumerate().any(|(k, id)| curves.get(..k).is_some_and(|before| before.contains(id))) {
+            return Err(bad(cmd, "a curve is named twice in the sketch tool"));
+        }
+        let unknown = curves.iter().find(|id| super::sketch_store::read(&s.doc, sketch).is_ok_and(|sk| sk.curve_index(id).is_none()));
+        if let Some(missing) = unknown {
+            return Err(bad(cmd, format!("no curve `{missing}` in sketch {sketch}")));
+        }
         let wires: Vec<String> = match p.get("wires").filter(|v| !v.is_null()) {
             None => Vec::new(),
             Some(Value::String(w)) => vec![w.clone()],
@@ -6463,6 +6487,7 @@ fn split_face(s: &mut Session, p: &Value) -> Result<Value> {
             wires,
             direction,
             drawn_polylines: false,
+            curves,
         }
     } else {
         let plane = plane_param(s, p.get("plane"), cmd)?;
@@ -6476,6 +6501,7 @@ fn split_face(s: &mut Session, p: &Value) -> Result<Value> {
             wires: Vec::new(),
             direction: None,
             drawn_polylines: false,
+            curves: Vec::new(),
         }
     };
     add_face_feature(&picked, s, p, kind)

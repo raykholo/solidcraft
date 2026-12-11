@@ -921,6 +921,19 @@ fn tool_sketch(app: &SolveApp, picks: &[Sel]) -> Option<u64> {
     })
 }
 
+/// The ids of the sketch curves picked as the splitting tool, in pick order and without repeats.
+fn tool_curve_ids(picks: &[Sel]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for sel in picks {
+        if let Sel::ExternalSketchCurve { id, .. } | Sel::SketchCurve { id, .. } = sel {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+    }
+    ids
+}
+
 /// The tool input's pick for a sketch: one of its curves stands for the whole sketch, whose
 /// curves divide the face (#17555).
 fn sketch_tool(app: &SolveApp, sketch: u64) -> Option<Sel> {
@@ -1512,6 +1525,12 @@ pub fn commands(app: &SolveApp, k: &Surf, inputs: &[SelInput], extra: &Map<Strin
             match tool_sketch(app, items(inputs, 1)) {
                 Some(sketch) => {
                     p["sketch"] = json!(sketch);
+                    // Two or more curves picked split with exactly those curves; one stands for
+                    // the whole sketch, as it did (#17555).
+                    let ids = tool_curve_ids(items(inputs, 1));
+                    if ids.len() > 1 {
+                        p["curves"] = json!(ids);
+                    }
                     // A split that is edited keeps the `loops` it was made with.
                     if !extra.contains_key("loops") {
                         p["loops"] = json!(true);
@@ -1998,11 +2017,22 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind, frame: &Mat) -> Option<(K
                 vec![crate::dialogs::face_sel(s, face.point.0).into_iter().collect(), picked],
             )
         }
-        FeatureKind::SplitFace { faces, plane, tool, sketch, loops, .. } => {
+        FeatureKind::SplitFace { faces, plane, tool, sketch, loops, curves, .. } => {
             // The splitting tool: a plane, a face, or the sketch whose curves divide the face
             // (#17555). A sketch that is gone keeps its place in the kept values, as before.
-            let tool_pick = sketch.and_then(|sketch| sketch_tool(app, sketch.0));
+            let tool_picks: Vec<Sel> = match sketch {
+                Some(sketch) if !curves.is_empty() && crate::open_meshing::session_world(&app.session).sketch(sketch.0).is_some() => {
+                    curves.iter().map(|id| Sel::ExternalSketchCurve { sketch: sketch.0, id: id.clone() }).collect()
+                }
+                Some(sketch) => sketch_tool(app, sketch.0).into_iter().collect(),
+                None => Vec::new(),
+            };
+            let tool_pick = tool_picks.first().cloned();
             if let Some(sketch) = sketch {
+                // A single chosen curve is kept as saved: one pick alone means the whole sketch.
+                if curves.len() == 1 {
+                    kept.insert("curves".into(), json!(curves));
+                }
                 // A split that is edited keeps the `loops` it was made with.
                 kept.insert("loops".into(), json!(*loops));
                 if tool_pick.is_none() {
@@ -2010,7 +2040,7 @@ pub fn for_feature(app: &SolveApp, kind: &FeatureKind, frame: &Mat) -> Option<(K
                 }
             }
             let tool_items: Vec<Sel> = match tool_pick {
-                Some(sel) => vec![sel],
+                Some(_) => tool_picks,
                 None => tool_sel(app, plane, tool.as_ref()).into_iter().collect(),
             };
             (Surf::SplitFace, vec![faces.iter().filter_map(|p| crate::dialogs::face_sel(s, p.0)).collect(), tool_items])

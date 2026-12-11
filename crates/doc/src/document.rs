@@ -2194,6 +2194,10 @@ pub enum FeatureKind {
         /// splits leave it off.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         drawn_polylines: bool,
+        /// With `sketch`: the ids of the planar curves that split, instead of every curve of the
+        /// sketch. Empty (as in older designs): every curve that is not construction geometry.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        curves: Vec<String>,
     },
     /// Scale bodies about a point (uniform, or per axis).
     Scale {

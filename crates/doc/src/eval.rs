@@ -30019,7 +30019,7 @@ fn eval_feature_kind(
             }
             warn_empty_cut(st, f, *operation, "a body", warning, |st| apply_traced(doc, st, f, made, *operation, &[]))
         }
-        FeatureKind::SplitFace { faces, body, plane, tool, sketch, loops, wires, direction, drawn_polylines } => {
+        FeatureKind::SplitFace { faces, body, plane, tool, sketch, loops, wires, direction, drawn_polylines, curves: picked_curves } => {
             let i = body_at(st, body, &crate::plain(faces))?;
             let Some(mb) = st.bodies.get(i).cloned() else { return Err(DocError::Invalid("body".into())) };
             let mut picked: Vec<usize> = Vec::new();
@@ -30058,9 +30058,23 @@ fn eval_feature_kind(
                     // splines, ellipses and conics by their own swept spans), or with `loops` the curves
                     // joined end to end: a closed chain is not extended. A split saved before free-form
                     // curves split exactly keeps their drawn polylines.
+                    if let Some(missing) = picked_curves.iter().find(|id| ss.sketch.curve_index(id).is_none()) {
+                        return Err(DocError::Unknown(format!("curve `{missing}` in sketch `{}`", ss.name)));
+                    }
                     let curves: Vec<Vec<cad_values::Seg2>> = if *loops {
-                        let ids: Vec<String> = ss.sketch.curves.iter().filter(|c| !c.construction).map(|c| c.id.clone()).collect();
+                        let ids: Vec<String> = if picked_curves.is_empty() {
+                            ss.sketch.curves.iter().filter(|c| !c.construction).map(|c| c.id.clone()).collect()
+                        } else {
+                            picked_curves.clone()
+                        };
                         surface::curve_chains(ss, &ids)?
+                    } else if !picked_curves.is_empty() {
+                        picked_curves
+                            .iter()
+                            .filter_map(|id| ss.sketch.curve_index(id))
+                            .map(|ci| if *drawn_polylines { None } else { ss.sketch.exact_segs(ci) }.unwrap_or_else(|| ss.sketch.segs(ci)))
+                            .filter(|segs| !segs.is_empty())
+                            .collect()
                     } else {
                         (0..ss.sketch.curves.len())
                             .filter(|ci| ss.sketch.curves.get(*ci).is_some_and(|c| !c.construction))
@@ -35288,6 +35302,7 @@ mod blend_failing_edge_diagnostic_tests {
                     wires: Vec::new(),
                     direction: None,
                     drawn_polylines: false,
+                    curves: Vec::new(),
                 },
                 Some("SplitFace1"),
             )

@@ -615,3 +615,75 @@ fn split_a_face_by_an_extruded_wavy_spline_surface() {
     let volume = body["volume_mm3"].as_f64().unwrap();
     assert!((volume - expected).abs() < 1e-6 * expected, "{volume}");
 }
+
+/// #12881: a 60 × 10 × 40 block whose 60 × 10 top is split by lines of a sketch drawn in the XY
+/// plane; `curves` names the lines that split.
+fn block_with_two_lines() -> Session {
+    let mut s = crate::session();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [60, 10]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": "40 mm"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Cuts"}));
+    run(&mut s, "sketch.line", json!({"points": [[15, -5], [15, 15]]}));
+    run(&mut s, "sketch.line", json!({"points": [[45, -5], [45, 15]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    s
+}
+
+fn curve_ids(s: &Session, sketch: &str) -> Vec<String> {
+    let f = s.doc.find_feature(sketch).map(|f| f.id).unwrap_or(0);
+    let st = s.world_state().unwrap();
+    st.sketch(f).map(|k| k.sketch.curves.iter().map(|c| c.id.clone()).collect()).unwrap_or_default()
+}
+
+#[test]
+fn split_a_face_by_one_chosen_sketch_line() {
+    let mut s = block_with_two_lines();
+    let ids = curve_ids(&s, "Cuts");
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    run(&mut s, "solid.split_face", json!({"faces": [[30, 5, 40]], "sketch": "Cuts", "curves": [ids[1].clone()]}));
+    let (f, v) = faces_volume(&mut s, "Body1");
+    assert_eq!(f, 7, "one line makes two faces of the top of the block");
+    assert!((v - 24000.0).abs() < 1e-6 * 24000.0, "{v}");
+    // The same lines with no `curves` split with both: three faces of the top.
+    let mut all = block_with_two_lines();
+    run(&mut all, "solid.split_face", json!({"faces": [[30, 5, 40]], "sketch": "Cuts"}));
+    assert_eq!(faces_volume(&mut all, "Body1").0, 8);
+}
+
+#[test]
+fn split_a_face_by_a_chosen_sketch_arc() {
+    let mut s = block_with_two_lines();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Arc"}));
+    run(&mut s, "sketch.arc.three_point", json!({"start": [30, -5], "end": [30, 15], "through": [40, 5]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let ids = curve_ids(&s, "Arc");
+    run(&mut s, "solid.split_face", json!({"faces": [[10, 5, 40]], "sketch": "Arc", "curves": ids}));
+    let (f, v) = faces_volume(&mut s, "Body1");
+    assert_eq!(f, 7, "the arc makes two faces of the top");
+    assert!((v - 24000.0).abs() < 1e-6 * 24000.0, "{v}");
+}
+
+#[test]
+fn a_chosen_sketch_line_off_the_face_is_refused() {
+    let mut s = crate::session();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [60, 10]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": "40 mm"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Far"}));
+    run(&mut s, "sketch.line", json!({"points": [[100, -5], [100, 15]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let ids = curve_ids(&s, "Far");
+    let n = s.doc.features.len();
+    assert!(s.execute("solid.split_face", &json!({"faces": [[30, 5, 40]], "sketch": "Far", "curves": ids})).is_err());
+    assert_eq!(s.doc.features.len(), n, "the design is unchanged");
+    assert_eq!(faces_volume(&mut s, "Body1").0, 6);
+    // A curve the sketch does not have is refused too.
+    assert!(
+        s.execute("solid.split_face", &json!({"faces": [[30, 5, 40]], "sketch": "Far", "curves": ["nope"]}))
+            .is_err_and(|e| e.to_string().contains("no curve `nope`"))
+    );
+    assert_eq!(s.doc.features.len(), n);
+}

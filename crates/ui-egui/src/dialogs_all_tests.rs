@@ -5922,3 +5922,42 @@ fn a_box_that_takes_nothing_keeps_drafts_faces() {
     h.frames(2);
     assert_eq!(faces(&h), 3, "Shift+click adds one more face");
 }
+
+/// #12881: Split Face takes a sketch line drawn on the face as its tool. Two lines picked split
+/// with exactly those lines; one line alone stands for its sketch; the built command splits the
+/// face.
+#[test]
+fn split_face_dialog_builds_the_command_from_a_picked_sketch_line() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("solid.box", json!({"length": 60, "width": 10, "height": 40, "body_name": "B"})).unwrap();
+    h.app.run("sketch.create", json!({"plane": "XY", "name": "Cuts"})).unwrap();
+    for x in [15, 30, 45] {
+        h.app.run("sketch.line", json!({"points": [[x, -5], [x, 15]]})).unwrap();
+    }
+    h.app.run("sketch.finish", json!({})).unwrap();
+    let (sketch, ids) = {
+        let st = h.app.session.world_state().unwrap();
+        let sk = st.sketches.last().unwrap();
+        (sk.feature, sk.sketch.curves.iter().map(|c| c.id.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    let build = |h: &Harness, picked: &[usize]| {
+        let mut d = Dialog::for_command(&h.app, "solid.split_face").unwrap();
+        d.pick(&h.app.session, face_sel(&h.app.session, Vec3::new(30.0, 5.0, 40.0)).expect("the top face"));
+        d.active = 1;
+        for k in picked {
+            d.pick(&h.app.session, Sel::ExternalSketchCurve { sketch, id: ids[*k].clone() });
+        }
+        apply_commands(&h.app, &d).unwrap().remove(0)
+    };
+    let (command, params) = build(&h, &[0, 2]);
+    assert_eq!(command, "solid.split_face");
+    assert_eq!(params["sketch"], json!(sketch), "{params}");
+    assert_eq!(params["curves"], json!([ids[0].clone(), ids[2].clone()]), "{params}");
+    h.app.run(&command, params).unwrap();
+    let measured = h.app.run("inspect.measure", json!({"bodies": ["B"]})).unwrap();
+    assert_eq!(measured["bodies"][0]["kernel"]["faces"], json!(8), "two lines make three faces of the top: {measured}");
+    let (_, one) = build(&h, &[1]);
+    assert!(one.get("curves").is_none(), "one pick stands for the whole sketch: {one}");
+}

@@ -99,6 +99,15 @@ pub struct SplitFaceParams {
     /// `tool` is given.
     #[serde(default)]
     pub sketch: Option<SketchRef>,
+    /// With `sketch`: one curve's id (a line, an arc, a spline) to split with, as Split Body's
+    /// `line`. Each curve splits exactly, swept along the sketch's normal through the faces.
+    /// Default (with no `curves` either): every curve of the sketch that is not construction
+    /// geometry.
+    #[serde(default, deserialize_with = "line")]
+    pub line: Option<String>,
+    /// With `sketch`: more curve ids to split with, with `line` when it is given.
+    #[serde(default, deserialize_with = "curves")]
+    pub curves: Option<Vec<String>>,
     /// With `sketch`: true joins its curves end to end first, so a closed loop of lines and arcs
     /// splits the faces along the loop only. Default: false, each curve on its own, an open one
     /// extended past its ends.
