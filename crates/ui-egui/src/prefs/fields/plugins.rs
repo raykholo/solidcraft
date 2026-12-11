@@ -15,6 +15,14 @@ macro_rules! plugins_preferences {
             background_shader_pictures: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(), PAGE_PLUGINS;
             /// Plugin ids turned off (Preferences › Plugins). An installed plugin whose id is absent is on.
             disabled_plugins: std::collections::BTreeSet<String> = std::collections::BTreeSet::new(), PAGE_PLUGINS;
+            /// Let the chosen overlay turn the view while nobody is at the app, if its manifest asks
+            /// (`overlay_idle_turn`); the view is put back on the first touch.
+            overlay_idle_turn: bool = false, PAGE_PLUGINS;
+            /// Let the chosen view overlay see the shape of the model (its coarse depth picture,
+            /// `sc_depth`), when its manifest asks for it. Off by default.
+            overlay_depth: bool = false, PAGE_PLUGINS;
+            /// A plugin's view overlay, plugin-id/shader-id; empty for none.
+            overlay_shader: String = String::new(), PAGE_PLUGINS;
             /// A plugin's shader for see-through panels' backgrounds, `plugin-id/shader-id` (`shaders@0.2`);
             /// empty for none.
             panel_shader: String = String::new(), PAGE_PLUGINS;

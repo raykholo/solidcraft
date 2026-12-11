@@ -1,0 +1,51 @@
+// Shared by animated and still overlays. Occupied rects are xy/width/height, points.
+fn view_pt() -> vec2<f32> { return max(sc.size / max(sc.scale, 0.01), vec2<f32>(1.0)); }
+fn cat_size() -> vec2<f32> { return vec2<f32>(170.0, 110.0)*clamp(sc.settings.x, 0.25, 1.5); }
+fn cat_y() -> f32 { var bottom = view_pt().y-8.0;
+for (var j = 0u; j < min(sc.occupied_count,8u); j++) {
+let r = sc.occupied[j];
+if (r.x+r.z > view_pt().x-cat_size().x-16.0 && r.y > view_pt().y*0.5) { bottom = min(bottom,r.y-8.0); }
+}
+return max(0.0,bottom-cat_size().y); }
+fn free_at(x: f32) -> bool {
+    let s = cat_size(); let v = view_pt(); let y = cat_y();
+    if (x-s.x*0.5 < 0.0 || x+s.x*0.5 > v.x || s.y+8.0 > v.y) { return false; }
+    for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
+        let r = sc.occupied[j];
+        if (x+s.x*0.5 > r.x-8.0 && x-s.x*0.5 < r.x+r.z+8.0 && y+s.y > r.y-8.0 && y < r.y+r.w+8.0) { return false; }
+    }
+    return true;
+}
+// Every interval has a candidate at a view edge or an inflated rectangle edge.  With `beside` set, the spot
+// next to a panel that reaches into the strip (a toolbar edge, say) comes first, when one is free.
+fn free_spot(beside: bool) -> f32 {
+    let half = cat_size().x*0.5;
+    let y = cat_y(); let sy = cat_size().y;
+    if (free_at(view_pt().x-half-8.0)) { return view_pt().x-half-8.0; }
+if (beside) {
+        for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
+            let r = sc.occupied[j];
+            if (r.y < y+sy && r.y+r.w > y) {
+                let left = r.x-8.0-half; let right = r.x+r.z+8.0+half;
+                if (free_at(left)) { return left; }
+                if (free_at(right)) { return right; }
+            }
+        }
+    }
+    if (free_at(view_pt().x*0.5)) { return view_pt().x*0.5; }
+    if (free_at(half)) { return half; }
+    if (free_at(view_pt().x-half)) { return view_pt().x-half; }
+    for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
+        let r = sc.occupied[j];
+        let left = r.x-8.0-half; let right = r.x+r.z+8.0+half;
+        if (free_at(left)) { return left; }
+        if (free_at(right)) { return right; }
+    }
+    return -1.0;
+}
+fn cell(n: u32) -> vec4<f32> {
+    return vec4<f32>(vec2<f32>(f32(n % COLS), f32(n / COLS))*CELL, CELL);
+}
+
+fn behaviour(bit: u32) -> bool { return (u32(clamp(sc_value(14u),0.0,31.0)) & bit) != 0u; }
+fn night_nap() -> bool { return behaviour(16u) && (sc_value(13u) >= 22.0 || sc_value(13u) < 6.0); }

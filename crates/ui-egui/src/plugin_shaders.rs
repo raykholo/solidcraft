@@ -22,10 +22,13 @@ pub(crate) struct Loaded {
     /// Its manifest entry, for its settings.
     pub(crate) shader: solidcraft_engine::plugin::shader::Shader,
     /// Each texture's mip levels, largest first: size and straight RGBA.
+    /// Overlays append their atlas (or transparent fallback) after the manifest textures.
     pub(crate) textures: Vec<Vec<([u32; 2], Vec<u8>)>>,
     /// One line for each chosen picture that was refused and replaced by the shipped one.
     pub(crate) notes: Vec<String>,
     pub(crate) state: Option<[u32; 2]>,
+    /// How an overlay's `place` was compiled to run (other kinds: compute, unused).
+    pub(crate) place: solidcraft_engine::plugin::shader::PlacePath,
 }
 
 pub(crate) type Pending = Arc<Mutex<Option<Result<Loaded, String>>>>;
@@ -46,17 +49,17 @@ struct Active {
 }
 
 /// The window (egui viewport) and the view in it (`Viewport::scene_slot`) a picture is drawn for.
-type TargetKey = (egui::ViewportId, Option<u64>);
+pub(crate) type TargetKey = (egui::ViewportId, Option<u64>);
 
 /// How long a view's picture is kept after it was last drawn: a closed window or a view gone.
-const TARGET_KEEP_SECS: f64 = 5.0;
+pub(crate) const TARGET_KEEP_SECS: f64 = 5.0;
 
 /// The least time between two state steps: views and windows drawing in the same frame step
 /// the state once, not once each.
 const STEP_GAP_SECS: f64 = 0.012;
 
 /// Values by key with the time each was last used, so the ones no longer used can be dropped.
-struct Slots<K, T> {
+pub(crate) struct Slots<K, T> {
     map: HashMap<K, (T, f64)>,
 }
 
@@ -68,24 +71,24 @@ impl<K, T> Default for Slots<K, T> {
 
 impl<K: Eq + std::hash::Hash, T> Slots<K, T> {
     /// `key`'s value, marked used at `now`.
-    fn use_at(&mut self, key: &K, now: f64) -> Option<&mut T> {
+    pub(crate) fn use_at(&mut self, key: &K, now: f64) -> Option<&mut T> {
         self.map.get_mut(key).map(|(value, used)| {
             *used = now;
             value
         })
     }
 
-    fn insert(&mut self, key: K, value: T, now: f64) {
+    pub(crate) fn insert(&mut self, key: K, value: T, now: f64) {
         self.map.insert(key, (value, now));
     }
 
-    fn remove(&mut self, key: &K) -> Option<T> {
+    pub(crate) fn remove(&mut self, key: &K) -> Option<T> {
         self.map.remove(key).map(|(value, _)| value)
     }
 
     /// Takes out the values not used for `keep` seconds before `now` (or used "later", from
     /// another clock), so their GPU pictures can be freed.
-    fn take_stale(&mut self, now: f64, keep: f64) -> Vec<T> {
+    pub(crate) fn take_stale(&mut self, now: f64, keep: f64) -> Vec<T> {
         let mut stale = Vec::new();
         for (key, (value, used)) in std::mem::take(&mut self.map) {
             if now - used > keep || used > now + keep {
@@ -97,14 +100,14 @@ impl<K: Eq + std::hash::Hash, T> Slots<K, T> {
         stale
     }
 
-    fn take_all(&mut self) -> Vec<T> {
+    pub(crate) fn take_all(&mut self) -> Vec<T> {
         self.map.drain().map(|(_, (value, _))| value).collect()
     }
 }
 
 /// Whether the state steps for a draw at `now`, after its last step at `last`: at most once per
 /// `STEP_GAP_SECS`, however many views and windows draw it (or when the clock runs back).
-fn steps_now(last: Option<f64>, now: f64) -> bool {
+pub(crate) fn steps_now(last: Option<f64>, now: f64) -> bool {
     last.is_none_or(|last| now - last >= STEP_GAP_SECS || now < last)
 }
 
@@ -126,7 +129,7 @@ struct Sim {
 const FRAME_WRAP: u32 = 1_000_000;
 
 /// The next step's number: counting up, and back to 1 (never 0, which is the reset) after `FRAME_WRAP`.
-fn next_step(frame: u32) -> u32 {
+pub(crate) fn next_step(frame: u32) -> u32 {
     if frame >= FRAME_WRAP { 1 } else { frame + 1 }
 }
 
@@ -139,9 +142,161 @@ struct Target {
     id: egui::TextureId,
 }
 
+/// Input state belongs to the effect, never to the pointer press. Navigation therefore sees
+/// the entire drag even when it begins inside a sprite.
+#[derive(Default)]
+pub(crate) struct OverlayInput {
+    pub(crate) key: String,
+    pub(crate) sprites: Vec<solidcraft_engine::plugin::shader::Sprite>,
+    pub(crate) clicks: u32,
+    /// Whether the click target has been following the pointer.
+    pub(crate) riding: Riding,
+    /// The overlay's last answer to `idle_turn`, in degrees a second (0: none, or not asked for),
+    /// read back a frame late like the placement (`crate::idle_turn`).
+    pub(crate) idle_turn: f32,
+}
+
+/// How long a click target must have followed the pointer, in seconds.
+const RIDE_WINDOW: f64 = 0.5;
+/// How far the pointer must have moved in that time, in points.
+const RIDE_MOVED: f32 = 16.0;
+/// How closely the box must have moved with it, in points.
+const RIDE_FOLLOWED: f32 = 4.0;
+
+/// Whether the click target is riding the pointer: over the last half second the pointer moved
+/// more than 16 points and stayed inside the box, and the box moved with it to within 4 points.
+/// Once it is, the box takes no clicks until the pointer is outside it, so a sprite that follows
+/// the pointer cannot catch every click.
+#[derive(Default)]
+pub(crate) struct Riding {
+    /// When, where the pointer was, and where the box's top left was, in points from the view.
+    samples: Vec<(f64, egui::Pos2, egui::Pos2)>,
+    latched: bool,
+}
+
+impl Riding {
+    /// Notes one frame: the pointer (in the view, in points from its top left) and the click
+    /// target's box (left, top, width, height), when there is one.
+    pub(crate) fn track(&mut self, now: f64, pointer: Option<egui::Pos2>, target: Option<[f32; 4]>) {
+        let inside = match (pointer, target) {
+            (Some(p), Some([x, y, w, h])) if p.is_finite() && [x, y, w, h].iter().all(|v| v.is_finite()) => {
+                p.x >= x && p.x < x + w && p.y >= y && p.y < y + h
+            }
+            _ => false,
+        };
+        let (Some(pointer), Some([x, y, ..])) = (pointer, target) else {
+            self.reset();
+            return;
+        };
+        if !inside {
+            // Outside the box: the next click counts, and riding starts over.
+            self.reset();
+            return;
+        }
+        if self.samples.last().is_some_and(|(at, ..)| now < *at) {
+            self.samples.clear();
+        }
+        self.samples.push((now, pointer, egui::pos2(x, y)));
+        self.samples.retain(|(at, ..)| now - *at <= RIDE_WINDOW);
+        if self.samples.len() > 256 {
+            self.samples.remove(0);
+        }
+        let Some(&(first, pointer0, box0)) = self.samples.first() else { return };
+        // A frame or two of slack: the oldest sample sits within a frame of the window's start.
+        let covers = now - first >= RIDE_WINDOW * 0.8;
+        let moved = self.samples.iter().any(|(_, p, _)| (*p - pointer0).length() > RIDE_MOVED);
+        let followed = self.samples.iter().all(|(_, p, b)| ((*b - box0) - (*p - pointer0)).length() <= RIDE_FOLLOWED);
+        if covers && moved && followed {
+            self.latched = true;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.samples.clear();
+        self.latched = false;
+    }
+
+    /// Whether the box has been riding the pointer, and the pointer has not left it since.
+    pub(crate) fn riding(&self) -> bool {
+        self.latched
+    }
+}
+
+/// Whether `p` is on one of the panels, bars, menus, or the gizmo painted last frame, their frames
+/// included: such a click is theirs, whatever an overlay drew over the frame.
+pub(crate) fn on_host_edge(edges: &[solidcraft_ui_kit::overlay_edges::Edge], p: egui::Pos2) -> bool {
+    edges.iter().any(|edge| edge.rect.contains(p))
+}
+
+impl OverlayInput {
+    fn click(&mut self, position: egui::Pos2, plain_click: bool, idle: bool) -> bool {
+        if !plain_click || !idle {
+            return false;
+        }
+        if solidcraft_engine::plugin::shader::validate_sprites(&self.sprites).is_err() {
+            self.sprites.clear();
+            return false;
+        }
+        if self.riding.riding() {
+            return false;
+        }
+        let hit = self.sprites.iter().any(|sprite| {
+            let [x, y, w, h] = sprite.rect;
+            sprite.show && sprite.clicks && w > 0.0 && h > 0.0 && position.x >= x && position.x < x + w && position.y >= y && position.y < y + h
+        });
+        if hit {
+            self.clicks = self.clicks.wrapping_add(1);
+        }
+        hit
+    }
+}
+
+fn command_running(app: &SolveApp) -> bool {
+    app.tool.is_some() || app.dialog.is_some() || app.control_waits() || crate::plugins::busy(app)
+}
+
+fn overlay_can_click(app: &SolveApp) -> bool {
+    !command_running(app) && app.viewport.hover.is_none()
+}
+
+/// Called at the shared click decision, after navigation has handled motion. The empty
+/// preference returns before inspecting pointer input or resolving a plugin folder.
+pub(crate) fn overlay_click(app: &mut SolveApp, ui: &egui::Ui, response: &egui::Response, view: egui::Rect) -> bool {
+    let key = &app.preferences.overlay_shader;
+    if key.is_empty() {
+        app.plugin_shaders.overlay_input = OverlayInput::default();
+        return false;
+    }
+    if app.plugin_shaders.overlay_input.key != *key || folder_of(app, key).is_none() {
+        app.plugin_shaders.overlay_input = OverlayInput::default();
+        return false;
+    }
+    let plain = response.clicked_by(egui::PointerButton::Primary) && ui.input(|i| i.modifiers.is_none());
+    let Some(position) = response.interact_pointer_pos().filter(|p| view.contains(*p)) else { return false };
+    if on_host_edge(&solidcraft_ui_kit::overlay_edges::edges(ui.ctx()), position) {
+        return false;
+    }
+    let idle = overlay_can_click(app);
+    let hit = app.plugin_shaders.overlay_input.click((position - view.min).to_pos2(), plain, idle);
+    #[cfg(feature = "solidcat")]
+    if hit && crate::cat_overlay::is_on(app) {
+        app.help.cat_helper.open = true;
+        app.plugin_shaders.overlay_input.clicks = app.plugin_shaders.overlay_input.clicks.wrapping_sub(1);
+    }
+    hit
+}
+
 #[derive(Default)]
 pub(crate) struct State {
+    /// Shared navigation decision for this view frame; never reads another input stream.
+    pub(crate) navigating: bool,
     render: Option<egui_wgpu::RenderState>,
+    /// Last validated overlay placement; empty until the placement pipeline publishes a frame.
+    pub(crate) overlay_input: OverlayInput,
+    /// The chosen view overlay, loading, or drawn (`crate::plugin_overlay`).
+    pub(crate) overlay: crate::plugin_overlay::State,
+    /// The view turning while nobody is at the app (`crate::idle_turn`).
+    pub(crate) idle_turn: crate::idle_turn::IdleTurn,
     loading: Option<(String, Pending)>,
     active: Option<Active>,
     /// The key that failed, so it is not tried again every frame; a new choice clears it.
@@ -172,6 +327,10 @@ pub(crate) fn folder_of(app: &SolveApp, key: &str) -> Option<String> {
     if let Some(dir) = app.session.plugin_state.plugins_dir() {
         paths.push(dir.join(plugin).to_string_lossy().into_owned());
     }
+    // Packages compiled into the app come after any installed copy of the same id.
+    paths.extend(
+        crate::builtin_plugins::packages().iter().filter(|package| package.id == plugin).map(|package| crate::builtin_plugins::folder(package.id)),
+    );
     paths.into_iter().find(|path| manifest(path).is_ok_and(|m| m.id == plugin && m.shaders.iter().any(|s| s.id == shader)))
 }
 
@@ -180,11 +339,15 @@ pub(crate) fn manifest(folder: &str) -> Result<solidcraft_engine::plugin::Manife
     let dir = std::path::Path::new(folder);
     let name = dir.file_name().and_then(|n| n.to_str()).ok_or("a plugin folder needs a name")?;
     let path = dir.join("plugin.json");
-    let size = std::fs::metadata(&path).map_err(|e| format!("plugin.json: {e}"))?.len();
-    if size > solidcraft_engine::plugin::MAX_MANIFEST_BYTES as u64 {
-        return Err("plugin.json: too large".into());
-    }
-    let bytes = std::fs::read(&path).map_err(|e| format!("plugin.json: {e}"))?;
+    let bytes = if let Some(built_in) = crate::builtin_plugins::read(&path, solidcraft_engine::plugin::MAX_MANIFEST_BYTES) {
+        built_in.map_err(|e| format!("plugin.json: {e}"))?
+    } else {
+        let size = std::fs::metadata(&path).map_err(|e| format!("plugin.json: {e}"))?.len();
+        if size > solidcraft_engine::plugin::MAX_MANIFEST_BYTES as u64 {
+            return Err("plugin.json: too large".into());
+        }
+        std::fs::read(&path).map_err(|e| format!("plugin.json: {e}"))?
+    };
     solidcraft_engine::plugin::parse_package_manifest(&bytes, name, dir).map_err(|e| e.to_string())
 }
 
@@ -208,12 +371,15 @@ fn current_key(app: &SolveApp) -> String {
 }
 
 /// The key as the status line names it: its shader, without the pictures.
-fn shown(key: &str) -> &str {
+pub(crate) fn shown(key: &str) -> &str {
     key.split('\n').next().unwrap_or(key)
 }
 
 /// Reads one file of at most `max` bytes.
 fn read_file(path: &std::path::Path, max: usize) -> Result<Vec<u8>, String> {
+    if let Some(built_in) = crate::builtin_plugins::read(path, max) {
+        return built_in;
+    }
     let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
     let size = std::fs::metadata(path).map_err(|e| format!("{name}: {e}"))?.len();
     if size > max as u64 {
@@ -224,6 +390,17 @@ fn read_file(path: &std::path::Path, max: usize) -> Result<Vec<u8>, String> {
 
 /// Reads and checks the chosen background off the window thread.
 pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, String>, limit: u32) -> Result<Loaded, String> {
+    load_placed(folder, key, pictures, limit, solidcraft_engine::plugin::shader::PlacePath::Compute)
+}
+
+/// [`load`], with an overlay compiled for the placement `path` the graphics card runs.
+pub(crate) fn load_placed(
+    folder: String,
+    key: String,
+    pictures: BTreeMap<String, String>,
+    limit: u32,
+    path: solidcraft_engine::plugin::shader::PlacePath,
+) -> Result<Loaded, String> {
     let manifest = manifest(&folder)?;
     let shader_id = key.split_once('/').map(|(_, s)| s).unwrap_or_default();
     let shader = manifest.shaders.iter().find(|s| s.id == shader_id).ok_or_else(|| format!("{key} is not in the plugin any more"))?;
@@ -231,11 +408,18 @@ pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, Strin
     let read = |file: &str, max: usize| read_file(&dir.join(file), max);
     let source = read(&shader.source, solidcraft_engine::plugin::shader::MAX_SOURCE_BYTES)?;
     let source = String::from_utf8(source).map_err(|_| format!("{} is not UTF-8 text", shader.source))?;
-    let compiled = solidcraft_engine::plugin::shader::compile(shader, &source).map_err(|e| e.to_string())?;
+    let compiled = if shader.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay {
+        solidcraft_engine::plugin::shader::compile_placed(shader, &source, path)
+    } else if manifest.capabilities.iter().any(|cap| cap == "shaders@0.3") {
+        solidcraft_engine::plugin::shader::compile_with_frame(shader, &source)
+    } else {
+        solidcraft_engine::plugin::shader::compile(shader, &source)
+    }
+    .map_err(|e| e.to_string())?;
     let side = limit.min(solidcraft_engine::plugin::shader::MAX_TEXTURE_SIDE);
     let max = solidcraft_engine::plugin::shader::MAX_TEXTURE_BYTES;
     let mut notes = Vec::new();
-    let textures = shader
+    let mut textures = shader
         .textures
         .iter()
         .map(|t| {
@@ -263,6 +447,28 @@ pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, Strin
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if shader.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay {
+        let atlas = if let Some(name) = &shader.atlas {
+            // A package compiled into the app has no folder to resolve.
+            let built_in = crate::builtin_plugins::owns(dir);
+            let path = if built_in {
+                dir.join(name)
+            } else {
+                let root = dir.canonicalize().map_err(|e| e.to_string())?;
+                let path = dir.join(name).canonicalize().map_err(|e| format!("{name}: {e}"))?;
+                if !path.starts_with(&root) {
+                    return Err(format!("{name}: atlas leaves the plugin package"));
+                }
+                path
+            };
+            let bytes = read_file(&path, 4 * 1024 * 1024)?;
+            // Up to the documented ceiling or this device's texture limit, whichever is smaller.
+            solidcraft_engine::plugin::shader::decode_atlas_within(&bytes, limit).map_err(|e| format!("{name}: {e} on this graphics card"))?
+        } else {
+            ([1, 1], vec![0; 4])
+        };
+        textures.push(vec![atlas]);
+    }
     Ok(Loaded {
         wgsl: compiled.wgsl,
         animated: shader.animated,
@@ -271,7 +477,27 @@ pub(crate) fn load(folder: String, key: String, pictures: BTreeMap<String, Strin
         textures,
         notes,
         state: shader.state.map(|s| [s.width, s.height]),
+        place: path,
     })
+}
+
+/// What an error scope reports, once it can: the app waits for it on the desktop, and in the
+/// browser, where the answer comes from the page after this returns and nothing may block, takes
+/// it only if it is already there (`None`: not known yet).
+pub(crate) fn settled<F: std::future::Future>(future: F) -> Option<F::Output> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Some(pollster::block_on(future))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut future = std::pin::pin!(future);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::future::Future::poll(future.as_mut(), &mut context) {
+            std::task::Poll::Ready(output) => Some(output),
+            std::task::Poll::Pending => None,
+        }
+    }
 }
 
 /// A picture's mip levels, at most `limit` on a side, down to 1×1.
@@ -358,6 +584,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     // Read before `app.plugin_shaders` is borrowed for the rest of the draw.
     #[cfg(feature = "cat")]
     let energy = crate::cat_signals::effective_energy(app);
+    let frame = view_frame_values(app, &ctx, rect);
     let state = &mut app.plugin_shaders;
     let (Some(rs), Some(active)) = (state.render.clone(), state.active.as_mut()) else { return };
     if solidcraft_viewport_egui::window_device(&rs).lost.is_lost() {
@@ -404,13 +631,67 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         }
         None => (0.0, [0.0, 0.0], false),
     };
-    let uniforms = host_uniforms(size, time, ppp, &app.cam, tokens, (step, grid), settings);
+    let legacy = host_uniforms(size, time, ppp, &app.cam, tokens, (step, grid), settings);
+    let Ok(uniforms) = frame.uniforms(&legacy, active.shader.kind) else { return };
     let key = (ctx.viewport_id(), app.viewport.scene_slot());
     let state = &mut app.plugin_shaders;
     let Some(active) = state.active.as_mut() else { return };
     free(&rs, active.targets.take_stale(now, TARGET_KEEP_SECS));
     let Some(id) = draw(&rs, active, key, now, size, &uniforms, stepping) else { return };
     painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+}
+
+/// Read the host's measured occlusion and existing pick; never initiate a pick here.
+pub(crate) fn view_frame_values(app: &SolveApp, ctx: &egui::Context, view: egui::Rect) -> solidcraft_engine::plugin::shader::FrameValues {
+    if app.preferences.overlay_shader.is_empty() && app.preferences.background_shader.is_empty() {
+        return frame_values(ctx, None);
+    }
+    let mut frame = frame_values(ctx, Some(view));
+    let mut rects = crate::shell::covered_rects(app);
+    rects.extend(app.viewport.host_windows.iter().flatten().copied());
+    rects.extend(app.shell.history);
+    if let Some(layout) = &app.viewport.layout {
+        rects.extend([layout.navigation, layout.axis_view]);
+    }
+    let over_ui = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| crate::shell::covered(app, p) || rects.iter().any(|r| r.contains(p)));
+    let pointer_active = ctx.input(|i| i.pointer.any_down())
+        || ctx.dragged_id().is_some()
+        || app.plugin_shaders.navigating
+        || app.viewport.orbit_from.is_some()
+        || app.viewport.axis_drag.is_some()
+        || app.viewport.device_pivot.is_some();
+    frame.activity = u32::from(pointer_active)
+        | (u32::from(command_running(app)) << 1)
+        | (u32::from(over_ui) << 2)
+        | (u32::from(!over_ui && frame.pointer[0] >= 0.0 && app.viewport.hover.is_some()) << 3);
+    // Where the host's panels, bars, open menus, and the view gizmo were painted last frame: outlines
+    // and kinds only (`sc_edge`, `shaders@0.3`).
+    let listed = solidcraft_ui_kit::overlay_edges::list(&solidcraft_ui_kit::overlay_edges::edges(ctx), view);
+    for ((rect, kind), edge) in frame.edges.iter_mut().zip(frame.edge_kinds.iter_mut()).zip(&listed) {
+        *rect = edge.rect;
+        *kind = edge.kind;
+        frame.edge_count += 1;
+    }
+    frame
+}
+
+/// Read pointer input only for an enabled view effect. Other shader kinds pass no view.
+pub(crate) fn frame_values(ctx: &egui::Context, view: Option<egui::Rect>) -> solidcraft_engine::plugin::shader::FrameValues {
+    let pointer = view.map_or([-1.0; 2], |rect| {
+        let ppp = ctx.pixels_per_point();
+        ctx.input(|i| {
+            i.pointer.hover_pos().filter(|p| i.focused && rect.contains(*p)).map_or([-1.0; 2], |p| {
+                let position = (p - rect.min) * ppp;
+                [position.x, position.y]
+            })
+        })
+    });
+    solidcraft_engine::plugin::shader::FrameValues {
+        pointer,
+        clicks: 0,
+        reduced_motion: solidcraft_theme::panel_motion_duration(ctx, false) == 0.0,
+        ..Default::default()
+    }
 }
 
 /// A plugin turned off after its background was drawn, or while it loads, drops it, saying so once.
@@ -503,6 +784,7 @@ pub(crate) fn forget(app: &mut SolveApp, plugin: &str) {
     if state.loading.as_ref().is_some_and(|(key, _)| owns(key)) {
         state.loading = None;
     }
+    crate::plugin_overlay::forget(app, plugin);
 }
 
 /// The chosen background's plugin is missing or off: say so once, not every frame.
@@ -577,10 +859,10 @@ pub(crate) fn host_uniforms(
 
 /// Plain, not sRGB: the view shows a native texel as a screen value and blends there, so the
 /// fragment stage stores the colour sRGB-encoded and premultiplied.
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Half floats, so a state keeps its precision between frames.
-const FORMAT_STATE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub(crate) const FORMAT_STATE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// The pipeline and bindings for `loaded`, made under error scopes: a module this graphics card
 /// refuses is an error here, never a crash.
@@ -651,7 +933,7 @@ fn build(rs: &egui_wgpu::RenderState, key: &str, loaded: Loaded) -> Result<Activ
     let step = loaded.state.map(|_| make_pipeline(device, &module, &pipeline_layout, "sc_state_fragment", FORMAT_STATE));
     let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("sc_plugin_background"),
-        size: solidcraft_engine::plugin::shader::HOST_UNIFORM_BYTES as u64,
+        size: solidcraft_engine::plugin::shader::FRAME_HOST_UNIFORM_BYTES as u64,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -677,7 +959,7 @@ fn build(rs: &egui_wgpu::RenderState, key: &str, loaded: Loaded) -> Result<Activ
     };
     let mut error = None;
     for scope in scopes.into_iter().rev() {
-        if let Some(e) = pollster::block_on(scope.pop()) {
+        if let Some(Some(e)) = settled(scope.pop()) {
             error = Some(e.to_string());
         }
     }
@@ -728,7 +1010,7 @@ pub(crate) fn make_pipeline(
 }
 
 /// One of a state shader's grids, zeroed by the GPU.
-fn grid(device: &wgpu::Device, size: [u32; 2]) -> wgpu::TextureView {
+pub(crate) fn grid(device: &wgpu::Device, size: [u32; 2]) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("sc_plugin_background_state"),
         size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
@@ -883,6 +1165,229 @@ fn draw(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn overlay_inputs_activity_and_host_geometry() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.run("solid.box", serde_json::json!({"length": 20, "width": 20, "height": 20, "center": [0, 0, 0]})).unwrap();
+        h.frames(3);
+        h.app.cam_anim = None;
+        let view = h.app.viewport.rect.expect("the model view is laid out");
+        let model_at = crate::viewport::projection(&h.app, view).to_screen(cad_values::Vec3::ZERO).unwrap();
+        h.frame_with(vec![egui::Event::PointerMoved(model_at)]);
+        assert!(h.app.viewport.hover.is_some(), "the host hovers the box");
+        let off = super::view_frame_values(&h.app, &h.ctx, view);
+        assert_eq!(off.pointer, [-1.0; 2]);
+        assert_eq!(off.activity, 0);
+        assert_eq!(off.edge_count, 0);
+
+        h.app.preferences.overlay_shader = "demo/dot".into();
+        let camera = h.app.cam;
+        h.app.viewport.nav = Some(crate::viewport::NavMode::Orbit);
+        h.frame_with(vec![egui::Event::PointerButton {
+            pos: model_at,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert_ne!(super::view_frame_values(&h.app, &h.ctx, view).activity & 1, 0, "a held button is active");
+        let dragged = model_at + egui::vec2(30.0, 0.0);
+        h.frame_with(vec![egui::Event::PointerMoved(dragged)]);
+        assert_ne!(h.app.cam, camera, "the shared navigation path orbits the model");
+        assert!(h.app.plugin_shaders.navigating);
+        assert_ne!(super::view_frame_values(&h.app, &h.ctx, view).activity & 1, 0);
+        h.frame_with(vec![egui::Event::PointerButton {
+            pos: dragged,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        h.app.viewport.nav = None;
+        h.frame();
+        assert!(!h.app.plugin_shaders.navigating);
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).activity & 1, 0);
+
+        let history = h.app.shell.history.expect("History is laid out").intersect(view);
+        assert!(history.is_positive());
+        h.frame_with(vec![egui::Event::PointerMoved(history.center())]);
+        assert_ne!(super::view_frame_values(&h.app, &h.ctx, view).activity & 4, 0);
+        let model_at = crate::viewport::projection(&h.app, view).to_screen(cad_values::Vec3::ZERO).unwrap();
+        h.frame_with(vec![egui::Event::PointerMoved(model_at)]);
+        assert!(h.app.viewport.hover.is_some(), "the host hovers the model after orbit");
+        let frame = super::view_frame_values(&h.app, &h.ctx, view);
+        assert_ne!(frame.activity & 8, 0);
+        assert_eq!(frame.activity & 4, 0);
+        h.app.tool = crate::tools::Tool::for_command("sketch.line");
+        assert!(h.app.tool.is_some());
+        assert_ne!(super::view_frame_values(&h.app, &h.ctx, view).activity & 2, 0);
+        assert!(!super::overlay_can_click(&h.app));
+        h.app.tool = None;
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).activity & 2, 0);
+
+        let mut click_box = super::OverlayInput {
+            sprites: vec![solidcraft_engine::plugin::shader::Sprite {
+                rect: [model_at.x - view.min.x - 10.0, model_at.y - view.min.y - 10.0, 20.0, 20.0],
+                show: true,
+                clicks: true,
+            }],
+            ..Default::default()
+        };
+        let click_at = egui::pos2(model_at.x - view.min.x, model_at.y - view.min.y);
+        assert!(!click_box.click(click_at, true, super::overlay_can_click(&h.app)), "the model keeps a click inside the overlay box");
+        assert_eq!(click_box.clicks, 0);
+        h.frame_with(vec![egui::Event::PointerGone]);
+        assert!(h.app.viewport.hover.is_none());
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).activity & 8, 0);
+        assert!(click_box.click(click_at, true, super::overlay_can_click(&h.app)));
+        h.frame_with(vec![egui::Event::PointerMoved(model_at)]);
+        assert!(super::view_frame_values(&h.app, &h.ctx, view).pointer[0] >= 0.0);
+        h.app.plugin_shaders.navigating = true;
+        h.app.preferences.overlay_shader.clear();
+        let off = super::view_frame_values(&h.app, &h.ctx, view);
+        assert_eq!(off.pointer, [-1.0; 2]);
+        assert_eq!(off.activity, 0);
+        assert_eq!(off.edge_count, 0);
+        assert_eq!(off.edges, [[0.0; 4]; 16]);
+    }
+
+    /// A click target that follows the pointer takes no clicks until the pointer leaves it.
+    #[test]
+    fn a_target_riding_the_pointer_takes_no_clicks_until_the_pointer_leaves() {
+        use solidcraft_engine::plugin::shader::Sprite;
+        let mut input = super::OverlayInput {
+            key: "demo/cat".into(),
+            sprites: vec![Sprite { rect: [0.0, 0.0, 40.0, 40.0], show: true, clicks: true }],
+            ..Default::default()
+        };
+        // The pointer moves 60 points in half a second and the box (centred on it) goes with it.
+        let mut at = 0.0;
+        let mut pointer = egui::pos2(20.0, 20.0);
+        while at <= 0.6 {
+            pointer = egui::pos2(20.0 + at as f32 * 100.0, 20.0);
+            let rect = [pointer.x - 20.0, pointer.y - 20.0, 40.0, 40.0];
+            input.sprites[0].rect = rect;
+            input.riding.track(at, Some(pointer), Some(rect));
+            at += 0.033;
+        }
+        assert!(input.riding.riding());
+        assert!(!input.click(pointer, true, true), "a ridden box takes no click");
+        assert_eq!(input.clicks, 0);
+        // Standing still inside it for longer than half a second does not give clicks back.
+        for step in 1..40 {
+            input.riding.track(at + f64::from(step) * 0.033, Some(pointer), Some(input.sprites[0].rect));
+        }
+        assert!(!input.click(pointer, true, true));
+        // Out of the box, and back: it takes clicks again.
+        input.riding.track(at + 2.0, Some(pointer + egui::vec2(100.0, 0.0)), Some(input.sprites[0].rect));
+        assert!(!input.riding.riding());
+        input.riding.track(at + 2.1, Some(pointer), Some(input.sprites[0].rect));
+        assert!(input.click(pointer, true, true));
+        assert_eq!(input.clicks, 1);
+        // The pointer leaving the view clears it too.
+        input.riding.latched = true;
+        input.riding.track(at + 3.0, None, Some(input.sprites[0].rect));
+        assert!(!input.riding.riding());
+    }
+
+    /// A box that stays put, one that lags the pointer, and a pointer that barely moves are not riding.
+    #[test]
+    fn a_target_that_does_not_follow_is_not_riding() {
+        let run = |follow: f32, travel: f32, seconds: f64| {
+            let mut riding = super::Riding::default();
+            let mut at = 0.0;
+            while at <= seconds {
+                let moved = (at / seconds) as f32 * travel;
+                let pointer = egui::pos2(100.0 + moved, 100.0);
+                let rect = [80.0 + moved * follow, 80.0, 60.0, 60.0];
+                riding.track(at, Some(pointer), Some(rect));
+                at += 0.033;
+            }
+            riding.riding()
+        };
+        assert!(run(1.0, 50.0, 0.6), "follows to the point");
+        assert!(!run(0.0, 50.0, 0.6), "a box that stays put");
+        assert!(!run(0.5, 50.0, 0.6), "a box that lags behind");
+        assert!(!run(1.0, 10.0, 0.6), "the pointer moved 16 points or less");
+        assert!(!run(1.0, 50.0, 0.2), "not for half a second yet");
+        // The pointer leaving the box during the window starts it over.
+        let mut riding = super::Riding::default();
+        riding.track(0.0, Some(egui::pos2(100.0, 100.0)), Some([80.0, 80.0, 60.0, 60.0]));
+        riding.track(0.3, Some(egui::pos2(300.0, 100.0)), Some([80.0, 80.0, 60.0, 60.0]));
+        assert!(!riding.riding());
+        riding.track(0.6, Some(egui::pos2(100.0, 100.0)), Some([80.0, 80.0, 60.0, 60.0]));
+        assert!(!riding.riding());
+        // Non-finite input never panics or rides.
+        riding.track(0.7, Some(egui::pos2(f32::NAN, 1.0)), Some([f32::NAN; 4]));
+        assert!(!riding.riding());
+    }
+
+    /// A click on a panel, bar, or menu, its frame included, is theirs, wherever a sprite is.
+    #[test]
+    fn a_click_on_a_listed_surface_is_not_the_sprites() {
+        use solidcraft_ui_kit::overlay_edges::{Edge, kinds};
+        let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("menu"));
+        let menu = Edge { rect: egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(80.0, 60.0)), kind: kinds::MENU, layer };
+        assert!(super::on_host_edge(&[menu], egui::pos2(100.5, 130.0)), "its frame");
+        assert!(super::on_host_edge(&[menu], egui::pos2(140.0, 130.0)), "its inside");
+        assert!(!super::on_host_edge(&[menu], egui::pos2(99.0, 130.0)), "the band outside is the view");
+        assert!(!super::on_host_edge(&[], egui::pos2(140.0, 130.0)));
+    }
+
+    /// With an overlay chosen the host lists what it painted: at most 16, within reach of the view,
+    /// only kinds 0 to 3, and none with no overlay.
+    #[test]
+    fn the_host_lists_what_it_painted_for_an_overlay() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.frames(3);
+        let view = h.app.viewport.rect.expect("the model view is laid out");
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).edge_count, 0, "no overlay: nothing is listed");
+        h.app.preferences.overlay_shader = "demo/dot".into();
+        h.frames(3);
+        let frame = super::view_frame_values(&h.app, &h.ctx, view);
+        assert!(frame.edge_count <= 16);
+        let reach = view.expand(24.0);
+        for ([x, y, w, hgt], kind) in frame.edges.iter().zip(&frame.edge_kinds).take(frame.edge_count as usize) {
+            let rect = egui::Rect::from_min_size(view.min + egui::vec2(*x, *y), egui::vec2(*w, *hgt));
+            assert!(reach.contains_rect(rect.shrink(0.01)), "{rect:?} is cut to the view grown by 24 points");
+            assert!(*kind <= 3);
+        }
+        h.app.preferences.overlay_shader.clear();
+        h.frames(3);
+        assert_eq!(super::view_frame_values(&h.app, &h.ctx, view).edge_count, 0);
+    }
+
+    #[test]
+    fn overlay_click_routing() {
+        use solidcraft_engine::plugin::shader::Sprite;
+        let mut input = super::OverlayInput {
+            key: "demo/dot".into(),
+            sprites: vec![Sprite { rect: [10.0, 20.0, 30.0, 40.0], show: true, clicks: true }],
+            clicks: 0,
+            ..Default::default()
+        };
+        let inside = egui::pos2(15.0, 25.0);
+        assert!(!input.click(inside, false, true), "drags, modifiers, and other buttons pass through");
+        assert!(!input.click(inside, true, false), "tools retain their clicks");
+        assert!(!input.click(egui::pos2(40.0, 25.0), true, true), "outside picks pass through");
+        assert_eq!(input.clicks, 0);
+        assert!(input.click(inside, true, true));
+        assert_eq!(input.clicks, 1);
+        input.sprites[0].rect[0] = f32::NAN;
+        assert!(!input.click(inside, true, true));
+        assert!(input.sprites.is_empty(), "invalid placement cannot leave a stale target");
+        assert_eq!(input.clicks, 1);
+    }
+
+    #[test]
+    fn view_offsets_are_points_from_the_view_corner() {
+        let view = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(400.0, 300.0));
+        let rect = egui::Rect::from_min_size(egui::pos2(120.0, 70.0), egui::vec2(30.0, 40.0));
+        assert_eq!((egui::pos2(115.0, 75.0) - view.min).to_pos2(), egui::pos2(15.0, 25.0));
+        let offset = rect.min - view.min;
+        assert_eq!([offset.x, offset.y, rect.width(), rect.height()], [20.0, 20.0, 30.0, 40.0]);
+    }
+
+    #[test]
     fn a_picture_gets_every_mip_level_down_to_one_pixel_and_fits_the_limit() {
         let mut png = std::io::Cursor::new(Vec::new());
         image::RgbaImage::new(40, 20).write_to(&mut png, image::ImageFormat::Png).unwrap();
@@ -1008,6 +1513,55 @@ mod tests {
         assert!(h.app.plugin_shaders.loading.is_some(), "another plugin's removal leaves it");
         super::forget(&mut h.app, "dusk");
         assert!(h.app.plugin_shaders.loading.is_none());
+    }
+
+    #[test]
+    fn frame_inputs_are_available_to_loaded_backgrounds() {
+        let h = crate::scenario::Harness::new();
+        let dir = own_plugin(&h, true);
+        let path = dir.join("plugin.json");
+        let manifest = std::fs::read_to_string(&path).unwrap().replace("shaders@0.2", "shaders@0.3");
+        std::fs::write(path, manifest).unwrap();
+        std::fs::write(dir.join("own.wgsl"), "fn background(px: ScPixel) -> vec4<f32> { return vec4<f32>(sc.pointer, sc.reduced_motion, 1.0); }")
+            .unwrap();
+        let loaded = super::load(dir.to_string_lossy().into_owned(), "own/own".into(), Default::default(), 512).unwrap();
+        assert!(loaded.wgsl.contains("reduced_motion"));
+    }
+
+    #[test]
+    fn frame_inputs_follow_view_pixels_focus_and_motion_setting() {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(2.0);
+        let view = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 100.0));
+        let mut output = ctx.run_pass(
+            egui::RawInput { focused: true, events: vec![egui::Event::PointerMoved(egui::pos2(30.0, 50.0))], ..Default::default() },
+            |ctx| {
+                let frame = super::frame_values(ctx, Some(view));
+                assert_eq!(frame.pointer, [40.0, 60.0]);
+                assert_eq!(super::frame_values(ctx, None).pointer, [-1.0; 2]);
+            },
+        );
+        output.textures_delta.clear();
+        let mut output = ctx.run_pass(egui::RawInput { focused: false, ..Default::default() }, |ctx| {
+            assert_eq!(super::frame_values(ctx, Some(view)).pointer, [-1.0; 2]);
+        });
+        output.textures_delta.clear();
+        let mut output = ctx.run_pass(
+            egui::RawInput { focused: true, events: vec![egui::Event::PointerMoved(egui::pos2(500.0, 500.0))], ..Default::default() },
+            |ctx| {
+                assert_eq!(super::frame_values(ctx, Some(view)).pointer, [-1.0; 2]);
+                ctx.global_style_mut(|s| s.animation_time = 0.0);
+                let frame = super::frame_values(ctx, None);
+                use solidcraft_engine::plugin::shader::{HOST_UNIFORM_BYTES, ShaderKind};
+                for kind in [ShaderKind::Background, ShaderKind::Overlay, ShaderKind::Panel, ShaderKind::Tint, ShaderKind::Screen] {
+                    let bytes = frame.uniforms(&[0; HOST_UNIFORM_BYTES], kind).unwrap();
+                    assert_eq!(&bytes[172..176], &1.0_f32.to_le_bytes());
+                }
+                ctx.global_style_mut(|s| s.animation_time = 0.15);
+                assert!(!super::frame_values(ctx, None).reduced_motion);
+            },
+        );
+        output.textures_delta.clear();
     }
 
     const PICTURE_SHADER: &str = "fn background(px: ScPixel) -> vec4<f32> {\n    return textureSampleLevel(picture, sc_clamp, px.uv, 0.0);\n}\n";

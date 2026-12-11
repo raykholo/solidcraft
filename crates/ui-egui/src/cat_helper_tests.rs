@@ -104,9 +104,11 @@ fn feed_me_and_not_now_close_the_card() {
         helper.answer(answer, 1.0);
         assert!(!helper.open, "{answer:?}");
     }
-    // The hooks for the overlay cat do nothing yet, and may be called at any time.
-    on_pet();
-    on_feed();
+    let mut h = crate::scenario::Harness::new();
+    on_pet(&mut h.app);
+    assert!(h.app.session.plugin_state.shader_values.get(crate::cat_overlay::ID)[15] > 0.0);
+    on_feed(&mut h.app);
+    assert!(h.app.session.plugin_state.shader_values.get(crate::cat_overlay::ID)[15] < 0.0);
 }
 
 #[test]
@@ -256,4 +258,15 @@ fn corner_reserves_only_the_toasts_that_are_present() {
     assert_eq!(stacked.x, empty.x);
     assert_eq!(stacked.y, toast.top() - t.space_8);
     assert_eq!(corner(screen, &[]), empty);
+}
+
+#[test]
+fn helper_buttons_queue_real_overlay_actions() {
+    let mut helper = Helper::default();
+    helper.answer(Answer::Pet, 1.0);
+    assert_eq!(helper.signal.take(), Some(true));
+    helper.answer(Answer::Feed, 2.0);
+    assert_eq!(helper.signal.take(), Some(false));
+    helper.answer(Answer::NotNow, 3.0);
+    assert_eq!(helper.signal.take(), None);
 }

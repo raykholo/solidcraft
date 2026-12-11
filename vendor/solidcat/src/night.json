@@ -1,0 +1,13 @@
+{
+  "format": "solidcraft-theme/1",
+  "name": "Cat chases mouse, night",
+  "base": "dark",
+  "colors": {
+    "panel": "#221d29",
+    "text": "#ece2d3",
+    "accent": "#e8913f",
+    "viewport_top": "#16162a",
+    "viewport_bottom": "#2c2538"
+  },
+  "radii": {"radius_sm": 5, "radius_md": 8, "radius_lg": 10, "radius_xl": 12, "control_radius": 8, "sketch_mode_radius": 8}
+}

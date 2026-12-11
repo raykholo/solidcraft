@@ -1,0 +1,220 @@
+use super::*;
+use crate::scenario::Harness;
+
+fn harness() -> Harness {
+    crate::i18n::install();
+    // `SolveApp::new` registers the cat; this makes sure of it for a test that never built one.
+    register();
+    Harness::new()
+}
+
+#[test]
+fn the_package_parses_like_an_installed_one() {
+    register();
+    let manifest = crate::builtin_plugins::manifest(ID).unwrap();
+    assert_eq!(manifest.id, ID);
+    assert!(manifest.runtime.is_none(), "shaders and themes only: no component");
+    let shaders: Vec<_> = manifest.shaders.iter().map(|s| (s.id.as_str(), s.animated)).collect();
+    assert_eq!(shaders, [("pointer-cat", true), ("cat-still", false)]);
+    assert!(manifest.shaders.iter().all(|s| s.kind == solidcraft_engine::plugin::shader::ShaderKind::Overlay && s.atlas.is_some()));
+    assert_eq!(manifest.themes.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["day", "night"]);
+}
+
+#[test]
+fn the_cat_is_listed_with_its_overlays_and_themes() {
+    register();
+    let (plugins, skipped) = crate::plugins::inventory(None, std::iter::empty());
+    assert!(skipped.is_empty());
+    let cat = plugins.iter().find(|p| p.id == ID).expect("the cat is always installed");
+    assert_eq!(cat.overlays.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), [ANIMATED, STILL]);
+    assert_eq!(
+        cat.themes.iter().map(|(key, _, _)| key.as_str()).collect::<Vec<_>>(),
+        ["plugin:cat-chases-mouse/day", "plugin:cat-chases-mouse/night"]
+    );
+    assert!(cat.themes.iter().all(|(_, name, _)| !name.is_empty()));
+    assert!(cat.shader_settings.contains_key(ANIMATED) && cat.shader_settings.contains_key(STILL));
+}
+
+#[test]
+fn both_shaders_pass_the_checks_an_installed_overlay_passes() {
+    let h = harness();
+    for key in [ANIMATED, STILL] {
+        let folder = crate::plugin_shaders::folder_of(&h.app, key).expect("the built-in package offers it");
+        let loaded = crate::plugin_shaders::load(folder, key.to_owned(), Default::default(), 8192).unwrap_or_else(|e| panic!("{key}: {e}"));
+        assert_eq!(loaded.kind, solidcraft_engine::plugin::shader::ShaderKind::Overlay);
+        assert_eq!(loaded.textures.len(), 1, "the atlas is the one picture");
+        assert_eq!(loaded.animated, key == ANIMATED);
+        assert_eq!(loaded.state.is_some(), key == ANIMATED);
+        let [width, height] = loaded.textures[0][0].0;
+        assert!(width > 0 && height > 0);
+    }
+}
+
+#[test]
+fn a_device_too_small_for_the_atlas_refuses_it_by_name() {
+    let h = harness();
+    let folder = crate::plugin_shaders::folder_of(&h.app, STILL).unwrap();
+    let error = crate::plugin_shaders::load(folder, STILL.to_owned(), Default::default(), 1024).err().unwrap();
+    assert!(error.contains("device texture limit"), "{error}");
+}
+
+#[test]
+fn a_turned_off_cat_offers_no_folder() {
+    let mut h = harness();
+    h.app.preferences.disabled_plugins.insert(ID.to_owned());
+    assert!(crate::plugin_shaders::folder_of(&h.app, ANIMATED).is_none());
+}
+
+#[test]
+fn a_new_profile_has_the_animated_cat_on() {
+    let mut h = harness();
+    assert!(h.app.preferences.overlay_shader.is_empty() && !is_on(&h.app));
+    apply(&mut h.app, false, Some(true));
+    assert_eq!(h.app.preferences.overlay_shader, ANIMATED);
+    assert!(is_on(&h.app));
+    assert!(!chosen(&h.app), "the default is not a choice");
+    apply(&mut h.app, false, Some(true));
+    assert_eq!(h.app.preferences.overlay_shader, ANIMATED, "and it stays");
+}
+
+#[test]
+fn nothing_is_turned_on_before_the_device_is_known_or_where_it_cannot_run() {
+    let mut h = harness();
+    apply(&mut h.app, false, None);
+    assert!(h.app.preferences.overlay_shader.is_empty());
+    apply(&mut h.app, false, Some(false));
+    assert!(h.app.preferences.overlay_shader.is_empty(), "no compute shaders, as on WebGL2");
+    apply(&mut h.app, false, Some(true));
+    assert_eq!(h.app.preferences.overlay_shader, ANIMATED, "a device that can run it gets it");
+}
+
+#[test]
+fn turning_it_off_is_kept() {
+    let mut h = harness();
+    apply(&mut h.app, false, Some(true));
+    set_on(&mut h.app, false, false);
+    assert!(h.app.preferences.overlay_shader.is_empty() && !is_on(&h.app));
+    for _ in 0..3 {
+        apply(&mut h.app, false, Some(true));
+    }
+    assert!(h.app.preferences.overlay_shader.is_empty(), "the default does not turn it back on");
+    // The preferences are what is stored: a new run from them keeps it off.
+    let stored = h.app.preferences.clone();
+    let mut later = harness();
+    later.app.preferences = stored;
+    apply(&mut later.app, false, Some(true));
+    assert!(later.app.preferences.overlay_shader.is_empty() && !is_on(&later.app));
+    set_on(&mut later.app, true, false);
+    assert_eq!(later.app.preferences.overlay_shader, ANIMATED);
+}
+
+#[test]
+fn switching_the_overlay_off_in_the_plugins_page_is_a_choice_too() {
+    let mut h = harness();
+    apply(&mut h.app, false, Some(true));
+    h.app.preferences.overlay_shader.clear();
+    apply(&mut h.app, false, Some(true));
+    assert!(h.app.preferences.overlay_shader.is_empty());
+    assert!(chosen(&h.app));
+    apply(&mut h.app, false, Some(true));
+    assert!(h.app.preferences.overlay_shader.is_empty(), "it stays off");
+}
+
+#[test]
+fn another_plugins_overlay_is_left_alone() {
+    let mut h = harness();
+    h.app.preferences.overlay_shader = "other/overlay".into();
+    for _ in 0..3 {
+        apply(&mut h.app, false, Some(true));
+    }
+    assert_eq!(h.app.preferences.overlay_shader, "other/overlay");
+}
+
+#[test]
+fn reduced_motion_shows_the_still_cat_and_ends_with_the_animated_one() {
+    let mut h = harness();
+    apply(&mut h.app, true, Some(true));
+    assert_eq!(h.app.preferences.overlay_shader, STILL, "a new profile asking for reduced motion starts still");
+    apply(&mut h.app, true, Some(true));
+    assert_eq!(h.app.preferences.overlay_shader, STILL);
+    apply(&mut h.app, false, Some(true));
+    assert_eq!(h.app.preferences.overlay_shader, ANIMATED);
+    apply(&mut h.app, true, Some(true));
+    assert_eq!(h.app.preferences.overlay_shader, STILL, "the animated cat gives way");
+    assert!(!chosen(&h.app), "following the system is not a choice");
+}
+
+#[test]
+fn a_stored_still_choice_is_not_undone_by_a_normal_start() {
+    let mut h = harness();
+    h.app.preferences.overlay_shader = STILL.into();
+    apply(&mut h.app, false, Some(true));
+    assert_eq!(h.app.preferences.overlay_shader, STILL);
+}
+
+#[test]
+fn the_switch_is_on_the_page_and_turns_the_cat_on_and_off() {
+    let mut h = harness();
+    apply(&mut h.app, false, Some(true));
+    let ctx = crate::fonts::test_context();
+    for _ in 0..3 {
+        let mut output = crate::test_support::frame(
+            &ctx,
+            egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() },
+            |ui| crate::ui_kit::scope(ui, |ui| settings(&mut h.app, ui)),
+        );
+        output.textures_delta.clear();
+    }
+    assert!(crate::scenario::rect_of("cat_overlay:switch").is_some());
+    assert!(crate::scenario::rect_of("cat_overlay:size").is_some(), "the size slider shows while the cat is on");
+    set_on(&mut h.app, false, false);
+    assert!(!is_on(&h.app));
+    crate::scenario::clear_handles();
+    let mut output = crate::test_support::frame(
+        &ctx,
+        egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() },
+        |ui| crate::ui_kit::scope(ui, |ui| settings(&mut h.app, ui)),
+    );
+    output.textures_delta.clear();
+    assert!(crate::scenario::rect_of("cat_overlay:size").is_none());
+}
+
+#[test]
+fn the_cat_reads_the_tree_and_the_signals_in_its_sixteen_values() {
+    let mut h = harness();
+    let manifest = crate::builtin_plugins::manifest(ID).unwrap();
+    let declared: Vec<_> = manifest.values.iter().map(|v| v.id.as_str()).collect();
+    assert_eq!(declared.len(), crate::cat_signals::SLOTS, "one declared value per slot");
+    assert_eq!(&declared[..2], ["perch-x", "perch-y"]);
+    h.app.cat_tree.anchors = [10.0, 20.0, 30.0, 40.0, 1.0, 50.0, 60.0, 0.5];
+    h.app.preferences.cat_night_naps = true;
+    sync(&mut h.app, &h.ctx);
+    let values = h.app.session.plugin_state.shader_values.get(ID);
+    assert_eq!(values[..8], h.app.cat_tree.anchors);
+    assert_eq!(values[14], crate::cat_signals::mask_of(&h.app) as f32);
+    assert!((0.0..24.0).contains(&values[13]), "the local hour: {}", values[13]);
+}
+
+#[test]
+#[cfg(feature = "solidcat")]
+fn solidcat_defaults_to_the_builtin_cat() {
+    let mut h = harness();
+    apply(&mut h.app, false, Some(true));
+    assert!(is_on(&h.app));
+    crate::cat_helper::on_pet(&mut h.app);
+    assert_eq!(h.app.session.plugin_state.shader_values.get(ID)[15], 1.0);
+    crate::cat_helper::on_feed(&mut h.app);
+    assert_eq!(h.app.session.plugin_state.shader_values.get(ID)[15], -2.0);
+    h.app.help.cat_helper.answer(crate::cat_helper::Answer::NotNow, 1.0);
+    assert!(is_on(&h.app));
+}
+
+#[test]
+fn energy_controls_the_packaged_visit_machine() {
+    let source = std::str::from_utf8(FILES[1].1).unwrap();
+    assert!(source.contains("clamp(sc.settings.y,0.0,3.0)"));
+    assert!(source.contains("energy == 0.0 && mode == 2.0"));
+    for (setting, expected) in [("calm", 0.0), ("playful", 1.0), ("zoomies", 2.0), ("chaos", 3.0)] {
+        assert_eq!(crate::cat_signals::energy(setting, "", false), expected);
+    }
+}

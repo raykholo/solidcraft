@@ -1,0 +1,14 @@
+{
+  "en": {
+    "cat.overlay.help": "A cat walks over the view and follows your pointer. Click it to open Purrcy. With reduced motion it sits still.",
+    "cat.overlay.no_compute": "This graphics card cannot run the cat, so it stays off.",
+    "cat.overlay.on": "Show the cat",
+    "cat.overlay.title": "Cat chases mouse"
+  },
+  "de": {
+    "cat.overlay.help": "Eine Katze läuft über die Ansicht und folgt Ihrem Zeiger. Ein Klick öffnet Purrcy. Bei reduzierter Bewegung sitzt sie still.",
+    "cat.overlay.no_compute": "Diese Grafikkarte kann die Katze nicht ausführen, daher bleibt sie aus.",
+    "cat.overlay.on": "Die Katze zeigen",
+    "cat.overlay.title": "Katze jagt Maus"
+  }
+}

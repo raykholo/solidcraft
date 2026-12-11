@@ -43,11 +43,15 @@ pub enum Answer {
     Feed,
 }
 
-/// The overlay cat is petted: it purrs and slow-blinks. Nothing listens yet.
-pub fn on_pet() {}
+/// The overlay cat is petted: it purrs and slow-blinks. The built-in overlay receives the action.
+pub fn on_pet(app: &mut SolveApp) {
+    crate::cat_overlay::action(app, true);
+}
 
-/// The overlay cat is fed: it eats a treat. Nothing listens yet.
-pub fn on_feed() {}
+/// The overlay cat is fed: it eats a treat. The built-in overlay receives the action.
+pub fn on_feed(app: &mut SolveApp) {
+    crate::cat_overlay::action(app, false);
+}
 
 /// What [`Helper::tick`] needs to know about the frame.
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +78,7 @@ pub struct Helper {
     idle: f64,
     /// The card is shown.
     pub open: bool,
+    signal: Option<bool>,
     /// She has come this run: she comes once.
     visited: bool,
     /// [`Helper::visit_now`]: come even if the window is not focused.
@@ -178,11 +183,11 @@ impl Helper {
             Answer::Pet => {
                 if self.pet_at.is_none() {
                     self.pet_at = Some(now);
-                    on_pet();
+                    self.signal = Some(true);
                 }
             }
             Answer::Feed => {
-                on_feed();
+                self.signal = Some(false);
                 self.close();
             }
             Answer::NotNow => self.close(),
@@ -264,6 +269,13 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // The clocks run while the window is focused, even with nothing else moving.
     ctx.request_repaint_after(std::time::Duration::from_millis(if app.help.cat_helper.petting(frame.now) { 50 } else { 500 }));
     card(&mut app.help.cat_helper, ctx, frame.now);
+    if let Some(pet) = app.help.cat_helper.signal.take() {
+        if pet {
+            on_pet(app);
+        } else {
+            on_feed(app);
+        }
+    }
 }
 
 fn button(ui: &mut egui::Ui, id: &str, kind: ui_kit::Button, handle: &str) -> bool {

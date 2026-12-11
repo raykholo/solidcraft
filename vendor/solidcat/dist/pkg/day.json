@@ -1,0 +1,13 @@
+{
+  "format": "solidcraft-theme/1",
+  "name": "Cat chases mouse, day",
+  "base": "light",
+  "colors": {
+    "panel": "#f7efe2",
+    "text": "#3a2c20",
+    "accent": "#c9681c",
+    "viewport_top": "#fdf8f0",
+    "viewport_bottom": "#eadbc3"
+  },
+  "radii": {"radius_sm": 5, "radius_md": 8, "radius_lg": 10, "radius_xl": 12, "control_radius": 8, "sketch_mode_radius": 8}
+}
