@@ -2304,6 +2304,38 @@ fn a_3d_line_held_to_an_included_model_edge_follows_the_model() {
     assert!(end.y.abs() < 1e-7 && (end.z - 25.0).abs() < 1e-7, "{end:?}");
 }
 
+/// Included sketch geometry must use the same fixed operands as included body edges.
+#[test]
+fn a_3d_line_coincident_and_perpendicular_to_an_included_sketch_follows_it() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "h", "expression": "10 mm"}));
+    let source = run(&mut s, "sketch.create", json!({"plane": "XY", "offset": "h"}))["sketch"].as_u64().unwrap();
+    let line = run(&mut s, "sketch.line", json!({"points": [[0,0],[40,0]]}))["curves"][0].as_str().unwrap().to_string();
+    run(&mut s, "sketch.finish", json!({}));
+    let sketch = sketch_3d_on_xy(&mut s);
+    let inc = run(&mut s, "sketch.include_3d", json!({"refs": [{"sketch": source, "curve": line}]}));
+    let link = inc["links"][0]["link"].as_str().unwrap();
+    let edge = s.doc.sketch(sketch).unwrap().wires.iter().find(|w| w.link.as_deref() == Some(link)).unwrap().id.clone();
+    let rail = run(&mut s, "sketch.line3d", json!({"points": [[1,1,12],[3,20,15]]}))["curves"][0].as_str().unwrap().to_string();
+    run(&mut s, "sketch.constraint.coincident", json!({"a": format!("{rail}.start"), "b": format!("{edge}.start")}));
+    run(&mut s, "sketch.constraint.perpendicular", json!({"a": rail, "b": edge}));
+    let check = |s: &Session, height: f64| {
+        let a = solved_fit(s, sketch, &rail, 0);
+        let b = solved_fit(s, sketch, &rail, 1);
+        near(a, Vec3::new(0.0, 0.0, height));
+        // The source direction is +X: normalized dot residual is dx / length.
+        assert!(((b.x - a.x) / b.dist(a)).abs() < 1e-7, "{a:?} {b:?}");
+        let st = s.model.state();
+        let reference = st.sketch(sketch).unwrap().sketch.wires.iter().find(|w| w.id == edge).unwrap();
+        near(reference.pts[0], Vec3::new(0.0, 0.0, height));
+        near(*reference.pts.last().unwrap(), Vec3::new(40.0, 0.0, height));
+    };
+    check(&s, 10.0);
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "parameters.change", json!({"name": "h", "expression": "25 mm"}));
+    check(&s, 25.0);
+}
+
 #[test]
 fn a_3d_point_held_on_a_construction_plane_follows_it() {
     let mut s = Session::default();
