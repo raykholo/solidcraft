@@ -5875,3 +5875,34 @@ fn saved_iso_metric_design_with_filter_designation_rebuilds() {
         assert_eq!(st.threads[0].series, ThreadItem::CameraFilter);
     }
 }
+
+/// Refs #12468: two holes from one extruded sketch must both accept a modelled thread.
+/// Each M5 groove removes material within the annulus from the 2.1 mm pilot to the
+/// 2.5 mm major radius, through the 10 mm plate; it cannot consume the other hole.
+#[test]
+fn two_holes_from_one_sketch_both_accept_modelled_threads() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane":"XY"}));
+    run(&mut s, "sketch.rectangle.center", json!({"center":[0,0],"corner":[15,10]}));
+    for x in [-8, 8] {
+        run(&mut s, "sketch.circle.center", json!({"center":[x,0],"radius":2.1}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance":10,"operation":"new_body"}));
+    let mut before = exact_volume(&s, "Body1");
+    assert!((before - (6000.0 - 2.0 * PI * 2.1 * 2.1 * 10.0)).abs() < 1e-3);
+    for face in [[-5.9, 0.0, 5.0], [10.1, 0.0, 5.0]] {
+        run(&mut s, "solid.thread", json!({"face":face,"designation":"M5","modeled":true}));
+        let after = exact_volume(&s, "Body1");
+        let removed = before - after;
+        assert!(removed > 0.0 && removed < PI * (2.5 * 2.5 - 2.1 * 2.1) * 10.0, "{removed}");
+        before = after;
+    }
+    let listed = run(&mut s, "model.threads", json!({}));
+    let threads = listed["threads"].as_array().unwrap();
+    assert_eq!(threads.len(), 2, "{listed}");
+    assert!(threads.iter().all(|t| t["designation"] == "M5" && t["body"] == "Body1"));
+    let measured = run(&mut s, "inspect.measure", json!({}));
+    assert_eq!(measured["bodies"].as_array().unwrap().len(), 1);
+    assert_eq!(measured["bodies"][0]["closed"], true);
+}
