@@ -299,6 +299,11 @@ fn cumulo_stacks_above_consent_then_returns_to_the_corner() {
     assert!((consent.top() - helper.bottom() - gap).abs() < 1.0);
     assert!(!helper.intersects(consent) && !helper.intersects(note));
     assert!(!consent.intersects(note));
+    for index in 0..2 {
+        let handle = format!("toast:usage_stats:button:{index}");
+        let button = rect_of(&handle).expect("consent button is shown");
+        assert_eq!(crate::scenario::handle_at(&handle), Some(button.center()), "{handle} is clickable at its published rect");
+    }
     click(&mut h, "toast:usage_stats:button:1");
     h.frames(4);
     let corner = rect_of("sc3000_helper").unwrap();
