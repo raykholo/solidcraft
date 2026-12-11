@@ -140,6 +140,12 @@ impl Shape {
         if let Some(name) = v.get("cat_builtin").and_then(Value::as_str) {
             return crate::cat_tree::builtin(name);
         }
+        // SolidCat: a Cat Tree saved as a body of its own (an older build, or the Workshop copy) is
+        // the built-in one, drawn from this build's model so it never shows outdated labels.
+        #[cfg(feature = "cat")]
+        if crate::edition::SOLIDCAT && v.get("name").and_then(Value::as_str) == Some(crate::cat_tree::TREE) {
+            return crate::cat_tree::builtin(crate::cat_tree::TREE);
+        }
         Shape::read(v, None)
     }
 

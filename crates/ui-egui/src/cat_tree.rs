@@ -399,6 +399,14 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_cat_tree_body_is_drawn_from_this_builds_model() {
+        let saved: serde_json::Value = serde_json::from_str(BUILTINS[0].snapshot).expect("the tree snapshot");
+        let shape = crate::view_gizmo::Shape::from_json(&saved).expect("the saved tree reads");
+        let expected = if crate::edition::SOLIDCAT { Some(TREE) } else { None };
+        assert_eq!(shape.builtin, expected, "SolidCat treats a saved Cat Tree as its built-in one");
+    }
+
+    #[test]
     fn cat_drawn_navigator_handles_follow_the_current_frame() {
         let mut h = crate::scenario::Harness::new();
         apply_default(&mut h.app);
