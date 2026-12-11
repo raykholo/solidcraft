@@ -42,19 +42,21 @@ const BOWL = vec3<f32>(178.0, 3.0, 1.0);
 const NOOK = vec3<f32>(181.0, 3.0, 3.0);
 const TBAT = vec3<f32>(184.0, 4.0, 8.0);
 const TOY = vec3<f32>(188.0, 2.0, 1.0);
+fn cat_occupied_count() -> u32 { return min(sc.edge_count, 16u); }
+fn cat_occupied(j: u32) -> vec4<f32> { return sc_edge(j).rect; }
 fn view_pt() -> vec2<f32> { return max(sc.size / max(sc.scale, 0.01), vec2<f32>(1.0)); }
 fn cat_size() -> vec2<f32> { return vec2<f32>(170.0, 110.0)*clamp(sc.settings.x, 0.25, 1.5); }
 fn cat_y() -> f32 { var bottom = view_pt().y-8.0;
-for (var j = 0u; j < min(sc.occupied_count,8u); j++) {
-let r = sc.occupied[j];
+for (var j = 0u; j < cat_occupied_count(); j++) {
+let r = cat_occupied(j);
 if (r.x+r.z > view_pt().x-cat_size().x-16.0 && r.y > view_pt().y*0.5) { bottom = min(bottom,r.y-8.0); }
 }
 return max(0.0,bottom-cat_size().y); }
 fn free_at(x: f32) -> bool {
 let s = cat_size(); let v = view_pt(); let y = cat_y();
 if (x-s.x*0.5 < 0.0 || x+s.x*0.5 > v.x || s.y+8.0 > v.y) { return false; }
-for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
-let r = sc.occupied[j];
+for (var j = 0u; j < cat_occupied_count(); j++) {
+let r = cat_occupied(j);
 if (x+s.x*0.5 > r.x-8.0 && x-s.x*0.5 < r.x+r.z+8.0 && y+s.y > r.y-8.0 && y < r.y+r.w+8.0) { return false; }
 }
 return true;
@@ -64,8 +66,8 @@ let half = cat_size().x*0.5;
 let y = cat_y(); let sy = cat_size().y;
 if (free_at(view_pt().x-half-8.0)) { return view_pt().x-half-8.0; }
 if (beside) {
-for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
-let r = sc.occupied[j];
+for (var j = 0u; j < cat_occupied_count(); j++) {
+let r = cat_occupied(j);
 if (r.y < y+sy && r.y+r.w > y) {
 let left = r.x-8.0-half; let right = r.x+r.z+8.0+half;
 if (free_at(left)) { return left; }
@@ -76,8 +78,8 @@ if (free_at(right)) { return right; }
 if (free_at(view_pt().x*0.5)) { return view_pt().x*0.5; }
 if (free_at(half)) { return half; }
 if (free_at(view_pt().x-half)) { return view_pt().x-half; }
-for (var j = 0u; j < min(sc.occupied_count, 8u); j++) {
-let r = sc.occupied[j];
+for (var j = 0u; j < cat_occupied_count(); j++) {
+let r = cat_occupied(j);
 let left = r.x-8.0-half; let right = r.x+r.z+8.0+half;
 if (free_at(left)) { return left; }
 if (free_at(right)) { return right; }
@@ -547,8 +549,8 @@ let w = (rims.y-rims.x)*4.0; let h = (rims.w-rims.z)*4.0;
 if (w < HOLE_MIN_W || h < HOLE_MIN_H || w > 200.0 || h > 120.0) { return ac; }
 let rs = ride_scale();
 let ctr = vec2<f32>(rims.x+rims.y,rims.z+rims.w)*2.0;
-for (var j = 0u; j < min(sc.occupied_count,8u); j++) {
-let r = sc.occupied[j];
+for (var j = 0u; j < cat_occupied_count(); j++) {
+let r = cat_occupied(j);
 if (ctr.x+w*0.5 > r.x-8.0 && ctr.x-w*0.5 < r.x+r.z+8.0 && ctr.y+h*0.5 > r.y-8.0 && ctr.y-h*0.5 < r.y+r.w+8.0) { return ac; }
 }
 let yw = rims.z*4.0+0.30*h;
@@ -1232,8 +1234,8 @@ if (sc.frame < 0.5) { toy = vec4<f32>(0.0); }
 let pointer = sc.pointer/max(sc.scale,0.01);
 let inside = all(sc.pointer >= vec2<f32>(0.0)) && all(sc.pointer < sc.size);
 var empty = inside && sc.activity == 0u;
-for (var j = 0u; j < min(sc.occupied_count,8u); j++) {
-let r = sc.occupied[j];
+for (var j = 0u; j < cat_occupied_count(); j++) {
+let r = cat_occupied(j);
 if (all(pointer >= r.xy) && all(pointer <= r.xy+r.zw)) { empty = false; }
 }
 var quiet = 0.0;

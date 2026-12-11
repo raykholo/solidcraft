@@ -241,3 +241,16 @@ fn the_built_in_cat_package_passes_the_plugin_checks() {
     let manifest = crate::builtin_plugins::manifest(ID);
     assert!(manifest.is_ok(), "the built-in cat's manifest: {:?}", manifest.err());
 }
+
+/// The packaged shaders compile against this host's overlay inputs, both ways an overlay is placed:
+/// a field the host does not give (an older draft's `occupied`) fails here, not on a person's screen.
+#[test]
+fn the_built_in_cat_shaders_compile_against_this_host() {
+    let _h = harness();
+    for shader in [ANIMATED, STILL] {
+        for path in [solidcraft_engine::plugin::shader::PlacePath::Compute, solidcraft_engine::plugin::shader::PlacePath::Render] {
+            let loaded = crate::plugin_shaders::load_placed(crate::builtin_plugins::folder(ID), shader.to_owned(), Default::default(), 8192, path);
+            assert!(loaded.is_ok(), "{shader} ({path:?}): {:?}", loaded.err());
+        }
+    }
+}
