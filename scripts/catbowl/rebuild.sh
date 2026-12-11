@@ -16,4 +16,6 @@ for size in 140 100 180; do
   "$CLI" snapshot "$design" --view iso --no-grid --no-axes --out "catbowl-$size.png"
 done
 cp catbowl-140.png catbowl.png
+# The start-page card uses the picture the save itself keeps (same renderer and framing as the samples).
+unzip -o -q -j catbowl.sc cache/thumbnail.png -d .card && mv .card/thumbnail.png catbowl-card.png && rmdir .card
 python3 check.py
