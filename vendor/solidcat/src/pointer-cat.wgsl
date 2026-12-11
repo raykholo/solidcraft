@@ -254,6 +254,12 @@ let started_visit = b.y == 0.0 && mode == 1.0;
         }
         if (ac.a.x != 0.0) { mode = 15.0; }
     }
+    // Placement must check the swept path as well as a free destination.
+    if (ac.a.x == 0.0 && floor_obstacle(s_x,x).z > 0.0) {
+        let next = x; x = s_x; face = -face; mode = 2.0;
+        if (!reduced && energy > 0.0) { ac = floor_cross(s_x,next); }
+        if (ac.a.x != 0.0) { mode = 15.0; }
+    }
     if (ac.a.x == 0.0 && ac.m.w != 0.0) {
         // an act has just ended: the visit sits where the cat is, or the cat is gone until the next visit
         if (ac.m.w == 1.0) { mode = 2.0; x = act_pos(ac).x; face = select(-1.0,1.0,ac.a.w >= 0.0); }
