@@ -1,4 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <title>Cat energy</title>
-<g stroke="#34465b" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="33" cy="41" rx="12" ry="10" fill="#328bd3"/><ellipse cx="20" cy="24" rx="5" ry="7" fill="#b8c3cf"/><ellipse cx="33" cy="19" rx="5" ry="7" fill="#b8c3cf"/><ellipse cx="46" cy="24" rx="5" ry="7" fill="#b8c3cf"/><path d="M5 37H13M5 46H12" fill="none"/></g>
+<g stroke="#34465b" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round"><path d="M21 41A12 10 0 1 0 45 41A12 10 0 1 0 21 41Z" fill="#328bd3"/><path d="M15 24A5 7 0 1 0 25 24A5 7 0 1 0 15 24Z" fill="#b8c3cf"/><path d="M28 19A5 7 0 1 0 38 19A5 7 0 1 0 28 19Z" fill="#b8c3cf"/><path d="M41 24A5 7 0 1 0 51 24A5 7 0 1 0 41 24Z" fill="#b8c3cf"/><path d="M5 37L13 37M5 46L12 46" fill="none"/></g>
 </svg>

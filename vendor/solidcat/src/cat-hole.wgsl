@@ -169,8 +169,8 @@ fn hole_start(cand: vec4<f32>, view: vec2<f32>, from_left: bool) -> Act {
     let rs = ride_scale();
     let ctr = vec2<f32>(rims.x+rims.y,rims.z+rims.w)*2.0;
     // the hole must be in the open: not under a panel or bar
-    for (var j = 0u; j < min(sc.occupied_count,8u); j++) {
-        let r = sc.occupied[j];
+    for (var j = 0u; j < cat_occupied_count(); j++) {
+        let r = cat_occupied(j);
         if (ctr.x+w*0.5 > r.x-8.0 && ctr.x-w*0.5 < r.x+r.z+8.0 && ctr.y+h*0.5 > r.y-8.0 && ctr.y-h*0.5 < r.y+r.w+8.0) { return ac; }
     }
     let yw = rims.z*4.0+0.30*h;

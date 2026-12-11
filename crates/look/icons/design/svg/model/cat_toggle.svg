@@ -1,4 +1,4 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <title>Cat toggle</title>
-<g stroke="#34465b" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round"><path d="M17 47V25L16 12L27 20L38 12L39 30Q49 28 49 42Q60 44 54 53H17Z" fill="#34465b"/></g>
+<g stroke="#34465b" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round"><path d="M17 47L17 25L16 12L27 20L38 12L39 30Q49 28 49 42Q60 44 54 53L17 53Z" fill="#34465b"/></g>
 </svg>
