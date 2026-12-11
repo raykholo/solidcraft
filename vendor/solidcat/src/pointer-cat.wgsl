@@ -62,7 +62,7 @@ fn state(px: ScStatePixel) -> vec4<f32> {
         if (all(pointer >= r.xy) && all(pointer <= r.xy+r.zw)) { empty = false; }
     }
     var quiet = 0.0;
-    if (empty && dt > 0.0 && length(pointer-old.xy*v) <= 18.0*dt+0.25) { quiet = min(old.z+dt,4.0); }
+    if ((empty || (inside && sc.settings.y > 0.0)) && dt > 0.0 && length(pointer-old.xy*v) <= 18.0*dt+0.25) { quiet = min(old.z+dt,4.0); }
     var x = clamp((b.x+old.w/1024.0)*v.x,-s.x,v.x+s.x);
     var mode = b.y; var age = min(b.z+dt,15.0); var face = b.w;
     // How long the pointer has been left alone (whole seconds and a fraction, so a half can hold it).
@@ -85,7 +85,7 @@ fn state(px: ScStatePixel) -> vec4<f32> {
     let signal = sc_value(15u);
 let previous_signal = textureLoad(sc_state_prev,vec2<i32>(15,0),0).x;
 if (signal != previous_signal && signal != 0.0) {
-ac = act_zero(); mode = select(17.0,16.0,signal > 0.0); age = 0.0;
+if (ac.a.x != A_CLIMB || ac.g.z < 0.5) { ac = act_zero(); } mode = select(17.0,16.0,signal > 0.0); age = 0.0;
 }
 if ((mode == 16.0 || mode == 17.0) && age > 3.0) { mode = 2.0; }
 let energy = clamp(sc.settings.y,0.0,3.0);
@@ -126,7 +126,7 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
     }
     if (mode == 11.0 && b.y == mode && age >= groom_len()) { mode = select(2.0,10.0,r < 0.5); }
     if (mode == 10.0 && b.y == mode && age > 8.0+6.0*jump.z) {
-        if (visit > 30.0) { mode = 3.0; } else { mode = select(2.0,11.0,r < 0.5); }
+        if (visit > 30.0 && (energy == 0.0 || quiet >= 4.0)) { mode = 3.0; } else { mode = select(2.0,11.0,r < 0.5); }
     }
     // A night nap waits for the pointer to rest: a moving pointer keeps the cat up.
     if (night_nap() && (mode == 2.0 || mode == 10.0) && visit > 10.0 && quiet >= 4.0) { mode = 3.0; }
@@ -197,7 +197,9 @@ let started_visit = b.y == 0.0 && mode == 1.0;
     if (ac.a.x != 0.0) { mode = s_mode; age = s_age; face = s_face; x = s_x; t = s_t; jump = s_jump; }
     let reduced = sc.reduced_motion > 0.5;
     if (reduced && ac.a.x != 0.0) { ac = act_end(ac,2.0); }
-    else if (ac.a.x == A_CLIMB) { ac = climb_update(ac,dt,v); }
+    else if (ac.a.x == A_CLIMB) {
+        if (s_mode != 16.0 && s_mode != 17.0) { ac = climb_update(ac,dt,v); }
+    }
     else if (ac.a.x == A_RIDE) {
         ac = ride_update(ac,pointer,dt,v,sc.activity != 0u || !inside);
     }
@@ -210,7 +212,12 @@ let started_visit = b.y == 0.0 && mode == 1.0;
         // the idle visit: to the cat tree when the host shows one, else to the view gizmo
         let due = b.y == 0.0 && idle_s >= IDLE_AFTER && (flags & 2u) == 0u;
         let g = select(EDGE_NONE,edge_gizmo(),due && !tr.ok);
-        if (due && tr.ok) {
+        let roam = energy > 0.0 && inside && mode != 16.0 && mode != 17.0 &&
+            (idle_s < 1.0 || age > 18.0/max(energy,0.25));
+        if (roam) {
+            x = s_x;
+            ac = roam_start(x,pointer);
+        } else if (due && tr.ok) {
             ac = tree_start(tr,v); flags = flags | 2u;
         } else if (g.z > 0.0) {
             ac = idle_start(g,v); flags = flags | 2u;
@@ -224,6 +231,19 @@ let started_visit = b.y == 0.0 && mode == 1.0;
             ac = ride_start(act_zero(),x,pointer/rs,select(-1.0,1.0,pointer.x >= x));
             flags = flags | 1u;
         }
+        if (energy > 0.0 && inside && ac.a.x == 0.0 && mode != 16.0 && mode != 17.0 && (idle_s < 4.0 || idle_s > 18.0/energy)) {
+            var aim = clamp(pointer.x,s.x*0.5,v.x-s.x*0.5);
+            if (idle_s > 18.0/energy) {
+                aim = mix(s.x*0.5,v.x-s.x*0.5,step(0.5,fract(sc.time*energy/36.0)));
+            }
+            x = s_x;
+            if (free_at(aim)) {
+                face = select(-1.0,1.0,aim >= x);
+                let speed = RUN_SPEED*k*(0.5+energy*0.25)*dt;
+                x += clamp(aim-x,-speed,speed);
+                mode = select(6.0,2.0,abs(aim-x) < 1.0);
+            } else { mode = 2.0; }
+        }
         if (ac.a.x != 0.0) { mode = 15.0; }
     }
     if (ac.a.x == 0.0 && ac.m.w != 0.0) {
@@ -232,7 +252,7 @@ let started_visit = b.y == 0.0 && mode == 1.0;
         else { mode = 0.0; t.w = stamp_ago(0.0); }
         age = 0.0; b.y = mode;
     }
-    if (ac.a.x == 0.0 && idle_s > 10.0 && (mode == 2.0 || mode == 3.0 || mode == 10.0)) {
+    if (energy == 0.0 && ac.a.x == 0.0 && idle_s > 10.0 && (mode == 2.0 || mode == 3.0 || mode == 10.0)) {
 x = select(x,spot,spot >= 0.0);
 }
 ac.m = vec4<f32>(idle_s,idle_f,f32(flags),0.0);
@@ -312,7 +332,7 @@ fn place(i: u32) -> ScSprite {
     if (sc.reduced_motion < 0.5 && ac.a.x != 0.0) {
         // an act: its own box, and no clicks (a pointer that is ridden must not be caught)
         let d = act_draw(ac);
-        return ScSprite(draw_box(d),u32(d.show),0u);
+        return ScSprite(draw_box(d),u32(d.show),u32(d.show && ac.a.x == A_CLIMB && ac.g.z > 0.5));
     }
     let b = textureLoad(sc_state,vec2<i32>(0,0),0); let s = cat_size();
     var x = cat_x(b); var show = b.y != 0.0;
