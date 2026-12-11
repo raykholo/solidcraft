@@ -13893,6 +13893,9 @@ pub fn for_feature(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<Dia
             diameter,
             pitch,
             turns,
+            height,
+            size_by,
+            height_measure,
             section_size,
             section,
             position,
@@ -13923,6 +13926,13 @@ pub fn for_feature(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<Dia
                 at: None,
                 refs: Default::default(),
             };
+            if let (Some(height), Some(size_by)) = (height, size_by) {
+                d.extra.insert("coil_height".into(), json!(stored_length(s, height)));
+                d.extra.insert("size_by".into(), json!(size_by));
+                if let Some(measure) = height_measure {
+                    d.extra.insert("height_measure".into(), json!(measure));
+                }
+            }
             if let Some(sketch) = sketch {
                 let items = st.sketch(sketch.0).map(|ss| profile_indices(ss, profiles)).unwrap_or_default();
                 if let Some(inp) = d.inputs.get_mut(0) {

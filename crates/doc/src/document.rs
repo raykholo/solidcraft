@@ -2996,6 +2996,14 @@ pub enum FeatureKind {
         pitch: Expr,
         #[walk(unitless = "Revolutions")]
         turns: Expr,
+        /// Original sizing inputs for editing; absent in older designs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[walk(length = "Height")]
+        height: Option<Expr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size_by: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height_measure: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[walk(length = "Section size")]
         section_size: Option<Expr>,

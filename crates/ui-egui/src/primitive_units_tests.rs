@@ -1551,6 +1551,51 @@ fn editing_a_primitive_shows_the_name_its_body_was_given() {
 /// or height and revolutions; the command gets exactly the chosen pair. A height is the centre
 /// line's or, chosen beside it, the coil's end to end (#20736).
 #[test]
+fn coil_sizing_inputs_survive_save_and_reopen_for_edit() {
+    for (size_by, other) in [("height_pitch", "pitch"), ("height_revolutions", "revolutions")] {
+        for measure in ["center_line", "overall"] {
+            let mut h = design("mm");
+            let mut params = json!({
+                "diameter": 20, "height": "50 mm + 0 mm", "section_size": 2,
+                "height_measure": measure, "operation": "new"
+            });
+            params[other] = json!(5);
+            let id = h.app.run("solid.coil", params).unwrap()["feature"].as_u64().unwrap();
+            let saved = h.app.session.doc.to_json();
+            let loaded = solidcraft_engine::doc::Document::from_json(&saved).unwrap();
+            h.app.session.doc = loaded.into();
+            h.app.session.refresh();
+            let d = crate::dialogs::for_feature(&h.app, id, None).unwrap();
+            assert_eq!(d.extra["size_by"], size_by);
+            assert_eq!(d.extra["coil_height"], "50 mm + 0 mm");
+            assert_eq!(d.extra["height_measure"], measure);
+            let commands = apply_commands(&h.app, &d).unwrap();
+            let sent = &commands[0].1["params"];
+            assert_eq!(sent["height"], "50 mm + 0 mm");
+            assert!(sent.get(other).is_some());
+            assert!(sent.get(if other == "pitch" { "revolutions" } else { "pitch" }).is_none());
+            assert_eq!(sent.get("height_measure").and_then(serde_json::Value::as_str), (measure == "overall").then_some("overall"));
+
+            // Removing the new metadata models an older design: its calculated pair stays authoritative.
+            let mut legacy: serde_json::Value = serde_json::from_str(&saved).unwrap();
+            for feature in legacy["features"].as_array_mut().unwrap() {
+                for key in ["height", "size_by", "height_measure"] {
+                    feature.as_object_mut().unwrap().remove(key);
+                }
+            }
+            h.app.session.doc = solidcraft_engine::doc::Document::from_json(&legacy.to_string()).unwrap().into();
+            h.app.session.refresh();
+            let d = crate::dialogs::for_feature(&h.app, id, None).unwrap();
+            assert!(!d.extra.contains_key("size_by"));
+            let commands = apply_commands(&h.app, &d).unwrap();
+            let sent = &commands[0].1["params"];
+            assert!(sent.get("height").is_none());
+            assert!(sent.get("pitch").is_some() && sent.get("revolutions").is_some());
+        }
+    }
+}
+
+#[test]
 fn coil_dialog_sizes_by_any_two_of_height_pitch_and_revolutions() {
     let mut h = design("mm");
     h.app.dialog = Some(crate::dialogs::Dialog::for_command(&h.app, "solid.coil").unwrap());

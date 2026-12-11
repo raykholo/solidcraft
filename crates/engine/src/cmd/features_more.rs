@@ -155,6 +155,15 @@ fn coil_body(s: &mut Session, p: &Value) -> Result<Value> {
         None => coil_expr(p, "turns", cmd)?,
     };
     let (height, pitch) = (coil_expr(p, "height", cmd)?, coil_expr(p, "pitch", cmd)?);
+    // Keep the typed expression before converting overall height to centre-line height.
+    let typed_height = height.clone();
+    let size_by = match (&turns, &height, &pitch) {
+        (Some(_), _, Some(_)) => None,
+        (Some(_), Some(_), None) => Some("height_revolutions".to_string()),
+        (None, Some(_), Some(_)) => Some("height_pitch".to_string()),
+        _ => None,
+    };
+    let height_measure = size_by.as_ref().map(|_| str_(p, "height_measure").unwrap_or("center_line").to_ascii_lowercase());
     let height = overall_height(s, p, cmd, profile_mode, height.clone(), pitch.as_ref())?.or(height);
     // The pitch or the revolutions from the height keep the units the lengths were given in.
     let unit = typed_length_unit(s);
@@ -215,6 +224,9 @@ fn coil_body(s: &mut Session, p: &Value) -> Result<Value> {
             diameter,
             pitch,
             turns,
+            height: typed_height.filter(|_| size_by.is_some()),
+            size_by,
+            height_measure,
             section_size,
             section,
             position,
