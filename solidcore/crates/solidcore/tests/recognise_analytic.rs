@@ -226,3 +226,41 @@ fn a_free_form_is_not_recognised() {
     );
     assert!(analytic_of_form(&k, &form, 1e-3).unwrap().is_none());
 }
+
+/// A polynomial cubic extrusion has a straight ruling and a noncircular section.
+#[test]
+fn an_extruded_cubic_is_not_a_torus_after_rotation() {
+    let k = Kernel::default();
+    let profile = [[0.0, 0.0], [10.0, 30.0], [5.0, 60.0], [20.0, 90.0]];
+    let mut recognised = Vec::new();
+    for degrees in [0.0_f64, 91.0, 181.0, 268.0] {
+        let (s, c) = solidcore::math::det::sin_cos(degrees.to_radians());
+        let rows = [0.0, 100.0]
+            .iter()
+            .map(|&x| {
+                profile
+                    .iter()
+                    .map(|&[y, z]| CPoint::new(x * c - y * s, x * s + y * c, z, 1.0))
+                    .collect()
+            })
+            .collect();
+        let nurb = solidcore::nurbs::srf_basic::Surface::new(
+            rows,
+            1,
+            3,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        )
+        .unwrap();
+        let form = BSplineSurface::from_nurb(nurb, true);
+        let result = analytic_of_form(&k, &form, 0.0).unwrap();
+        eprintln!("DIAG30527 rotation={degrees} result={result:?}");
+        if result.is_some() {
+            recognised.push((degrees, result));
+        }
+    }
+    assert!(
+        recognised.is_empty(),
+        "nonanalytic extrusions: {recognised:?}"
+    );
+}

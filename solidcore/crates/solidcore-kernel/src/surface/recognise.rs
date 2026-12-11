@@ -266,7 +266,16 @@ impl Samples {
     /// The first of a plane, sphere, cylinder, cone or torus that holds every sample within
     /// `tol`.
     fn fit(&self, tol: f64) -> Result<Option<Implicit>> {
-        let fits = |a: Implicit| self.holds(&a, tol).then_some(a);
+        let fits = |a: Implicit| {
+            let holds = self.holds(&a, tol);
+            let max_distance = self
+                .points
+                .iter()
+                .map(|p| a.distance(*p))
+                .fold(0.0_f64, f64::max);
+            eprintln!("DIAG30527 screen candidate={a:?} tolerance={tol:e} max_distance={max_distance:e} holds={holds}");
+            holds.then_some(a)
+        };
         if let Some(a) = self.plane().and_then(fits) {
             return Ok(Some(a));
         }
@@ -347,6 +356,13 @@ impl Samples {
             return Ok(None);
         };
         // the axis's point nearest the centroid, `a x b / |a|^2`, back in place
+        eprintln!(
+            "DIAG30527 axis size={:e} direction_length={:e} moment_length={:e} eigenvalues={:?}",
+            self.size,
+            len,
+            b.length(),
+            eig.values
+        );
         let near = axis.cross(b * (1.0 / len));
         Ok(Some((self.centroid + near * self.size, axis)))
     }

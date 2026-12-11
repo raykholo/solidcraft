@@ -365,7 +365,18 @@ fn bezier_on<'a>(
     points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
     a: &Implicit,
 ) -> bool {
-    bezier_residual(p, q, points, a).within()
+    let residual = bezier_residual(p, q, points, a);
+    let max_coefficient = residual
+        .coefficients
+        .iter()
+        .fold(0.0_f64, |m, x| m.max(x.abs()));
+    eprintln!(
+        "DIAG30527 proof candidate={a:?} degrees=({p},{q}) max_coefficient={max_coefficient:e} tolerance={:e} absolute={:e} within={}",
+        residual.tol,
+        residual.absolute,
+        residual.within()
+    );
+    residual.within()
 }
 
 /// [`lies_on`]'s acceptance turned into a distance, ARGUED (not checked by a certificate):
