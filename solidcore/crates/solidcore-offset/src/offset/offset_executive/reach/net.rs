@@ -2573,10 +2573,13 @@ fn section_quadric_boundary_meets(
     Ok(upper.is_finite().then_some((upper, lower)))
 }
 
+/// A boundary row's degree, borrowed knots and homogeneous control points.
+type RowPolygon<'a> = (usize, &'a [f64], Vec<[f64; 4]>);
+
 impl Net {
     /// The boundary row of `side` (`BoxSide::ALL` order) as its degree, its knots and its
     /// homogeneous control points, in the order of the row's own parameter.
-    fn row_polygon(&self, side: usize) -> Option<(usize, &[f64], Vec<[f64; 4]>)> {
+    fn row_polygon(&self, side: usize) -> Option<RowPolygon<'_>> {
         let (nu, nv) = (self.cn.nu, self.cn.nv);
         let at = |i: usize, j: usize| -> Option<[f64; 4]> {
             let k = i.checked_mul(nv)?.checked_add(j)?.checked_mul(4)?;
