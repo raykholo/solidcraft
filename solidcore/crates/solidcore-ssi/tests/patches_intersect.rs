@@ -425,12 +425,18 @@ fn corner_touch_pairs_never_certified_loop_free() {
 
     // The same parallel normals occur at every scale and subdivision level.
     // Include scales where the old acos cone angle rounded all the way to zero.
-    for exponent in [8, 10, 14, 20] {
+    for (exponent, lid_ratio) in [8, 10, 14, 20]
+        .into_iter()
+        .flat_map(|exponent| [1.0, 0.5].map(|ratio| (exponent, ratio)))
+    {
         let s = 1.0 / (1_u64 << exponent) as f64;
         let pa = shallow_corner_dish(s).bezier_pieces(0).unwrap();
-        let pb = shallow_corner_dish(-s).bezier_pieces(0).unwrap();
+        let pb = shallow_corner_dish(-s * lid_ratio)
+            .bezier_pieces(0)
+            .unwrap();
         let (mut a, mut b) = (&pa[0], &pb[0]);
-        let resolution = Options::default().resolution * norm([96.0, 96.0, 612.0 * s]);
+        let resolution =
+            Options::default().resolution * norm([96.0, 96.0, 306.0 * s * (1.0 + lid_ratio)]);
         for level in 0..128 {
             assert!(
                 !loop_free(a, b),
@@ -459,20 +465,21 @@ fn corner_touch_pairs_never_certified_loop_free() {
 
 #[test]
 fn corner_touch_rise_1_2mm() {
-    use solidcore_ssi::patches::Error;
-
+    // A - B = (1 + r) s (x² + y² + x²y²/4096)/128 is
+    // nonnegative, with equality only at x = y = 0. Both gradients
+    // vanish there. Thus each lid has exactly one isolated touch.
     let s = 1.0 / 256.0;
-    match intersect_bodies(
-        &[shallow_corner_dish(s)],
-        &[shallow_corner_dish(-s)],
-        &Options::default(),
-    ) {
-        Ok(found) => assert!(
+    for lid_ratio in [1.0, 0.5] {
+        let found = intersect_bodies(
+            &[shallow_corner_dish(s)],
+            &[shallow_corner_dish(-s * lid_ratio)],
+            &Options::default(),
+        )
+        .unwrap();
+        assert!(
             found.points.iter().any(|q| norm(q.p) < 1e-6),
-            "missing the analytically unique touch at the origin"
-        ),
-        Err(Error::Tangent { .. }) => {}
-        Err(error) => panic!("{} ({error})", error.code()),
+            "missing the analytically unique touch at the origin, lid ratio {lid_ratio}"
+        );
     }
 }
 
