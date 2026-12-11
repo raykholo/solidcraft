@@ -29,10 +29,10 @@ jobs:
       - name: Time the #2495 scripts
         run: |
           for s in timing-src/timing/2495-1.json timing-src/timing/2495-2.json; do
+            python3 -c "import json,sys;d=json.load(open(sys.argv[1]));d['commands'].append({'command':'inspect.measure','params':{}});json.dump(d,open('m.json','w'))" "$s"
             start=$(date +%s.%N)
-            timeout 900 src/target/release/solidcraft-cli run "$s" --timings > out.json 2> err.txt; rc=$?
+            timeout 900 src/target/release/solidcraft-cli run m.json --results --quiet --json-out out.json 2> err.txt; rc=$?
             end=$(date +%s.%N)
             echo "=== TIMING ${{ matrix.which }} $(basename $s) rc=$rc total=$(echo "$end - $start" | bc)s"
-            grep -iE "pattern|total" err.txt | head -6 | sed 's/^/=== TIMING   /'
-            grep -oE '"volume_mm3": *[0-9.]+' out.json | head -1 | sed 's/^/=== TIMING   /'
+            python3 -c "import json,re;t=open('out.json').read();print('=== TIMING   ',re.findall(r'\"(?:volume_mm3|faces|body_count|closed)\": *[^,}]+',t)[-6:])"
           done
