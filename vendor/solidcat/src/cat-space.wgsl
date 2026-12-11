@@ -8,7 +8,8 @@ fn floor_obstacle(x: f32, next: f32) -> vec4<f32> {
     var hit = vec4<f32>(0.0); var near = 1.0e9;
     for (var j = 0u; j < cat_occupied_count(); j++) {
         let e = sc_edge(j); let r = cat_occupied(j);
-        if (e.kind > 3u || r.z <= 0.0 || r.w <= 0.0 || paws <= r.y+1.0 || r.y+r.w < paws) { continue; }
+        // In the way when it overlaps the body above the paws: a bar can end a little above the floor line.
+        if (e.kind > 3u || r.z <= 0.0 || r.w <= 0.0 || paws <= r.y+1.0 || r.y+r.w <= cat_y()) { continue; }
         if (max(x,next)+half <= r.x || min(x,next)-half >= r.x+r.z) { continue; }
         let d = abs(x-clamp(x,r.x-half,r.x+r.z+half));
         if (d < near) { near = d; hit = r; }
