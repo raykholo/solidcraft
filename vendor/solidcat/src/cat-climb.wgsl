@@ -35,7 +35,7 @@ fn climb_start(x: f32) -> Act {
     for (var i = 0u; i < min(sc.edge_count,16u); i++) {
         let e = sc_edge(i); let r = e.rect;
         if (e.kind > 2u || r.z < 100.0*k || r.y > gy-40.0*k || r.y+r.w < cat_y()) { continue; }
-        let h0 = gy-(r.y+CLIMB_BAND);
+        let h0 = gy-r.y;
         if (h0 > CLIMB_MAX*rs) { continue; }
         let w = select(select(1.0,2.5,e.kind == 1u),3.0,e.kind == 2u);
         for (var s = 0; s < 2; s++) {
@@ -91,7 +91,7 @@ fn nudge_start(x: f32, button: vec4<f32>) -> Act {
     let v = view_pt(); let gy = floor_y(); let half = cat_size().x*0.5;
     let cx = clamp(button.x+button.z*0.5,half,v.x-half);
     let bottom = button.y+button.w;
-    var ledge = vec4<f32>(0.0,gy-CLIMB_BAND,v.x,CLIMB_BAND);
+    var ledge = vec4<f32>(0.0,gy,v.x,CLIMB_BAND);
     var virtual_wall = 2.0;
     // The ribbon's lower outline is the view wall used by roaming.
     var roof = GROUND*cat_k()+8.0;
@@ -129,7 +129,8 @@ fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
     if (found.z > 0.0) { ac.e = found; }
     let r = ac.e;
     let wallx = select(r.x+CLIMB_BAND,r.x+r.z-CLIMB_BAND,side > 0.0);
-    let topy = r.y+CLIMB_BAND;
+    // The occupied rectangle begins at the surface; CLIMB_BAND is only a wall inset.
+    let topy = r.y;
     let low = gy-topy < CLIMB_LOW*k;
     if (found.z <= 0.0 && (ph < 8.0 || ph == 10.0)) {
         // the edge is gone: if the cat was on it, it drops to the floor where it is
@@ -250,7 +251,8 @@ fn climb_draw(ac: Act, seed: f32) -> Draw {
     var walk = WALK; var stride = WALK_STRIDE;
     if (ac.g.z > 0.5 && ac.q.z < 0.5) { walk = RUN; stride = RUN_STRIDE; }
     let wallx = select(r.x+CLIMB_BAND,r.x+r.z-CLIMB_BAND,side > 0.0);
-    let topy = r.y+CLIMB_BAND;
+    // The occupied rectangle begins at the surface; CLIMB_BAND is only a wall inset.
+    let topy = r.y;
     if (ph == 0.0 || ph == 10.0) { return draw_stand(gait(pos.x,face,walk,stride),snap(pos.x,face,walk,stride),gy,face); }
     if (ph == 3.0 || ph == 5.0) { return draw_stand(gait(pos.x,face,walk,stride),snap(pos.x,face,walk,stride),topy,face); }
     if (ph == 4.0) {

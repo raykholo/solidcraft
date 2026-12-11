@@ -1,4 +1,5 @@
 const CELL=vec2<f32>(255.0,165.0);
+const GROUND=104.0;
 const COLS=8u;
 const WALK=vec3<f32>(0.0,16.0,32.0);
 const WALK_SPEED=63.636;
@@ -47,12 +48,12 @@ fn cat_occupied_count()->u32{return min(sc.edge_count,16u);}
 fn cat_occupied(j:u32)->vec4<f32>{return sc_edge(j).rect;}
 fn view_pt()->vec2<f32>{return max(sc.size / max(sc.scale,0.01),vec2<f32>(1.0));}
 fn cat_size()->vec2<f32>{return vec2<f32>(170.0,110.0)*clamp(sc.settings.x,0.25,1.5);}
-fn cat_y()->f32{var bottom=view_pt().y-8.0;
+fn cat_y()->f32{var bottom=view_pt().y;
 for(var j=0u;j<cat_occupied_count();j++){
 let r=cat_occupied(j);
-if(r.x+r.z>view_pt().x-cat_size().x-16.0 && r.y>view_pt().y*0.5){bottom=min(bottom,r.y-8.0);}
+if(r.x+r.z>view_pt().x-cat_size().x-16.0 && r.y>view_pt().y*0.5){bottom=min(bottom,r.y);}
 }
-return max(0.0,bottom-cat_size().y);}
+return max(0.0,bottom-GROUND*clamp(sc.settings.x,0.25,1.5));}
 fn free_at(x:f32)->bool{
 let s=cat_size();let v=view_pt();let y=cat_y();
 if(x-s.x*0.5<0.0 || x+s.x*0.5>v.x || s.y+8.0>v.y){return false;}
@@ -97,7 +98,6 @@ const A_RIDE=2.0;
 const A_HOLE=3.0;
 const A_IDLE=4.0;
 const CELL_PT=vec2<f32>(170.0,110.0);
-const GROUND=104.0;
 const PI=3.14159265;
 const GRID_W=16u;
 const FLAG_RIDE=1.0;
@@ -704,7 +704,7 @@ var best=-1.0e9;var br=vec4<f32>(0.0);var bs=0.0;var bf=0.0;
 for(var i=0u;i<min(sc.edge_count,16u);i++){
 let e=sc_edge(i);let r=e.rect;
 if(e.kind>2u || r.z<100.0*k || r.y>gy-40.0*k || r.y+r.w<cat_y()){continue;}
-let h0=gy-(r.y+CLIMB_BAND);
+let h0=gy-r.y;
 if(h0>CLIMB_MAX*rs){continue;}
 let w=select(select(1.0,2.5,e.kind==1u),3.0,e.kind==2u);
 for(var s=0;s<2;s++){
@@ -757,7 +757,7 @@ fn nudge_start(x:f32,button:vec4<f32>)->Act{
 let v=view_pt();let gy=floor_y();let half=cat_size().x*0.5;
 let cx=clamp(button.x+button.z*0.5,half,v.x-half);
 let bottom=button.y+button.w;
-var ledge=vec4<f32>(0.0,gy-CLIMB_BAND,v.x,CLIMB_BAND);
+var ledge=vec4<f32>(0.0,gy,v.x,CLIMB_BAND);
 var virtual_wall=2.0;
 var roof=GROUND*cat_k()+8.0;
 for(var i=0u;i<min(sc.edge_count,16u);i++){
@@ -794,7 +794,7 @@ var pos=act_pos(ac);
 if(found.z>0.0){ac.e=found;}
 let r=ac.e;
 let wallx=select(r.x+CLIMB_BAND,r.x+r.z-CLIMB_BAND,side>0.0);
-let topy=r.y+CLIMB_BAND;
+let topy=r.y;
 let low=gy-topy<CLIMB_LOW*k;
 if(found.z<=0.0 &&(ph<8.0 || ph==10.0)){
 if(ph==0.0 || ph==10.0){return act_end(ac,1.0);}
@@ -911,7 +911,7 @@ let r=ac.e;let pos=act_pos(ac);
 var walk=WALK;var stride=WALK_STRIDE;
 if(ac.g.z>0.5 && ac.q.z<0.5){walk=RUN;stride=RUN_STRIDE;}
 let wallx=select(r.x+CLIMB_BAND,r.x+r.z-CLIMB_BAND,side>0.0);
-let topy=r.y+CLIMB_BAND;
+let topy=r.y;
 if(ph==0.0 || ph==10.0){return draw_stand(gait(pos.x,face,walk,stride),snap(pos.x,face,walk,stride),gy,face);}
 if(ph==3.0 || ph==5.0){return draw_stand(gait(pos.x,face,walk,stride),snap(pos.x,face,walk,stride),topy,face);}
 if(ph==4.0){

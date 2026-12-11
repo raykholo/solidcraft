@@ -1,4 +1,5 @@
 const CELL=vec2<f32>(255.0,165.0);
+const GROUND=104.0;
 const COLS=8u;
 const WALK=vec3<f32>(0.0,16.0,32.0);
 const WALK_SPEED=63.636;
@@ -47,12 +48,12 @@ fn cat_occupied_count()->u32{return min(sc.edge_count,16u);}
 fn cat_occupied(j:u32)->vec4<f32>{return sc_edge(j).rect;}
 fn view_pt()->vec2<f32>{return max(sc.size / max(sc.scale,0.01),vec2<f32>(1.0));}
 fn cat_size()->vec2<f32>{return vec2<f32>(170.0,110.0)*clamp(sc.settings.x,0.25,1.5);}
-fn cat_y()->f32{var bottom=view_pt().y-8.0;
+fn cat_y()->f32{var bottom=view_pt().y;
 for(var j=0u;j<cat_occupied_count();j++){
 let r=cat_occupied(j);
-if(r.x+r.z>view_pt().x-cat_size().x-16.0 && r.y>view_pt().y*0.5){bottom=min(bottom,r.y-8.0);}
+if(r.x+r.z>view_pt().x-cat_size().x-16.0 && r.y>view_pt().y*0.5){bottom=min(bottom,r.y);}
 }
-return max(0.0,bottom-cat_size().y);}
+return max(0.0,bottom-GROUND*clamp(sc.settings.x,0.25,1.5));}
 fn free_at(x:f32)->bool{
 let s=cat_size();let v=view_pt();let y=cat_y();
 if(x-s.x*0.5<0.0 || x+s.x*0.5>v.x || s.y+8.0>v.y){return false;}
