@@ -905,6 +905,49 @@ fn faces_move_refused(exec: &OffsetFacesExecutive) -> Option<Error> {
 /// # Errors
 /// [`Error::Argument`] for a thickness not finite, zero or past 1e6, or a body that is a
 /// manifold solid; the kernel's refusals; those of [`finish_closed`].
+// Temporary, read-only topology diagnostics for #30078.
+fn diag30078(stage: &str, b: &Brep) {
+    use solidcore::topology::{brep::p1, edge, face::p2};
+    eprintln!(
+        "DIAG30078 {stage} regions={:?} shell_vertices={:?}",
+        p1::regions(b, None),
+        solidcore::topology::brep::p2::shell_vertices(b, None)
+    );
+    if let Ok(faces) = p1::faces(b, None) {
+        for (index, face) in faces.into_iter().enumerate() {
+            let kind = p2::surface(b, face).map(|s| {
+                s.map(|s| match s.kind() {
+                    SurfaceKind::Cone(..) => "Cone",
+                    SurfaceKind::BSpline(..) => "BSpline",
+                    SurfaceKind::CurveBounded(..) => "CurveBounded",
+                    SurfaceKind::Plane(..) => "Plane",
+                    SurfaceKind::SurfOfRevolution(..) => "SurfOfRevolution",
+                    SurfaceKind::Step(..) => "Step",
+                    SurfaceKind::OffsetSurface(..) => "OffsetSurface",
+                    SurfaceKind::SrfInVolume(..) => "SrfInVolume",
+                    SurfaceKind::Sphere(..) => "Sphere",
+                    SurfaceKind::Torus(..) => "Torus",
+                    SurfaceKind::SurfOfExtrusion(..) => "SurfOfExtrusion",
+                    SurfaceKind::ProceduralBlend(..) => "ProceduralBlend",
+                    SurfaceKind::BallPatch(..) => "BallPatch",
+                })
+            });
+            eprintln!("DIAG30078 {stage} face_index={index} face={face:?} kind={kind:?}");
+        }
+    }
+    if let Ok(edges) = p1::edges(b, None) {
+        eprintln!("DIAG30078 {stage} edges={}", edges.len());
+        for edge in edges {
+            if !matches!(edge::is_manifold(b, edge), Ok(true)) {
+                eprintln!(
+                    "DIAG30078 {stage} nonmanifold_edge={edge:?} faces={:?}",
+                    edge::faces(b, edge, None)
+                );
+            }
+        }
+    }
+}
+
 pub fn thicken(body: &Body, thickness: f64, symmetric: bool) -> Result<()> {
     if !distance_ok(thickness) {
         return Err(Error::Argument);
@@ -926,8 +969,15 @@ pub fn thicken(body: &Body, thickness: f64, symmetric: bool) -> Result<()> {
                 Err(e) => return Ok(Err(status(e, &in_list(b)))),
             }
         }
+        eprintln!("DIAG30078 thickness={thickness} symmetric={symmetric}");
+        diag30078("input", b);
         match shell_brep_full(k, b, thickness, &[]) {
-            Ok(made) => replace_closed(k, b, made, expect),
+            Ok(made) => {
+                diag30078("made", &made);
+                let result = replace_closed(k, b, made, expect);
+                eprintln!("DIAG30078 finish={result:?}");
+                result
+            }
             Err(e) => Ok(Err(status(e, &in_list(b)))),
         }
     })?
@@ -1141,51 +1191,25 @@ fn moved_faces(b: &mut Brep) -> solidcore::Result<bool> {
 fn draft_refused(r: DraftRefusal) -> Error {
     match r {
         DraftRefusal::PullInNeutralPlane => Error::Argument,
-        DraftRefusal::ConeCloses => Error::OffsetRefused {
-            face: None,
-            why: OffsetRefusal::DraftConeCloses,
-        },
-        DraftRefusal::NeutralPlanePastApex => Error::OffsetRefused {
-            face: None,
-            why: OffsetRefusal::DraftNeutralPlanePastApex,
-        },
-        DraftRefusal::NotPlaneOrCone => {
-            Error::Unsupported("a drafted face is neither a plane nor a cone or cylinder")
-        }
-        DraftRefusal::PlaneAcrossPull => {
-            Error::Unsupported("a drafted plane is not parallel to the pull")
-        }
+        DraftRefusal::ConeCloses => Error::OffsetRefused { face: None, why: OffsetRefusal::DraftConeCloses },
+        DraftRefusal::NeutralPlanePastApex => Error::OffsetRefused { face: None, why: OffsetRefusal::DraftNeutralPlanePastApex },
+        DraftRefusal::NotPlaneOrCone => Error::Unsupported("a drafted face is neither a plane nor a cone or cylinder"),
+        DraftRefusal::PlaneAcrossPull => Error::Unsupported("a drafted plane is not parallel to the pull"),
         DraftRefusal::PlaneParallelToNeutral => Error::Unsupported(
             "a drafted plane is parallel, or too near parallel, to the neutral plane: it has no \
              line on it to turn about",
         ),
-        DraftRefusal::HingeAlongPull => {
-            Error::Unsupported("a drafted plane meets the neutral plane along the pull")
+        DraftRefusal::HingeAlongPull => Error::Unsupported("a drafted plane meets the neutral plane along the pull"),
+        DraftRefusal::AngleBeyondHinge => Error::Unsupported("a drafted plane's line on the neutral plane is too near the pull for the draft angle"),
+        DraftRefusal::AxisNotAlongPull => Error::Unsupported("a drafted cone or cylinder's axis is not along the pull"),
+        DraftRefusal::AxisInNeutralPlane => Error::Unsupported("a drafted cone or cylinder's axis is parallel to the neutral plane"),
+        DraftRefusal::SenseNotProved => Error::Unsupported("whether a drafted cone or cylinder faces away from its axis is not proved"),
+        DraftRefusal::NotExtrusionAlongPull => Error::Unsupported("a drafted face is not an extrusion along the pull"),
+        DraftRefusal::NeutralNotAcrossPull => Error::Unsupported("the neutral plane of a drafted extrusion's side does not run across the pull"),
+        DraftRefusal::WallFolds => {
+            Error::Unsupported("a drafted side would fold: the draft moves its outline past where it curves most              tightly")
         }
-        DraftRefusal::AngleBeyondHinge => Error::Unsupported(
-            "a drafted plane's line on the neutral plane is too near the pull for the draft angle",
-        ),
-        DraftRefusal::AxisNotAlongPull => {
-            Error::Unsupported("a drafted cone or cylinder's axis is not along the pull")
-        }
-        DraftRefusal::AxisInNeutralPlane => {
-            Error::Unsupported("a drafted cone or cylinder's axis is parallel to the neutral plane")
-        }
-        DraftRefusal::SenseNotProved => Error::Unsupported(
-            "whether a drafted cone or cylinder faces away from its axis is not proved",
-        ),
-        DraftRefusal::NotExtrusionAlongPull => {
-            Error::Unsupported("a drafted face is not an extrusion along the pull")
-        }
-        DraftRefusal::NeutralNotAcrossPull => Error::Unsupported(
-            "the neutral plane of a drafted extrusion's side does not run across the pull",
-        ),
-        DraftRefusal::WallFolds => Error::Unsupported(
-            "a drafted side would fold: the draft moves its outline past where it curves most              tightly",
-        ),
-        DraftRefusal::WallNotCertified => {
-            Error::Unsupported("a drafted side's wall is not certified within the tolerance")
-        }
+        DraftRefusal::WallNotCertified => Error::Unsupported("a drafted side's wall is not certified within the tolerance"),
     }
 }
 

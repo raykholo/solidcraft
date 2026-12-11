@@ -384,6 +384,9 @@ fn prove_offset_neither_collapses_nor_folds(
     let resolution = original.tolerance();
     check_reach(distance, resolution)?;
     let least = least_wall(base, distance, Some(uv_box))?;
+    eprintln!(
+        "DIAG30078 reach face={face:?} distance={distance} uv_box={uv_box:?} least={least:?}"
+    );
     if let Some(singular) = least.and_then(|radius| singular_at(radius, distance, resolution)) {
         if singular.collapses {
             return Err(Failure::new(
@@ -398,7 +401,10 @@ fn prove_offset_neither_collapses_nor_folds(
         }
     }
     match face_regularity(kernel, original, face, base, distance, uv_box, least)? {
-        Regularity::Regular => Ok(()),
+        Regularity::Regular => {
+            eprintln!("DIAG30078 regular face={face:?}");
+            Ok(())
+        }
         Regularity::Folds { largest, at } => Err(Failure::new(
             operation,
             OffsetFailure::Folds {
