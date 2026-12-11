@@ -5508,20 +5508,18 @@ fn plate_with_hole_pattern(count1: usize, count2: usize) -> (f64, f64, Counts) {
 }
 
 /// 512 identical through holes from a feature pattern of one hole (#261): each copy was cut into
-/// an ever more complex plate, so 128 took 30 s and 512 did not finish in 150 s. The copies are
-/// apart, so they are joined into tools of at most [`super::MAX_JOINED_TOOLS`] pieces and the
-/// plate is cut once for each tool: the 127 copies of a 16 x 8 grid in 4 cuts and the 511 of a
-/// 32 x 16 grid in 16, four times the cuts for four times the copies (a cut for each copy would
-/// be 127 and 511). Counted, not timed (#14587): each of those cuts still works on the whole
-/// plate, so their time grows with the holes cut before them, and a load on the machine moves
-/// the ratio of two times past any limit that still tells a cut a copy from a cut a tool.
+/// an ever more complex plate, so 128 took 30 s and 512 did not finish in 150 s. At a 6 mm
+/// pitch the 2 mm diameter tools have a 4 mm gap, so all 127 or 511 pattern copies are
+/// exactly apart. The whole-set union bypasses the historical 32-tool cap: each grid must
+/// cut the plate once, rather than in 4 or 16 batches. Counted, not timed (#14587).
 #[test]
 fn a_pattern_of_512_holes_cuts_the_plate_once_for_each_joined_tool() {
-    for (count1, count2, cuts) in [(16, 8, 4), (32, 16, 16)] {
+    for (count1, count2) in [(16, 8), (32, 16)] {
         let (v, hole, work) = plate_with_hole_pattern(count1, count2);
         let n = (count1 * count2) as f64;
         assert!((v - (20_000.0 - n * hole)).abs() < 1e-6 * n * hole, "{n} holes: {v}");
-        assert_eq!((work.cut_tools, work.miss_intersects), (cuts, 0), "{n} holes: {work:?}");
+        assert_eq!((work.cut_tools, work.miss_intersects), (1, 0), "{n} holes: {work:?}");
+        assert_eq!(work.joined_apart, 1, "{n} holes: {work:?}");
     }
 }
 
