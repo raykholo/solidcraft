@@ -57,8 +57,8 @@ fn state(px: ScStatePixel) -> vec4<f32> {
     let pointer = sc.pointer/max(sc.scale,0.01);
     let inside = all(sc.pointer >= vec2<f32>(0.0)) && all(sc.pointer < sc.size);
     var empty = inside && sc.activity == 0u;
-    for (var j = 0u; j < min(sc.occupied_count,8u); j++) {
-        let r = sc.occupied[j];
+    for (var j = 0u; j < cat_occupied_count(); j++) {
+        let r = cat_occupied(j);
         if (all(pointer >= r.xy) && all(pointer <= r.xy+r.zw)) { empty = false; }
     }
     var quiet = 0.0;
