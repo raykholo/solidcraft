@@ -12,12 +12,12 @@ use solidcore::Vec3;
 
 use super::edges::QUARTER_TURN;
 use super::size::{SizeAt, Turn};
+use solidcore::math::det;
 use spade::handles::FixedVertexHandle;
 use spade::{
-    AngleLimit, ConstrainedDelaunayTriangulation, Intersection, LineIntersectionIterator, Point2, PositionInTriangulation, RefinementParameters,
-    Triangulation,
+    AngleLimit, ConstrainedDelaunayTriangulation, Intersection, LineIntersectionIterator, Point2,
+    PositionInTriangulation, RefinementParameters, Triangulation,
 };
-use solidcore::math::det;
 
 type Cdt = ConstrainedDelaunayTriangulation<Point2<f64>>;
 
@@ -34,7 +34,11 @@ const CLEARANCE: f64 = 0.5;
 /// circumradius to shortest edge ratio, `1 / (2 sin a)`), with the sine from `det`.
 fn angle_limit(degrees: f64) -> AngleLimit {
     let sin = det::sin(degrees.to_radians());
-    AngleLimit::from_radius_to_shortest_edge_ratio(if sin == 0.0 { f64::INFINITY } else { 0.5 / sin })
+    AngleLimit::from_radius_to_shortest_edge_ratio(if sin == 0.0 {
+        f64::INFINITY
+    } else {
+        0.5 / sin
+    })
 }
 
 /// The smallest triangle (mm²) shaping still splits, for the chord tolerance `tol`: a side a
@@ -408,24 +412,43 @@ pub(crate) struct Constrained {
 /// Constrain every existing side and each display path. The caller certifies the
 /// full rectangular native trim and supplies canonical shared boundary nodes.
 /// This never decides or changes authored CAD topology.
-pub(crate) fn constrain_existing(points: &[[f64; 2]], triangles: &[[u32; 3]], paths: &[Vec<[f64; 2]>]) -> Option<Constrained> {
+pub(crate) fn constrain_existing(
+    points: &[[f64; 2]],
+    triangles: &[[u32; 3]],
+    paths: &[Vec<[f64; 2]>],
+) -> Option<Constrained> {
     const MAX_INPUT: usize = 20_000;
     const MAX_OUTPUT: usize = 100_000;
     const MAX_WORK: usize = 20_000_000;
-    let total = paths.iter().try_fold(points.len(), |count, path| count.checked_add(path.len()))?;
-    if points.len() < 3 || total > MAX_INPUT || triangles.is_empty() || triangles.len() > MAX_INPUT * 2 {
+    let total = paths
+        .iter()
+        .try_fold(points.len(), |count, path| count.checked_add(path.len()))?;
+    if points.len() < 3
+        || total > MAX_INPUT
+        || triangles.is_empty()
+        || triangles.len() > MAX_INPUT * 2
+    {
         return None;
     }
     let finite = |p: &[f64; 2]| p.iter().all(|x| x.is_finite() && (0.0..=1.0).contains(x));
-    if !points.iter().all(finite) || paths.iter().flatten().any(|p| !finite(p)) || paths.iter().any(|p| p.len() < 2) {
+    if !points.iter().all(finite)
+        || paths.iter().flatten().any(|p| !finite(p))
+        || paths.iter().any(|p| p.len() < 2)
+    {
         return None;
     }
-    let area = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let area = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
     let mut sign = 0.0_f64;
     let mut original_area = 0.0;
     let mut sides = std::collections::BTreeSet::new();
     for &[a, b, c] in triangles {
-        let signed = area(*points.get(a as usize)?, *points.get(b as usize)?, *points.get(c as usize)?);
+        let signed = area(
+            *points.get(a as usize)?,
+            *points.get(b as usize)?,
+            *points.get(c as usize)?,
+        );
         if signed == 0.0 {
             continue;
         }
@@ -479,7 +502,9 @@ pub(crate) fn constrain_existing(points: &[[f64; 2]], triangles: &[[u32; 3]], pa
             continue;
         }
         let remaining = MAX_WORK.checked_sub(work)?;
-        let count = LineIntersectionIterator::new_from_handles(&cdt, a, b).take(remaining.checked_add(1)?).count();
+        let count = LineIntersectionIterator::new_from_handles(&cdt, a, b)
+            .take(remaining.checked_add(1)?)
+            .count();
         work = work.checked_add(count)?;
         if work > MAX_WORK || !cdt.can_add_constraint(a, b) {
             return None;
@@ -487,8 +512,15 @@ pub(crate) fn constrain_existing(points: &[[f64; 2]], triangles: &[[u32; 3]], pa
         cdt.add_constraint(a, b);
     }
     const MAX_MEMBERS: usize = 400_000;
-    let ordered = |a: FixedVertexHandle, b: FixedVertexHandle| if a.index() < b.index() { [a, b] } else { [b, a] };
-    let mut members: HashMap<[FixedVertexHandle; 2], std::collections::BTreeSet<usize>> = HashMap::new();
+    let ordered = |a: FixedVertexHandle, b: FixedVertexHandle| {
+        if a.index() < b.index() {
+            [a, b]
+        } else {
+            [b, a]
+        }
+    };
+    let mut members: HashMap<[FixedVertexHandle; 2], std::collections::BTreeSet<usize>> =
+        HashMap::new();
     let mut membership_count = 0usize;
     let mut segments = Vec::new();
     let mut logical_segments = Vec::with_capacity(endpoints.len());
@@ -517,10 +549,17 @@ pub(crate) fn constrain_existing(points: &[[f64; 2]], triangles: &[[u32; 3]], pa
                     }
                 }
                 let next = if let Some([x, y]) = crossing {
-                    let (a, b, p, q) = (cdt.vertex(at).position(), cdt.vertex(end).position(), cdt.vertex(x).position(), cdt.vertex(y).position());
+                    let (a, b, p, q) = (
+                        cdt.vertex(at).position(),
+                        cdt.vertex(end).position(),
+                        cdt.vertex(x).position(),
+                        cdt.vertex(y).position(),
+                    );
                     let (dx, dy, ex, ey) = (b.x - a.x, b.y - a.y, q.x - p.x, q.y - p.y);
                     let determinant = dx * ey - dy * ex;
-                    if determinant.abs() <= 64.0 * f64::EPSILON * ((dx * ey).abs() + (dy * ex).abs()) {
+                    if determinant.abs()
+                        <= 64.0 * f64::EPSILON * ((dx * ey).abs() + (dy * ex).abs())
+                    {
                         return None;
                     }
                     let fraction = ((p.x - a.x) * ey - (p.y - a.y) * ex) / determinant;
@@ -533,19 +572,32 @@ pub(crate) fn constrain_existing(points: &[[f64; 2]], triangles: &[[u32; 3]], pa
                     let acceptable = match cdt.locate(point) {
                         PositionInTriangulation::OnEdge(found) => found.as_undirected() == edge_id,
                         PositionInTriangulation::OnFace(found) => {
-                            edge.face().as_inner().is_some_and(|face| face.fix() == found)
-                                || edge.rev().face().as_inner().is_some_and(|face| face.fix() == found)
+                            edge.face()
+                                .as_inner()
+                                .is_some_and(|face| face.fix() == found)
+                                || edge
+                                    .rev()
+                                    .face()
+                                    .as_inner()
+                                    .is_some_and(|face| face.fix() == found)
                         }
                         PositionInTriangulation::OnVertex(found) => {
                             found == x
                                 || found == y
                                 || (found == end || found == at)
-                                    && (edge.opposite_vertex().is_some_and(|vertex| vertex.fix() == found)
-                                        || edge.rev().opposite_vertex().is_some_and(|vertex| vertex.fix() == found))
+                                    && (edge
+                                        .opposite_vertex()
+                                        .is_some_and(|vertex| vertex.fix() == found)
+                                        || edge
+                                            .rev()
+                                            .opposite_vertex()
+                                            .is_some_and(|vertex| vertex.fix() == found))
                         }
                         _ => false,
                     };
-                    if !acceptable || cdt.num_vertices().checked_add(duplicates)?.checked_add(1)? > MAX_OUTPUT {
+                    if !acceptable
+                        || cdt.num_vertices().checked_add(duplicates)?.checked_add(1)? > MAX_OUTPUT
+                    {
                         return None;
                     }
                     let old = ordered(x, y);
@@ -565,12 +617,17 @@ pub(crate) fn constrain_existing(points: &[[f64; 2]], triangles: &[[u32; 3]], pa
                         }
                         for [a, b] in [[x, middle], [middle, y]] {
                             let remaining = MAX_WORK.checked_sub(work)?;
-                            let steps = LineIntersectionIterator::new_from_handles(&cdt, a, b).take(remaining.checked_add(1)?).count();
+                            let steps = LineIntersectionIterator::new_from_handles(&cdt, a, b)
+                                .take(remaining.checked_add(1)?)
+                                .count();
                             work = work.checked_add(steps)?;
                             if work > MAX_WORK || cdt.try_add_constraint(a, b).is_empty() {
                                 return None;
                             }
-                            members.entry(ordered(a, b)).or_default().extend(previous.iter().copied());
+                            members
+                                .entry(ordered(a, b))
+                                .or_default()
+                                .extend(previous.iter().copied());
                         }
                     } else {
                         // The arithmetic intersection was exactly an existing
@@ -587,14 +644,18 @@ pub(crate) fn constrain_existing(points: &[[f64; 2]], triangles: &[[u32; 3]], pa
                     // endpoint. The known crossed edge was rerouted through that
                     // SAME vertex; no point was moved or selected by proximity.
                     let old = crossing.map(|[x, y]| ordered(x, y))?;
-                    if last_stationary_crossing == Some(old) || cdt.exists_constraint(old[0], old[1]) {
+                    if last_stationary_crossing == Some(old)
+                        || cdt.exists_constraint(old[0], old[1])
+                    {
                         return None;
                     }
                     last_stationary_crossing = Some(old);
                     continue;
                 }
                 let remaining = MAX_WORK.checked_sub(work)?;
-                let steps = LineIntersectionIterator::new_from_handles(&cdt, at, next).take(remaining.checked_add(1)?).count();
+                let steps = LineIntersectionIterator::new_from_handles(&cdt, at, next)
+                    .take(remaining.checked_add(1)?)
+                    .count();
                 work = work.checked_add(steps)?;
                 if work > MAX_WORK {
                     return None;
@@ -653,7 +714,11 @@ pub(crate) fn constrain_existing(points: &[[f64; 2]], triangles: &[[u32; 3]], pa
         for (target, vertex) in triangle.iter_mut().zip(vertices) {
             *target = *index.get(&vertex.fix())?;
         }
-        let signed = area(*out.get(triangle[0] as usize)?, *out.get(triangle[1] as usize)?, *out.get(triangle[2] as usize)?);
+        let signed = area(
+            *out.get(triangle[0] as usize)?,
+            *out.get(triangle[1] as usize)?,
+            *out.get(triangle[2] as usize)?,
+        );
         if signed <= 0.0 {
             return None;
         }
@@ -669,7 +734,8 @@ pub(crate) fn constrain_existing(points: &[[f64; 2]], triangles: &[[u32; 3]], pa
     if (new_area - original_area).abs() > roundoff {
         return None;
     }
-    let mut graphs: Vec<HashMap<FixedVertexHandle, Vec<FixedVertexHandle>>> = vec![HashMap::new(); segments.len()];
+    let mut graphs: Vec<HashMap<FixedVertexHandle, Vec<FixedVertexHandle>>> =
+        vec![HashMap::new(); segments.len()];
     for ([a, b], owners) in members {
         if !cdt.exists_constraint(a, b) {
             return None;
@@ -724,7 +790,11 @@ pub(crate) fn constrain_existing(points: &[[f64; 2]], triangles: &[[u32; 3]], pa
         }
         final_paths.push(path);
     }
-    Some(Constrained { points: out, triangles: refined, paths: final_paths })
+    Some(Constrained {
+        points: out,
+        triangles: refined,
+        paths: final_paths,
+    })
 }
 
 fn poly_bbox(polygon: &[[f64; 2]]) -> [f64; 4] {
@@ -1342,7 +1412,12 @@ fn refine_sag(
                 match (sag.eval)(uv[0], uv[1]) {
                     Some((s, nc)) => (
                         s.dist((a + b + d) * (1.0 / 3.0)),
-                        nc.is_some_and(|nc| [na, nb, nd].into_iter().flatten().any(|n| det::acos(n.dot(nc).clamp(-1.0, 1.0)) > QUARTER_TURN)),
+                        nc.is_some_and(|nc| {
+                            [na, nb, nd]
+                                .into_iter()
+                                .flatten()
+                                .any(|n| det::acos(n.dot(nc).clamp(-1.0, 1.0)) > QUARTER_TURN)
+                        }),
                     ),
                     None => (0.0, false),
                 }
@@ -1809,8 +1884,7 @@ mod tests {
                     .map(|k| {
                         let (a, b, c) = (p[k], p[(k + 1) % 3], p[(k + 2) % 3]);
                         let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
-                        det::atan2((u[0] * v[1] - u[1] * v[0])
-                            .abs(), u[0] * v[0] + u[1] * v[1])
+                        det::atan2((u[0] * v[1] - u[1] * v[0]).abs(), u[0] * v[0] + u[1] * v[1])
                             .to_degrees()
                     })
                     .fold(180.0, f64::min)
@@ -1931,7 +2005,11 @@ mod tests {
     #[test]
     fn display_constraints_recover_final_crossings_without_changing_uv_coverage() {
         let points = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        let paths = vec![vec![[0.0, 0.25], [1.0, 0.25]], vec![[0.5, 0.0], [0.5, 1.0]], vec![[0.0, 0.75], [1.0, 0.75]]];
+        let paths = vec![
+            vec![[0.0, 0.25], [1.0, 0.25]],
+            vec![[0.5, 0.0], [0.5, 1.0]],
+            vec![[0.0, 0.75], [1.0, 0.75]],
+        ];
         for clockwise in [false, true] {
             let mut original = [[0, 1, 2], [0, 2, 3]];
             if clockwise {
@@ -1941,13 +2019,26 @@ mod tests {
             }
             let result = constrain_existing(&points, &original, &paths).unwrap();
             assert_eq!(&result.points[..points.len()], &points);
-            let edges: std::collections::BTreeSet<_> =
-                result.triangles.iter().flat_map(|&[a, b, c]| [[a.min(b), a.max(b)], [b.min(c), b.max(c)], [a.min(c), a.max(c)]]).collect();
+            let edges: std::collections::BTreeSet<_> = result
+                .triangles
+                .iter()
+                .flat_map(|&[a, b, c]| {
+                    [
+                        [a.min(b), a.max(b)],
+                        [b.min(c), b.max(c)],
+                        [a.min(c), a.max(c)],
+                    ]
+                })
+                .collect();
             let mut sum = 0.0;
             for &[a, b, c] in &result.triangles {
                 let [a, b, c] = [a, b, c].map(|id| result.points[id as usize]);
                 let signed = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-                assert!(if clockwise { signed < 0.0 } else { signed > 0.0 });
+                assert!(if clockwise {
+                    signed < 0.0
+                } else {
+                    signed > 0.0
+                });
                 sum += signed.abs();
             }
             assert!((sum - 2.0).abs() < 1e-12);
@@ -1955,29 +2046,56 @@ mod tests {
                 assert_eq!(result.points[*path.first().unwrap() as usize], input[0]);
                 assert_eq!(result.points[*path.last().unwrap() as usize], input[1]);
                 for pair in path.windows(2) {
-                    assert!(edges.contains(&[pair[0].min(pair[1]), pair[0].max(pair[1])]), "every guide segment must be an actual skin side");
+                    assert!(
+                        edges.contains(&[pair[0].min(pair[1]), pair[0].max(pair[1])]),
+                        "every guide segment must be an actual skin side"
+                    );
                 }
             }
-            let vertical: Vec<_> = result.paths[1].iter().map(|&id| result.points[id as usize]).collect();
+            let vertical: Vec<_> = result.paths[1]
+                .iter()
+                .map(|&id| result.points[id as usize])
+                .collect();
             assert!(vertical.contains(&[0.5, 0.25]));
             assert!(vertical.contains(&[0.5, 0.5]));
-            assert!(vertical.contains(&[0.5, 0.75]), "later constraints must subdivide an earlier guide's final chain");
+            assert!(
+                vertical.contains(&[0.5, 0.75]),
+                "later constraints must subdivide an earlier guide's final chain"
+            );
         }
         let mut hostile = points;
         hostile[0][0] = f64::NAN;
         assert!(constrain_existing(&hostile, &[[0, 1, 2]], &paths).is_none());
         assert!(constrain_existing(&points, &[[0, 1, 99]], &paths).is_none());
-        assert!(constrain_existing(&points, &[[0, 1, 2], [0, 2, 3]], &[vec![[0.5, 0.5], [0.5, 0.5]]]).is_none());
+        assert!(
+            constrain_existing(
+                &points,
+                &[[0, 1, 2], [0, 2, 3]],
+                &[vec![[0.5, 0.5], [0.5, 0.5]]]
+            )
+            .is_none()
+        );
         let tiny = [[0.0, 0.0], [1e-100, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        assert!(constrain_existing(&tiny, &[[0, 1, 2], [0, 2, 3]], &paths).is_none(), "normalizing distinct original nodes is unsupported");
-        let close = vec![vec![[0.0, 0.5], [1.0, 0.5]], vec![[0.0, 0.5 + 1e-12], [1.0, 0.5 + 1e-12]]];
+        assert!(
+            constrain_existing(&tiny, &[[0, 1, 2], [0, 2, 3]], &paths).is_none(),
+            "normalizing distinct original nodes is unsupported"
+        );
+        let close = vec![
+            vec![[0.0, 0.5], [1.0, 0.5]],
+            vec![[0.0, 0.5 + 1e-12], [1.0, 0.5 + 1e-12]],
+        ];
         let separate = constrain_existing(&points, &[[0, 1, 2], [0, 2, 3]], &close).unwrap();
         for (input, path) in close.iter().zip(&separate.paths) {
             for &id in path {
                 assert!((separate.points[id as usize][1] - input[0][1]).abs() < 8.0 * f64::EPSILON);
             }
         }
-        assert!(separate.paths[0].iter().all(|id| !separate.paths[1].contains(id)), "nearby long constraints keep distinct identities");
+        assert!(
+            separate.paths[0]
+                .iter()
+                .all(|id| !separate.paths[1].contains(id)),
+            "nearby long constraints keep distinct identities"
+        );
     }
 
     #[test]
@@ -2001,17 +2119,44 @@ mod tests {
         for y in 0..=guides {
             for x in 0..=guides {
                 if x < guides {
-                    paths.push((0..=24).map(|i| [(x as f64 + i as f64 / 24.0) / guides as f64, y as f64 / guides as f64]).collect());
+                    paths.push(
+                        (0..=24)
+                            .map(|i| {
+                                [
+                                    (x as f64 + i as f64 / 24.0) / guides as f64,
+                                    y as f64 / guides as f64,
+                                ]
+                            })
+                            .collect(),
+                    );
                 }
                 if y < guides {
-                    paths.push((0..=24).map(|i| [x as f64 / guides as f64, (y as f64 + i as f64 / 24.0) / guides as f64]).collect());
+                    paths.push(
+                        (0..=24)
+                            .map(|i| {
+                                [
+                                    x as f64 / guides as f64,
+                                    (y as f64 + i as f64 / 24.0) / guides as f64,
+                                ]
+                            })
+                            .collect(),
+                    );
                 }
             }
         }
         let refined = constrain_existing(&uv, &triangles, &paths).unwrap();
         assert_eq!(refined.paths.len(), 544);
-        let sides: std::collections::BTreeSet<_> =
-            refined.triangles.iter().flat_map(|&[a, b, c]| [[a.min(b), a.max(b)], [b.min(c), b.max(c)], [a.min(c), a.max(c)]]).collect();
+        let sides: std::collections::BTreeSet<_> = refined
+            .triangles
+            .iter()
+            .flat_map(|&[a, b, c]| {
+                [
+                    [a.min(b), a.max(b)],
+                    [b.min(c), b.max(c)],
+                    [a.min(c), a.max(c)],
+                ]
+            })
+            .collect();
         for path in refined.paths {
             for pair in path.windows(2) {
                 assert!(sides.contains(&[pair[0].min(pair[1]), pair[0].max(pair[1])]));

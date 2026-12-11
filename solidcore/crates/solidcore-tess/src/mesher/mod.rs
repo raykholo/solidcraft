@@ -1156,7 +1156,9 @@ fn boundary(
                 let q = pcurve
                     .as_ref()
                     .and_then(|pc| pc.eval(t.clamp(p0, p1)))
-                    .ok_or_else(|| fail(oe.edge, format!("its pcurve does not evaluate at t = {t}")))?;
+                    .ok_or_else(|| {
+                        fail(oe.edge, format!("its pcurve does not evaluate at t = {t}"))
+                    })?;
                 let q = map.to_eval(q);
                 let on = s.derivs(q[0], q[1]).map(|d| d.0).ok_or_else(|| {
                     fail(
@@ -1306,8 +1308,14 @@ fn boundary(
                 .flat_map(|(lp, fs)| lp.pts.iter().zip(&lp.uv).zip(fs))
                 .filter(|((r, _), f)| !**f && **r == p)
                 .map(|((_, w), _)| *w)
-                .min_by(|a, b| det::hypot(a[0] - q[0], a[1] - q[1]).total_cmp(&det::hypot(b[0] - q[0], b[1] - q[1])));
-            if let (Some(mut w), Some(slot)) = (partner, out.loops.get_mut(l).and_then(|lp| lp.uv.get_mut(k))) {
+                .min_by(|a, b| {
+                    det::hypot(a[0] - q[0], a[1] - q[1])
+                        .total_cmp(&det::hypot(b[0] - q[0], b[1] - q[1]))
+                });
+            if let (Some(mut w), Some(slot)) = (
+                partner,
+                out.loops.get_mut(l).and_then(|lp| lp.uv.get_mut(k)),
+            ) {
                 for (d, per) in dom.period.into_iter().enumerate() {
                     if per.is_some()
                         && let Some(wd) = w.get_mut(d)
@@ -3138,7 +3146,8 @@ fn plan_face(
     let bare = planar && h.is_infinite();
     // A compact face is its boundary's constrained Delaunay alone: no seeds, no refinement and
     // no shaping, the flat fill's included.
-    let compact = matches!(purpose, Purpose::Mesh(shape) if planar && shape.planar == Planar::Compact);
+    let compact =
+        matches!(purpose, Purpose::Mesh(shape) if planar && shape.planar == Planar::Compact);
     let polys: Vec<&[[f64; 2]]> = ranges.iter().filter_map(|r| uvs.get(r.clone())).collect();
     let step = [h / speed[0], h / speed[1]];
     let delaunay = || {
@@ -3352,6 +3361,22 @@ fn plan_face(
                     .ok_or_else(|| fail(&format!("the surface does not evaluate at {q:?}")))?,
             );
         }
+        if fi == 165 {
+            eprintln!(
+                "DIAGsnapshot stage=before_shape face={fi} planar={planar} tol={tol:e} h={h:e} reach={reach:e} loops={:?} nodes={} triangles={} caps={} merged={} boundary={}",
+                ranges.iter().map(|r| r.len()).collect::<Vec<_>>(),
+                nodes.len(),
+                tris.len(),
+                caps.len(),
+                meshed
+                    .merged
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, j)| *i != **j as usize)
+                    .count(),
+                closed_boundary(&ranges, &fixed, &uvs, &tris)
+            );
+        }
         let point = |q: [f64; 2]| s.derivs(q[0], q[1]).map(|d| d.0);
         // A 3D point's parameters on the surface, by the kernel's closest point, unwrapped to
         // the parameters it is looked for from.
@@ -3561,6 +3586,14 @@ fn plan_face(
                 .is_some_and(|(p, q)| p == q)
     };
     let mut triangles = triangles;
+    if fi == 165 {
+        eprintln!(
+            "DIAGsnapshot stage=before_pole_filter face={fi} planar={planar} compact={compact} lenient={} triangles={} boundary={}",
+            lenient == Lenient::Yes,
+            triangles.len(),
+            closed_boundary(&ranges, &fixed, &uvs, &triangles)
+        );
+    }
     triangles
         .retain(|t| !(pole_pair(t[0], t[1]) || pole_pair(t[1], t[2]) || pole_pair(t[2], t[0])));
     // A lenient fill left with nothing (a sliver below the tolerance whose boundary nodes are
@@ -3573,6 +3606,11 @@ fn plan_face(
     }
     // A lenient fill leaves out the sides that cross: the boundary is followed everywhere else.
     if lenient == Lenient::No && !closed_boundary(&ranges, &fixed, &uvs, &triangles) {
+        eprintln!(
+            "DIAGsnapshot stage=refusal face={fi} triangles={} loops={:?}",
+            triangles.len(),
+            ranges.iter().map(|r| r.len()).collect::<Vec<_>>()
+        );
         return Err(fail("triangulation does not follow the boundary"));
     }
     let mut all = uvs;
@@ -3886,7 +3924,15 @@ fn plan_pieces(f: &Region) -> Option<(Vec<[f64; 2]>, Vec<[u32; 3]>)> {
 /// `sa` at `a` and `sb` at `b` (in the metric `speed`, each at most `h`), growing geometrically
 /// between them (sizes `sa · q^k` summing to the length), then each interval split in half while
 /// `fine` fails between its ends.
-fn graded(a: [f64; 2], b: [f64; 2], sa: f64, sb: f64, h: f64, speed: [f64; 2], fine: &dyn Fn([f64; 2], [f64; 2]) -> bool) -> Vec<f64> {
+fn graded(
+    a: [f64; 2],
+    b: [f64; 2],
+    sa: f64,
+    sb: f64,
+    h: f64,
+    speed: [f64; 2],
+    fine: &dyn Fn([f64; 2], [f64; 2]) -> bool,
+) -> Vec<f64> {
     let len = det::hypot((b[0] - a[0]) * speed[0], (b[1] - a[1]) * speed[1]);
     let cap = |x: f64| {
         if x.is_finite() && x > 0.0 {
@@ -3906,7 +3952,9 @@ fn graded(a: [f64; 2], b: [f64; 2], sa: f64, sb: f64, h: f64, speed: [f64; 2], f
             let k = (len / (0.5 * (sa + sb))).round().clamp(1.0, 4096.0) as usize;
             vec![len / k as f64; k]
         } else {
-            let k = (1.0 + det::ln(sb / sa) / det::ln(q)).round().clamp(1.0, 4096.0) as usize;
+            let k = (1.0 + det::ln(sb / sa) / det::ln(q))
+                .round()
+                .clamp(1.0, 4096.0) as usize;
             let raw: Vec<f64> = (0..k).map(|j| sa * det::powi(q, j as i32)).collect();
             let total: f64 = raw.iter().sum();
             raw.into_iter().map(|x| x * len / total).collect()
@@ -4021,6 +4069,25 @@ fn closed_boundary(
                 *runs.entry(k).or_default() += 1;
             }
         }
+    }
+    let missing: Vec<_> = runs
+        .iter()
+        .filter(|(k, n)| sides.get(k).copied() != Some(**n))
+        .collect();
+    if !missing.is_empty() {
+        let mut missing = missing;
+        missing.sort_by_key(|(k, _)| **k);
+        eprintln!(
+            "DIAGsnapshot stage=boundary_check nodes={} triangles={} missing={} first={:?}",
+            fixed.len(),
+            triangles.len(),
+            missing.len(),
+            missing
+                .iter()
+                .take(12)
+                .map(|(k, n)| (**k, **n, sides.get(k).copied()))
+                .collect::<Vec<_>>()
+        );
     }
     runs.iter().all(|(k, n)| sides.get(k).copied() == Some(*n))
 }

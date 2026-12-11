@@ -18,7 +18,15 @@ use solidcore::math::det;
 /// at most the tolerance from its chord, the chord is at most `h` long and the normal turns
 /// within the rules' facet angle, checked along iso-lines across `across`; at most `max_lines`
 /// lines, ends included.
-pub(crate) fn divide(s: &Face, d: usize, range: (f64, f64), across: (f64, f64), rules: &Rules, h: f64, max_lines: usize) -> Vec<f64> {
+pub(crate) fn divide(
+    s: &Face,
+    d: usize,
+    range: (f64, f64),
+    across: (f64, f64),
+    rules: &Rules,
+    h: f64,
+    max_lines: usize,
+) -> Vec<f64> {
     #[cfg(test)]
     s.count_division(d);
     let (a0, a1) = range;
@@ -34,7 +42,15 @@ pub(crate) fn divide(s: &Face, d: usize, range: (f64, f64), across: (f64, f64), 
 /// `lines` (increasing, ends included) with every interval that fails the same limits as
 /// [`divide`] split until it passes: lines taken from a face's edge nodes meet the edges node for
 /// node, but nothing else checks how far the surface turns between them inside the face.
-pub(crate) fn refine(s: &Face, d: usize, lines: &[f64], across: (f64, f64), rules: &Rules, h: f64, max_lines: usize) -> Vec<f64> {
+pub(crate) fn refine(
+    s: &Face,
+    d: usize,
+    lines: &[f64],
+    across: (f64, f64),
+    rules: &Rules,
+    h: f64,
+    max_lines: usize,
+) -> Vec<f64> {
     split(lines, &Limits::new(s, d, across, rules, h), max_lines)
 }
 
@@ -42,14 +58,19 @@ pub(crate) fn refine(s: &Face, d: usize, lines: &[f64], across: (f64, f64), rule
 /// two ends, at most one line more than `max_lines`. Each interval starts at the line the one
 /// before it ended at, whose points on the surface it takes.
 fn split(starts: &[f64], limits: &Limits, max_lines: usize) -> Vec<f64> {
-    let Some((&first, ends)) = starts.split_first() else { return Vec::new() };
+    let Some((&first, ends)) = starts.split_first() else {
+        return Vec::new();
+    };
     let mut out = vec![first];
     let mut a = Line::at(first);
     // `later`: the intervals between `starts` after this one.
     for (later, &end) in (0..ends.len()).rev().zip(ends) {
         let mut stack = vec![(Line::at(end), 0u32)];
         while let Some((b, depth)) = stack.pop() {
-            if depth >= 20 || out.len() + stack.len() + later >= max_lines.max(2) || limits.hold(&a, &b) {
+            if depth >= 20
+                || out.len() + stack.len() + later >= max_lines.max(2)
+                || limits.hold(&a, &b)
+            {
                 out.push(b.x);
                 a = b;
             } else {
@@ -64,9 +85,17 @@ fn split(starts: &[f64], limits: &Limits, max_lines: usize) -> Vec<f64> {
 
 /// Whether the surface between the parameter points `a` and `b` is within the tolerance (at
 /// their middle), the side length `h` and the facet angle: no point is needed between them.
-pub(crate) fn fine_between(s: &EvalSurface, rules: &Rules, h: f64, a: [f64; 2], b: [f64; 2]) -> bool {
+pub(crate) fn fine_between(
+    s: &EvalSurface,
+    rules: &Rules,
+    h: f64,
+    a: [f64; 2],
+    b: [f64; 2],
+) -> bool {
     let at = |q: [f64; 2]| s.derivs(q[0], q[1]);
-    let (Some((pa, sua, sva)), Some((pb, sub, svb))) = (at(a), at(b)) else { return true };
+    let (Some((pa, sua, sva)), Some((pb, sub, svb))) = (at(a), at(b)) else {
+        return true;
+    };
     if pa.dist(pb) > h * (1.0 + 1e-9) {
         return false;
     }
@@ -79,8 +108,11 @@ pub(crate) fn fine_between(s: &EvalSurface, rules: &Rules, h: f64, a: [f64; 2], 
     // At a pole the normal is undefined: take it from just inside the segment.
     let normal = |q: [f64; 2], toward: [f64; 2], su: Vec3, sv: Vec3| {
         su.cross(sv).normalized().or_else(|| {
-            at([q[0] + 1e-4 * (toward[0] - q[0]), q[1] + 1e-4 * (toward[1] - q[1])])
-                .and_then(|(_, su, sv)| su.cross(sv).normalized())
+            at([
+                q[0] + 1e-4 * (toward[0] - q[0]),
+                q[1] + 1e-4 * (toward[1] - q[1]),
+            ])
+            .and_then(|(_, su, sv)| su.cross(sv).normalized())
         })
     };
     match (normal(a, b, sua, sva), normal(b, a, sub, svb)) {
@@ -106,7 +138,10 @@ struct Line {
 
 impl Line {
     fn at(x: f64) -> Line {
-        Line { x, at: [const { OnceCell::new() }; ACROSS] }
+        Line {
+            x,
+            at: [const { OnceCell::new() }; ACROSS],
+        }
     }
 }
 
@@ -122,7 +157,9 @@ struct Limits<'a> {
 
 impl<'a> Limits<'a> {
     fn new(s: &'a Face, d: usize, across: (f64, f64), rules: &'a Rules, h: f64) -> Limits<'a> {
-        let ys = std::array::from_fn(|k| across.0 + (across.1 - across.0) * k as f64 / (ACROSS - 1) as f64);
+        let ys = std::array::from_fn(|k| {
+            across.0 + (across.1 - across.0) * k as f64 / (ACROSS - 1) as f64
+        });
         Limits { s, d, rules, h, ys }
     }
 
@@ -138,42 +175,59 @@ impl<'a> Limits<'a> {
     /// parameter is no angle.
     fn hold(&self, from: &Line, to: &Line) -> bool {
         let (a, b, tol) = (from.x, to.x, self.rules.tol);
-        self.ys.iter().zip(from.at.iter().zip(&to.at)).all(|(&y, (at_a, at_b))| {
-            let on = |known: &OnceCell<_>, x: f64| *known.get_or_init(|| self.derivs(x, y));
-            let (Some((pa, sua, sva)), Some((pb, sub, svb))) = (on(at_a, a), on(at_b, b)) else { return true };
-            if pa.dist(pb) > self.h * (1.0 + 1e-9) {
-                return false;
-            }
-            // At the middle, then the quarters; the first point off the chord settles it.
-            let at = |x: f64| self.derivs(x, y).map(|(p, _, _)| p);
-            let pm = at(a + (b - a) * 0.5);
-            let quarters = [0.25, 0.75].into_iter().map(|f| at(a + (b - a) * f));
-            let mut sag = 0.0f64;
-            for q in std::iter::once(pm).chain(quarters).flatten() {
-                sag = sag.max(q.dist_to_segment(pa, pb));
-                if sag > tol {
+        self.ys
+            .iter()
+            .zip(from.at.iter().zip(&to.at))
+            .all(|(&y, (at_a, at_b))| {
+                let on = |known: &OnceCell<_>, x: f64| *known.get_or_init(|| self.derivs(x, y));
+                let (Some((pa, sua, sva)), Some((pb, sub, svb))) = (on(at_a, a), on(at_b, b))
+                else {
+                    return true;
+                };
+                if pa.dist(pb) > self.h * (1.0 + 1e-9) {
                     return false;
                 }
-            }
-            // The two half chords of an arc turning θ differ by θ/2; a closed iso-line's by π.
-            // An iso-line within a millionth of the tolerance of one point (a pole) turns no
-            // amount: its directions are rounding.
-            if let Some(pm) = pm
-                && pa.dist(pm).max(pm.dist(pb)) > POINT * tol
-                && 2.0 * turn(pm - pa, pb - pm) > QUARTER_TURN
-            {
-                return false;
-            }
-            let Some(t) = self.rules.turn else { return true };
-            // At a pole the normal is undefined: take it from just inside the segment.
-            let normal = |x: f64| self.derivs(x, y).and_then(|(_, su, sv)| su.cross(sv).normalized());
-            let na = sua.cross(sva).normalized().or_else(|| normal(a + 1e-4 * (b - a)));
-            let nb = sub.cross(svb).normalized().or_else(|| normal(b - 1e-4 * (b - a)));
-            match (na, nb) {
-                (Some(na), Some(nb)) => !t.exceeds(det::acos(na.dot(nb).clamp(-1.0, 1.0)), sag),
-                _ => true,
-            }
-        })
+                // At the middle, then the quarters; the first point off the chord settles it.
+                let at = |x: f64| self.derivs(x, y).map(|(p, _, _)| p);
+                let pm = at(a + (b - a) * 0.5);
+                let quarters = [0.25, 0.75].into_iter().map(|f| at(a + (b - a) * f));
+                let mut sag = 0.0f64;
+                for q in std::iter::once(pm).chain(quarters).flatten() {
+                    sag = sag.max(q.dist_to_segment(pa, pb));
+                    if sag > tol {
+                        return false;
+                    }
+                }
+                // The two half chords of an arc turning θ differ by θ/2; a closed iso-line's by π.
+                // An iso-line within a millionth of the tolerance of one point (a pole) turns no
+                // amount: its directions are rounding.
+                if let Some(pm) = pm
+                    && pa.dist(pm).max(pm.dist(pb)) > POINT * tol
+                    && 2.0 * turn(pm - pa, pb - pm) > QUARTER_TURN
+                {
+                    return false;
+                }
+                let Some(t) = self.rules.turn else {
+                    return true;
+                };
+                // At a pole the normal is undefined: take it from just inside the segment.
+                let normal = |x: f64| {
+                    self.derivs(x, y)
+                        .and_then(|(_, su, sv)| su.cross(sv).normalized())
+                };
+                let na = sua
+                    .cross(sva)
+                    .normalized()
+                    .or_else(|| normal(a + 1e-4 * (b - a)));
+                let nb = sub
+                    .cross(svb)
+                    .normalized()
+                    .or_else(|| normal(b - 1e-4 * (b - a)));
+                match (na, nb) {
+                    (Some(na), Some(nb)) => !t.exceeds(det::acos(na.dot(nb).clamp(-1.0, 1.0)), sag),
+                    _ => true,
+                }
+            })
     }
 }
 
@@ -184,10 +238,18 @@ mod tests {
 
     fn cylinder() -> Face {
         let s = EvalSurface::Revolved {
-            profile: EvalCurve { degree: 1, knots: vec![0.0, 0.0, 1.0, 1.0], ctrl: vec![[3.0, 0.0, 0.0, 1.0], [3.0, 0.0, 4.0, 1.0]] },
+            profile: EvalCurve {
+                degree: 1,
+                knots: vec![0.0, 0.0, 1.0, 1.0],
+                ctrl: vec![[3.0, 0.0, 0.0, 1.0], [3.0, 0.0, 4.0, 1.0]],
+            },
             origin: Vec3::ZERO,
             axis: Vec3::Z,
-            transform: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+            transform: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ],
             swap: false,
         };
         Face::new(s, 0.0)
@@ -196,15 +258,49 @@ mod tests {
     #[test]
     fn divides_the_turn_but_not_the_straight_direction() {
         let s = cylinder();
-        let turn =
-            divide(&s, 1, (0.0, std::f64::consts::TAU), (0.0, 1.0), &Rules { tol: 0.01, max_len: f64::INFINITY, turn: None }, f64::INFINITY, 10_000);
-        let along =
-            divide(&s, 0, (0.0, 1.0), (0.0, std::f64::consts::TAU), &Rules { tol: 0.01, max_len: f64::INFINITY, turn: None }, f64::INFINITY, 10_000);
+        let turn = divide(
+            &s,
+            1,
+            (0.0, std::f64::consts::TAU),
+            (0.0, 1.0),
+            &Rules {
+                tol: 0.01,
+                max_len: f64::INFINITY,
+                turn: None,
+            },
+            f64::INFINITY,
+            10_000,
+        );
+        let along = divide(
+            &s,
+            0,
+            (0.0, 1.0),
+            (0.0, std::f64::consts::TAU),
+            &Rules {
+                tol: 0.01,
+                max_len: f64::INFINITY,
+                turn: None,
+            },
+            f64::INFINITY,
+            10_000,
+        );
         assert_eq!(along, vec![0.0, 1.0]);
         // Chord sag r(1 − cos(θ/2)) ≤ 0.01 with r = 3 needs θ ≤ 0.163: at least 39 segments.
         assert!(turn.len() >= 40 && turn.len() < 80, "{}", turn.len());
         // With a longest side the straight direction is divided too: 4 mm in sides ≤ 0.5.
-        let along = divide(&s, 0, (0.0, 1.0), (0.0, std::f64::consts::TAU), &Rules { tol: 0.01, max_len: f64::INFINITY, turn: None }, 0.5, 10_000);
+        let along = divide(
+            &s,
+            0,
+            (0.0, 1.0),
+            (0.0, std::f64::consts::TAU),
+            &Rules {
+                tol: 0.01,
+                max_len: f64::INFINITY,
+                turn: None,
+            },
+            0.5,
+            10_000,
+        );
         assert_eq!(along.len(), 9);
     }
 
@@ -220,12 +316,45 @@ mod tests {
             [1, 2],
             [vec![0.0, 0.0, 40.0, 40.0], vec![0.0, 0.0, 0.0, q, q, q]],
             [2, 3],
-            vec![[1.0, 0.0, 0.0, 1.0], [1.0, 0.0, 40.0, 1.0], [w, w, 0.0, w], [w, w, 40.0 * w, w], [0.0, 1.0, 0.0, 1.0], [0.0, 1.0, 40.0, 1.0]],
+            vec![
+                [1.0, 0.0, 0.0, 1.0],
+                [1.0, 0.0, 40.0, 1.0],
+                [w, w, 0.0, w],
+                [w, w, 40.0 * w, w],
+                [0.0, 1.0, 0.0, 1.0],
+                [0.0, 1.0, 40.0, 1.0],
+            ],
         );
         let s = Face::new(s, 0.0);
-        let coarse = Rules { tol: 3.0, max_len: f64::INFINITY, turn: None };
-        assert_eq!(divide(&s, 1, (-6.7e-13, q), (0.0, 40.0), &coarse, f64::INFINITY, 10_000), vec![-6.7e-13, q]);
-        let whole = divide(&cylinder(), 1, (0.0, std::f64::consts::TAU), (0.0, 1.0), &Rules { tol: 100.0, ..coarse }, f64::INFINITY, 10_000);
+        let coarse = Rules {
+            tol: 3.0,
+            max_len: f64::INFINITY,
+            turn: None,
+        };
+        assert_eq!(
+            divide(
+                &s,
+                1,
+                (-6.7e-13, q),
+                (0.0, 40.0),
+                &coarse,
+                f64::INFINITY,
+                10_000
+            ),
+            vec![-6.7e-13, q]
+        );
+        let whole = divide(
+            &cylinder(),
+            1,
+            (0.0, std::f64::consts::TAU),
+            (0.0, 1.0),
+            &Rules {
+                tol: 100.0,
+                ..coarse
+            },
+            f64::INFINITY,
+            10_000,
+        );
         assert_eq!(whole.len(), 5, "{whole:?}");
     }
 
@@ -235,7 +364,19 @@ mod tests {
     #[test]
     fn divides_with_the_ends_exactly() {
         let (a0, a1) = (-1.010485317689877, 1.083909784703316);
-        let lines = divide(&cylinder(), 1, (a0, a1), (0.0, 1.0), &Rules { tol: 0.01, max_len: f64::INFINITY, turn: None }, f64::INFINITY, 10_000);
+        let lines = divide(
+            &cylinder(),
+            1,
+            (a0, a1),
+            (0.0, 1.0),
+            &Rules {
+                tol: 0.01,
+                max_len: f64::INFINITY,
+                turn: None,
+            },
+            f64::INFINITY,
+            10_000,
+        );
         assert_eq!(lines.first().copied(), Some(a0));
         assert_eq!(lines.last().copied(), Some(a1));
     }
@@ -245,7 +386,11 @@ mod tests {
     /// that fails is settled by the first point off its chord.
     #[test]
     fn a_lines_points_are_evaluated_once() {
-        let rules = Rules { tol: 0.01, max_len: f64::INFINITY, turn: None };
+        let rules = Rules {
+            tol: 0.01,
+            max_len: f64::INFINITY,
+            turn: None,
+        };
         let (turn, axis) = ((0.0, std::f64::consts::TAU), (0.0, 1.0));
         let s = cylinder();
         let lines = divide(&s, 1, turn, axis, &rules, f64::INFINITY, 10_000);
@@ -253,11 +398,18 @@ mod tests {
         // Each line's five points, the three between them in every interval kept, and in every
         // interval split (one fewer) at most three more.
         let kept = ACROSS * lines.len() + 3 * ACROSS * intervals;
-        assert!((kept..=kept + 3 * (intervals - 1)).contains(&asked), "{asked} evaluations for {} lines", lines.len());
+        assert!(
+            (kept..=kept + 3 * (intervals - 1)).contains(&asked),
+            "{asked} evaluations for {} lines",
+            lines.len()
+        );
 
         // The same lines checked again: nothing to split.
         let s = cylinder();
-        assert_eq!(refine(&s, 1, &lines, axis, &rules, f64::INFINITY, 10_000), lines);
+        assert_eq!(
+            refine(&s, 1, &lines, axis, &rules, f64::INFINITY, 10_000),
+            lines
+        );
         assert_eq!(s.evaluated(), kept, "{} lines", lines.len());
     }
 }

@@ -32,9 +32,9 @@
 
 use std::collections::VecDeque;
 
+use crate::ShapeLimit;
 use crate::hash::BitsMap;
 use crate::vec::VecExt as _;
-use crate::ShapeLimit;
 
 use solidcore::Vec3;
 
@@ -161,7 +161,8 @@ impl Mesh<'_> {
     /// Whether two of the triangle's corners are one point (the copies of a pole): such a
     /// triangle has no area and is left out of the face.
     fn collapsed(&self, t: [u32; 3]) -> bool {
-        self.corners(t).is_none_or(|[a, b, c]| a == b || b == c || c == a)
+        self.corners(t)
+            .is_none_or(|[a, b, c]| a == b || b == c || c == a)
     }
 
     fn link(&mut self, ti: u32) {
@@ -204,7 +205,11 @@ impl Mesh<'_> {
 
     /// The other triangle on side `(a, b)` than `ti`.
     fn across(&self, a: u32, b: u32, ti: u32) -> Option<u32> {
-        self.sides.get(&key(a, b))?.iter().copied().find(|&x| x != ti)
+        self.sides
+            .get(&key(a, b))?
+            .iter()
+            .copied()
+            .find(|&x| x != ti)
     }
 
     /// Flip the sides in `queue` that break the surface's Delaunay rule, and those that then do,
@@ -219,18 +224,38 @@ impl Mesh<'_> {
             if self.kept(e) {
                 continue;
             }
-            let Some(&[t1, t2]) = self.sides.get(&e).map(Vec::as_slice) else { continue };
+            let Some(&[t1, t2]) = self.sides.get(&e).map(Vec::as_slice) else {
+                continue;
+            };
             if self.is_frozen(t1) || self.is_frozen(t2) {
                 continue;
             }
-            let (Some(&ta), Some(&tb)) = (self.tris.get(t1 as usize), self.tris.get(t2 as usize)) else { continue };
+            let (Some(&ta), Some(&tb)) = (self.tris.get(t1 as usize), self.tris.get(t2 as usize))
+            else {
+                continue;
+            };
             // [a, b, c] on one side of a -> b, [b, a, d] on the other.
-            let Some([a, b, c]) = (0..3).map(|k| super::rot3(ta, k)).find(|[a, b, _]| key(*a, *b) == e) else { continue };
-            let Some(d) = tb.iter().copied().find(|&v| v != a && v != b) else { continue };
-            if c == d || self.sides.get(&key(c, d)).is_some_and(|ts| !ts.is_empty()) || self.collapsed(ta) || self.collapsed(tb) {
+            let Some([a, b, c]) = (0..3)
+                .map(|k| super::rot3(ta, k))
+                .find(|[a, b, _]| key(*a, *b) == e)
+            else {
+                continue;
+            };
+            let Some(d) = tb.iter().copied().find(|&v| v != a && v != b) else {
+                continue;
+            };
+            if c == d
+                || self.sides.get(&key(c, d)).is_some_and(|ts| !ts.is_empty())
+                || self.collapsed(ta)
+                || self.collapsed(tb)
+            {
                 continue;
             }
-            let (Some((pa, qa)), Some((pb, qb)), Some((pc, qc)), Some((pd, qd))) = (self.node(a), self.node(b), self.node(c), self.node(d)) else { continue };
+            let (Some((pa, qa)), Some((pb, qb)), Some((pc, qc)), Some((pd, qd))) =
+                (self.node(a), self.node(b), self.node(c), self.node(d))
+            else {
+                continue;
+            };
             // Locally Delaunay on the surface: the corners facing the side see it at less than
             // half a turn together.
             if !(angle(pc, pa, pb) + angle(pd, pb, pa) > std::f64::consts::PI * (1.0 + 1e-12)) {
@@ -253,7 +278,10 @@ impl Mesh<'_> {
     fn locate(&self, from: u32, q: [f64; 2]) -> Located {
         let mut t = from;
         for _ in 0..WALK_STEPS {
-            let (Some(&tri), Some(ps)) = (self.tris.get(t as usize), self.tris.get(t as usize).and_then(|t| self.params(*t))) else {
+            let (Some(&tri), Some(ps)) = (
+                self.tris.get(t as usize),
+                self.tris.get(t as usize).and_then(|t| self.params(*t)),
+            ) else {
                 return Located::Lost;
             };
             // Each side's signed distance of `q` to its left, in (u, v).
@@ -306,7 +334,10 @@ impl Mesh<'_> {
                 let [a, b, c] = *self.tris.get(ti as usize)?;
                 self.uv.push(q);
                 self.pos.push(p);
-                let (t2, t3) = (u32::try_from(self.tris.len()).ok()?, u32::try_from(self.tris.len() + 1).ok()?);
+                let (t2, t3) = (
+                    u32::try_from(self.tris.len()).ok()?,
+                    u32::try_from(self.tris.len() + 1).ok()?,
+                );
                 self.set(ti, [a, b, n]);
                 self.set(t2, [b, c, n]);
                 self.set(t3, [c, a, n]);
@@ -317,17 +348,33 @@ impl Mesh<'_> {
                     return None;
                 }
                 let tj = self.across(x, y, ti)?;
-                let c = self.tris.get(ti as usize)?.iter().copied().find(|&v| v != x && v != y)?;
-                let d = self.tris.get(tj as usize)?.iter().copied().find(|&v| v != x && v != y)?;
+                let c = self
+                    .tris
+                    .get(ti as usize)?
+                    .iter()
+                    .copied()
+                    .find(|&v| v != x && v != y)?;
+                let d = self
+                    .tris
+                    .get(tj as usize)?
+                    .iter()
+                    .copied()
+                    .find(|&v| v != x && v != y)?;
                 self.uv.push(q);
                 self.pos.push(p);
-                let (t3, t4) = (u32::try_from(self.tris.len()).ok()?, u32::try_from(self.tris.len() + 1).ok()?);
+                let (t3, t4) = (
+                    u32::try_from(self.tris.len()).ok()?,
+                    u32::try_from(self.tris.len() + 1).ok()?,
+                );
                 // [x, y, c] on one side, [y, x, d] on the other: each in two at the new node.
                 self.set(ti, [x, n, c]);
                 self.set(t3, [n, y, c]);
                 self.set(tj, [y, n, d]);
                 self.set(t4, [n, x, d]);
-                Some((vec![ti, t3, tj, t4], vec![key(y, c), key(c, x), key(x, d), key(d, y)]))
+                Some((
+                    vec![ti, t3, tj, t4],
+                    vec![key(y, c), key(c, x), key(x, d), key(d, y)],
+                ))
             }
             Located::Beyond(..) | Located::Lost => None,
         }
@@ -356,7 +403,11 @@ pub(crate) fn shape(
     pos: &mut Vec<Vec3>,
     tris: &mut Vec<[u32; 3]>,
     (loops, named): (&[std::ops::Range<usize>], &[u32]),
-    caps: (&[(u32, u32)], std::ops::Range<usize>, &std::collections::BTreeSet<u32>),
+    caps: (
+        &[(u32, u32)],
+        std::ops::Range<usize>,
+        &std::collections::BTreeSet<u32>,
+    ),
     point: Point<'_>,
     rules: &Rules,
 ) -> Shaped {
@@ -367,7 +418,12 @@ pub(crate) fn shape(
     for r in loops {
         let n = r.len();
         for k in 0..n {
-            let (Ok(a), Ok(b)) = (u32::try_from(r.start + k), u32::try_from(r.start + (k + 1) % n)) else { continue };
+            let (Ok(a), Ok(b)) = (
+                u32::try_from(r.start + k),
+                u32::try_from(r.start + (k + 1) % n),
+            ) else {
+                continue;
+            };
             let name = |i: u32| named.get(i as usize).copied().unwrap_or(i);
             let (na, nb) = (name(a), name(b));
             if na != nb {
@@ -382,11 +438,24 @@ pub(crate) fn shape(
     // a gap of the record that no split narrows. A triangle's sag is measured from its corners'
     // points on the surface, so it is refined for how far it cuts across the surface, not for
     // that gap, which every triangle along the edge would otherwise keep however small it got.
-    let on_surface: Vec<Option<Vec3>> = (0..boundary).map(|i| uv.get(i).and_then(|&q| point(q))).collect();
+    let on_surface: Vec<Option<Vec3>> = (0..boundary)
+        .map(|i| uv.get(i).and_then(|&q| point(q)))
+        .collect();
     let stuck = vec![false; tris.len()];
     let frozen: Vec<bool> = (0..tris.len()).map(|t| fans.contains(&t)).collect();
-    let ring: std::collections::BTreeMap<(u32, u32), u8> = ring_sides.iter().map(|&(a, b)| (key(a, b), 0)).collect();
-    let mut m = Mesh { uv, pos, tris, sides: BitsMap::default(), fixed, stuck, ring, frozen, poles };
+    let ring: std::collections::BTreeMap<(u32, u32), u8> =
+        ring_sides.iter().map(|&(a, b)| (key(a, b), 0)).collect();
+    let mut m = Mesh {
+        uv,
+        pos,
+        tris,
+        sides: BitsMap::default(),
+        fixed,
+        stuck,
+        ring,
+        frozen,
+        poles,
+    };
     for ti in 0..m.tris.len() {
         if let Ok(ti) = u32::try_from(ti) {
             m.link(ti);
@@ -394,14 +463,24 @@ pub(crate) fn shape(
     }
     let per = FLIPS_PER_TRIANGLE.saturating_mul(m.tris.len().max(1));
     // The surface's Delaunay triangulation of the nodes the (u, v) one was made of.
-    let mut all: Vec<(u32, u32)> = m.sides.iter().filter(|(_, ts)| ts.len() == 2).map(|(e, _)| *e).collect();
+    let mut all: Vec<(u32, u32)> = m
+        .sides
+        .iter()
+        .filter(|(_, ts)| ts.len() == 2)
+        .map(|(e, _)| *e)
+        .collect();
     all.sort_unstable();
     m.flip(all, per);
     let h_at = |p: Vec3| local(rules.h, rules.size_at, p);
-    let floor = if rules.tol.is_finite() && rules.tol > 0.0 { det::powi(1e-3 * rules.tol, 2) } else { 0.0 };
+    let floor = if rules.tol.is_finite() && rules.tol > 0.0 {
+        det::powi(1e-3 * rules.tol, 2)
+    } else {
+        0.0
+    };
     let mut limits: Vec<ShapeLimit> = Vec::new();
     // The sides points would encroach on, by their nodes in index order.
-    let mut encroached: std::collections::BTreeMap<(u32, u32), (u32, u32)> = std::collections::BTreeMap::new();
+    let mut encroached: std::collections::BTreeMap<(u32, u32), (u32, u32)> =
+        std::collections::BTreeMap::new();
     let mut added = 0usize;
     // The triangles (their nodes, sorted) given up on for a ring side they may not split: they
     // stay given up whatever changes round them, so no point is spent on them again.
@@ -411,16 +490,34 @@ pub(crate) fn shape(
         t.sort_unstable();
         t
     };
-    let mut queue: VecDeque<u32> = (0..m.tris.len()).filter_map(|t| u32::try_from(t).ok()).collect();
+    let mut queue: VecDeque<u32> = (0..m.tris.len())
+        .filter_map(|t| u32::try_from(t).ok())
+        .collect();
     while let Some(ti) = queue.pop_front() {
-        let Some(&t) = m.tris.get(ti as usize) else { continue };
-        if m.stuck.get(ti as usize).copied().unwrap_or(true) || m.is_frozen(ti) || m.collapsed(t) || dead.contains(&sorted(t)) {
+        let Some(&t) = m.tris.get(ti as usize) else {
+            continue;
+        };
+        if m.stuck.get(ti as usize).copied().unwrap_or(true)
+            || m.is_frozen(ti)
+            || m.collapsed(t)
+            || dead.contains(&sorted(t))
+        {
             continue;
         }
-        let (Some([a, b, c]), Some([qa, qb, qc])) = (m.corners(t), m.params(t)) else { continue };
+        let (Some([a, b, c]), Some([qa, qb, qc])) = (m.corners(t), m.params(t)) else {
+            continue;
+        };
         // Its angles, sides, and how far its middle and its inner sides' middles lie off the surface.
         let angles = [angle(a, b, c), angle(b, c, a), angle(c, a, b)];
-        let (sharpest, at) = angles.iter().copied().enumerate().map(|(k, x)| (x, k)).fold((f64::INFINITY, 0), |best, x| if x.0 < best.0 { x } else { best });
+        let (sharpest, at) = angles
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(k, x)| (x, k))
+            .fold(
+                (f64::INFINITY, 0),
+                |best, x| if x.0 < best.0 { x } else { best },
+            );
         // An inner node is its point on the surface; a boundary node where the surface does not
         // evaluate is taken where it is, as `off` takes a middle that does not evaluate.
         let on = |i: u32, p: Vec3| on_surface.get(i as usize).copied().flatten().unwrap_or(p);
@@ -428,12 +525,19 @@ pub(crate) fn shape(
         let centroid = (sa + sb + sc) * (1.0 / 3.0);
         let middle = [(qa[0] + qb[0] + qc[0]) / 3.0, (qa[1] + qb[1] + qc[1]) / 3.0];
         let off = |q: [f64; 2], x: Vec3| point(q).map_or(0.0, |s| s.dist(x));
-        let long = [(a, b), (b, c), (c, a)].iter().any(|(x, y)| x.dist(*y) > LONG * h_at((*x + *y) * 0.5));
+        let long = [(a, b), (b, c), (c, a)]
+            .iter()
+            .any(|(x, y)| x.dist(*y) > LONG * h_at((*x + *y) * 0.5));
         let sags = off(middle, centroid) > rules.tol
             || (0..3).any(|k| {
                 let [i, j, _] = super::rot3(t, k);
-                let ([pi, pj, _], [ui, uj, _]) = (super::rot3([sa, sb, sc], k), super::rot3([qa, qb, qc], k));
-                !m.kept(key(i, j)) && off([(ui[0] + uj[0]) * 0.5, (ui[1] + uj[1]) * 0.5], (pi + pj) * 0.5) > rules.tol
+                let ([pi, pj, _], [ui, uj, _]) =
+                    (super::rot3([sa, sb, sc], k), super::rot3([qa, qb, qc], k));
+                !m.kept(key(i, j))
+                    && off(
+                        [(ui[0] + uj[0]) * 0.5, (ui[1] + uj[1]) * 0.5],
+                        (pi + pj) * 0.5,
+                    ) > rules.tol
             });
         let sharp = sharpest < rules.min_angle;
         if !(sharp || long || sags) {
@@ -465,12 +569,22 @@ pub(crate) fn shape(
         let x = (e2.cross(w) * e1.dot(e1) + w.cross(e1) * e2.dot(e2)) * (0.5 / w2);
         let (d11, d12, d22) = (e1.dot(e1), e1.dot(e2), e2.dot(e2));
         let det = d11 * d22 - d12 * d12;
-        let (l1, l2) = ((x.dot(e1) * d22 - x.dot(e2) * d12) / det, (x.dot(e2) * d11 - x.dot(e1) * d12) / det);
-        let near = [qa[0] + l1 * (qb[0] - qa[0]) + l2 * (qc[0] - qa[0]), qa[1] + l1 * (qb[1] - qa[1]) + l2 * (qc[1] - qa[1])];
+        let (l1, l2) = (
+            (x.dot(e1) * d22 - x.dot(e2) * d12) / det,
+            (x.dot(e2) * d11 - x.dot(e1) * d12) / det,
+        );
+        let near = [
+            qa[0] + l1 * (qb[0] - qa[0]) + l2 * (qc[0] - qa[0]),
+            qa[1] + l1 * (qb[1] - qa[1]) + l2 * (qc[1] - qa[1]),
+        ];
         // The circumcentre on the surface: its closest point, from the parameters the
         // triangle's map gives it.
         let centre = a + x;
-        let q = if near[0].is_finite() && near[1].is_finite() { (rules.project)(centre, near, x.len() + rules.tol) } else { None };
+        let q = if near[0].is_finite() && near[1].is_finite() {
+            (rules.project)(centre, near, x.len() + rules.tol)
+        } else {
+            None
+        };
         let Some(q) = q.filter(|q| q[0].is_finite() && q[1].is_finite()) else {
             give_up(&mut m, ti, None, &mut limits);
             continue;
@@ -488,7 +602,9 @@ pub(crate) fn shape(
             // angle; otherwise the point is moved to the side's off-centre, which lies on the
             // edge of its lens and so encroaches on nothing it is for.
             let split = match near.first() {
-                Some(&e) if added < rules.budget => split_ring(&mut m, e, point, rules.min_angle, CROWDED * longest),
+                Some(&e) if added < rules.budget => {
+                    split_ring(&mut m, e, point, rules.min_angle, CROWDED * longest)
+                }
                 Some(_) => Err(ShapeLimit::Points),
                 None => Err(ShapeLimit::SidesOnNoEdge),
             };
@@ -500,16 +616,21 @@ pub(crate) fn shape(
                 queue.push_back(ti);
                 continue;
             }
-            let moved = near.first().and_then(|&e| off_centre(&m, e, rules)).map(|(from, oq)| {
-                let at = m.locate(from, oq);
-                let op = match at {
-                    Located::Inside(_) | Located::OnSide(..) => point(oq),
-                    Located::Beyond(..) | Located::Lost => None,
-                };
-                (at, oq, op)
-            });
+            let moved = near
+                .first()
+                .and_then(|&e| off_centre(&m, e, rules))
+                .map(|(from, oq)| {
+                    let at = m.locate(from, oq);
+                    let op = match at {
+                        Located::Inside(_) | Located::OnSide(..) => point(oq),
+                        Located::Beyond(..) | Located::Lost => None,
+                    };
+                    (at, oq, op)
+                });
             match moved {
-                Some((at, oq, Some(op))) if encroaches(&m, at, Some(op), rules.min_angle).is_empty() => {
+                Some((at, oq, Some(op)))
+                    if encroaches(&m, at, Some(op), rules.min_angle).is_empty() =>
+                {
                     (located, q, p) = (at, oq, Some(op));
                     near.clear();
                 }
@@ -521,7 +642,10 @@ pub(crate) fn shape(
             }
         }
         if !near.is_empty() {
-            let edge_sides: Vec<(u32, u32)> = near.into_iter().filter(|e| m.fixed.contains_key(e)).collect();
+            let edge_sides: Vec<(u32, u32)> = near
+                .into_iter()
+                .filter(|e| m.fixed.contains_key(e))
+                .collect();
             // A triangle of boundary nodes alone, with at most one side on the boundary, that is
             // narrower than the chord lies where the face is narrower than the chord, finer than
             // the mesh resolves anything (two curves of the face within the chord of each other: a
@@ -529,10 +653,18 @@ pub(crate) fn shape(
             // width, without making it wider: it is left as it is. A triangle with two sides on
             // the boundary (an ear of one curve, whose height is that curve's sag) is split as
             // before.
-            let on_boundary = (0..3).filter(|&k| matches!(super::rot3(t, k), [x, y, _] if m.fixed.contains_key(&key(x, y)))).count();
-            let narrow = t.iter().all(|&i| (i as usize) < boundary) && on_boundary <= 1 && narrower_than(a, b, c, rules.tol);
+            let on_boundary = (0..3)
+                .filter(
+                    |&k| matches!(super::rot3(t, k), [x, y, _] if m.fixed.contains_key(&key(x, y))),
+                )
+                .count();
+            let narrow = t.iter().all(|&i| (i as usize) < boundary)
+                && on_boundary <= 1
+                && narrower_than(a, b, c, rules.tol);
             match rules.whole {
-                None if narrow && !edge_sides.is_empty() => give_up(&mut m, ti, Some(ShapeLimit::Narrow), &mut limits),
+                None if narrow && !edge_sides.is_empty() => {
+                    give_up(&mut m, ti, Some(ShapeLimit::Narrow), &mut limits)
+                }
                 None => {
                     for e in edge_sides {
                         if let Some(&side) = m.fixed.get(&e) {
@@ -554,14 +686,23 @@ pub(crate) fn shape(
             Located::Inside(tj) | Located::OnSide(tj, ..) => Some(tj),
             Located::Beyond(..) | Located::Lost => None,
         };
-        let crowded = landed.and_then(|tj| m.tris.get(tj as usize).copied().map(|tri| (tj, tri))).is_some_and(|(tj, tri)| {
-            let mut around: Vec<[u32; 3]> = vec![tri];
-            for k in 0..3 {
-                let [x, y, _] = super::rot3(tri, k);
-                around.extend(m.across(x, y, tj).and_then(|o| m.tris.get(o as usize).copied()));
-            }
-            around.iter().flatten().filter_map(|&v| m.node(v)).any(|(o, _)| o.dist(p) < CROWDED * longest)
-        });
+        let crowded = landed
+            .and_then(|tj| m.tris.get(tj as usize).copied().map(|tri| (tj, tri)))
+            .is_some_and(|(tj, tri)| {
+                let mut around: Vec<[u32; 3]> = vec![tri];
+                for k in 0..3 {
+                    let [x, y, _] = super::rot3(tri, k);
+                    around.extend(
+                        m.across(x, y, tj)
+                            .and_then(|o| m.tris.get(o as usize).copied()),
+                    );
+                }
+                around
+                    .iter()
+                    .flatten()
+                    .filter_map(|&v| m.node(v))
+                    .any(|(o, _)| o.dist(p) < CROWDED * longest)
+            });
         if crowded {
             dead.insert(sorted(t));
             give_up(&mut m, ti, Some(ShapeLimit::Crowded), &mut limits);
@@ -577,7 +718,12 @@ pub(crate) fn shape(
         queue.extend(flipped);
     }
     if !encroached.is_empty() {
-        return Shaped::Split(encroached.into_values().map(|(a, b)| (a as usize, b as usize, vec![0.5])).collect());
+        return Shaped::Split(
+            encroached
+                .into_values()
+                .map(|(a, b)| (a as usize, b as usize, vec![0.5]))
+                .collect(),
+        );
     }
     // The triangles still too sharp, by why they stayed.
     Shaped::Done(limits)
@@ -594,21 +740,27 @@ fn encroaches(m: &Mesh<'_>, at: Located, p: Option<Vec3>, min_angle: f64) -> Vec
     match at {
         Located::Beyond(x, y) => near.push(key(x, y)),
         Located::Inside(tj) | Located::OnSide(tj, ..) => {
-            let (Some(p), Some(&tri)) = (p, m.tris.get(tj as usize)) else { return near };
+            let (Some(p), Some(&tri)) = (p, m.tris.get(tj as usize)) else {
+                return near;
+            };
             let mut around: Vec<u32> = vec![tj];
             for k in 0..3 {
                 let [x, y, _] = super::rot3(tri, k);
                 around.extend(m.across(x, y, tj));
             }
             for tk in around.into_iter().filter(|&tk| !m.is_frozen(tk)) {
-                let Some(&tk) = m.tris.get(tk as usize) else { continue };
+                let Some(&tk) = m.tris.get(tk as usize) else {
+                    continue;
+                };
                 for k in 0..3 {
                     let [x, y, _] = super::rot3(tk, k);
                     let e = key(x, y);
                     if !m.kept(e) || near.contains(&e) {
                         continue;
                     }
-                    let (Some((px, _)), Some((py, _))) = (m.node(x), m.node(y)) else { continue };
+                    let (Some((px, _)), Some((py, _))) = (m.node(x), m.node(y)) else {
+                        continue;
+                    };
                     if px == py {
                         continue;
                     }
@@ -665,14 +817,22 @@ fn off_centre(m: &Mesh<'_>, e: (u32, u32), rules: &Rules) -> Option<(u32, [f64; 
 /// (a pole's copy, checked) keep `min_angle` and the side was halved fewer than
 /// [`MAX_RING_SPLITS`] times ([`ShapeLimit::SidesOnNoEdge`]). The triangles made and the sides
 /// facing the new node; nothing changed on a refusal.
-fn split_ring(m: &mut Mesh<'_>, e: (u32, u32), point: Point<'_>, min_angle: f64, crowd: f64) -> Result<(Vec<u32>, Vec<(u32, u32)>), ShapeLimit> {
+fn split_ring(
+    m: &mut Mesh<'_>,
+    e: (u32, u32),
+    point: Point<'_>,
+    min_angle: f64,
+    crowd: f64,
+) -> Result<(Vec<u32>, Vec<(u32, u32)>), ShapeLimit> {
     let refuse = ShapeLimit::SidesOnNoEdge;
     let depth = *m.ring.get(&e).ok_or(refuse)?;
     if depth >= MAX_RING_SPLITS {
         return Err(refuse);
     }
     let ts: Vec<u32> = m.sides.get(&e).ok_or(refuse)?.clone();
-    let [t1, t2] = ts.as_slice() else { return Err(refuse) };
+    let [t1, t2] = ts.as_slice() else {
+        return Err(refuse);
+    };
     let (fan, other) = match (m.is_frozen(*t1), m.is_frozen(*t2)) {
         (true, false) => (*t1, *t2),
         (false, true) => (*t2, *t1),
@@ -680,13 +840,25 @@ fn split_ring(m: &mut Mesh<'_>, e: (u32, u32), point: Point<'_>, min_angle: f64,
     };
     let tri = *m.tris.get(other as usize).ok_or(refuse)?;
     // The side in the other triangle's order.
-    let [x, y, c] = (0..3).map(|k| super::rot3(tri, k)).find(|[a, b, _]| key(*a, *b) == e).ok_or(refuse)?;
+    let [x, y, c] = (0..3)
+        .map(|k| super::rot3(tri, k))
+        .find(|[a, b, _]| key(*a, *b) == e)
+        .ok_or(refuse)?;
     let ftri = *m.tris.get(fan as usize).ok_or(refuse)?;
-    let apex = ftri.iter().copied().find(|&v| v != x && v != y).ok_or(refuse)?;
+    let apex = ftri
+        .iter()
+        .copied()
+        .find(|&v| v != x && v != y)
+        .ok_or(refuse)?;
     if !m.poles.contains(&apex) {
         return Err(refuse);
     }
-    let ((pa, _), (px, qx), (py, qy), (pc, _)) = (m.node(apex).ok_or(refuse)?, m.node(x).ok_or(refuse)?, m.node(y).ok_or(refuse)?, m.node(c).ok_or(refuse)?);
+    let ((pa, _), (px, qx), (py, qy), (pc, _)) = (
+        m.node(apex).ok_or(refuse)?,
+        m.node(x).ok_or(refuse)?,
+        m.node(y).ok_or(refuse)?,
+        m.node(c).ok_or(refuse)?,
+    );
     if !(0.5 * angle(pa, px, py) >= min_angle) {
         return Err(refuse);
     }

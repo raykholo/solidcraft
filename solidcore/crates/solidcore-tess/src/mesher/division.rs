@@ -22,8 +22,19 @@ pub(crate) struct Division<'a> {
 
 impl<'a> Division<'a> {
     /// The division of the box `bbox` of `s`, at side `h`.
-    pub(crate) fn new(s: &'a poles::Face, bbox: [(f64, f64); 2], rules: &'a size::Rules, h: f64) -> Division<'a> {
-        Division { s, bbox, rules, h, lines: [const { OnceCell::new() }; 2] }
+    pub(crate) fn new(
+        s: &'a poles::Face,
+        bbox: [(f64, f64); 2],
+        rules: &'a size::Rules,
+        h: f64,
+    ) -> Division<'a> {
+        Division {
+            s,
+            bbox,
+            rules,
+            h,
+            lines: [const { OnceCell::new() }; 2],
+        }
     }
 
     /// The lines along direction `d`, ends included.
@@ -31,7 +42,9 @@ impl<'a> Division<'a> {
         let [u, v] = self.bbox;
         let (range, across) = if d == 0 { (u, v) } else { (v, u) };
         match self.lines.get(d) {
-            Some(lines) => lines.get_or_init(|| uv::divide(self.s, d, range, across, self.rules, self.h, MAX_LINES)),
+            Some(lines) => lines.get_or_init(|| {
+                uv::divide(self.s, d, range, across, self.rules, self.h, MAX_LINES)
+            }),
             None => &[],
         }
     }
@@ -81,7 +94,17 @@ mod tests {
     /// A torus of radii 6 and 1.5: its section along u, its turn along v.
     fn torus() -> poles::Face {
         let w = std::f64::consts::FRAC_1_SQRT_2;
-        let ring = [(1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0), (-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (1.0, 0.0)];
+        let ring = [
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+        ];
         let ctrl = ring
             .iter()
             .enumerate()
@@ -91,10 +114,20 @@ mod tests {
             })
             .collect();
         let s = EvalSurface::Revolved {
-            profile: EvalCurve { degree: 2, knots: vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0], ctrl },
+            profile: EvalCurve {
+                degree: 2,
+                knots: vec![
+                    0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+                ],
+                ctrl,
+            },
             origin: Vec3::ZERO,
             axis: Vec3::Z,
-            transform: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+            transform: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ],
             swap: false,
         };
         poles::Face::new(s, 0.0)
@@ -108,9 +141,16 @@ mod tests {
     #[test]
     fn a_division_is_as_both_directions_divided_and_thinned() {
         // Boundaries with more nodes along u, and along v.
-        let (by_u, by_v) = ([[0.0, 0.0], [0.5, 0.0], [1.0, 0.0]], [[0.0, 0.0], [0.0, 3.0], [0.0, 6.0]]);
+        let (by_u, by_v) = (
+            [[0.0, 0.0], [0.5, 0.0], [1.0, 0.0]],
+            [[0.0, 0.0], [0.0, 3.0], [0.0, 6.0]],
+        );
         for (tol, bound) in [(0.5, false), (1e-2, false), (2e-5, true)] {
-            let rules = size::Rules { tol, max_len: f64::INFINITY, turn: None };
+            let rules = size::Rules {
+                tol,
+                max_len: f64::INFINITY,
+                turn: None,
+            };
             let s = torus();
             let mut us = uv::divide(&s, 0, BOX[0], BOX[1], &rules, f64::INFINITY, MAX_LINES);
             let mut vs = uv::divide(&s, 1, BOX[1], BOX[0], &rules, f64::INFINITY, MAX_LINES);
@@ -123,7 +163,11 @@ mod tests {
                 let mut division = Division::new(&s, BOX, &rules, f64::INFINITY);
                 assert_eq!(division.coarser(boundary), first);
                 assert_eq!(division.thin(boundary), want, "{tol}");
-                assert_eq!((division.lines(0), division.lines(1)), (us.as_slice(), vs.as_slice()), "{tol}");
+                assert_eq!(
+                    (division.lines(0), division.lines(1)),
+                    (us.as_slice(), vs.as_slice()),
+                    "{tol}"
+                );
             }
         }
     }
@@ -132,7 +176,11 @@ mod tests {
     /// grid is whole beside [`NEVER_THINNED`] of them.
     #[test]
     fn a_division_has_at_most_one_line_more_than_its_bound() {
-        let rules = size::Rules { tol: 1e-13, max_len: f64::INFINITY, turn: None };
+        let rules = size::Rules {
+            tol: 1e-13,
+            max_len: f64::INFINITY,
+            turn: None,
+        };
         let s = torus();
         let division = Division::new(&s, BOX, &rules, f64::INFINITY);
         for d in 0..2 {

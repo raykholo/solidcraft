@@ -2,10 +2,10 @@
 //! parameters, that cross another chord of the face although the curves they stand for do not
 //! (two curves running closer together than their chords sag).
 
-use solidcore::Vec3;
 use super::comp;
 use super::seam;
 use super::uv;
+use solidcore::Vec3;
 use solidcore::math::det;
 
 /// Two chords cross only where each one's ends lie strictly either side of the other, by more
@@ -175,11 +175,7 @@ pub(crate) fn events(s: &super::poles::Face, reach: f64, loops: &[seam::Loop]) -
             if y.lo(0) > x.hi(0) {
                 break;
             }
-            if y.lo(1) > x.hi(1)
-                || x.lo(1) > y.hi(1)
-                || adjacent(x.at, y.at)
-                || meet(x, y)
-            {
+            if y.lo(1) > x.hi(1) || x.lo(1) > y.hi(1) || adjacent(x.at, y.at) || meet(x, y) {
                 continue;
             }
             if cross(x.a, x.b, y.a, y.b) {

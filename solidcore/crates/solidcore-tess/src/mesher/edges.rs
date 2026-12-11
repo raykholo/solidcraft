@@ -1,11 +1,11 @@
 //! Edge nodes: every edge of a body sampled once, so the faces on either side share the very
 //! same boundary points (watertight by construction).
 
+use crate::vec::VecExt as _;
 use solidcore::Vec3;
-use solidcore_record::brep::{self, Curve};
 use solidcore::eval::CurveEval;
 use solidcore_convert as kernel;
-use crate::vec::VecExt as _;
+use solidcore_record::brep::{self, Curve};
 
 use super::size::{Rules, SizeAt};
 use crate::{Result, TessError};
@@ -56,11 +56,21 @@ pub(crate) fn sample_edge(b: &brep::Brep, ei: usize, rules: &Rules, h: f64) -> R
 /// middle either (the mesh path's, [`super::Purpose::Mesh`]; `None`: `h` alone). A line is
 /// divided evenly by `h` as there, then its segments are halved, on the line, wherever the
 /// function asks for less; a curve is bisected to both.
-pub(crate) fn sample_edge_sized(b: &brep::Brep, ei: usize, rules: &Rules, h: f64, size_at: Option<SizeAt<'_>>) -> Result<Nodes> {
+pub(crate) fn sample_edge_sized(
+    b: &brep::Brep,
+    ei: usize,
+    rules: &Rules,
+    h: f64,
+    size_at: Option<SizeAt<'_>>,
+) -> Result<Nodes> {
     let fail = |why: String| TessError::Failed(format!("tessellation: edge {ei}: {why}"));
     let edge = b.edges.get(ei).ok_or_else(|| fail("no such edge".into()))?;
     let vertex = |k: usize| {
-        let v = edge.vertices.get(k).and_then(|&v| b.vertices.get(v as usize)).ok_or_else(|| fail("no such vertex".into()))?;
+        let v = edge
+            .vertices
+            .get(k)
+            .and_then(|&v| b.vertices.get(v as usize))
+            .ok_or_else(|| fail("no such vertex".into()))?;
         Ok::<Vec3, TessError>(Vec3::new(v.point[0], v.point[1], v.point[2]))
     };
     let (front, back) = (vertex(0)?, vertex(1)?);
@@ -73,7 +83,13 @@ pub(crate) fn sample_edge_sized(b: &brep::Brep, ei: usize, rules: &Rules, h: f64
         // points: `front + (back − front) · 1` is not `back` to the last bit, and the face that
         // runs the edge backwards starts its loop with that node, where the face running it
         // forwards takes the next edge's first node (the vertex) — a crack.
-        let n = if h > 0.0 { (front.dist(back) / h).ceil().clamp(1.0, (MAX_EDGE_NODES - 1) as f64) as usize } else { 1 };
+        let n = if h > 0.0 {
+            (front.dist(back) / h)
+                .ceil()
+                .clamp(1.0, (MAX_EDGE_NODES - 1) as f64) as usize
+        } else {
+            1
+        };
         if let Some(f) = size_at {
             // The line's even division by `h`, each segment then halved on the line while the
             // size function asks for less at its middle. Its chords lie on it: no sag to split.
@@ -83,27 +99,52 @@ pub(crate) fn sample_edge_sized(b: &brep::Brep, ei: usize, rules: &Rules, h: f64
             let local = |pa: Vec3, pb: Vec3| super::size::local(h, Some(f), (pa + pb) * 0.5);
             return bisect_at(&on_line, [t0, t1], [front, back], initial, rules, &local);
         }
-        let mut pts: Vec<Vec3> = (0..=n).map(|i| front + (back - front) * (i as f64 / n as f64)).collect();
-        let mut params: Vec<f64> = (0..=n).map(|i| t0 + (t1 - t0) * (i as f64 / n as f64)).collect();
+        let mut pts: Vec<Vec3> = (0..=n)
+            .map(|i| front + (back - front) * (i as f64 / n as f64))
+            .collect();
+        let mut params: Vec<f64> = (0..=n)
+            .map(|i| t0 + (t1 - t0) * (i as f64 / n as f64))
+            .collect();
         if let (Some(p), Some(t)) = (pts.last_mut(), params.last_mut()) {
             *p = back;
             *t = t1;
         }
         // A line's chords lie on it; past the node bound its sides are longer than asked.
         let side = front.dist(back) / n as f64;
-        let capped = (h > 0.0 && side > h * (1.0 + 1e-9)).then(|| (crate::EdgeCap::Nodes, 0.0, side / h));
-        return Ok(Nodes { points: pts, params, snapped: Vec::new(), capped });
+        let capped =
+            (h > 0.0 && side > h * (1.0 + 1e-9)).then(|| (crate::EdgeCap::Nodes, 0.0, side / h));
+        return Ok(Nodes {
+            points: pts,
+            params,
+            snapped: Vec::new(),
+            capped,
+        });
     }
     let curve_value = kernel::curve(edge.parameters()).map_err(|e| fail(e.to_string()))?;
     let curve = CurveEval::new(&curve_value).map_err(|e| fail(crate::eval_message(e)))?;
-    let at =
-        |t: f64| -> Result<Vec3> { curve.point(t).filter(|p| p.is_finite()).ok_or_else(|| fail(format!("the curve does not evaluate at t = {t}"))) };
+    let at = |t: f64| -> Result<Vec3> {
+        curve
+            .point(t)
+            .filter(|p| p.is_finite())
+            .ok_or_else(|| fail(format!("the curve does not evaluate at t = {t}")))
+    };
     // A closed curve's chord between its ends is empty: start it from a few segments. An open
     // one starts whole, so an arc the tolerance leaves flat stays one segment.
-    let initial: u32 = if edge.vertices[0] == edge.vertices[1] { 4 } else { 1 };
+    let initial: u32 = if edge.vertices[0] == edge.vertices[1] {
+        4
+    } else {
+        1
+    };
     match size_at {
         None => bisect(&at, [t0, t1], [front, back], initial, rules, h),
-        Some(f) => bisect_at(&at, [t0, t1], [front, back], initial, rules, &|pa: Vec3, pb: Vec3| super::size::local(h, Some(f), (pa + pb) * 0.5)),
+        Some(f) => bisect_at(
+            &at,
+            [t0, t1],
+            [front, back],
+            initial,
+            rules,
+            &|pa: Vec3, pb: Vec3| super::size::local(h, Some(f), (pa + pb) * 0.5),
+        ),
     }
 }
 
@@ -111,7 +152,14 @@ pub(crate) fn sample_edge_sized(b: &brep::Brep, ei: usize, rules: &Rules, h: f64
 /// until its chord is within the tolerance of the curve (checked at the quarter points), at most
 /// `h` long, within the rules' facet angle and spanning at most a quarter turn. The end nodes
 /// are `ends` themselves, not the curve's points there. `at` evaluates the curve.
-pub(crate) fn bisect(at: &impl Fn(f64) -> Result<Vec3>, ts: [f64; 2], ends: [Vec3; 2], initial: u32, rules: &Rules, h: f64) -> Result<Nodes> {
+pub(crate) fn bisect(
+    at: &impl Fn(f64) -> Result<Vec3>,
+    ts: [f64; 2],
+    ends: [Vec3; 2],
+    initial: u32,
+    rules: &Rules,
+    h: f64,
+) -> Result<Nodes> {
     bisect_at(at, ts, ends, initial, rules, &|_: Vec3, _: Vec3| h)
 }
 
@@ -142,9 +190,18 @@ pub(crate) fn bisect_at(
     let mut out: Vec<(f64, Vec3)> = vec![(t0, front)];
     let mut stack: Vec<Seg> = Vec::with_capacity(64);
     for (i, w) in ends.windows(2).enumerate().rev() {
-        let (Some(&pa), Some(&pb)) = (w.first(), w.get(1)) else { continue };
+        let (Some(&pa), Some(&pb)) = (w.first(), w.get(1)) else {
+            continue;
+        };
         let i = i as u32;
-        stack.push(Seg { a: t_at(i), b: t_at(i + 1), pa, pb, mid: None, depth: 0 });
+        stack.push(Seg {
+            a: t_at(i),
+            b: t_at(i + 1),
+            pa,
+            pb,
+            mid: None,
+            depth: 0,
+        });
     }
     let (mut worst_sag, mut capped): (f64, Option<(crate::EdgeCap, f64, f64)>) = (0.0, None);
     while let Some(sg) = stack.pop() {
@@ -156,7 +213,10 @@ pub(crate) fn bisect_at(
         };
         let (q1, q3) = (at(a + 0.25 * (b - a))?, at(a + 0.75 * (b - a))?);
         let done = sg.depth >= MAX_DEPTH || out.len() + stack.len() >= MAX_EDGE_NODES;
-        let sag = [q1, pm, q3].iter().map(|q| q.dist_to_segment(pa, pb)).fold(0.0, f64::max);
+        let sag = [q1, pm, q3]
+            .iter()
+            .map(|q| q.dist_to_segment(pa, pb))
+            .fold(0.0, f64::max);
         let h = h(pa, pb);
         let fine = || {
             let short = !(pa.dist(pb) > h * (1.0 + 1e-9));
@@ -171,17 +231,41 @@ pub(crate) fn bisect_at(
         };
         let ok = fine();
         if !done && !ok {
-            stack.push(Seg { a: m, b, pa: pm, pb, mid: Some(q3), depth: sg.depth + 1 });
-            stack.push(Seg { a, b: m, pa, pb: pm, mid: Some(q1), depth: sg.depth + 1 });
+            stack.push(Seg {
+                a: m,
+                b,
+                pa: pm,
+                pb,
+                mid: Some(q3),
+                depth: sg.depth + 1,
+            });
+            stack.push(Seg {
+                a,
+                b: m,
+                pa,
+                pb: pm,
+                mid: Some(q1),
+                depth: sg.depth + 1,
+            });
         } else {
             worst_sag = worst_sag.max(sag);
             if !ok {
                 // A bound stopped a chord that still wants splitting: named, with by how much.
-                let cap = if sg.depth >= MAX_DEPTH { crate::EdgeCap::Depth } else { crate::EdgeCap::Nodes };
+                let cap = if sg.depth >= MAX_DEPTH {
+                    crate::EdgeCap::Depth
+                } else {
+                    crate::EdgeCap::Nodes
+                };
                 let bend = 2.0 * turn(pm - pa, pb - pm);
-                let over = (sag / tol).max(if h > 0.0 { pa.dist(pb) / h } else { 0.0 }).max(bend / QUARTER_TURN);
+                let over = (sag / tol)
+                    .max(if h > 0.0 { pa.dist(pb) / h } else { 0.0 })
+                    .max(bend / QUARTER_TURN);
                 capped = Some(match capped {
-                    Some((c, _, x)) => (if c == cap { c } else { crate::EdgeCap::Nodes }, 0.0, x.max(over)),
+                    Some((c, _, x)) => (
+                        if c == cap { c } else { crate::EdgeCap::Nodes },
+                        0.0,
+                        x.max(over),
+                    ),
                     None => (cap, 0.0, over),
                 });
             }
@@ -192,19 +276,35 @@ pub(crate) fn bisect_at(
         *p = (t1, back);
     }
     let capped = capped.map(|(c, _, x)| (c, worst_sag, x));
-    Ok(Nodes { points: out.iter().map(|p| p.1).collect(), params: out.iter().map(|p| p.0).collect(), snapped: Vec::new(), capped })
+    Ok(Nodes {
+        points: out.iter().map(|p| p.1).collect(),
+        params: out.iter().map(|p| p.0).collect(),
+        snapped: Vec::new(),
+        capped,
+    })
 }
 
 /// Merge exact bounded display parameters once per native edge, preserving its
 /// existing canonical endpoints and contact metadata. These are not snapped
 /// contacts and never borrow another edge's point.
-pub(crate) fn insert_parameters(b: &brep::Brep, ei: usize, nodes: &mut Nodes, parameters: &[f64]) -> Result<()> {
-    let fail = |why: &str| TessError::Failed(format!("not supported yet: guided tessellation: edge {ei}: {why}"));
+pub(crate) fn insert_parameters(
+    b: &brep::Brep,
+    ei: usize,
+    nodes: &mut Nodes,
+    parameters: &[f64],
+) -> Result<()> {
+    let fail = |why: &str| {
+        TessError::Failed(format!(
+            "not supported yet: guided tessellation: edge {ei}: {why}"
+        ))
+    };
     let edge = b.edges.get(ei).ok_or_else(|| fail("missing edge"))?;
     let [low, high] = edge.interval;
     if nodes.points.len() != nodes.params.len()
         || parameters.len() > MAX_EDGE_NODES
-        || parameters.iter().any(|t| !t.is_finite() || *t < low || *t > high)
+        || parameters
+            .iter()
+            .any(|t| !t.is_finite() || *t < low || *t > high)
     {
         return Err(fail("invalid bounded parameter stations"));
     }
@@ -212,16 +312,29 @@ pub(crate) fn insert_parameters(b: &brep::Brep, ei: usize, nodes: &mut Nodes, pa
     extra.sort_by(f64::total_cmp);
     extra.dedup();
     extra.retain(|t| nodes.params.binary_search_by(|p| p.total_cmp(t)).is_err());
-    let count = nodes.params.len().checked_add(extra.len()).ok_or_else(|| fail("node count overflow"))?;
+    let count = nodes
+        .params
+        .len()
+        .checked_add(extra.len())
+        .ok_or_else(|| fail("node count overflow"))?;
     if count > MAX_EDGE_NODES {
         return Err(fail("edge node budget exhausted"));
     }
     let curve = kernel::curve(edge.parameters()).map_err(|error| fail(&error.to_string()))?;
     let curve = CurveEval::new(&curve).map_err(|error| fail(&error.to_string()))?;
-    let mut all: Vec<_> = nodes.params.iter().copied().zip(nodes.points.iter().copied()).collect();
-    all.try_reserve(extra.len()).map_err(|_| fail("edge allocation refused"))?;
+    let mut all: Vec<_> = nodes
+        .params
+        .iter()
+        .copied()
+        .zip(nodes.points.iter().copied())
+        .collect();
+    all.try_reserve(extra.len())
+        .map_err(|_| fail("edge allocation refused"))?;
     for parameter in extra {
-        let point = curve.point(parameter).filter(|point| point.is_finite()).ok_or_else(|| fail("curve station does not evaluate"))?;
+        let point = curve
+            .point(parameter)
+            .filter(|point| point.is_finite())
+            .ok_or_else(|| fail("curve station does not evaluate"))?;
         all.push((parameter, point));
     }
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -235,7 +348,12 @@ pub(crate) fn insert_parameters(b: &brep::Brep, ei: usize, nodes: &mut Nodes, pa
 /// as [`sample_edge`] spaces a line's nodes). A segment too short to halve in floating point keeps
 /// its two nodes. More than [`MAX_EDGE_NODES`] nodes, or a curve that does not evaluate there, is
 /// an error naming the edge.
-pub(crate) fn split_segments(b: &brep::Brep, ei: usize, nodes: &mut Nodes, segs: &[u32]) -> Result<()> {
+pub(crate) fn split_segments(
+    b: &brep::Brep,
+    ei: usize,
+    nodes: &mut Nodes,
+    segs: &[u32],
+) -> Result<()> {
     let fail = |why: String| TessError::Failed(format!("tessellation: edge {ei}: {why}"));
     let edge = b.edges.get(ei).ok_or_else(|| fail("no such edge".into()))?;
     let mut segs = segs.to_vec();
@@ -247,25 +365,38 @@ pub(crate) fn split_segments(b: &brep::Brep, ei: usize, nodes: &mut Nodes, segs:
     }
     let curve = match edge.curve {
         Curve::Line { .. } => None,
-        _ => Some(CurveEval::new(&kernel::curve(edge.parameters()).map_err(|e| fail(e.to_string()))?).map_err(|e| fail(crate::eval_message(e)))?),
+        _ => Some(
+            CurveEval::new(&kernel::curve(edge.parameters()).map_err(|e| fail(e.to_string()))?)
+                .map_err(|e| fail(crate::eval_message(e)))?,
+        ),
     };
-    let (mut points, mut params) = (Vec::with_capacity(n + segs.len()), Vec::with_capacity(n + segs.len()));
+    let (mut points, mut params) = (
+        Vec::with_capacity(n + segs.len()),
+        Vec::with_capacity(n + segs.len()),
+    );
     let mut next = segs.iter().copied().peekable();
     for k in 0..n {
-        let (Some(&p), Some(&t)) = (nodes.points.get(k), nodes.params.get(k)) else { continue };
+        let (Some(&p), Some(&t)) = (nodes.points.get(k), nodes.params.get(k)) else {
+            continue;
+        };
         points.push(p);
         params.push(t);
         if next.next_if_eq(&(k as u32)).is_none() {
             continue;
         }
-        let (Some(&q), Some(&u)) = (nodes.points.get(k + 1), nodes.params.get(k + 1)) else { continue };
+        let (Some(&q), Some(&u)) = (nodes.points.get(k + 1), nodes.params.get(k + 1)) else {
+            continue;
+        };
         let m = 0.5 * (t + u);
         if !(m > t.min(u) && m < t.max(u)) {
             continue;
         }
         let pm = match &curve {
             None => (p + q) * 0.5,
-            Some(c) => c.point(m).filter(|p| p.is_finite()).ok_or_else(|| fail(format!("the curve does not evaluate at t = {m}")))?,
+            Some(c) => c
+                .point(m)
+                .filter(|p| p.is_finite())
+                .ok_or_else(|| fail(format!("the curve does not evaluate at t = {m}")))?,
         };
         points.push(pm);
         params.push(m);
@@ -306,17 +437,24 @@ fn insert(b: &brep::Brep, ei: usize, nodes: &mut Nodes, ts: &[f64], shaping: boo
     ts.dedup();
     let curve = match edge.curve {
         Curve::Line { .. } => None,
-        _ => Some(CurveEval::new(&kernel::curve(edge.parameters()).map_err(|e| fail(e.to_string()))?).map_err(|e| fail(crate::eval_message(e)))?),
+        _ => Some(
+            CurveEval::new(&kernel::curve(edge.parameters()).map_err(|e| fail(e.to_string()))?)
+                .map_err(|e| fail(crate::eval_message(e)))?,
+        ),
     };
     let n = nodes.points.len().min(nodes.params.len());
     let (mut points, mut params) = (Vec::new(), Vec::new());
     let mut next = ts.into_iter().peekable();
     let mut added = 0;
     for k in 0..n {
-        let (Some(&p), Some(&t)) = (nodes.points.get(k), nodes.params.get(k)) else { continue };
+        let (Some(&p), Some(&t)) = (nodes.points.get(k), nodes.params.get(k)) else {
+            continue;
+        };
         points.push(p);
         params.push(t);
-        let (Some(&q), Some(&u)) = (nodes.points.get(k + 1), nodes.params.get(k + 1)) else { continue };
+        let (Some(&q), Some(&u)) = (nodes.points.get(k + 1), nodes.params.get(k + 1)) else {
+            continue;
+        };
         // The last node of the segment so far: the one at `t`, then each put in.
         let mut last = t;
         while let Some(m) = next.next_if(|m| *m < u) {
@@ -326,7 +464,10 @@ fn insert(b: &brep::Brep, ei: usize, nodes: &mut Nodes, ts: &[f64], shaping: boo
             }
             let pm = match &curve {
                 None => p + (q - p) * ((m - t) / (u - t)),
-                Some(c) => c.point(m).filter(|p| p.is_finite()).ok_or_else(|| fail(format!("the curve does not evaluate at t = {m}")))?,
+                Some(c) => c
+                    .point(m)
+                    .filter(|p| p.is_finite())
+                    .ok_or_else(|| fail(format!("the curve does not evaluate at t = {m}")))?,
             };
             // Exact equality protects against a parameter step that evaluates to an existing
             // endpoint or the preceding inserted point: neither can form a new mesh side.
@@ -335,7 +476,11 @@ fn insert(b: &brep::Brep, ei: usize, nodes: &mut Nodes, ts: &[f64], shaping: boo
             }
             last = m;
             if n + added >= MAX_EDGE_NODES {
-                return if shaping { Ok(false) } else { Err(fail(format!("more than {MAX_EDGE_NODES} nodes"))) };
+                return if shaping {
+                    Ok(false)
+                } else {
+                    Err(fail(format!("more than {MAX_EDGE_NODES} nodes")))
+                };
             }
             added += 1;
             points.push(pm);
@@ -353,20 +498,33 @@ fn insert(b: &brep::Brep, ei: usize, nodes: &mut Nodes, ts: &[f64], shaping: boo
 /// that is not strictly between its segment's two (a node already there) is left out. More than
 /// [`MAX_EDGE_NODES`] nodes is an error naming the edge.
 pub(crate) fn snap(ei: usize, nodes: &mut Nodes, add: &[(f64, Vec3)]) -> Result<()> {
-    let mut add: Vec<(f64, Vec3)> = add.iter().copied().filter(|(t, p)| t.is_finite() && p.is_finite()).collect();
+    let mut add: Vec<(f64, Vec3)> = add
+        .iter()
+        .copied()
+        .filter(|(t, p)| t.is_finite() && p.is_finite())
+        .collect();
     add.sort_by(|a, b| a.0.total_cmp(&b.0));
     add.dedup_by(|a, b| a.0 == b.0);
     if nodes.points.len() + add.len() > MAX_EDGE_NODES {
-        return Err(TessError::Failed(format!("tessellation: edge {ei}: more than {MAX_EDGE_NODES} nodes")));
+        return Err(TessError::Failed(format!(
+            "tessellation: edge {ei}: more than {MAX_EDGE_NODES} nodes"
+        )));
     }
     let n = nodes.points.len().min(nodes.params.len());
-    let (mut points, mut params) = (Vec::with_capacity(n + add.len()), Vec::with_capacity(n + add.len()));
+    let (mut points, mut params) = (
+        Vec::with_capacity(n + add.len()),
+        Vec::with_capacity(n + add.len()),
+    );
     let mut next = add.iter().peekable();
     for k in 0..n {
-        let (Some(&p), Some(&t)) = (nodes.points.get(k), nodes.params.get(k)) else { continue };
+        let (Some(&p), Some(&t)) = (nodes.points.get(k), nodes.params.get(k)) else {
+            continue;
+        };
         points.push(p);
         params.push(t);
-        let Some(&u) = nodes.params.get(k + 1) else { continue };
+        let Some(&u) = nodes.params.get(k + 1) else {
+            continue;
+        };
         while let Some(&&(m, q)) = next.peek() {
             if m >= u {
                 break;
@@ -416,7 +574,17 @@ mod tests {
         let cyl = crate::fixtures::fixture("cylinder_r10_h5");
         for tol in [0.1, 0.01, 0.001] {
             for (ei, e) in cyl.edges.iter().enumerate() {
-                let pts = sample(&cyl, ei, &Rules { tol, max_len: f64::INFINITY, turn: None }, f64::INFINITY).points;
+                let pts = sample(
+                    &cyl,
+                    ei,
+                    &Rules {
+                        tol,
+                        max_len: f64::INFINITY,
+                        turn: None,
+                    },
+                    f64::INFINITY,
+                )
+                .points;
                 assert!(pts.len() >= 2);
                 let [front, back] = ends(&cyl, ei);
                 assert_eq!(pts.first().copied(), Some(front));
@@ -439,7 +607,17 @@ mod tests {
     fn edges_are_split_to_the_side_length_and_turn() {
         let cyl = crate::fixtures::fixture("cylinder_r10_h5");
         for (ei, e) in cyl.edges.iter().enumerate() {
-            let pts = sample(&cyl, ei, &Rules { tol: 1.0, max_len: f64::INFINITY, turn: None }, 1.2).points;
+            let pts = sample(
+                &cyl,
+                ei,
+                &Rules {
+                    tol: 1.0,
+                    max_len: f64::INFINITY,
+                    turn: None,
+                },
+                1.2,
+            )
+            .points;
             for w in pts.windows(2) {
                 assert!(w[0].dist(w[1]) <= 1.2 + 1e-9, "side {}", w[0].dist(w[1]));
             }
@@ -454,8 +632,14 @@ mod tests {
         }
         // A coarse tolerance alone would leave a few long chords; a 30° facet angle keeps every
         // side within 30° of arc: at least 12 around each of the two circles.
-        let thirty =
-            Rules { tol: 5.0, max_len: f64::INFINITY, turn: Some(crate::mesher::size::Turn { angle: std::f64::consts::PI / 6.0, floor: 0.0 }) };
+        let thirty = Rules {
+            tol: 5.0,
+            max_len: f64::INFINITY,
+            turn: Some(crate::mesher::size::Turn {
+                angle: std::f64::consts::PI / 6.0,
+                floor: 0.0,
+            }),
+        };
         let sides: usize = (0..cyl.edges.len())
             .filter(|&ei| !matches!(cyl.edges[ei].curve, Curve::Line { .. }))
             .map(|ei| sample(&cyl, ei, &thirty, f64::INFINITY).points.len() - 1)
@@ -469,8 +653,17 @@ mod tests {
     fn edge_nodes_carry_their_parameters_on_both_faces() {
         // A pin with a cross hole cut through it.
         let body = crate::fixtures::fixture("cylinder_with_cross_hole");
-        let rules = Rules { tol: 0.01, max_len: f64::INFINITY, turn: None };
-        let curved = |f: u32| !matches!(body.faces[f as usize].surface, brep::Surface::Plane { .. } | brep::Surface::PlaneThrough { .. });
+        let rules = Rules {
+            tol: 0.01,
+            max_len: f64::INFINITY,
+            turn: None,
+        };
+        let curved = |f: u32| {
+            !matches!(
+                body.faces[f as usize].surface,
+                brep::Surface::Plane { .. } | brep::Surface::PlaneThrough { .. }
+            )
+        };
         let (mut edges, mut checked) = (0, 0);
         for (ei, e) in body.edges.iter().enumerate() {
             if e.uses.len() != 2 || !e.uses.iter().all(|u| curved(u.face)) {
@@ -480,13 +673,23 @@ mod tests {
             edges += 1;
             for u in &e.uses {
                 let face = &body.faces[u.face as usize];
-                let brep::Loop::Edges { edges: loop_edges } = &face.loops[u.r#loop as usize] else { panic!("an edge loop") };
+                let brep::Loop::Edges { edges: loop_edges } = &face.loops[u.r#loop as usize] else {
+                    panic!("an edge loop")
+                };
                 let oe = &loop_edges[u.position as usize];
-                let Ok((s, map)) = crate::mesher::surface::eval_surface(face.parameters(), face.domain) else { panic!("evaluates") };
+                let Ok((s, map)) =
+                    crate::mesher::surface::eval_surface(face.parameters(), face.domain)
+                else {
+                    panic!("evaluates")
+                };
                 for (t, p) in n.params.iter().zip(&n.points) {
-                    let Some(q) = solidcore_convert::curve2(&oe.pcurve).eval(*t) else { panic!("pcurve at {t}") };
+                    let Some(q) = solidcore_convert::curve2(&oe.pcurve).eval(*t) else {
+                        panic!("pcurve at {t}")
+                    };
                     let q = map.to_eval(q);
-                    let Some((at, _, _)) = s.derivs(q[0], q[1]) else { panic!("evaluates") };
+                    let Some((at, _, _)) = s.derivs(q[0], q[1]) else {
+                        panic!("evaluates")
+                    };
                     assert!(at.dist(*p) < 1e-6 + e.tolerance, "{at:?} vs {p:?}");
                     checked += 1;
                 }
