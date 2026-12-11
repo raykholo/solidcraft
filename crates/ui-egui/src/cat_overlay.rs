@@ -47,6 +47,8 @@ pub struct State {
     pub(crate) action: i16,
     /// Whether reduced motion was on the last time this looked.
     reduced: Option<bool>,
+    /// The state the log last reported, so each change is written once.
+    logged: Option<String>,
 }
 
 fn ours(key: &str) -> bool {
@@ -90,7 +92,44 @@ fn compute(app: &SolveApp) -> Option<bool> {
 pub(crate) fn sync(app: &mut SolveApp, ctx: &egui::Context) {
     let (reduced, compute) = (reduced_motion(app, ctx), compute(app));
     apply(app, reduced, compute);
+    log_state(app, compute);
     tell(app);
+}
+
+/// Why the cat shows or does not, in words for the log.
+fn state(app: &SolveApp, compute: Option<bool>) -> String {
+    let overlay = app.preferences.overlay_shader.as_str();
+    if !crate::plugins::enabled(app, ID) {
+        "disabled because its plugin is turned off on the Plugins page".to_owned()
+    } else if ours(overlay) {
+        match compute {
+            Some(false) => "disabled because this graphics card has no compute shaders".to_owned(),
+            None => format!("chosen ({overlay}), waiting for the graphics device"),
+            Some(true) => format!("running ({overlay})"),
+        }
+    } else if !overlay.is_empty() {
+        format!("disabled because another overlay is chosen ({overlay})")
+    } else if chosen(app) {
+        "disabled because it was turned off (Cat in the title-bar menu turns it on)".to_owned()
+    } else {
+        match compute {
+            Some(false) => "disabled because this graphics card has no compute shaders".to_owned(),
+            _ => "waiting for the graphics device".to_owned(),
+        }
+    }
+}
+
+/// Writes `cat: <state>` to the log when the state changes.
+fn log_state(app: &mut SolveApp, compute: Option<bool>) {
+    let now = state(app, compute);
+    if app.cat_overlay.logged.as_deref() != Some(now.as_str()) {
+        if now.starts_with("disabled") {
+            log::warn!("cat: {now}");
+        } else {
+            log::info!("cat: {now}");
+        }
+        app.cat_overlay.logged = Some(now);
+    }
 }
 
 /// Gives the cat its 16 values (`sc_value(i)`, the manifest's `values` in this order): the cat
