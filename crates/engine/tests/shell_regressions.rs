@@ -448,3 +448,47 @@ fn cut_into_shelled_spline_extrusion_void() {
     assert_eq!(state.bodies.len(), 1);
     assert!(state.bodies[0].body.validity().is_empty(), "{:?}", state.bodies[0].body.validity());
 }
+
+/// A 20 × 16 rounded rectangle (corner radius 1) extruded 12 mm downward, `taper` degrees, and
+/// shelled `wall` mm with its bottom face open (tangent chain).
+fn shelled_rounded_block(taper: Option<f64>, wall: f64) -> Session {
+    let mut s = crate::session();
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.rectangle.rounded", json!({"p0": [-10, -8], "p1": [10, 8], "radius": "1 mm"}));
+    run(&mut s, "sketch.finish", json!({}));
+    let mut extrude = json!({"distance": "12 mm", "direction": "negative"});
+    if let Some(t) = taper {
+        extrude["taper"] = json!(format!("{t} deg"));
+    }
+    run(&mut s, "solid.extrude", extrude);
+    run(&mut s, "solid.shell", json!({"faces": [[0, 0, -12]], "thickness": format!("{wall} mm"), "tangent_chain": true}));
+    s
+}
+
+/// An untapered rounded block shelled by twice its corner radius: the cavity's corners are sharp
+/// (the offset walls meet), so the shell is the outer rounded prism, 12 × (20·16 − (4 − pi)·1²),
+/// less the sharp cavity prism 16 × 12 × 10 (a 2 mm wall on four sides and the top).
+#[test]
+fn a_shell_thicker_than_the_corner_radius_makes_the_cavity_corner_sharp() {
+    let s = shelled_rounded_block(None, 2.0);
+    sound(&s);
+    let want = 12.0 * (320.0 - (4.0 - std::f64::consts::PI)) - 16.0 * 12.0 * 10.0;
+    let got = volume(&s);
+    assert!((got - want).abs() < 1e-6 * want, "shell volume {got}, want {want}");
+}
+
+/// #8369: the same block with a 5 degree taper, shelled 2 mm, was refused ("an edge of the wall
+/// closes to nothing"): the inner offset of the corner round passes through its cone's apex, so
+/// the round is gone over most of its height and the neighbouring offset walls meet there. It
+/// builds one closed sound body, hollow, whose volume is near that of a 2 mm skin over the
+/// block's sides and top.
+#[test]
+fn a_shell_of_a_tapered_rounded_block_thicker_than_the_corner_radius_builds() {
+    for taper in [5.0, -5.0] {
+        let s = shelled_rounded_block(Some(taper), 2.0);
+        sound(&s);
+        let got = volume(&s);
+        let skin = 2.0 * 2.0 * (20.0 + 16.0) * 12.0 + 2.0 * 20.0 * 16.0;
+        assert!(got < 1.2 * skin && got > 0.7 * skin, "taper {taper}: shell volume {got}, a 2 mm skin is about {skin}");
+    }
+}
