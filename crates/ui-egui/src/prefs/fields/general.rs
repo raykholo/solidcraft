@@ -22,6 +22,8 @@ macro_rules! general_preferences {
             /// Off (the default) keeps SolidCraft's own STEP and IGES writers, as before.
             cadmpeg_export: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_export");
             cadmpeg_import: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_import");
+            cat_coat: String = "default".into(), PAGE_GENERAL;
+            cat_coat_json: String = String::new(), PAGE_GENERAL;
             /// Visual activity of the cat, or activity chosen by the day background. SolidCat's cat
             /// plays from the start (it follows the pointer); calm only naps.
             cat_energy: String = if crate::edition::SOLIDCAT { "playful" } else { "calm" }.into(), PAGE_GENERAL;

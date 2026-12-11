@@ -1900,6 +1900,10 @@ fn cli_exit(code: std::process::ExitCode) -> ! {
 }
 
 fn main() -> eframe::Result {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--check-coat") {
+        let path = std::env::args().nth(2);
+        cli_exit(solidcraft_cli::check_coat(path.as_deref()));
+    }
     // The command families that live in crates of their own, before the first command lookup.
     solidcraft_engine_app::install();
     // The commit and build date, stamped in the CLI crate (its build_stamp.rs), not in the library
