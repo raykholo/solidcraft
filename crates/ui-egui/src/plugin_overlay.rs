@@ -1596,4 +1596,39 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         let after = &h.app.dialog.as_ref().expect("the Move dialog is still open").inputs[0].items;
         assert_ne!(*after, before, "the click picked for the tool: {after:?}");
     }
+
+    /// The built-in cat, built and drawn on a real device the way the app does it: every frame's
+    /// CPU side (what the window thread waits for) stays well inside a 60 Hz frame. How long
+    /// building took is printed, since it runs on the loader thread and only delays the cat.
+    #[cfg(feature = "cat")]
+    #[test]
+    fn the_built_in_cat_draws_each_frame_inside_16_ms() {
+        let Some((_, device, queue)) = crate::gpu::offscreen_device() else { return };
+        crate::cat_overlay::register();
+        let folder = crate::builtin_plugins::folder(crate::cat_overlay::ID);
+        let loaded =
+            crate::plugin_shaders::load_placed(folder, crate::cat_overlay::ANIMATED.to_owned(), Default::default(), 8192, PlacePath::Compute)
+                .expect("the cat loads");
+        let started = std::time::Instant::now();
+        let mut gpu = build(&device, &queue, &loaded).expect("the cat builds");
+        eprintln!("the cat's pipelines built in {} ms", started.elapsed().as_millis());
+        let texture = target_sized(&device, [512, 512]);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut sprites = Vec::new();
+        let mut slowest = std::time::Duration::ZERO;
+        for i in 0..12 {
+            let started = std::time::Instant::now();
+            let flight = frame(&device, &queue, &mut gpu, &view, &uniforms(), &sprites, [512.0, 512.0], true, true);
+            let took = started.elapsed();
+            // The first frames make the cat's pictures and grids.
+            if i >= 2 {
+                slowest = slowest.max(took);
+            }
+            if let Some(flight) = flight {
+                sprites = wait(&device, &gpu, &flight).unwrap_or_default();
+            }
+        }
+        eprintln!("the cat's slowest frame took {} ms on the window thread", slowest.as_millis());
+        assert!(slowest < std::time::Duration::from_millis(16), "a cat frame took {} ms", slowest.as_millis());
+    }
 }
