@@ -682,3 +682,13 @@ behaviour mask in `sc_value(14)` then has bit 32 set; the bit is clear otherwise
 including during a Later snooze. The other behaviour bits stay as they are.
 The host owns Save and Later actions; an overlay cannot save a document itself.
 See [the proposal notes](plugin-api-notes/unsaved-and-save-edge.md).
+
+### Overlay coats
+
+Overlays may request `"palette": true` for `sc_palette(i: u32) -> vec4<f32>`
+(binding 12, sixteen uniform RGBA vectors), and `"mask": "cat-mask.png"` for
+`sc_mask_load(cell: vec4<f32>, uv: vec2<f32>) -> vec4<u32>` (binding 13).
+The mask needs an atlas and must be a PNG of exactly the same dimensions.
+Mask loads use the atlas texel coordinates without filtering or sRGB conversion.
+Plugins without these fields retain their existing bindings and prelude.
+See [the coat palette contract](plugin-api-notes/coat-palette.md) for the table.
