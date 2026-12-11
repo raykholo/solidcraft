@@ -213,3 +213,22 @@ fn a_refused_command_and_a_save_are_noticed_by_the_app() {
     let saved = current(&h.app)[8];
     assert!((0.0..60.0).contains(&saved), "Ctrl+S is a successful save: {saved}");
 }
+
+#[test]
+fn agent_pointer_mask_tracks_mode_clicks_and_timeout() {
+    let mut h = crate::scenario::Harness::new();
+    assert_eq!(h.app.preferences.cat_agent, "cat");
+    h.app.ui.agent_cursor.show = true;
+    h.app.now = 10.0;
+    h.app.agent.follow_input(egui::pos2(120.0, 140.0), true, 10.0);
+    assert_eq!(agent_mask(&h.app), AGENT_CAT | AGENT_CLICK);
+    h.app.now = 10.3;
+    assert_eq!(agent_mask(&h.app), AGENT_CAT);
+    for mode in ["chase", "ignore"] {
+        h.app.preferences.cat_agent = mode.into();
+        assert_eq!(agent_mask(&h.app), 0);
+    }
+    h.app.preferences.cat_agent = "cat".into();
+    h.app.now = 12.01;
+    assert_eq!(agent_mask(&h.app), 0);
+}
