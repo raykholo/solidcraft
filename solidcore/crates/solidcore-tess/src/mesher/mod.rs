@@ -1004,6 +1004,51 @@ pub(crate) fn prepare(
     })
 }
 
+/// Cancel zero-area excursions before sampling. Matching pcurves are essential: the
+/// two uses of a periodic seam can share a spatial edge but bound different UV sides.
+/// Returned edge ids record the removed uses; only the surviving uses become boundary nodes.
+fn reduced_loop<'a>(
+    b: &brep::Brep,
+    edges: &'a [brep::OrientedEdge],
+) -> (Vec<&'a brep::OrientedEdge>, Vec<u32>) {
+    let opposite = |a: &brep::OrientedEdge, c: &brep::OrientedEdge| {
+        a.forward != c.forward
+            && a.pcurve == c.pcurve
+            && (a.edge == c.edge
+                || b.edges
+                    .get(a.edge as usize)
+                    .zip(b.edges.get(c.edge as usize))
+                    .is_some_and(|(a, c)| {
+                        a.curve == c.curve && a.nurbs == c.nurbs && a.interval == c.interval
+                    }))
+    };
+    let mut kept: Vec<&brep::OrientedEdge> = Vec::with_capacity(edges.len());
+    let mut cancelled = Vec::new();
+    for edge in edges {
+        if kept.last().is_some_and(|last| opposite(last, edge)) {
+            if let Some(last) = kept.pop() {
+                cancelled.extend([last.edge, edge.edge]);
+            }
+        } else {
+            kept.push(edge);
+        }
+    }
+    // The stack removed every internal pair. Only pairs straddling the cyclic join remain.
+    let (mut start, mut end) = (0, kept.len());
+    while end.saturating_sub(start) >= 2 {
+        let (Some(a), Some(c)) = (kept.get(start), kept.get(end - 1)) else {
+            break;
+        };
+        if !opposite(a, c) {
+            break;
+        }
+        cancelled.extend([a.edge, c.edge]);
+        start += 1;
+        end -= 1;
+    }
+    (kept.get(start..end).unwrap_or_default().to_vec(), cancelled)
+}
+
 /// Face `fi`'s boundary, loop by loop: the shared edge nodes (each edge's last node is the next
 /// edge's first) and their parameters on the face's surface, from each edge use's exact pcurve
 /// at the node's curve parameter. A seam edge's two uses on one face have their own pcurves, so
@@ -1121,6 +1166,7 @@ fn boundary(
     let mut snapped: Vec<Vec<bool>> = Vec::with_capacity(face.loops.len());
     for l in &face.loops {
         let Loop::Edges { edges } = l else { continue };
+        let (edges, _cancelled) = reduced_loop(b, edges);
         let (mut pts, mut uvs): (Vec<Vec3>, Vec<[f64; 2]>) = (Vec::new(), Vec::new());
         let mut segs: Vec<(u32, u32)> = Vec::new();
         let mut shared: Vec<bool> = Vec::new();
@@ -3086,6 +3132,12 @@ fn plan_face(
     lenient: Lenient,
     purpose: Purpose<'_>,
 ) -> Result<Planned> {
+    if loops.is_empty() {
+        return Ok(Planned::Face(FacePlan {
+            face: u32::try_from(fi).unwrap_or(u32::MAX),
+            ..FacePlan::default()
+        }));
+    }
     let tol = rules.tol;
     let (h, speed) = size;
     // The memory bounds that limit this face, if any ([`crate::Cap`]).

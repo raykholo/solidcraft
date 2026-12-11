@@ -1386,3 +1386,190 @@ fn compact_planar_faces_beside_a_curved_one_keep_the_mesh_closed() {
     let (vc, vs) = (enclosed_volume(&wc), enclosed_volume(&ws));
     assert!((vc - vs).abs() < 1e-6 * vs, "{vc} against {vs}");
 }
+
+/// Add an exactly retraced exterior line to a command-built box's first loop.
+fn box_with_exterior_spur(mut b: serde_json::Value) -> serde_json::Value {
+    let first = b["faces"][0]["loops"][0]["edges"][0].clone();
+    let edge = &b["edges"][first["edge"].as_u64().unwrap() as usize];
+    let forward = first["forward"].as_bool().unwrap();
+    let ends = edge["vertices"].as_array().unwrap();
+    let a = ends[usize::from(!forward)].as_u64().unwrap() as usize;
+    let c = ends[usize::from(forward)].as_u64().unwrap() as usize;
+    let point = |i: usize| {
+        b["vertices"][i]["point"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let (pa, pc) = (point(a), point(c));
+    let tip: Vec<_> = pa.iter().zip(&pc).map(|(a, c)| 2.0 * a - c).collect();
+    let points = first["pcurve"]["points"]
+        .as_array()
+        .expect("box line pcurve");
+    let (qa, qc) = if forward {
+        (&points[0], &points[1])
+    } else {
+        (&points[1], &points[0])
+    };
+    let qa: Vec<_> = qa
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    let qt: Vec<_> = qa
+        .iter()
+        .zip(qc.as_array().unwrap())
+        .map(|(a, c)| 2.0 * a - c.as_f64().unwrap())
+        .collect();
+    let vertex = b["vertices"].as_array().unwrap().len();
+    let edge = b["edges"].as_array().unwrap().len();
+    b["vertices"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"point": tip, "tolerance": 0.0}));
+    b["edges"].as_array_mut().unwrap().push(serde_json::json!({
+        "curve": {"kind": "line", "start": pa, "end": tip}, "interval": [0.0, 1.0],
+        "vertices": [a, vertex], "tolerance": 0.0, "uses": []
+    }));
+    for (k, value) in qt.iter().enumerate() {
+        if !b["faces"][0]["domain"].is_null() {
+            let lo = b["faces"][0]["domain"][k][0].as_f64().unwrap().min(*value);
+            let hi = b["faces"][0]["domain"][k][1].as_f64().unwrap().max(*value);
+            b["faces"][0]["domain"][k] = serde_json::json!([lo, hi]);
+        }
+    }
+    let pcurve =
+        serde_json::json!({"kind": "spline", "knots": [0.0,0.0,1.0,1.0], "points": [qa, qt]});
+    let uses = b["faces"][0]["loops"][0]["edges"].as_array_mut().unwrap();
+    uses.insert(
+        0,
+        serde_json::json!({"edge": edge, "forward": false, "pcurve": pcurve}),
+    );
+    uses.insert(
+        0,
+        serde_json::json!({"edge": edge, "forward": true, "pcurve": pcurve}),
+    );
+    for e in b["edges"].as_array_mut().unwrap() {
+        e["uses"] = serde_json::json!([]);
+    }
+    let mut radial = Vec::new();
+    for (fi, f) in b["faces"].as_array().unwrap().iter().enumerate() {
+        for (li, l) in f["loops"].as_array().unwrap().iter().enumerate() {
+            for (pi, u) in l["edges"].as_array().unwrap().iter().enumerate() {
+                radial.push((
+                    u["edge"].as_u64().unwrap() as usize,
+                    serde_json::json!({"face":fi,"loop":li,"position":pi,"upper":!u["forward"].as_bool().unwrap()}),
+                ));
+            }
+        }
+    }
+    for (ei, u) in radial {
+        b["edges"][ei]["uses"].as_array_mut().unwrap().push(u);
+    }
+    b
+}
+
+#[test]
+fn an_exterior_doubled_spur_has_the_reduced_boundary_on_both_paths() {
+    let original = record(&make_box([0.0; 3], [12.0, 8.0, 3.0]).unwrap());
+    let b: brep::Brep = serde_json::from_value(box_with_exterior_spur(
+        serde_json::to_value(&original).unwrap(),
+    ))
+    .unwrap();
+    b.validate().unwrap();
+    let boundary = |mesh: &Mesh| {
+        let mut sides = BTreeMap::new();
+        for (t, f) in mesh.triangles.iter().zip(&mesh.tri_face) {
+            if *f != 0 {
+                continue;
+            }
+            for k in 0..3 {
+                let key = |i: u32| {
+                    let p = mesh.positions[i as usize];
+                    [
+                        (p.x + 0.0).to_bits(),
+                        (p.y + 0.0).to_bits(),
+                        (p.z + 0.0).to_bits(),
+                    ]
+                };
+                let (a, c) = (key(t[k]), key(t[(k + 1) % 3]));
+                *sides.entry((a.min(c), a.max(c))).or_insert(0usize) += 1;
+            }
+        }
+        sides
+            .into_iter()
+            .filter(|(_, n)| *n == 1)
+            .map(|(side, _)| side)
+            .collect::<Vec<_>>()
+    };
+    let tolerance = crate::MeshTolerance::display(0.01);
+    for display in [false, true] {
+        let make = |record| {
+            if display {
+                crate::plan(record, &tolerance, 15.0).unwrap()
+            } else {
+                meshed(record, &MeshSpec::chord(0.01), 15.0, None)
+            }
+        };
+        let expected = make(&original).0.evaluate().0;
+        let (plan, stats) = make(&b);
+        assert!(
+            stats.lenient.is_empty() && stats.unmeshed.is_empty(),
+            "{stats:?}"
+        );
+        let (mesh, refused) = plan.evaluate();
+        assert!(refused.is_empty(), "{refused:?}");
+        assert_eq!(
+            boundary(&mesh),
+            boundary(&expected),
+            "exactly the original box boundary, no spur"
+        );
+        assert_nothing_folds(&mesh, "reduced box");
+    }
+}
+
+#[test]
+fn doubled_spur_reduction_is_cyclic_nested_and_exact() {
+    let base = record(&make_box([0.0; 3], [12.0, 8.0, 3.0]).unwrap());
+    let mut b: brep::Brep =
+        serde_json::from_value(box_with_exterior_spur(serde_json::to_value(base).unwrap()))
+            .unwrap();
+    let brep::Loop::Edges { edges } = &b.faces[0].loops[0] else {
+        panic!("edge loop")
+    };
+    let mut edges = edges.clone();
+    let forward = edges[0].clone();
+    let backward = edges[1].clone();
+    // Coincident curves on distinct topological edges are cancelled too.
+    b.edges.push(b.edges[forward.edge as usize].clone());
+    edges[1].edge = (b.edges.len() - 1) as u32;
+    for k in 0..edges.len() {
+        let mut rotated = edges.clone();
+        rotated.rotate_left(k);
+        let (kept, cancelled) = super::reduced_loop(&b, &rotated);
+        assert_eq!(kept.len(), 4);
+        assert_eq!(cancelled.len(), 2);
+    }
+    let nested = [
+        forward.clone(),
+        forward.clone(),
+        backward.clone(),
+        backward.clone(),
+    ];
+    let (kept, cancelled) = super::reduced_loop(&b, &nested);
+    assert!(kept.is_empty());
+    assert_eq!(cancelled.len(), 4);
+    let mut seam = backward.clone();
+    if let brep::Curve2::Spline { points, .. } = &mut seam.pcurve {
+        points[0][0] += 1.0;
+    }
+    let seam = [forward, seam];
+    assert_eq!(
+        super::reduced_loop(&b, &seam).0.len(),
+        2,
+        "distinct parameter-space sides are not a spur"
+    );
+}
