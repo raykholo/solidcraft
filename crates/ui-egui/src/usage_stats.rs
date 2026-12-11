@@ -712,7 +712,7 @@ pub fn notice_toast(app: &mut SolveApp, ui: &egui::Ui, free: egui::Rect) -> Opti
     crate::sc3000_helper::keep_stack_rect(ui.ctx(), "sc3000_stack_consent", toast.rect);
     crate::scenario::publish_rect("toast:usage_stats", toast.rect);
     for (index, button) in toast.buttons.iter().enumerate() {
-        crate::scenario::publish_rect(&format!("toast:usage_stats:button:{index}"), *button);
+        crate::scenario::publish_target(&format!("toast:usage_stats:button:{index}"), *button);
     }
     let action = if toast.closed { Some(NoticeAction::Close) } else { toast.clicked.and_then(|i| ACTIONS.get(i).copied()) };
     if let Some(action) = action {
