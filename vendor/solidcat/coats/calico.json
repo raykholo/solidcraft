@@ -1,0 +1,44 @@
+{
+  "solidcat_coat": 1,
+  "name": "Calico",
+  "fur": "#eee7df",
+  "stripes": null,
+  "belly": "#fff6ea",
+  "paws": "#fff6ea",
+  "blaze": null,
+  "eyes": "#8fd06a",
+  "tail_tip": null,
+  "ear_inner": "#f2a3a3",
+  "markings": [
+    {
+      "shape": "patch",
+      "region": "body",
+      "at": [
+        0.3,
+        0.4
+      ],
+      "size": 0.6,
+      "colour": "#d9822b"
+    },
+    {
+      "shape": "patch",
+      "region": "body",
+      "at": [
+        0.8,
+        0.5
+      ],
+      "size": 0.5,
+      "colour": "#242126"
+    },
+    {
+      "shape": "patch",
+      "region": "head",
+      "at": [
+        0.5,
+        0.3
+      ],
+      "size": 0.5,
+      "colour": "#d9822b"
+    }
+  ]
+}

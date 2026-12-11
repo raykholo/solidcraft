@@ -316,5 +316,5 @@ fn toy_overlay(px: ScSpritePixel) -> vec4<f32> {
     let q = (vec2<f32>(85.0,8.0)+vec2<f32>(c*l.x+s*l.y,-s*l.x+c*l.y))/CELL_PT;
     if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) { return vec4<f32>(0.0); }
     let swung = abs(textureLoad(sc_state,vec2<i32>(11,0),0).y) > 1.5;
-    return sc_atlas_sample(cell(u32(TOY.x+select(0.0,1.0,swung))),q);
+    return coat_sample(cell(u32(TOY.x+select(0.0,1.0,swung))),q);
 }

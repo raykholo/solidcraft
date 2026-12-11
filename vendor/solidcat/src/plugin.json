@@ -1,8 +1,8 @@
 {
   "id": "cat-chases-mouse",
   "name": "SolidCat",
-  "version": "0.4.1",
-  "description": "SolidCat, PURRveyor of SolidCAD: a ginger cat over the view. It walks, plays, climbs panel edges, rides the pointer, hides in holes, and visits the view navigator. Animated or still, with day and night themes.",
+  "version": "0.5.0",
+  "description": "A ginger cat over the SolidCAD view. It walks, plays, climbs panel edges, rides the pointer, and sits awake beneath Save when a reminder is needed. Animated or still, with day and night themes.",
   "capabilities": [
     "themes@0.1",
     "shaders@0.3"
@@ -51,10 +51,10 @@
       "id": "local-hour"
     },
     {
-      "id": "behaviours"
+      "id": "save-nudge"
     },
     {
-      "id": "spare"
+      "id": "action"
     }
   ],
   "themes": [
@@ -78,7 +78,7 @@
       "sprites": 4,
       "state": {
         "width": 16,
-        "height": 17
+        "height": 18
       },
       "settings": [
         {
@@ -90,7 +90,9 @@
         }
       ],
       "depth": true,
-      "idle_turn": true
+      "idle_turn": true,
+      "palette": true,
+      "mask": "cat-mask.png"
     },
     {
       "id": "cat-still",
@@ -108,7 +110,9 @@
           "max": 1.5,
           "default": 0.66
         }
-      ]
+      ],
+      "palette": true,
+      "mask": "cat-mask.png"
     }
   ]
 }
