@@ -745,6 +745,14 @@ pub(super) fn coincident_3d(s: &mut Session, p: &Value, cmd: &str) -> Result<Opt
     let sk = sketch_store::read(&s.doc, id)?;
     // Either side may be fixed geometry the drawn 3D one is held to (#10616): a model curve
     // included in the sketch (its ends, its line or its circle), or a 2D point or curve.
+    #[allow(clippy::print_stderr)]
+    eprintln!(
+        "DIAG29799 coincident a={a} b={b} points={:?}/{:?} lines={}/{}",
+        sk.point_operand(a),
+        sk.point_operand(b),
+        sk.is_line_operand(a),
+        sk.is_line_operand(b)
+    );
     let line = |r: &str| sk.is_line_operand(r).then(|| r.to_string());
     let curve = |r: &str| (!sk.is_line_operand(r) && sk.is_curve_operand(r)).then(|| r.to_string());
     let kind = match (sk.point_operand(a), sk.point_operand(b)) {
@@ -1084,6 +1092,13 @@ pub(super) fn relation_3d(s: &mut Session, p: &Value, cmd: &str) -> Result<Optio
     else {
         return Ok(None);
     };
+    #[allow(clippy::print_stderr)]
+    eprintln!(
+        "DIAG29799 relation cmd={cmd} a={a} b={b} lines={}/{} wires={:?}",
+        sk.is_line_operand(&a),
+        sk.is_line_operand(&b),
+        sk.wires.iter().map(|w| (&w.id, &w.link, w.pts.len(), w.exact.len())).collect::<Vec<_>>()
+    );
     let kind = match (cmd, plane) {
         ("sketch.constraint.parallel", Some(plane)) if sk.is_drawn_line(&line_of) => WireConstraintKind::ParallelToPlane { line: line_of, plane },
         ("sketch.constraint.parallel", Some(_)) => {

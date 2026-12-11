@@ -1103,6 +1103,8 @@ fn resolve_uncached(
         // A drawing view's sketch resolves its view edges itself, on the state its view draws.
         LinkSource::ViewEdge { .. } => return Err(DocError::Invalid("a view edge is projected only in its drawing view's sketch".into())),
         LinkSource::SketchCurve { sketch, curve } => {
+            #[allow(clippy::print_stderr)]
+            eprintln!("DIAG29799 source sketch={sketch} curve={curve} kind={kind:?} in_space={in_space} available={}", st.sketch(*sketch).is_some());
             let ss = st.sketch(*sketch).ok_or_else(|| lost(&format!("sketch {sketch}")))?;
             if let Some(ci) = ss.sketch.curve_index(curve) {
                 match kind {
