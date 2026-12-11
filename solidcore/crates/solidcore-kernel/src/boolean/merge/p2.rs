@@ -724,6 +724,25 @@ pub fn make_faceuse_with(
     })
 }
 
+// Read-only transfer diagnostics for #30078; includes manifold slit edges.
+fn diag30078_transfer(stage: &str, brep: &Brep, edge_id: EdgeId) {
+    if let Ok(data) = brep.edge(edge_id) {
+        eprintln!(
+            "DIAG30078 transfer={stage} edge={edge_id:?} uses={:?} manifold={:?}",
+            data.edgeuses,
+            edge::is_manifold(brep, edge_id)
+        );
+        for &id in &data.edgeuses {
+            if let Ok(data) = brep.edgeuse(id) {
+                eprintln!(
+                    "DIAG30078 transfer_use={id:?} owner={:?} orientation={:?} cw={:?} ccw={:?}",
+                    data.owner, data.orientation, data.cw, data.ccw
+                );
+            }
+        }
+    }
+}
+
 /// [`make_faceuse_with`] attempt variant preserving partial outputs.
 pub fn make_faceuse_attempt_with(
     mut ctx: MergeContext<'_>,
@@ -829,6 +848,11 @@ pub fn make_faceuse_attempt_with(
             let other_edge =
                 eu::edge(other, eu_other)?.ok_or(dangling(OP_FACEUSE, "edge use without edge"))?;
 
+            eprintln!("DIAG30078 transfer_face={face_to_make:?} loop={lu:?} source_use={eu_other:?} source_edge={other_edge:?} mapped={:?}", relations.edges.primary(other_edge));
+            diag30078_transfer("source", other, other_edge);
+            if let Some(mapped) = relations.edges.primary(other_edge) {
+                diag30078_transfer("before_merge_edge", brep, mapped);
+            }
             // merge the edge
             let brep_edge = merge_edge_with(
                 ctx.reborrow(),
@@ -841,6 +865,7 @@ pub fn make_faceuse_attempt_with(
             )?
             .ok_or(dangling(OP_FACEUSE, "merged edge use without edge"))?;
 
+            diag30078_transfer("after_merge_edge", brep, brep_edge);
             // Find the orientation of the Edgeuse to look for in the radial sector.
             let orient = orientation_to_find(
                 ctx.kernel(),
@@ -879,7 +904,10 @@ pub fn make_faceuse_attempt_with(
                     .into_error()),
             };
             // add the classified radial sector's Edgeuse to the sFaceEdgeuses list
-            face_edgeuses.push(found?);
+            let found = found?;
+            eprintln!("DIAG30078 sector source_use={eu_other:?} destination_edge={brep_edge:?} orient={orient:?} selected={found:?}");
+            diag30078_transfer("after_sector", brep, brep_edge);
+            face_edgeuses.push(found);
         }
     }
 
@@ -937,6 +965,7 @@ pub fn make_faceuse_attempt_with(
         context: None,
         key_of: &key_of,
     };
+    eprintln!("DIAG30078 make_face_begin source={face_to_make:?} region={region:?} loops={edge_loops:?} sectors={face_edgeuses:?}");
     let attempt = brep_p7::make_face_attempt(
         ctx.kernel_mut(),
         brep,
@@ -951,6 +980,15 @@ pub fn make_faceuse_attempt_with(
         copy.face_destination_key,
         &mut env,
     )?;
+    eprintln!(
+        "DIAG30078 make_face_end source={face_to_make:?} face={:?} status={:?}",
+        attempt.face, attempt.status
+    );
+    for &sector in &face_edgeuses {
+        if let Ok(Some(edge_id)) = eu::edge(brep, sector) {
+            diag30078_transfer("after_make_face", brep, edge_id);
+        }
+    }
     if saved_infinite_region.is_some() {
         brep.set_infinite_region_record(saved_infinite_region);
     }
