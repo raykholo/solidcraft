@@ -44,7 +44,7 @@ pub struct State {
     pub os_reduced_motion: bool,
     /// The overlay as this last saw it, to tell a change made elsewhere (the Plugins page) from its own.
     seen: Option<String>,
-    action: i16,
+    pub(crate) action: i16,
     /// Whether reduced motion was on the last time this looked.
     reduced: Option<bool>,
 }
@@ -73,7 +73,7 @@ pub(crate) fn is_on(app: &SolveApp) -> bool {
 }
 
 /// Whether reduced motion is asked for, by the system, or by the app's own animation setting.
-fn reduced_motion(app: &SolveApp, ctx: &egui::Context) -> bool {
+pub(crate) fn reduced_motion(app: &SolveApp, ctx: &egui::Context) -> bool {
     app.cat_overlay.os_reduced_motion || solidcraft_theme::panel_motion_duration(ctx, false) == 0.0
 }
 
