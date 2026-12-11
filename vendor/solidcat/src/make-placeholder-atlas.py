@@ -12,6 +12,7 @@ layout = json.loads((ROOT / 'art/atlas-layout.json').read_text())
 if '--wgsl' in sys.argv:
     print('// Generated from art/atlas-layout.json by build.sh; do not edit.')
     print(f'const CELL = vec2<f32>({layout["cell_px"][0]}.0, {layout["cell_px"][1]}.0);')
+    print(f'const GROUND = {float(layout["ground_y_pt"]):.1f};')
     print(f'const COLS = {layout["columns"]}u;')
     for a in layout['animations']:
         print(f'const {a["name"].upper()} = vec3<f32>({a["first"]}.0, {a["frames"]}.0, {a["fps"]}.0);')

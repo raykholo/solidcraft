@@ -127,7 +127,7 @@ fn draw_sample(d: Draw, uv: vec2<f32>) -> vec4<f32> {
     let r = vec2<f32>(c*l.x+s*l.y,-s*l.x+c*l.y);
     let q = (d.ac+vec2<f32>(d.fx*r.x,d.fy*r.y/d.stretch))/CELL_PT;
     if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) { return vec4<f32>(0.0); }
-    return sc_atlas_sample(cell(u32(d.cell)),q);
+    return coat_sample(cell(u32(d.cell)),q);
 }
 
 // ---- the edges (RFC 0015 amendment 5): a stored rect is found again among this frame's edges ----
@@ -148,4 +148,11 @@ fn edge_gizmo() -> vec4<f32> {
         if (e.kind == 3u && e.rect.z > 8.0 && e.rect.w > 8.0) { return e.rect; }
     }
     return EDGE_NONE;
+}
+
+// Agent poses reuse the atlas's reach, tap, flight, and still sit cells.
+const A_AGENT = 6.0;
+const A_HAND_BACK = 7.0;
+fn agent_draw(ac: Act) -> Draw {
+    return draw_new(ac.e.x,act_pos(ac),ac.e.yz,ac.a.w,cat_k());
 }
