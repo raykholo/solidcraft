@@ -781,3 +781,75 @@ fn a_plan_with_pole_nodes_is_refused_by_name() {
     assert!(matches!(gpu.prepare(&plan), Err(GpuError::PoleNodes { face: 1 })));
     assert!(matches!(gpu.evaluate(&plan), Err(GpuError::PoleNodes { face: 1 })));
 }
+
+/// Diagnostic for the reported twelve-rail dome, using the same plan on CPU and GPU.
+#[test]
+fn twelve_rail_dome_display_normal_diagnostic() {
+    use cad_geom::det::DetMath;
+    use solidcraft_kernel_api::record::{Loop2, Plane, Vec2};
+    let Some(gpu) = gpu() else { return };
+    let plane = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Y };
+    let apex = Vec3::new(0.0, 0.0, 30.0);
+    let rails: Vec<Vec<Vec3>> = (0..12)
+        .map(|i| {
+            let a = std::f64::consts::TAU * f64::from(i) / 12.0;
+            (0..=60)
+                .map(|j| {
+                    if j == 60 {
+                        return apex;
+                    }
+                    let t = std::f64::consts::FRAC_PI_2 * f64::from(j) / 60.0;
+                    Vec3::new(20.0 * t.det_cos() * a.det_cos(), 20.0 * t.det_cos() * a.det_sin(), 30.0 * t.det_sin())
+                })
+                .collect()
+        })
+        .collect();
+    let body =
+        ok(solidcraft_kernel::loft_to_point_with_rails(&plane, &Loop2::circle(Vec2::ZERO, 20.0), apex, &rails, solidcraft_kernel::RailFit::Scale));
+    let plan = ok(body.mesh_plan(&solidcraft_kernel::MeshTolerance::chord(0.01)));
+    let cpu = plan.evaluate_mesh();
+    let got = ok(gpu.evaluate(&gpu_form(&plan)));
+    assert_eq!(got.positions.len(), cpu.positions.len());
+    assert_eq!(got.normals.len(), cpu.normals.len());
+    let mut invalid = 0usize;
+    let mut worst = (0.0_f64, 0usize);
+    for (i, (n, m)) in got.normals.iter().zip(&cpu.normals).enumerate() {
+        let chord = n.dist(*m);
+        if !chord.is_finite() {
+            invalid += 1;
+        }
+        if chord > worst.0 {
+            worst = (chord, i);
+        }
+    }
+    eprintln!(
+        "DIAG29149 dome faces={} vertices={} invalid_normals={} max_gpu_cpu_normal_chord={:e} worst_vertex={} cpu_position={:?} gpu_position={:?} cpu_normal={:?} gpu_normal={:?}",
+        plan.faces.len(),
+        cpu.positions.len(),
+        invalid,
+        worst.0,
+        worst.1,
+        cpu.positions.get(worst.1),
+        got.positions.get(worst.1),
+        cpu.normals.get(worst.1),
+        got.normals.get(worst.1)
+    );
+    // Shared boundary coordinates are held bit-identically by the display plan.
+    // Omit the apex (sector pole normals) and base (the sharp edge of the cap).
+    for (name, positions, normals) in [("cpu", &cpu.positions, &cpu.normals), ("gpu", &got.positions, &got.normals)] {
+        let mut seen = std::collections::BTreeMap::new();
+        let mut pairs = 0usize;
+        let mut worst = 0.0_f64;
+        for (p, n) in positions.iter().zip(normals) {
+            if *p == apex || p.z == 0.0 {
+                continue;
+            }
+            let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+            if let Some(previous) = seen.insert(key, *n) {
+                pairs += 1;
+                worst = worst.max(n.dist(previous));
+            }
+        }
+        eprintln!("DIAG29149 dome path={name} shared_side_pairs={pairs} max_shared_normal_chord={worst:e}");
+    }
+}
