@@ -11,6 +11,27 @@ use crate::SolveApp;
 use crate::start_page;
 use crate::ui_kit::{PreviewImage, PreviewShadow, PreviewTextures};
 
+/// Open the bundled editable design only when the host has no stored profile.
+#[cfg(feature = "solidcat")]
+pub fn open_first_design(app: &mut SolveApp, fresh: bool) {
+    if fresh && app.session.path.is_none() && app.session.doc.features.is_empty() {
+        open_catbowl(app);
+    }
+}
+
+#[cfg(feature = "solidcat")]
+fn open_catbowl(app: &mut SolveApp) {
+    match solidcraft_engine::io::read_design(include_bytes!("../assets/cat/catbowl.sc")) {
+        Ok(doc) => {
+            let mut copy = Session::opened(doc, None);
+            copy.mark_saved();
+            crate::documents::adopt(app, copy);
+            app.home.open = false;
+        }
+        Err(error) => app.set_status(error.to_string(), true),
+    }
+}
+
 /// Recent designs kept.
 pub const MAX_RECENT: usize = 12;
 const THUMB: [usize; 2] = solidcraft_engine::io::THUMBNAIL_SIZE;
@@ -796,10 +817,18 @@ enum FileAction {
     ForgetRecent(usize),
     ShowInFolder(usize),
     Sample(usize),
+    #[cfg(feature = "solidcat")]
+    CatBowl,
 }
 
 /// File view replaces the workspace while keeping the open design and its history intact.
 pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
+    #[cfg(feature = "solidcat")]
+    if !app.home.thumbs.contains_key("catbowl") {
+        let image = decode_thumbnail(include_bytes!("../assets/cat/catbowl.png").to_vec());
+        let texture = image.map(|image| PreviewTextures::load(ui.ctx(), "catbowl", image));
+        app.home.thumbs.insert("catbowl".into(), texture);
+    }
     poll(app, ui.ctx());
     let file_menu_open = ui.ctx().data(|data| data.get_temp::<bool>(egui::Id::unique("sc_file_menu"))).unwrap_or(false);
     let interactive = !app.file_picker_busy() && !app.file_load_holds() && !file_menu_open;
@@ -851,7 +880,8 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             return;
         }
     }
-    let samples = solidcraft_engine::sample::samples();
+    #[allow(unused_mut)]
+    let mut samples: Vec<_> = solidcraft_engine::sample::samples();
     for i in 0..samples.len() {
         let key = format!("sample:{i}");
         if !app.home.thumbs.contains_key(&key) {
@@ -1038,6 +1068,17 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
             chosen: FileAction::Sample(index),
         })
         .collect();
+    #[cfg(feature = "solidcat")]
+    samples.insert(
+        0,
+        start_page::Sample {
+            title: tr!(app, "cat.bowl_title").into(),
+            description: tr!(app, "cat.bowl_about").into(),
+            icon: start_page::Icon::Kit("box"),
+            thumbnail: texture(app.home.thumbs.get("catbowl").and_then(Option::as_ref)),
+            chosen: FileAction::CatBowl,
+        },
+    );
     start_page::Start {
         banner,
         actions_title: app.tr_label("New").into(),
@@ -1336,6 +1377,8 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, action: FileAction) {
             }
         }
         FileAction::Sample(index) => open_sample(app, index),
+        #[cfg(feature = "solidcat")]
+        FileAction::CatBowl => open_catbowl(app),
     }
 }
 
@@ -2377,5 +2420,22 @@ mod tests {
         let status = app.status.clone().map(|s| s.0).unwrap_or_default();
         assert_eq!(status, format!("{} is no longer there", crate::display_user_path(&path)));
         assert!(!status.contains(&stitch), "{status}");
+    }
+}
+
+#[cfg(all(test, feature = "solidcat"))]
+mod catbowl_tests {
+    #[test]
+    fn fresh_profile_opens_bowl_second_start_stays_home() {
+        let mut first = crate::SolveApp::new(Default::default(), Default::default());
+        super::open_first_design(&mut first, true);
+        assert!(!first.session.doc.features.is_empty());
+        assert!(first.session.path.is_none());
+        assert!(!first.home.open);
+        let stored = first.prefs();
+        let mut second = crate::SolveApp::new(Default::default(), Default::default());
+        second.load_prefs(&stored);
+        super::open_first_design(&mut second, false);
+        assert!(second.session.doc.features.is_empty());
     }
 }
