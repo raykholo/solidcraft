@@ -1505,6 +1505,15 @@ pub fn dropdown_with_keyboard_close(ui: &mut Ui, id: &str, selected: &mut usize,
 }
 
 fn dropdown_indexed(ui: &mut Ui, id: &str, selected: &mut usize, options: &[&str], close_on_keyboard: bool) -> Response {
+    if let Some(&(key, card_width)) = ui.stack().iter().find_map(|node| node.tags().get_downcast::<(egui::Id, f32)>("sc_dropdown_card_width")) {
+        let deficit = (super::ContentWidth::dropdown(ui, options) - dimension(ui.available_width())).max(0.0);
+        if deficit > 0.0 {
+            ui.ctx().data_mut(|data| {
+                let previous = data.get_temp::<f32>(key).unwrap_or(0.0);
+                data.insert_temp(key, previous.max(card_width + deficit));
+            });
+        }
+    }
     let before = *selected;
     let text = options.get(*selected).copied().map(solidcraft_ui_text::tr_label).unwrap_or("");
     let row = label(ui).to_string();

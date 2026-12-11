@@ -23,6 +23,17 @@ pub fn scope_grow<R>(ui: &mut Ui, key: egui::Id, add: impl FnOnce(&mut Ui) -> R)
     scope_inner(ui, Some(key), add)
 }
 
+/// Let indexed dropdowns request enough card width for their longest option. The host reads
+/// the requested width from `key` on the next frame and caps it to the available workspace.
+/// `card_width` is the current card width, including the space outside the control column.
+pub fn scope_dropdown_width<R>(ui: &mut Ui, key: egui::Id, card_width: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope_builder(
+        egui::UiBuilder::new().ui_stack_info(egui::UiStackInfo::default().with_tag_value("sc_dropdown_card_width", (key, dimension(card_width)))),
+        add,
+    )
+    .inner
+}
+
 /// A deliberate label grid for multi-column settings, inherited by the existing shared rows.
 pub fn settings_form<R>(ui: &mut Ui, label_width: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.scope_builder(egui::UiBuilder::new().ui_stack_info(egui::UiStackInfo::default().with_tag_value(FIXED_LABEL, dimension(label_width))), add)

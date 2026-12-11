@@ -3311,6 +3311,30 @@ fn plugin_dialog_opens_docked_like_a_built_in_tool() {
     assert_eq!(h.ctx.memory(|m| m.area_rect(first)).map(|r| r.min), Some(card.min), "the first one stays docked");
 }
 
+/// Docking must not replace the floating dialog's room for schema choice titles with a
+/// fixed narrow control column. The longest option reserves room even when it is not selected.
+#[test]
+fn docked_plugin_dropdown_fits_its_longest_choice() {
+    let mut h = crate::scenario::Harness::new();
+    let mut command = entry("raindrops", "edit", json!([]));
+    let longest = "Carve into the face with the selected cutter";
+    command.input_schema = json!({"type":"object","properties":{
+        "operation":{"type":"string","title":"Carve or raise","enum":["Raise",longest],"default":"Raise"}
+    }});
+    h.app.plugin_menu.listed = vec![listed("curves", vec![command])];
+    h.app.plugin_menu.loaded = true;
+    open_entry(&mut h.app, 0, 0);
+    h.frames(8);
+    let id = dialog_window_id(&h.app.plugin_menu.dialogs[0], false);
+    let card = h.ctx.memory(|m| m.area_rect(id)).expect("docked card");
+    let control = crate::scenario::rect_of("plugin_dialog:field:operation").expect("dropdown");
+    let t = solidcraft_theme::Tokens::get();
+    let text_width = h.ctx.fonts_mut(|fonts| fonts.layout_no_wrap(longest.into(), egui::FontId::proportional(t.font_label), t.form_ink).size().x);
+    assert!(card.width() > t.form_card_width, "the longest choice grows the card: {card:?}");
+    assert!(control.width() >= text_width + t.space_24, "room for choice text and arrow: {control:?}, text {text_width}");
+    assert!(card.expand(1.0).contains_rect(control), "control stays inside the card");
+}
+
 /// While Redefine Sketch Plane's card holds the docked place, a plugin dialog floats beside it
 /// rather than over it.
 #[test]

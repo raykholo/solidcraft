@@ -3285,7 +3285,7 @@ fn docked_card<'a>(
     let label_grow = ctx.data(|d| d.get_temp::<f32>(grow_key)).unwrap_or(0.0).min((vp.width() - t.space_24 - t.form_card_width).max(0.0));
     let max_width = (docked.x - drag_bounds.left()).max(crate::frame::DIALOG_MIN_W);
     let panel = ui_kit::Panel::new(title, window_id, anchor, drag_bounds, side, ui_kit::Panel::feature_frame(ctx, app.ui.layout, side))
-        .width((t.form_card_width + label_grow).min(max_width))
+        .width((t.form_card_width + label_grow).max(ctx.data(|d| d.get_temp::<f32>(window_id.with("dropdown_width"))).unwrap_or(0.0)).min(max_width))
         .grow_label(grow_key);
     Some((panel, drag_key, moved, docked))
 }
@@ -3410,7 +3410,7 @@ fn show_dialog(app: &mut SolveApp, ctx: &egui::Context, dialog: &mut EntryDialog
             let mut open = true;
             let card = host.panel.window(ctx).open(&mut open).show(ctx, |ui| {
                 shown = host.show(ui, None, |ui| {
-                    draw(ui);
+                    ui_kit::scope_dropdown_width(ui, window_id.with("dropdown_width"), host.panel.width, |ui| draw(ui));
                     ui_kit::ComputeStatus { text: None, busy: false, applying: running }
                 });
             });
