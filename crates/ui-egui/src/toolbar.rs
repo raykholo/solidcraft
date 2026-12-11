@@ -563,6 +563,8 @@ fn solidcat_pick(app: &mut SolveApp, id: &str, _now: f64) {
         #[cfg(feature = "solidcat")]
         if id == "solidcat:pet" || id == "solidcat:feed" {
             app.help.cat_helper.menu_reaction(_now, id == "solidcat:feed");
+            // The interactive cat itself is petted or gets the treat.
+            crate::cat_overlay::action(app, id == "solidcat:pet");
         }
     }
 }
@@ -599,9 +601,16 @@ fn solidcat_menu(app: &mut SolveApp, ui: &mut egui::Ui) {
         let id = format!("solidcat:{action}");
         rows.push(Item::action(&id, app.tr(&format!("cat.menu.{action}")), "").alias(&format!("menu:{id}")));
     }
+    #[cfg(feature = "cat")]
+    rows.push(Item::action("solidcat:cat", app.tr("cat.overlay.on"), "").checked(crate::cat_overlay::is_on(app)).alias("menu:solidcat:cat"));
     let just_opened = ctx.data(|d| d.get_temp::<u64>(id.with("opened"))) == Some(ctx.cumulative_pass_nr());
     let out = ui_kit::Menu::popup(ctx, id.with("popup"), ui_kit::MenuAnchor::Rect(rect), &rows, just_opened);
     if let Some(item) = out.picked {
+        #[cfg(feature = "cat")]
+        if item.id == "solidcat:cat" {
+            let reduced = crate::cat_overlay::reduced_motion(app, ctx);
+            crate::cat_overlay::set_on(app, !crate::cat_overlay::is_on(app), reduced);
+        }
         solidcat_pick(app, &item.id, ctx.input(|i| i.time));
         ctx.request_repaint();
     }
@@ -7102,6 +7111,9 @@ mod app_bar_tests {
         super::solidcat_pick(&mut h.app, "solidcat:pet", 10.0);
         assert!(h.app.help.cat_helper.open);
         assert!(h.app.help.cat_helper.petting(10.1));
+        assert!(h.app.cat_overlay.action > 0, "the interactive cat is petted");
+        super::solidcat_pick(&mut h.app, "solidcat:feed", 11.0);
+        assert!(h.app.cat_overlay.action < 0, "the interactive cat gets a treat");
     }
 
     use super::*;
