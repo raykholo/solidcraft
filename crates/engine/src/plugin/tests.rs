@@ -6738,6 +6738,145 @@ mod install_zip {
 ";
 
     #[test]
+    fn overlay_atlas_missing_and_invalid_files_are_refused_at_install() {
+        use image::ImageEncoder;
+        let png = |width: u32| {
+            let mut bytes = Vec::new();
+            image::codecs::png::PngEncoder::new(&mut bytes)
+                .write_image(&vec![255; width as usize * 4], width, 1, image::ExtendedColorType::Rgba8)
+                .unwrap();
+            bytes
+        };
+        for (label, image, reason) in [
+            ("missing", None, Some("cat.png")),
+            ("invalid", Some(b"not PNG".to_vec()), Some("PNG")),
+            ("wide", Some(png(2049)), Some("2048")),
+            ("large", Some(vec![0; 4 * 1024 * 1024 + 1]), Some("4 MiB")),
+            ("accepted", Some(png(1)), None),
+        ] {
+            let (mut s, root) = session(label);
+            let manifest = json!({"id":"cat","name":"Cat","version":"1.0.0","capabilities":["shaders@0.3"],
+                "shaders":[{"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1,"atlas":"cat.png"}]});
+            let text = serde_json::to_vec(&manifest).unwrap();
+            let source = b"fn place(i:u32)->ScSprite { return ScSprite(vec4<f32>(0.0,0.0,10.0,10.0),1u,0u); } fn overlay(px:ScSpritePixel)->vec4<f32> { return sc_atlas_sample(vec4<f32>(0.0,0.0,1.0,1.0),px.uv); }";
+            let mut files = vec![("plugin.json", text.as_slice()), ("cat.wgsl", source.as_slice())];
+            if let Some(bytes) = &image {
+                files.push(("cat.png", bytes.as_slice()));
+            }
+            let path = put(&root, "cat.zip", &zip(&files));
+            let result = s.execute("plugin.install", &json!({"path":path}));
+            if let Some(reason) = reason {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains(reason), "{label}: {error}");
+            } else {
+                result.unwrap();
+            }
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// A plugin with an overlay, two values, and three value entries, as a package.
+    fn value_plugin() -> Vec<u8> {
+        use serde_json::json;
+        let manifest = json!({"id":"cat","name":"Cat","version":"1.0.0","capabilities":["shaders@0.3"],
+            "shaders":[{"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1}],
+            "values":[{"id":"treats"},{"id":"bowl"}],
+            "entries":[
+                {"name":"treat","kind":"value","label":"Give a treat","value":"treats","op":"add","by":1},
+                {"name":"fill","kind":"value","label":"Fill the bowl","value":"bowl","op":"time"},
+                {"name":"reset","kind":"value","value":"treats","op":"set","by":0}]});
+        let text = serde_json::to_vec(&manifest).unwrap();
+        let source = b"fn place(i:u32)->ScSprite { return ScSprite(vec4<f32>(sc_value(0u),sc_value(1u),10.0,10.0),1u,0u); } fn overlay(px:ScSpritePixel)->vec4<f32> { return vec4<f32>(1.0); }";
+        zip(&[("plugin.json", &text[..]), ("cat.wgsl", source)])
+    }
+
+    /// A value entry runs with no window, no dialog, and no grant; its value is view state that
+    /// stays out of the design, the undo history, and the changed state, and a new session has none.
+    #[test]
+    fn shader_values_run_headlessly_and_stay_out_of_the_design() {
+        use serde_json::json;
+        let (mut s, root) = session("values");
+        let path = put(&root, "cat.zip", &value_plugin());
+        s.execute("plugin.install", &json!({"path": path})).unwrap();
+        s.execute("solid.box", &json!({"length":10,"width":10,"height":10,"corner":[0,0,0],"body_name":"Block"})).unwrap();
+        s.mark_saved();
+        let design = serde_json::to_value(&s.doc).unwrap();
+        let (undo, redo, revision) = (s.undo.len(), s.redo.len(), s.revision);
+        let values = |s: &Session| s.plugin_state.shader_values.get("cat");
+
+        // Set, add, and time, by the entries alone: no approval, no params, nothing opened.
+        assert_eq!(s.execute("cat.treat", &json!({})).unwrap()["result"], json!(1.0));
+        assert_eq!(s.execute("cat.treat", &json!({})).unwrap()["result"], json!(2.0));
+        s.plugin_state.shader_values.set_clock(7.5);
+        let filled = s.execute("cat.fill", &json!({})).unwrap();
+        assert_eq!((filled["plugin"].clone(), filled["value"].clone(), filled["result"].clone()), (json!("cat"), json!("bowl"), json!(7.5)));
+        assert_eq!(&values(&s)[..3], &[2.0, 7.5, 0.0]);
+        s.execute("cat.reset", &json!({})).unwrap();
+        s.execute("cat.treat", &json!({})).unwrap();
+        assert_eq!(&values(&s)[..2], &[1.0, 7.5]);
+        // Another plugin's shader reads 0.
+        assert_eq!(s.plugin_state.shader_values.get("dog"), [0.0; 16]);
+
+        // The runtime command: finite numbers only, clamped, declared values only, installed plugins only.
+        let set = |s: &mut Session, params: Value| s.execute("shaders.set-value", &params);
+        assert_eq!(set(&mut s, json!({"plugin":"cat","id":"treats","value":41.5})).unwrap()["value"], json!(41.5));
+        assert_eq!(set(&mut s, json!({"plugin":"cat","id":"bowl","value":1.0e9})).unwrap()["value"], json!(1.0e6));
+        assert_eq!(&values(&s)[..2], &[41.5, 1.0e6]);
+        for bad in [
+            json!({"plugin":"cat","id":"treats","value":f64::NAN}),
+            json!({"plugin":"cat","id":"treats","value":f64::INFINITY}),
+            json!({"plugin":"cat","id":"treats","value":"NaN"}),
+            json!({"plugin":"cat","id":"treats","value":null}),
+            json!({"plugin":"cat","id":"hunger","value":1}),
+            json!({"plugin":"dog","id":"treats","value":1}),
+            json!({"plugin":"Cat!","id":"treats","value":1}),
+            json!({"plugin":"cat","id":"treats","value":1,"extra":true}),
+        ] {
+            assert!(set(&mut s, bad.clone()).is_err(), "{bad}");
+        }
+        assert_eq!(&values(&s)[..2], &[41.5, 1.0e6], "a refusal changes nothing");
+        // A plugin's own code reaches only its own values.
+        s.plugin_state.ui_caller = Some("dog".into());
+        assert!(set(&mut s, json!({"plugin":"cat","id":"treats","value":2})).is_err());
+        s.plugin_state.ui_caller = Some("cat".into());
+        set(&mut s, json!({"plugin":"cat","id":"treats","value":2})).unwrap();
+        s.plugin_state.ui_caller = None;
+
+        // A copy of the session (a command worker's) changes the same values.
+        s.scratch().plugin_state.shader_values.set("cat", 0, 5.0).unwrap();
+        assert_eq!(values(&s)[0], 5.0);
+
+        // Turned off: refused. On again: runs.
+        s.disabled_plugins.insert("cat".into());
+        assert!(s.execute("cat.treat", &json!({})).is_err());
+        assert!(set(&mut s, json!({"plugin":"cat","id":"treats","value":1})).is_err());
+        s.disabled_plugins.clear();
+        s.execute("cat.treat", &json!({})).unwrap();
+
+        // They are tools like any entry: read, with no inputs, listed, and described.
+        let tools = s.execute("plugin.tools", &json!({"name":"cat.treat"})).unwrap();
+        assert_eq!((tools["tools"][0]["effect"].clone(), tools["tools"][0]["kind"].clone()), (json!("read"), json!("command")));
+        assert!(tools["tools"][0]["approval"].is_string());
+        let all = s.execute("plugin.tools", &json!({})).unwrap();
+        assert_eq!(all["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["cat.fill", "cat.reset", "cat.treat"]);
+        let list = s.execute("plugin.list", &json!({})).unwrap();
+        assert_eq!(list["plugins"][0]["commands"], json!(["cat.treat", "cat.fill", "cat.reset"]));
+        let described = s.execute("engine.describe", &json!({"command":"cat.treat"})).unwrap();
+        assert_eq!(described["effect"], json!("read"));
+
+        // Not an edit: the design, its history, and its changed state are as they were.
+        assert_eq!((s.undo.len(), s.redo.len(), s.revision), (undo, redo, revision));
+        assert!(!s.is_dirty());
+        assert_eq!(serde_json::to_value(&s.doc).unwrap(), design);
+        // A new session starts with all of them 0.
+        let mut fresh = Session::default();
+        fresh.plugin_state.plugins_dir = Some(root.join("plugins"));
+        assert_eq!(fresh.plugin_state.shader_values.get("cat"), [0.0; 16]);
+        assert_eq!(fresh.execute("cat.treat", &json!({})).unwrap()["result"], json!(1.0));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_shader_plugin_installs_without_a_runtime() {
         let (mut s, root) = session("shaders");
         let path = put(&root, "sky.zip", &sky(DUSK, &[("stars.png", b"png")]));
@@ -7877,6 +8016,11 @@ fn the_documented_shader_examples_compile() {
         ("dusk", crate::PLUGIN_DUSK_MANIFEST, include_str!("../../../../docs/plugin-examples/dusk/dusk.wgsl")),
         ("panorama", crate::PLUGIN_PANORAMA_MANIFEST, include_str!("../../../../docs/plugin-examples/panorama/panorama.wgsl")),
         (
+            "pointer-dot",
+            include_str!("../../../../docs/plugin-examples/pointer-dot/plugin.json"),
+            include_str!("../../../../docs/plugin-examples/pointer-dot/dot.wgsl"),
+        ),
+        (
             "trails",
             include_str!("../../../../docs/plugin-examples/trails/plugin.json"),
             include_str!("../../../../docs/plugin-examples/trails/trails.wgsl"),
@@ -8201,4 +8345,14 @@ fn a_plugin_screen_face_follows_edits_reports_when_gone_and_clears() {
     assert_eq!((run["plugin"].clone(), run["action"].clone()), (json!("arcade"), json!("play")), "the app carries out the checked request");
     assert!(s.execute("plugin.screen_run", &json!({"plugin":"arcade","action":"rewind"})).is_err());
     assert!(s.execute("plugin.screen_run", &json!({"plugin":"Arcade!","action":"stop"})).is_err());
+}
+
+#[test]
+fn plugin_overlay_capability_contract() {
+    for cap in ["shaders@0.2", "shaders@0.3"] {
+        let manifest = json!({"id":"dot","name":"Dot","version":"1","capabilities":[cap],
+            "shaders":[{"id":"dot","name":"Dot","kind":"overlay","source":"dot.wgsl","sprites":1}]});
+        let result = craft_plugin::parse_manifest(manifest.to_string().as_bytes(), "dot");
+        assert_eq!(result.is_ok(), cap == "shaders@0.3");
+    }
 }

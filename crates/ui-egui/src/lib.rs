@@ -42,10 +42,13 @@ pub mod browser_search;
 #[cfg(test)]
 mod browser_search_tests;
 mod brush_3d;
+pub(crate) mod builtin_plugins;
 pub mod canvas;
 mod card_resize;
 #[cfg(feature = "cat")]
 pub mod cat_helper;
+#[cfg(feature = "cat")]
+pub mod cat_overlay;
 #[cfg(feature = "cat")]
 mod cat_pointer;
 #[cfg(feature = "cat")]
@@ -172,6 +175,8 @@ mod i18n_painted_tests;
 mod i18n_ui_tests;
 pub mod icon_svg;
 pub mod icons;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod idle_turn;
 pub mod import_options;
 pub mod inference;
 pub mod input_sources;
@@ -351,12 +356,14 @@ mod plugin_events;
 mod plugin_images;
 pub mod plugin_install;
 pub(crate) mod plugin_menu;
+#[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
+pub(crate) mod plugin_overlay;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_panels;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_screen_shader;
 pub(crate) mod plugin_screens;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
 pub(crate) mod plugin_shaders;
 mod plugin_slots;
 pub(crate) mod plugin_themes;
@@ -946,6 +953,9 @@ pub struct SolveApp {
     /// the overlay cat besides the anchors ([`cat_signals`]).
     #[cfg(feature = "cat")]
     pub cat_signals: cat_signals::CatSignals,
+    /// The built-in cat overlay's switch state (`cat_overlay`).
+    #[cfg(feature = "cat")]
+    pub cat_overlay: crate::cat_overlay::State,
     /// Common panel foundation, internal opt-in; stays on the app across document tabs.
     pub(crate) panel_runtime: Option<panel_runtime::AppPanelRuntime>,
     /// Current immutable geometry while production content borrows the app.
@@ -1243,7 +1253,7 @@ pub struct SolveApp {
     /// Running live plugin screens (`screen@0.1`) and where their faces are.
     pub(crate) plugin_screens: plugin_screens::State,
     /// The view background a plugin draws (`shaders@0.1`), when one is chosen.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
     pub(crate) plugin_shaders: plugin_shaders::State,
     /// The ribbon and panel tint a plugin gives (`shaders@0.2`), when one is chosen.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1508,11 +1518,16 @@ impl SolveApp {
         #[cfg(not(target_arch = "wasm32"))]
         solidcraft_engine::slicer_files::clean_old();
         let tree = browser::TreeState::for_session(session.uid);
+        // Tests of the app register it themselves, for their own thread only.
+        #[cfg(all(feature = "cat", not(test)))]
+        crate::cat_overlay::register();
         let mut app = SolveApp {
             #[cfg(feature = "cat")]
             cat_tree: Default::default(),
             #[cfg(feature = "cat")]
             cat_signals: Default::default(),
+            #[cfg(feature = "cat")]
+            cat_overlay: Default::default(),
             panel_runtime: None,
             ui_runtime: modules::runtime(),
             module_presentation: Default::default(),
@@ -1665,7 +1680,7 @@ impl SolveApp {
             insert_design_keeps_components: false,
             plugin_menu: Default::default(),
             plugin_screens: Default::default(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
             plugin_shaders: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plugin_tint: Default::default(),
@@ -1900,7 +1915,7 @@ impl SolveApp {
         if safe_graphics::blur(self) {
             self.blur.install(rs, built.blur);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
         self.plugin_shaders.install(rs);
         #[cfg(not(target_arch = "wasm32"))]
         self.plugin_tint.install(rs);
@@ -2264,6 +2279,9 @@ impl SolveApp {
 
     /// Run a command programmatically (JSON parameters, no dialogs).
     pub fn run(&mut self, id: &str, mut params: Value) -> Result<Value, String> {
+        // A command (a render, an export, a print) never sees a view the idle turn has turned.
+        #[cfg(not(target_arch = "wasm32"))]
+        idle_turn::before_command(self);
         // The rules below name registered ids; a command spelled in another case is the same
         // command (the engine runs it), so it meets the same rules.
         let id = solidcraft_engine_app::find_command(id).map_or(id, |spec| spec.id);
@@ -5709,6 +5727,9 @@ impl SolveApp {
 
     /// Per-frame logic before layout.
     pub fn logic(&mut self, ctx: &egui::Context) {
+        // Before anything reads this frame's input: the first touch puts an idle-turned view back.
+        #[cfg(not(target_arch = "wasm32"))]
+        idle_turn::begin_frame(self, ctx);
         let fresh_input = take_fresh_pass_input(ctx);
         self.control_click.enabled = ctx.os() == egui::os::OperatingSystem::Mac;
         pattern_skip::update(self, ctx);
@@ -6818,6 +6839,9 @@ impl SolveApp {
 
     /// Run a control request here, now, and reply (or queue the screenshot it asks for).
     pub(crate) fn run_control(&mut self, ctx: &egui::Context, req: ControlRequest) {
+        // A picture, an export, or a command from outside never sees an idle-turned view.
+        #[cfg(not(target_arch = "wasm32"))]
+        idle_turn::before_command(self);
         let was = frame_watch::request_begins(self, &req);
         self.run_control_now(ctx, req);
         frame_watch::request_ends(self, was);

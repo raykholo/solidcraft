@@ -3219,7 +3219,11 @@ fn draw_page(app: &mut SolveApp, ui: &mut egui::Ui, index: usize, t: &Tokens) {
             ui_kit::settings_page(ui, show);
         }
         PAGE_ASSISTANT => crate::agent_chat::settings::page(app, ui),
-        PAGE_PLUGINS => crate::plugins::page(app, ui),
+        PAGE_PLUGINS => {
+            #[cfg(feature = "cat")]
+            crate::cat_overlay::settings(app, ui);
+            crate::plugins::page(app, ui);
+        }
         PAGE_GENERAL => general::show(app, ui),
         PAGE_APPEARANCE => interface::appearance(app, ui),
         PAGE_LAYOUT => interface::layout(app, ui),

@@ -1,7 +1,6 @@
 //! SolidCat: what the host tells the overlay cat, as 16 numbers.
 //!
-//! The overlay cat (a separate runtime, not in this build yet) reads one `[f32; 16]` a frame.
-//! This file only makes the numbers; nothing here sends them.
+//! The built-in overlay reads these values each frame through `cat_overlay`.
 //!
 //! | slot | meaning |
 //! |---|---|
@@ -12,7 +11,7 @@
 //! | 12 | `orbit_spin`: -1 the view turning left to +1 turning right, 0 still, from the camera's yaw rate, smoothed |
 //! | 13 | `local_hour`: 0 to 23.99, the local time of day |
 //! | 14 | the cat's behaviours that are on, as a bit mask ([`mask`]) |
-//! | 15 | 0, kept free |
+//! | 15 | signed action sequence, supplied by `cat_overlay`: positive pet, negative treat |
 //!
 //! Turning right is the camera's yaw growing (the model seems to turn clockwise seen from above);
 //! one quarter turn a second is full speed.
