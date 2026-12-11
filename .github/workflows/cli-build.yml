@@ -11,7 +11,7 @@ jobs:
         include:
           - which: branch
             repo: raykholo/solidcraft
-            ref: eb6e3a1004775a2a44d227ed1201e3f483a65c34
+            ref: 606134be62deccaba0136c7b4b333926c48ac37c
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -23,7 +23,7 @@ jobs:
       - run: ./target/release/solidcraft-cli --version && echo "${{ matrix.ref }}" > target/release/SOURCE_COMMIT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: solidcraft-28946-${{ matrix.which }}-linux
+          name: solidcraft-28946d1-${{ matrix.which }}-linux
           path: |
             target/release/solidcraft-cli
             target/release/SOURCE_COMMIT
