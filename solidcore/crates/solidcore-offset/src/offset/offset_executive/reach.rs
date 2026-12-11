@@ -2742,6 +2742,11 @@ fn interval_maximum(
                 let tm =
                     halves(t0, t1, depth).filter(|_| seen + undecided.len() + 2 <= MAX_INTERVALS);
                 let Some(tm) = tm else {
+                    eprintln!("DIAG28931 interval exhausted t0={t0:?} t1={t1:?} depth={depth} seen={seen} pending={} tolerance={tolerance:?}", undecided.len());
+                    eprintln!(
+                        "DIAG28931 section={:?}",
+                        point_and_tangent(cn, Ivl::from(0.5 * (t0 + t1)))?
+                    );
                     return Ok(None);
                 };
                 undecided.push((t0, tm, depth + 1));
@@ -3345,7 +3350,7 @@ pub fn local_extension_reach_across(
                     tangent_sine,
                     tolerance,
                 };
-                corner(
+                let corner_result = corner(
                     k,
                     b,
                     &at,
@@ -3354,7 +3359,11 @@ pub fn local_extension_reach_across(
                     &uncertified,
                     &mut found,
                     &mut horizons,
-                )?;
+                );
+                if let Err(ref error) = corner_result {
+                    eprintln!("DIAG28931 corner vertex={vertex:?} own={own_face:?} moved={own_moved} error={error}");
+                }
+                corner_result?;
             }
             let (radial, seam) = match eu::radial(b, edgeuse)? {
                 Some(r) if r != edgeuse && eu::face(b, r)? != own_face => (Some(r), false),
@@ -3651,6 +3660,7 @@ pub fn local_extension_reach_across(
                                     // (solidcraft#18252) a moved quadric that passes the
                                     // kept one beside it near an end of their edge: said so
                                     Err(err) if reach_uncertified(&err) => {
+                                        eprintln!("DIAG28931 pair edge={e:?} own={own_face:?} other={other_face:?} moved=({own_moved},{other_moved}) a={a:?} c={c:?}");
                                         let (start, end) = edge::start_end_vertices(b, e)?;
                                         let sides = [(own_face, a), (other_face, c)];
                                         let named =

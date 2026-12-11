@@ -615,6 +615,51 @@ fn a_modelled_thread_turns_its_shaft_to_the_threads_size() {
     }
 }
 
+/// Intersecting M4 taps must retain both grooves, including the perpendicular command
+/// reproduction supplied with #28931. The parallel case leaves a window in both walls.
+#[test]
+fn intersecting_modelled_m4_holes_keep_both_threads_perpendicular() {
+    intersecting_modelled_m4_holes(false);
+}
+
+#[test]
+fn intersecting_modelled_m4_holes_keep_both_threads_parallel() {
+    intersecting_modelled_m4_holes(true);
+}
+
+fn intersecting_modelled_m4_holes(parallel: bool) {
+    eprintln!("DIAG28931 command reproduction started parallel={parallel}");
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":40,"width":20,"height":20,"name":"Block"}));
+    run(
+        &mut s,
+        "solid.hole",
+        json!({"position":[20,10,20],"direction":[0,0,-1],"thread":"M4","depth":"11.5","thread_depth":"8","modeled":true,"type":"drilled","name":"HoleA"}),
+    );
+    let second = if parallel {
+        json!({"position":[23,10,20],"direction":[0,0,-1],"thread":"M4","depth":"11.5","thread_depth":"8","modeled":true,"type":"drilled","name":"HoleB"})
+    } else {
+        json!({"position":[40,10,11.5],"direction":[-1,0,0],"thread":"M4","depth":"25","thread_depth":"22","modeled":true,"type":"drilled","name":"HoleB"})
+    };
+    run(&mut s, "solid.hole", second);
+    let state = s.model.state();
+    assert_eq!(state.bodies.len(), 1);
+    let body = &state.bodies[0].body;
+    assert_eq!(body.shell_count(), 1);
+    assert!(body.validity().is_empty(), "parallel={parallel}: {:?}", body.validity());
+    assert!(body.record().faces.iter().filter(|f| matches!(f.surface, Surface::Sweep { .. })).count() >= 4);
+    // Each tap lies inside its major-radius cylinder plus its drill-point cone.
+    // The removed union contains at least the longer minor-radius cylinder.
+    // Inclusion/exclusion: max(Va,Vb) <= V(union) <= Va+Vb.
+    let lengths = if parallel { [11.5, 11.5] } else { [11.5, 25.0] };
+    let minor_r = (4.0 - 1.082532 * 0.7) / 2.0;
+    let tip = PI * 1.65_f64.powi(3) / (3.0 * 59_f64.to_radians().det_tan());
+    let lower = 16000.0 - PI * 4.0 * (lengths[0] + lengths[1]) - 2.0 * tip;
+    let upper = 16000.0 - PI * minor_r * minor_r * lengths[1];
+    let measured = exact_volume(&s, &state.bodies[0].name);
+    assert!(measured > lower && measured < upper, "parallel={parallel}: {measured}, bounds ({lower}, {upper})");
+}
+
 /// A modelled tapped hole sets its wall to the thread's minor diameter before the groove is cut:
 /// an M6 hole, drilled with the thread service's 5 mm drill, in class 6H has its crests at the
 /// middle of the class's minor diameter limits (ISO 965-1: D1 4.917 mm and TD1 236 µm, about
