@@ -19,12 +19,12 @@ fn yarn_state(col: u32) -> vec4<f32> {
     a.w = max(0.0,a.w-dt);
     if (dt > 0.0005) {
         // Same exponential pointer velocity filter as ride_step, before release.
-        p.zw = mix(p.zw,clamp((pt-p.xy)/dt,vec2<f32>(-1800.0),vec2<f32>(1800.0)),1.0-exp(-dt/R_V_TAU));
+        let pv = mix(p.zw,clamp((pt-p.xy)/dt,vec2<f32>(-1800.0),vec2<f32>(1800.0)),1.0-exp(-dt/R_V_TAU)); p = vec4<f32>(p.xy, pv);
     }
-    p.xy = pt;
+    p = vec4<f32>(pt, p.zw);
     if (yarn_out && held && old.y < 0.5 && distance(pt,b.xy) <= radius+5.0) { a.x = 1.0; }
     if (!held || !yarn_out) {
-        if (a.x > 0.5) { b.zw = p.zw; }
+        if (a.x > 0.5) { b = vec4<f32>(b.xy, p.zw); }
         a.x = 0.0;
     }
     if (sc.reduced_motion > 0.5) { b = vec4<f32>(b.x,floor_y()-radius,0.0,0.0); a.x = 0.0; }
@@ -34,7 +34,7 @@ fn yarn_state(col: u32) -> vec4<f32> {
         let h = dt/f32(steps);
         for (var i = 0u; i < steps; i++) {
             let before = b.xy;
-            b.w += 900.0*h; b.xy += b.zw*h;
+            b.w += 900.0*h; b = vec4<f32>(b.xy + b.zw*h, b.zw);
             if (b.x < radius || b.x > v.x-radius) { b.x = clamp(b.x,radius,max(radius,v.x-radius)); b.z = -b.z*0.58; }
             b.y = max(radius,b.y);
             var ground = floor_y()-radius;

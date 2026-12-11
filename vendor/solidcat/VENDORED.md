@@ -1,6 +1,6 @@
 # Vendored: cat chases mouse
 
-Source: the cat plugin raykholo/sc-cat, branch cat-next at 5ac7b8c (coat, agent cat, yarn ball; minified shaders) (`src/` and `art/`; `build.sh` output is identical to `dist/pkg/`).
+Source: the cat plugin raykholo/sc-cat, branch cat-next at ebd5ec7 (coat, agent cat, yarn ball; minified shaders) (`src/` and `art/`; `build.sh` output is identical to `dist/pkg/`).
 
 The app compiles the package in `dist/pkg/` into every `cat` build (see
 `crates/ui-egui/src/cat_overlay.rs`), so the web build needs no Python. `dist/pkg/` is generated
