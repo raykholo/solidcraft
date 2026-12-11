@@ -538,3 +538,75 @@ fn the_drafted_isogrid_pairs_its_tapered_ribs_with_their_thickness_field() {
     let slivers = 4.0 * 22.0 * (1.5 + k);
     assert!((area - (14400.0 - slivers)).abs() < 1e-3, "{area} against {}", 14400.0 - slivers);
 }
+
+/// Diagnostic replay for the freeform wall reported in issue 24360.
+#[test]
+fn freeform_loft_wall_midsurface() {
+    use solidcraft_kernel::api::record::brep::{Loop, Surface};
+    use solidcraft_kernel::query::{FaceSurface, Query};
+
+    let mut s = crate::session();
+    let commands: Value = serde_json::from_str(r#"[{"command":"sketch.create","params":{"plane":{"origin":[0,0,0],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"A"}},{"command":"sketch.spline.control_point","params":{"points":[[0,0],[10,15],[20,-15],[30,0]]}},{"command":"sketch.finish","params":{}},{"command":"sketch.create","params":{"plane":{"origin":[0,0,20],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"B"}},{"command":"sketch.spline.control_point","params":{"points":[[0,6],[10,-9],[20,12],[30,3]]}},{"command":"sketch.finish","params":{}},{"command":"surface.loft","params":{"sections":[{"sketch":"A","curves":["s1"]},{"sketch":"B","curves":["s1"]}],"body_name":"L"}},{"command":"surface.thicken","params":{"bodies":["L"],"thickness":2,"operation":"new"}},{"command":"surface.midsurface","params":{"body":"Body1","body_name":"Mid"}}]"#).unwrap();
+    for (step_number, step) in commands.as_array().unwrap().iter().enumerate() {
+        let command = step["command"].as_str().unwrap();
+        if command == "surface.midsurface" {
+            let state = s.model.state();
+            let body = &state.body("Body1").unwrap().body;
+            let q = Query::of(body);
+            let tolerance = (body.size() * 1e-6).max(1e-6);
+            eprintln!("DIAG24360 faces={} tolerance={tolerance}", body.face_count());
+            for (f, face) in q.record().faces.iter().enumerate() {
+                let kind = match &face.surface {
+                    Surface::Spline { .. } => "spline",
+                    Surface::RationalSpline { .. } => "rational_spline",
+                    Surface::Blend { .. } => "blend_definition",
+                    _ => "other",
+                };
+                eprintln!("DIAG24360 face={f} kind={kind} parameters={:?} domain={:?}", std::mem::discriminant(face.parameters()), face.domain);
+                if let Surface::Blend { definition } = &face.surface {
+                    eprintln!("DIAG24360 face={f} blend_definition={:?}", std::mem::discriminant(definition.as_ref()));
+                }
+                let surface = match FaceSurface::of(q.record(), f) {
+                    Ok(surface) => surface,
+                    Err(error) => {
+                        eprintln!("DIAG24360 face={f} exact_surface_refused={error:?}");
+                        continue;
+                    }
+                };
+                let [[u0, u1], [v0, v1]] = surface.domain();
+                let guess = [(u0 + u1) * 0.5, (v0 + v1) * 0.5];
+                for (g, source) in q.record().faces.iter().enumerate() {
+                    if f == g {
+                        continue;
+                    }
+                    let Some(edge) = source.loops.iter().find_map(|boundary| match boundary {
+                        Loop::Edges { edges } => edges.first().map(|edge| edge.edge as usize),
+                        Loop::Vertex { .. } => None,
+                    }) else {
+                        continue;
+                    };
+                    let Some([t0, t1]) = q.edge_interval(edge) else { continue };
+                    let Some((p, _)) = q.edge_at(edge, (t0 + t1) * 0.5) else { continue };
+                    let source_normal = q.face_uv(g, p, tolerance).and_then(|uv| q.face_normal(g, uv));
+                    match surface.closest_point([p.x, p.y, p.z], guess) {
+                        Ok(hit) => eprintln!(
+                            "DIAG24360 target={f} source={g} distance={} uv={:?} target_normal={:?} source_normal={source_normal:?} contained={}",
+                            hit.distance,
+                            hit.uv,
+                            q.face_normal(f, hit.uv),
+                            q.face_contains(f, cad_values::Vec3::from(hit.point), tolerance)
+                        ),
+                        Err(error) => eprintln!("DIAG24360 target={f} source={g} closest_refused={error:?}"),
+                    }
+                }
+            }
+        }
+        let result = s.execute(command, &step["params"]);
+        eprintln!("DIAG24360 step={} command={command} success={}", step_number + 1, result.is_ok());
+        result.unwrap_or_else(|error| panic!("{command}: {error}"));
+    }
+    let state = s.model.state();
+    let sheet = &state.body("Mid").unwrap().body;
+    assert!(sheet.is_surface());
+    assert_eq!(sheet.face_count(), 1);
+}
