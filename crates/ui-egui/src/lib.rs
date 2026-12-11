@@ -6536,6 +6536,8 @@ impl SolveApp {
         view_tiles::placement_overlay(self, ui.ctx());
         self.resolve_fit(ui.ctx());
         panel_runtime::finish_app_host(self, ui);
+        #[cfg(feature = "solidcat")]
+        cat_helper::show(self, ui.ctx());
         #[cfg(feature = "cat")]
         cat_pointer::paint(ui.ctx(), self.preferences.cat_paw_pointer);
         if view_tiles::focus_pressed(self) {

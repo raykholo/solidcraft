@@ -1381,11 +1381,19 @@ fn services(cc: &eframe::CreationContext<'_>, native_window: Option<&winit::wind
         browser_files: None,
         agent_http: Some(std::sync::Arc::new(agent_http)),
         agent_http_stream: Some(std::sync::Arc::new(agent_http_stream)),
-        secrets: Some(std::sync::Arc::new(Keychain("SolidCraft agent chat"))),
+        secrets: Some(std::sync::Arc::new(Keychain(if solidcraft_ui_egui::edition::SOLIDCAT {
+            "SolidCat agent chat"
+        } else {
+            "SolidCraft agent chat"
+        }))),
         tickets_http: Some(std::sync::Arc::new(tickets_http)),
         #[cfg(feature = "usage-stats")]
         usage_http: Some(std::sync::Arc::new(usage_http)),
-        ticket_secrets: Some(std::sync::Arc::new(Keychain("SolidCraft tickets"))),
+        ticket_secrets: Some(std::sync::Arc::new(Keychain(if solidcraft_ui_egui::edition::SOLIDCAT {
+            "SolidCat tickets"
+        } else {
+            "SolidCraft tickets"
+        }))),
         show_in_folder: Some(Box::new(|path| {
             let folder = std::path::Path::new(path).parent().unwrap_or_else(|| std::path::Path::new("."));
             let mut command = std::process::Command::new(if cfg!(target_os = "windows") {
