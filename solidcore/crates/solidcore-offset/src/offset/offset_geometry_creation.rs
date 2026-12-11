@@ -4047,11 +4047,16 @@ impl OffsetGeometryCreation {
         // offset that shrinks the surface onto its spine or past it is no surface, as the
         // surface says, asked before the offset is made (an exact offset that refuses to pass
         // its centre, a ball patch's, is never asked for); any other miss has failed.
-        if brep.surface(sur)?.offset_collapses(
-            k,
-            sign * self.offset_distance,
-            self.this_approx_tol_3d / 10.0,
-        )? {
+        // Collapse is a topological decision at the kernel's linear resolution,
+        // not at the tighter tolerance used to approximate an offset surface. In
+        // particular r - wall within that resolution is a sharp edge, just as a
+        // negative radius is: keeping the tiny round sends coincident rails to
+        // the crossing-loop pass, which correctly refuses them as WallsTouch.
+        let collapse_tol = (self.this_approx_tol_3d / 10.0).max(k.tolerances.zone_tol_3d);
+        if brep
+            .surface(sur)?
+            .offset_collapses(k, sign * self.offset_distance, collapse_tol)?
+        {
             return Ok((None, self_intersections));
         }
 

@@ -1,0 +1,1 @@
+offset: inward rounds collapsed within kernel linear tolerance leave a sharp inner edge (#9329)

@@ -8267,6 +8267,43 @@ mod tests {
         assert_eq!(bp1::faces(&b, None).unwrap().len(), 12);
     }
 
+    /// r1/t1: the round's zero-radius inset is absent, including a residual
+    /// smaller than the kernel's linear resolution. A resolved radius survives.
+    #[test]
+    fn r1_t1_round_collapses_at_linear_resolution() {
+        let mut k = Kernel::default();
+        let tol = k.tolerances.zone_tol_3d;
+        for (radius, collapsed) in [
+            (1.0, true),
+            (1.0 + tol / 2.0, true),
+            (1.0 - tol / 2.0, true),
+            (1.0 + 2.0 * tol, false),
+        ] {
+            let b =
+                crate::primitive::api_primitives::create_cylinder(&mut k, Vec3::ZERO, radius, 4.0)
+                    .unwrap();
+            let wall = b
+                .face_list()
+                .iter()
+                .copied()
+                .find(|&f| {
+                    !b.face(f)
+                        .unwrap()
+                        .surface
+                        .as_ref()
+                        .unwrap()
+                        .is_kind_of(Plane::TYPE)
+                        .unwrap()
+                })
+                .unwrap();
+            assert_eq!(
+                inset_face_collapses(&k, &b, wall, 1.0).unwrap(),
+                collapsed,
+                "radius {radius}"
+            );
+        }
+    }
+
     /// WR-346: an r 1, h 4 cylinder's extended inset by 1 or 1.5 collapses its side wall
     /// (offset radius `1 - d` is 0 or negative), and with nothing beside it to mate across
     /// the offset is refused as [`OffsetFailure::Collapses`], naming the wall, the distance

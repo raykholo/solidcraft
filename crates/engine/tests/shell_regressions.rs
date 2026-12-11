@@ -97,6 +97,49 @@ fn a_shell_thicker_than_half_a_rib_in_the_middle_of_a_face_keeps_the_rib_solid()
     }
 }
 
+/// A 40 × 30 × 10 box with its top edge along x at y = 0 rounded by `r`.
+fn box_with_a_rounded_edge(r: f64) -> Session {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": 40.0, "width": 30.0, "height": 10.0}));
+    run(&mut s, "solid.fillet", json!({"edges": [[20.0, 0.0, 10.0]], "radius": r}));
+    s
+}
+
+/// #9329: the r1 vertical round collapses under a 1 mm inset. Its two
+/// neighbouring walls meet at a sharp inner edge; the top stays open.
+#[test]
+fn a_shell_as_thick_as_a_round_builds_a_sharp_inner_edge() {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": 40.0, "width": 30.0, "height": 10.0}));
+    run(&mut s, "solid.fillet", json!({"edges": [[0.0, 0.0, 5.0]], "radius": 1.0}));
+    run(&mut s, "solid.shell", json!({"faces": [[20.0, 15.0, 10.0]], "thickness": 1.0}));
+    sound(&s);
+    // One vertical quarter round removes (square - quarter disk) * h:
+    // V_outer = L*W*h - (1 - pi/4)*r²*h.
+    // At r=t=1 the cavity has sharp corners, four inset walls and one floor:
+    // V_inner = (L-2t)*(W-2t)*(h-t); V_shell = V_outer - V_inner.
+    let want = 40.0 * 30.0 * 10.0 - (1.0 - core::f64::consts::FRAC_PI_4) * 10.0 - 38.0 * 28.0 * 9.0;
+    let got = volume(&s);
+    assert!((got - want).abs() < 1e-6 * want, "shell volume {got}, want {want}");
+}
+
+/// A wall thinner than the round's radius builds, and a round of a larger radius holds a 1 mm wall:
+/// the cavity is the box inside the walls with its rounded edge's radius `r - t`, so the volume
+/// is exact. Rounding an edge of length `l` by `r` takes `(1 - pi/4) r² l` off a solid.
+#[test]
+fn a_shell_inside_a_round_keeps_the_round_concentric() {
+    for (r, t) in [(1.0, 0.5), (2.0, 1.0)] {
+        let mut s = box_with_a_rounded_edge(r);
+        run(&mut s, "solid.shell", json!({"faces": [[20.0, 15.0, 0.0]], "thickness": t}));
+        sound(&s);
+        let k = 1.0 - core::f64::consts::FRAC_PI_4;
+        let solid = 40.0 * 30.0 * 10.0 - k * r * r * 40.0;
+        let cavity = (40.0 - 2.0 * t) * (30.0 - 2.0 * t) * (10.0 - t) - k * (r - t) * (r - t) * (40.0 - 2.0 * t);
+        let (got, want) = (volume(&s), solid - cavity);
+        assert!((got - want).abs() < 1e-6 * want, "round {r}, wall {t}: shell volume {got}, want {want}");
+    }
+}
+
 fn volume(s: &Session) -> f64 {
     s.model.state().bodies.iter().map(|b| solidcraft_kernel::measure(&b.body).map(|m| m.volume).unwrap_or(f64::NAN)).sum()
 }
