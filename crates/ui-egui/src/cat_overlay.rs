@@ -27,6 +27,7 @@ const FILES: &[(&str, &[u8])] = &[
     ("pointer-cat.wgsl", include_bytes!("../../../vendor/solidcat/dist/pkg/pointer-cat.wgsl")),
     ("cat-still.wgsl", include_bytes!("../../../vendor/solidcat/dist/pkg/cat-still.wgsl")),
     ("cat-atlas.png", include_bytes!("../../../vendor/solidcat/dist/pkg/cat-atlas.png")),
+    ("cat-mask.png", include_bytes!("../../../vendor/solidcat/dist/pkg/cat-mask.png")),
     ("day.json", include_bytes!("../../../vendor/solidcat/dist/pkg/day.json")),
     ("night.json", include_bytes!("../../../vendor/solidcat/dist/pkg/night.json")),
 ];
