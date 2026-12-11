@@ -1057,7 +1057,8 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
     })
     .collect();
     let recent = app.home.recent.iter().enumerate().map(|(index, path)| recent_entry(app, index, path)).collect();
-    let samples = solidcraft_engine::sample::samples()
+    #[cfg_attr(not(feature = "solidcat"), allow(unused_mut))]
+    let mut samples: Vec<_> = solidcraft_engine::sample::samples()
         .iter()
         .enumerate()
         .map(|(index, sample)| start_page::Sample {
