@@ -1255,6 +1255,8 @@ pub struct SolveApp {
     /// The view background a plugin draws (`shaders@0.1`), when one is chosen.
     #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
     pub(crate) plugin_shaders: plugin_shaders::State,
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+    unsaved_clock: std::cell::RefCell<plugin_shaders::UnsavedClock>,
     /// The ribbon and panel tint a plugin gives (`shaders@0.2`), when one is chosen.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plugin_tint: plugin_tint::State,
@@ -1682,6 +1684,8 @@ impl SolveApp {
             plugin_screens: Default::default(),
             #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
             plugin_shaders: Default::default(),
+            #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+            unsaved_clock: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plugin_tint: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2279,6 +2283,8 @@ impl SolveApp {
 
     /// Run a command programmatically (JSON parameters, no dialogs).
     pub fn run(&mut self, id: &str, mut params: Value) -> Result<Value, String> {
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+        plugin_shaders::unsaved_values(self);
         // A command (a render, an export, a print) never sees a view the idle turn has turned.
         #[cfg(not(target_arch = "wasm32"))]
         idle_turn::before_command(self);
@@ -2948,6 +2954,8 @@ impl SolveApp {
             let before = self.settled_cam();
             self.open_sketch_camera(before, false);
         }
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+        plugin_shaders::unsaved_values(self);
         self.finish_command(id, &r);
         plugin_events::command_completed(self, id, r.is_ok());
         if matches!(id, "select.mode" | "select.filter") {
@@ -5748,6 +5756,8 @@ impl SolveApp {
         panel_runtime::tick_app(self, ctx);
         // A plugin screen with the keys takes them before any shortcut sees them.
         plugin_screens::tick(self, ctx, fresh_input);
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+        plugin_shaders::unsaved_values(self);
         if fresh_input {
             render_ui::focus_shortcut(self, ctx);
             sketch_modify_ui::tab_between_picks(self, ctx);

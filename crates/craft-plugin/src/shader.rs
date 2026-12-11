@@ -784,7 +784,7 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool, path: PlacePath) ->
     if frame {
         let pointer = if matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) { "pointer" } else { "sc_pointer_unused" };
         prelude = prelude
-            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,\n    activity: u32,\n    edge_count: u32,\n    sc_padding: vec2<u32>,\n    sc_edges: array<vec4<f32>, 16>,\n    sc_edge_kinds: array<vec4<u32>, 4>,\n    sc_values: array<vec4<f32>, 4>,"));
+            .replace("settings: vec4<f32>,", &format!("settings: vec4<f32>,\n    {pointer}: vec2<f32>,\n    clicks: u32,\n    reduced_motion: f32,\n    activity: u32,\n    edge_count: u32,\n    unsaved: u32,\n    unsaved_minutes: f32,\n    sc_edges: array<vec4<f32>, 16>,\n    sc_edge_kinds: array<vec4<u32>, 4>,\n    sc_values: array<vec4<f32>, 4>,"));
     }
     if frame && !matches!(shader.kind, ShaderKind::Background | ShaderKind::Overlay) {
         prelude = prelude.replace("    activity:", "    sc_activity_unused:");
@@ -792,6 +792,8 @@ fn compile_inner(shader: &Shader, source: &str, frame: bool, path: PlacePath) ->
     if frame && shader.kind != ShaderKind::Overlay {
         // Only an overlay is told where the host's panels, bars, and menus are.
         prelude = prelude
+            .replace("    unsaved:", "    sc_unsaved_unused:")
+            .replace("    unsaved_minutes:", "    sc_unsaved_minutes_unused:")
             .replace("    edge_count:", "    sc_edge_count_unused:")
             .replace("    sc_edges:", "    sc_edges_unused:")
             .replace("    sc_edge_kinds:", "    sc_edge_kinds_unused:")
@@ -1020,7 +1022,7 @@ fn spend(expressions: &mut naga::Arena<naga::Expression>, counter: naga::Handle<
 mod tests;
 
 /// Appended frame data follows the legacy 160 bytes: pointer (two floats), clicks (u32),
-/// reduced_motion (f32), activity and edge count (u32), then eight padding bytes, sixteen edge
+/// reduced_motion (f32), activity and edge count (u32), then unsaved (u32) at byte 184 and unsaved minutes (f32) at byte 188, sixteen edge
 /// rectangles in points aligned at byte 192 and sixteen edge kinds (u32, four to a 16-byte row)
 /// at byte 448, then the plugin's sixteen values (f32, four 16-byte rows) at byte 512. Use (-1,-1)
 /// outside/unfocused. Never upload view inputs for other kinds.
@@ -1147,6 +1149,10 @@ pub struct FrameValues {
     pub clicks: u32,
     pub reduced_motion: bool,
     pub activity: u32,
+    /// Whether the open design has unsaved changes; overlays only.
+    pub unsaved: u32,
+    /// Minutes since the first unsaved change; zero when saved.
+    pub unsaved_minutes: f32,
     /// The host UI outlines, topmost first, in points from the view's top left.
     pub edges: [[f32; 4]; MAX_EDGES],
     /// What each outline is: 0 docked panel, 1 floating bar, 2 open menu, 3 the view gizmo.
@@ -1178,7 +1184,10 @@ impl FrameValues {
         out.extend_from_slice(&(if view { self.activity & 15 } else { 0 }).to_le_bytes());
         let listed = if kind == ShaderKind::Overlay { self.edge_count.min(MAX_EDGES as u32) as usize } else { 0 };
         out.extend_from_slice(&(listed as u32).to_le_bytes());
-        out.extend_from_slice(&[0; 8]);
+        let unsaved = kind == ShaderKind::Overlay && self.unsaved != 0;
+        out.extend_from_slice(&u32::from(unsaved).to_le_bytes());
+        let minutes = if unsaved && self.unsaved_minutes.is_finite() { self.unsaved_minutes.max(0.0) } else { 0.0 };
+        out.extend_from_slice(&minutes.to_le_bytes());
         for (index, rect) in self.edges.into_iter().enumerate() {
             let rect = if index < listed && rect.iter().all(|v| v.is_finite()) { rect } else { [0.0; 4] };
             for value in rect {
