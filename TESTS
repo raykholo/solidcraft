@@ -1,0 +1,5 @@
+solidcraft-engine opposite_curvature_tangent_rounds_draft_as_one_chain
+solidcraft-engine fillet_connected_rounds_tests
+solidcraft-engine draft
+solidcore-offset offset::
+solidcore-ops draft
