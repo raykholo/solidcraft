@@ -2165,12 +2165,10 @@ fn an_offset_tapped_thread_starts_below_the_holes_mouth() {
     let st = s.model.state();
     let body = &st.body("Block").unwrap().body;
     let ring = |z: f64| (0..36).map(|i| (i as f64 * 10.0).to_radians()).map(move |a| Vec3::new(4.4 * a.det_cos(), 4.4 * a.det_sin(), z));
-    assert!(
-        (0..=10)
-            .map(|i| 19.9 - (2.9 - w - 0.1) * i as f64 / 10.0)
-            .flat_map(ring)
-            .all(|q| body.classify_point(q).unwrap() == solidcraft_kernel::PointClass::Inside)
-    );
+    assert!((0..=10)
+        .map(|i| 19.9 - (2.9 - w - 0.1) * i as f64 / 10.0)
+        .flat_map(ring)
+        .all(|q| body.classify_point(q).unwrap() == solidcraft_kernel::PointClass::Inside));
 }
 
 /// Each face of one Thread takes the offset from its own start end; a face shorter than the offset
@@ -5874,4 +5872,28 @@ fn saved_iso_metric_design_with_filter_designation_rebuilds() {
         assert_eq!(st.threads[0].designation, "M52x0.75");
         assert_eq!(st.threads[0].series, ThreadItem::CameraFilter);
     }
+}
+
+/// Refs #7462: the report's comment reproduces the second modelled M6 thread losing
+/// its cylindrical face after threading the first hole in a diameter-40, height-20 disc.
+#[test]
+fn a_second_modeled_m6_hole_keeps_its_cylindrical_face() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 20, "height": 20}));
+    for x in [-10, 10] {
+        run(&mut s, "solid.cylinder", json!({"radius": 2.5, "height": 20, "base": [x, 0, 0], "operation": "cut"}));
+    }
+    let before = exact_volume(&s, "Body1");
+    assert!((before - PI * (400.0 - 2.0 * 2.5 * 2.5) * 20.0).abs() < 1e-5);
+    run(&mut s, "solid.thread", json!({"face": [-7.5, 0, 19], "designation": "M6x1", "modeled": true}));
+    let first = exact_volume(&s, "Body1");
+    run(&mut s, "solid.thread", json!({"face": [12.5, 0, 19], "designation": "M6x1", "modeled": true}));
+    let second = exact_volume(&s, "Body1");
+    assert!(s.model.results.iter().all(|r| r.error.is_none()));
+    assert_eq!(s.model.state().bodies.len(), 1);
+    // Identical separated bores lose identical amounts. Each threaded bore remains
+    // between the original radius 2.5 and M6's major radius 3, throughout 20 mm.
+    assert!(first < before && second < first);
+    assert!(((before - first) - (first - second)).abs() < 1e-4);
+    assert!(second > PI * (400.0 - 2.0 * 3.0 * 3.0) * 20.0);
 }
