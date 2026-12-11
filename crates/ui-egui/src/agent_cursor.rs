@@ -169,6 +169,11 @@ pub(crate) enum ExtractedChatJob {
 #[derive(Default)]
 pub struct AgentCursor {
     pub pos: Option<Pos2>,
+    last_action: Option<f64>,
+    last_click: Option<f64>,
+    human_action: Option<f64>,
+    pub(crate) human_pos: Option<Pos2>,
+
     /// The pick on the model the pointer rests on: it follows the pick when the view turns.
     anchor: Option<Vec3>,
     job: Option<Job>,
@@ -182,6 +187,38 @@ impl AgentCursor {
     /// A request is being acted out (later requests wait behind it).
     pub fn busy(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// Shown and acting, or moved/clicked in the last two seconds.
+    #[cfg(any(feature = "cat", test))]
+    pub(crate) fn active(&self, shown: bool, now: f64) -> bool {
+        shown && self.pos.is_some() && (self.busy() || self.last_action.is_some_and(|t| now - t <= 2.0))
+    }
+
+    #[cfg(any(feature = "cat", test))]
+    pub(crate) fn clicking(&self, now: f64) -> bool {
+        self.job.as_ref().is_some_and(|j| j.clicked) || self.last_click.is_some_and(|t| now - t <= 0.25)
+    }
+
+    /// Read physical input before control-channel events are injected.
+    pub(crate) fn human_input(&mut self, events: &[egui::Event], now: f64) {
+        for event in events {
+            match event {
+                egui::Event::PointerMoved(p) | egui::Event::PointerButton { pos: p, .. } => {
+                    self.human_pos = Some(*p);
+                    self.human_action = Some(now);
+                }
+                egui::Event::MouseWheel { .. } => self.human_action = Some(now),
+                egui::Event::PointerGone => self.human_pos = None,
+                _ => {}
+            }
+        }
+    }
+
+    #[cfg(any(feature = "cat", test))]
+    pub(crate) fn overlay_pointer(&self, shown: bool, mode: &str, now: f64) -> Option<Pos2> {
+        let idle = self.human_action.is_none_or(|t| now - t >= 3.0);
+        if self.active(shown, now) && (mode == "cat" || (mode == "chase" && idle)) { self.pos } else { None }
     }
 
     /// Since when the pointer has waited at its last stop for its command to compute (ms), and
@@ -202,9 +239,11 @@ impl AgentCursor {
         if self.job.is_some() {
             return;
         }
+        self.last_action = Some(now);
         self.pos = Some(at);
         self.anchor = None;
         if press {
+            self.last_click = Some(now);
             self.ripples.push((at, now));
         }
     }
@@ -438,6 +477,8 @@ pub fn intercept(app: &mut SolveApp, req: &crate::control::ControlRequest) -> bo
     if s.speed == Speed::Instant {
         // No animation: the command runs now; the pointer jumps to where it acted.
         if let Some((last, _, world)) = stops.back() {
+            app.agent.last_action = Some(app.now);
+            app.agent.last_click = Some(app.now);
             app.agent.pos = Some(*last);
             app.agent.anchor = *world;
             app.agent.ripples.push((*last, app.now));
@@ -526,6 +567,7 @@ pub fn step(app: &mut SolveApp, ctx: &egui::Context) {
         ctx.request_repaint();
         return;
     }
+    app.agent.last_action = Some(now);
     let (glide, click) = (job.glide, job.click);
     ctx.request_repaint();
     let Some(&(to, _, world)) = job.stops.front() else {
@@ -637,6 +679,20 @@ fn finish(app: &mut SolveApp, ctx: &egui::Context) {
 /// The pointer's colour: a violet no part of the UI uses.
 use solidcraft_look::pointer::agent;
 
+#[cfg(any(feature = "cat", test))]
+fn arrow_for(mode: &str, overlay_on: bool) -> bool {
+    mode != "cat" || !overlay_on
+}
+
+fn draw_arrow(app: &SolveApp) -> bool {
+    #[cfg(feature = "cat")]
+    if !arrow_for(&app.preferences.cat_agent, crate::plugin_overlay::cat_ready(app)) {
+        return false;
+    }
+    let _ = app;
+    true
+}
+
 /// Draw the pointer, its "Agent" tag and the click ripples over everything.
 pub fn paint(app: &SolveApp, ctx: &egui::Context) {
     if !app.ui.agent_cursor.show {
@@ -648,7 +704,9 @@ pub fn paint(app: &SolveApp, ctx: &egui::Context) {
         let k = ((app.now - t0) / 0.6).clamp(0.0, 1.0) as f32;
         painter.circle_stroke(*at, 6.0 + 22.0 * k, Stroke::new(3.0 * (1.0 - k) + 0.5, agent().gamma_multiply(1.0 - k)));
     }
-    solidcraft_look::pointer::paint(&painter, p);
+    if draw_arrow(app) {
+        solidcraft_look::pointer::paint(&painter, p);
+    }
     if let Some((_, label, _)) = app.agent.job.as_ref().and_then(|job| job.stops.front()).filter(|(_, label, _)| !label.is_empty()) {
         use crate::ui_kit::{Container, Surface};
         let t = solidcraft_theme::Tokens::get();
@@ -681,6 +739,27 @@ mod tests {
         a.viewport.rect = Some(egui::Rect::from_min_size(pos2(250.0, 120.0), vec2(1100.0, 760.0)));
         a.fit_view();
         a
+    }
+
+    #[test]
+    fn agent_cat_activity_and_human_idle_gate() {
+        let mut a = AgentCursor::default();
+        let p = pos2(420.0, 380.0);
+        a.follow_input(p, true, 10.0);
+        assert!(a.active(true, 10.0));
+        assert!(!a.active(false, 10.0));
+        assert!(a.clicking(10.24));
+        assert!(!a.clicking(10.26));
+        assert_eq!(a.overlay_pointer(true, "cat", 10.0), Some(p));
+        assert_eq!(a.overlay_pointer(true, "ignore", 10.0), None);
+        a.human_input(&[egui::Event::PointerMoved(pos2(20.0, 30.0))], 8.0);
+        assert_eq!(a.overlay_pointer(true, "chase", 10.0), None);
+        assert_eq!(a.overlay_pointer(true, "chase", 11.0), Some(p));
+        assert_eq!(a.overlay_pointer(true, "cat", 12.01), None);
+        for mode in ["cat", "chase", "ignore"] {
+            assert!(arrow_for(mode, false));
+            assert_eq!(arrow_for(mode, true), mode != "cat");
+        }
     }
 
     #[test]

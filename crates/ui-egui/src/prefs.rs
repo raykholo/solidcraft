@@ -5154,6 +5154,9 @@ fn prepare_preferences(
     if !once(&new.hidden_toolbar_tabs, &allowed) {
         return Err(format!("`hidden_toolbar_tabs` lists toolbar tabs, each once: {}", allowed.join(", ")));
     }
+    if !["cat", "chase", "ignore"].contains(&new.cat_agent.as_str()) {
+        return Err("`cat_agent` must be cat, chase or ignore".into());
+    }
     if !accepted::print_face_highlight(&new) {
         return Err("`print_face_highlight` must be 0…1".into());
     }

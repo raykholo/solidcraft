@@ -244,6 +244,16 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             let helper = setting::cat_helper(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.helper_help"));
             crate::scenario::publish_target("prefs:cat_helper", helper.rect);
             if crate::edition::SOLIDCAT {
+                ui.label(tr!(app, "cat.prefs.agent"));
+                let choices: [(&str, &str); 3] =
+                    [("cat", tr!(app, "cat.agent.cat")), ("chase", tr!(app, "cat.agent.chase")), ("ignore", tr!(app, "cat.agent.ignore"))];
+                let selected = choices.iter().find(|(id, _)| *id == app.preferences.cat_agent).map_or(choices[0].1, |(_, label)| *label);
+                egui::ComboBox::from_id_salt("cat_agent").selected_text(selected).show_ui(ui, |ui| {
+                    for (id, label) in choices {
+                        ui.selectable_value(&mut app.preferences.cat_agent, id.into(), label);
+                    }
+                });
+                ui.label(tr!(app, "cat.prefs.agent_help"));
                 setting::cat_save_nudge(app, ui);
                 setting::cat_save_nudge_minutes(app, ui);
             }
