@@ -11,7 +11,7 @@ jobs:
         include:
           - which: branch
             repo: raykholo/solidcraft
-            ref: 606134be62deccaba0136c7b4b333926c48ac37c
+            ref: 8123c0cd653bd99734ffbcc60e4cd1431f49f07d
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
