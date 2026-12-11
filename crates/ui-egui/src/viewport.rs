@@ -11614,7 +11614,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         || app.viewport.axis_drag.is_some()
         || app.viewport.spin
         || app.cam_anim.is_some();
-    #[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
     {
         app.plugin_shaders.navigating = (!app.preferences.overlay_shader.is_empty() || !app.preferences.background_shader.is_empty())
             && (mode.is_some() || pan != egui::Vec2::ZERO || app.viewport.trackpad_gesture || app.viewport.spin || app.viewport.key_hold.is_some());
@@ -11773,7 +11773,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     solidcraft_viewport_egui::paint_background(&painter, paint, t.viewport_top, t.viewport_middle, t.viewport_bottom);
     crate::gpu::paint_background_picture(app, &painter, paint);
     // A plugin's background effect (`shaders@0.1`), when one is chosen.
-    #[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
     crate::plugin_shaders::paint(app, &painter, paint, &t);
 
     // ---- model ----
@@ -11919,7 +11919,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     // A plugin's view overlay (`shaders@0.3`): over the 3D view (model, grid, selection tint),
     // under every piece of host UI painted after this. Not over the notes that say the view
     // can't be drawn yet.
-    #[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
     if !app.viewport.gpu_unavailable && !app.viewport.gpu_preparing {
         crate::plugin_overlay::paint(app, &painter, rect, &t);
     }
@@ -12305,9 +12305,9 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         // A side button pressed under the held middle one is CATIA's turn or zoom (#14589): its
         // release picks nothing, accepts no dimension and opens no menu.
         let (left_chord, right_chord) = side_chord_presses(app, ui);
-        #[cfg(any(not(target_arch = "wasm32"), feature = "sc3000"))]
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
         let overlay_click = !left_chord && !held && crate::plugin_shaders::overlay_click(app, ui, &resp, rect);
-        #[cfg(all(target_arch = "wasm32", not(feature = "sc3000")))]
+        #[cfg(all(target_arch = "wasm32", not(feature = "cat")))]
         let overlay_click = false;
         let reference_pick = !overlay_click
             && (resp.clicked() || resp.double_clicked())
