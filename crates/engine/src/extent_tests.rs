@@ -2735,3 +2735,38 @@ fn a_pattern_count_can_be_edited_after_the_design_is_reopened() {
     assert_removed(before, volume_of(&mut o, "b"), SECTOR_6_13_FOUR);
     let _ = std::fs::remove_file(&path);
 }
+
+/// DIAG5623: isolate an angled extrusion against a planar face with an inner trim.
+/// The private imported target has hundreds of trim edges and pre-existing invalid edges;
+/// this command-built control must not inherit any of that input or its topology names.
+#[test]
+fn diag5623_angled_extrude_to_offset_planar_face_with_inner_trim() {
+    let h = 0.5_f64.sqrt();
+    for offset in [0.0, -0.5, 0.5] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"corner": [-20, -20, 0], "length": 40, "width": 40, "height": 2, "body_name": "Plate"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Hole"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-2, -2], "p1": [2, 2]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "Hole", "distance": 2, "operation": "cut"}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, -10], "x_dir": [h, 0, -h], "y_dir": [0, 1, 0]}, "name": "PostProfile"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [5, -1], "p1": [7, 1]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let result = s.execute(
+            "solid.extrude",
+            &json!({"sketch": "PostProfile", "to": [10, 0, 0], "to_offset": offset, "operation": "new", "body_name": "Post"}),
+        );
+        // Print a bounded diagnostic; never dump the complete model or imported records.
+        let error = result.as_ref().err().map(ToString::to_string).unwrap_or_default();
+        println!("DIAG5623 planar inner trim offset={offset}: {}", error.chars().take(600).collect::<String>());
+        assert!(result.is_ok(), "DIAG5623 command failed");
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "DIAG5623 timeline failed");
+        let b = body(&mut s, "Post");
+        // Normal is (h,0,h), start z=-10-h*u. To z=offset gives
+        // reach=(10+offset)/h+u. Integral over u=5..7, v=-1..1:
+        // V=4*((10+offset)/h+6) mm³. The planar offset has no radius limit.
+        let want = 4.0 * ((10.0 + offset) / h + 6.0);
+        let volume = b["volume_mm3"].as_f64().unwrap();
+        assert!((volume - want).abs() < 1e-5, "DIAG5623 offset={offset}: {volume} vs {want}");
+    }
+}
