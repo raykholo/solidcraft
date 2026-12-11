@@ -1,0 +1,5 @@
+solidcore-ops boolean
+solidcore-kernel boolean
+solidcore-kernel merge
+solidcore boolean
+solidcore-ops shell
