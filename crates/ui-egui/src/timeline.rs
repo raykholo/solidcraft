@@ -1603,7 +1603,7 @@ fn bar(app: &SolveApp, floating: bool) -> history_bar::Bar<'static> {
 }
 
 /// A cat peeking out from behind the slider: an upright head with green eyes, drawn only right of
-/// the line, as tall as the line and its circle (ears at the line's top, chin at the circle). The art
+/// the line. It is as tall as the slider: ears at the top of the line, chin at the circle. The art
 /// is option B of the owner's board, in its units: ears at -17, chin at 9.5. No widget, allocation,
 /// or hit target.
 fn bookend_cat(p: &egui::Painter, marker: egui::Rect) {
