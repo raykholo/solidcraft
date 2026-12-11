@@ -314,3 +314,29 @@ fn stand_up_memory_controls_apply_and_forget_with_visible_evidence() {
     assert_eq!(solidcraft_engine::view::bounds(&h.app.session).unwrap(), stood);
     capture(&mut h, "reopened.png");
 }
+
+/// SC3000 evidence uses the same software renderer as the panel evidence above.
+#[cfg(all(feature = "sc3000", feature = "usage-stats"))]
+#[test]
+fn cumulo_consent_stack_evidence() {
+    let dir = std::env::var_os("SOLIDCRAFT_SCENARIO_SHOTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/sc3000-review"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.preferences.language = "en".into();
+    h.app.usage.hosted = true;
+    h.app.help.sc3000_helper.visit_now();
+    let mut textures: HashMap<TextureId, ColorImage> = HashMap::new();
+    for name in ["stack-1-both-open", "stack-2-consent-closed"] {
+        if name == "stack-2-consent-closed" {
+            h.step(&json!({"click":{"handle":"toast:usage_stats:button:1"}})).unwrap();
+        }
+        for _ in 0..8 {
+            raster::paint(&mut h, &mut textures, vec![]);
+        }
+        let output = raster::paint(&mut h, &mut textures, vec![]);
+        raster::raster(&mut h, &textures, output).save(dir.join(format!("{name}.png"))).unwrap();
+    }
+}

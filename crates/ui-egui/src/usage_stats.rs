@@ -699,7 +699,17 @@ pub fn notice_toast(app: &mut SolveApp, ui: &egui::Ui, free: egui::Rect) -> Opti
     let actions = [(labels[0].as_str(), Action::Secondary), (labels[1].as_str(), Action::Primary)];
     // No countdown: it stays until OK, or until sharing is turned off.
     let extras = crate::ui_kit::toast::Extras { close: Some("toast:usage_stats:close"), close_label: close_label.as_deref(), ..Default::default() };
+    #[cfg(feature = "sc3000")]
+    let free = {
+        let mut free = free;
+        if let Some(note) = crate::sc3000_helper::stack_rect(ui.ctx(), "sc3000_stack_note") {
+            free.max.y = free.bottom().min(note.top() - solidcraft_theme::Tokens::get().space_8);
+        }
+        free
+    };
     let toast = crate::viewport::paint_toast_ext(ui, free, text, crate::ui_kit::toast::Lead::Dot(false), &actions, extras)?;
+    #[cfg(feature = "sc3000")]
+    crate::sc3000_helper::keep_stack_rect(ui.ctx(), "sc3000_stack_consent", toast.rect);
     crate::scenario::publish_rect("toast:usage_stats", toast.rect);
     for (index, button) in toast.buttons.iter().enumerate() {
         crate::scenario::publish_rect(&format!("toast:usage_stats:button:{index}"), *button);

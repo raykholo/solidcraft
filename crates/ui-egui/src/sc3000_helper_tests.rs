@@ -283,3 +283,26 @@ fn existing_notes_keep_drawing_when_web_becomes_busy() {
         assert!(!h.app.help.sc3000_account.nag);
     }
 }
+
+#[cfg(feature = "usage-stats")]
+#[test]
+fn cumulo_stacks_above_consent_then_returns_to_the_corner() {
+    let mut h = harness();
+    h.app.usage.hosted = true;
+    h.app.help.sc3000_helper.visit_now();
+    h.frames(8);
+    let helper = rect_of("sc3000_helper").unwrap();
+    let consent = rect_of("toast:usage_stats").unwrap();
+    let note = rect_of("sc3000_watermark").unwrap();
+    let gap = solidcraft_theme::Tokens::get().space_8;
+    assert!((helper.right() - consent.right()).abs() < 1.0);
+    assert!((consent.top() - helper.bottom() - gap).abs() < 1.0);
+    assert!(!helper.intersects(consent) && !helper.intersects(note));
+    assert!(!consent.intersects(note));
+    click(&mut h, "toast:usage_stats:button:1");
+    h.frames(4);
+    let corner = rect_of("sc3000_helper").unwrap();
+    assert!(corner.bottom() > helper.bottom());
+    assert!((note.top() - corner.bottom() - gap).abs() < 1.0);
+    assert!(!corner.intersects(note));
+}
