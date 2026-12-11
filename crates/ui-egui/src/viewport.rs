@@ -11532,7 +11532,12 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     // can't be drawn yet.
     #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
     if !app.viewport.gpu_unavailable && !app.viewport.gpu_preparing {
+        crate::frame_watch::step(app, "before the view overlay");
+        #[cfg(not(target_arch = "wasm32"))]
+        let started = std::time::Instant::now();
         crate::plugin_overlay::paint(app, &painter, rect, &t);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::plugin_overlay::guard(app, started.elapsed());
     }
     app.viewport.backdrop = app.viewport.tile.map(|_| backdrop_from..ui.ctx().graphics_mut(|g| g.entry(layer).next_idx().0));
     // The notices and legends belong to the window, not to a view: a card leaves them to the focused one.
