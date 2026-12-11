@@ -1,0 +1,6 @@
+solidcraft-engine a_boss_overhanging_a_block_edge
+solidcraft-engine boolean
+solidcore-ops boolean
+solidcore-kernel boolean::
+solidcraft-kernel-solidcore boolean
+solidcore booleans
