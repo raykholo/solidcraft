@@ -3450,6 +3450,34 @@ pub(crate) fn refresh_sketch_links_with(
                 if let Some(relative) = &relative {
                     map_wires(&mut r, relative);
                 }
+                if l.id == "j32" {
+                    eprintln!(
+                        "DIAG25445 projection link={} saved_name={:?} resolved_name={:?} source={:?} plane={plane:?} geometry={:?}",
+                        l.id,
+                        l.edge_name,
+                        resolved_edge_name(st, &r),
+                        r.source,
+                        r.geom
+                    );
+                    if let (LinkSource::Edge { body, .. }, Some(index)) = (&r.source, r.edge_index) {
+                        if let Some(body) = st.body(body) {
+                            if let Ok(record) = crate::kernel::brep_record(&body.body) {
+                                if let Some(edge) = record.edges.get(index) {
+                                    eprintln!("DIAG25445 source_edge index={index} record={edge:?}");
+                                    if let Ok(curve) = crate::kernel::record_eval().curve(edge.parameters()) {
+                                        for t in edge.interval {
+                                            eprintln!(
+                                                "DIAG25445 source_end t={t:.17e} world={:?} projected={:?}",
+                                                curve.point(t),
+                                                curve.point(t).map(|p| plane.to_local(p))
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 // An edge or vertex link saved without a name takes the name of the geometry it was
                 // found on. A sketch that is edited stores it; evaluation leaves the design as it is.
                 let new_edge_name = l.edge_name.is_none().then(|| resolved_edge_name(st, &r)).flatten();
