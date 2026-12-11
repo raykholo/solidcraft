@@ -112,6 +112,7 @@ pub(crate) fn merge_offset(
     no_ssi: &Relation<FaceId, FaceId>,
     notifications: &mut OffsetNotifications<'_>,
 ) -> (Result<Brep>, Option<Brep>) {
+    eprintln!("DIAG30078 offset_merge_begin");
     let Some(bodies) = notifications.merge_identities else {
         return (
             Err(SolidError::invalid_input(
@@ -202,6 +203,10 @@ pub(crate) fn merge_offset(
         )?;
         Ok(merged)
     });
+    eprintln!(
+        "DIAG30078 offset_merge_end result={:?}",
+        result.as_ref().map(|_| ())
+    );
     (result, offset)
 }
 

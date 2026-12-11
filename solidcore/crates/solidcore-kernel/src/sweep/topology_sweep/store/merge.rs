@@ -554,6 +554,13 @@ impl BooleanDriver for Driver<'_, '_> {
     ) -> Result<Option<BrepId>> {
         let a = primary.ok_or_else(|| SolidError::sweep_null_defect(OP, NO_PRIMARY))?;
         let b = other.ok_or_else(|| SolidError::sweep_null_defect(OP, NO_OTHER))?;
+        eprintln!("DIAG30078 boolean operation={operation:?} primary={a:?} other={b:?} lamina_mode={lamina}");
+        if let Ok(body) = self.body(a) {
+            diag30078_merge("boolean_primary_before", body);
+        }
+        if let Ok(body) = self.body(b) {
+            diag30078_merge("boolean_other_before", body);
+        }
         let (source, destination) = body_pair_mut(self.bodies, b, a)?;
         // `SmMerge::ManifoldBoolean` edits its operands in place: an owned body or a
         // caller-borrowed one (`DoSweep`'s merge into `pBrepToSweepInto`), never a
@@ -649,6 +656,13 @@ impl BooleanDriver for Driver<'_, '_> {
                 )
             },
         );
+        eprintln!("DIAG30078 boolean_result={result:?}");
+        if let Some(body) = operands.primary.as_ref() {
+            diag30078_merge("boolean_primary_after", body);
+        }
+        if let Some(body) = operands.other.as_ref() {
+            diag30078_merge("boolean_other_after", body);
+        }
         if operands.primary.is_none() {
             *primary = None;
         }
@@ -657,6 +671,38 @@ impl BooleanDriver for Driver<'_, '_> {
         }
 
         result.map(|assigned| if assigned { *primary } else { None })
+    }
+}
+
+// Temporary topology-only diagnostics for the offset piecewise merge.
+fn diag30078_merge(stage: &str, b: &Brep) {
+    let edges = crate::topology::brep::p1::edges(b, None);
+    eprintln!(
+        "DIAG30078 merge_stage={stage} faces={} edges={:?}",
+        crate::topology::brep::p1::num_faces(b),
+        edges.as_ref().map(|es| es.len())
+    );
+    if let Ok(edges) = edges {
+        let mut lamina = 0;
+        for edge in edges {
+            let faces = crate::topology::edge::faces(b, edge, None);
+            if matches!(&faces, Ok(fs) if fs.len() == 1) {
+                lamina += 1;
+            }
+            if !matches!(crate::topology::edge::is_manifold(b, edge), Ok(true))
+                && !matches!(&faces, Ok(fs) if fs.len() == 1)
+            {
+                eprintln!("DIAG30078 merge_stage={stage} bad_edge={edge:?} faces={faces:?}");
+                if let Ok(faces) = faces {
+                    for face in faces {
+                        let kind = crate::topology::face::p2::surface(b, face)
+                            .map(|s| s.map(|s| std::mem::discriminant(s.kind())));
+                        eprintln!("DIAG30078 merge_stage={stage} face={face:?} kind={kind:?}");
+                    }
+                }
+            }
+        }
+        eprintln!("DIAG30078 merge_stage={stage} lamina={lamina}");
     }
 }
 
@@ -689,13 +735,23 @@ impl PiecewiseAccess for Driver<'_, '_> {
     }
     fn intersect_insert_relate(&mut self, k: &mut Kernel) -> Result<()> {
         self.with_pair(k, |kernels, a, b, i, _, attributes| {
-            i.intersect_insert_relate(kernels, a, b, attributes)
+            diag30078_merge("imprint_primary_before", a);
+            diag30078_merge("imprint_other_before", b);
+            let result = i.intersect_insert_relate(kernels, a, b, attributes);
+            eprintln!("DIAG30078 imprint_result={result:?}");
+            diag30078_merge("imprint_primary_after", a);
+            diag30078_merge("imprint_other_after", b);
+            result
         })
     }
     fn clear_relationships(&mut self) -> Result<()> {
         self.session.intersector.clear_relationships()
     }
     fn set_subset(&mut self, surfaces: &[ObjectRef]) {
+        eprintln!("DIAG30078 surface_subset={surfaces:?}");
+        for &surface in surfaces {
+            eprintln!("DIAG30078 subset_face={:?}", self.surface_face(surface));
+        }
         self.session.intersector.set_surface_subset(surfaces);
     }
     fn surface_map(&mut self, surface: ObjectRef, only_if_missing: bool) -> Result<()> {
