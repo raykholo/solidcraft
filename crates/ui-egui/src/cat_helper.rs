@@ -295,9 +295,33 @@ pub(crate) fn note_toast(ctx: &egui::Context, rect: egui::Rect) {
     });
 }
 
-fn corner(screen: egui::Rect, toasts: &[egui::Rect]) -> egui::Pos2 {
+/// Notes where `name` (the view actions bar, the History strip) was painted this frame, for the
+/// card to line up with.
+pub(crate) fn note_rect(ctx: &egui::Context, name: &'static str, rect: egui::Rect) {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(("cat_helper_rect", name)), (frame, rect)));
+}
+
+/// [`note_rect`]'s rect for `name`, painted this frame or the one before (the card may be shown
+/// before the view in a frame).
+fn noted(ctx: &egui::Context, name: &'static str) -> Option<egui::Rect> {
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data(|d| d.get_temp::<(u64, egui::Rect)>(egui::Id::new(("cat_helper_rect", name))))
+        .filter(|(seen, _)| frame.saturating_sub(*seen) <= 1)
+        .map(|(_, rect)| rect)
+}
+
+/// The card's bottom right corner: level with the bottom of the view actions bar (`actions`) and
+/// above the History strip (`strip`) when they are shown, else the window's corner; above any toast.
+fn corner(screen: egui::Rect, toasts: &[egui::Rect], actions: Option<egui::Rect>, strip: Option<egui::Rect>) -> egui::Pos2 {
     let t = solidcraft_theme::Tokens::get();
     let mut at = screen.right_bottom() - egui::vec2(t.space_8, t.space_8);
+    if let Some(actions) = actions {
+        at.y = at.y.min(actions.bottom());
+    }
+    if let Some(strip) = strip {
+        at.y = at.y.min(strip.top() - t.space_8);
+    }
     for rect in toasts {
         if rect.right() > at.x - t.space_24 * 14.0 {
             at.y = at.y.min(rect.top() - t.space_8);
@@ -315,8 +339,11 @@ fn card(helper: &mut Helper, ctx: &egui::Context, now: f64) {
         .filter(|(frame, _)| *frame == current)
         .map(|(_, rects)| rects)
         .unwrap_or_default();
-    let at =
-        if crate::edition::SOLIDCAT { corner(screen, &toasts) } else { egui::pos2(screen.right() - t.space_16, screen.bottom() - t.space_24 * 8.0) };
+    let at = if crate::edition::SOLIDCAT {
+        corner(screen, &toasts, noted(ctx, "view_actions"), noted(ctx, "history_strip"))
+    } else {
+        egui::pos2(screen.right() - t.space_16, screen.bottom() - t.space_24 * 8.0)
+    };
     let frame = helper.pet_frame(now);
     let textures = helper.textures.get_or_insert_with(|| textures(ctx));
     let mut answer = None;

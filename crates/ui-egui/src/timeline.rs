@@ -1719,6 +1719,8 @@ fn timeline_strip(app: &mut SolveApp, ui: &mut egui::Ui, floating: bool, x: f32)
         };
         history_bar::strip(ui, &bar, r, strip_rect, ("history_strip", history.within), &mut steps)
     };
+    #[cfg(feature = "cat")]
+    crate::cat_helper::note_rect(ui.ctx(), "history_strip", r);
     if bookend_shown(app) {
         if let Some(marker) = out.marker_rect {
             bookend_cat(&p.with_clip_rect(strip_rect.intersect(r)), marker);
