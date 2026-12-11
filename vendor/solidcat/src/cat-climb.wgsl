@@ -78,12 +78,49 @@ fn roam_start(x: f32, aim: vec2<f32>) -> Act {
     ac.e = r; ac.g = vec4<f32>(side,0.0,1.0,view_wall);
     return act_at(ac,x,gy);
 }
+// Save nudges use the same ledges and climb phases as roaming. q.z owns the route.
+fn save_rect() -> vec4<f32> {
+    if (!behaviour(32u)) { return EDGE_NONE; }
+    for (var i = 0u; i < min(sc.edge_count,16u); i++) {
+        let e = sc_edge(i);
+        if (e.kind == 4u && e.rect.z > 0.0 && e.rect.w > 0.0) { return e.rect; }
+    }
+    return EDGE_NONE;
+}
+fn nudge_start(x: f32, button: vec4<f32>) -> Act {
+    let v = view_pt(); let gy = floor_y(); let half = cat_size().x*0.5;
+    let cx = clamp(button.x+button.z*0.5,half,v.x-half);
+    let bottom = button.y+button.w;
+    var ledge = vec4<f32>(0.0,gy-CLIMB_BAND,v.x,CLIMB_BAND);
+    var virtual_wall = 2.0;
+    // The ribbon's lower outline is the view wall used by roaming.
+    var roof = GROUND*cat_k()+8.0;
+    for (var i = 0u; i < min(sc.edge_count,16u); i++) {
+        let e = sc_edge(i);
+        if (e.kind == 1u && e.rect.y < v.y*0.25) { roof = max(roof,e.rect.y+e.rect.w); }
+    }
+    if (roof >= bottom && roof < ledge.y) {
+        ledge = vec4<f32>(0.0,roof,v.x,gy-roof); virtual_wall = 1.0;
+    }
+    for (var i = 0u; i < min(sc.edge_count,16u); i++) {
+        let e = sc_edge(i); let r = e.rect;
+        if (e.kind > 2u || r.z < cat_size().x || cx < r.x+half || cx > r.x+r.z-half) { continue; }
+        if (r.y < bottom || r.y >= ledge.y || r.y < GROUND*cat_k() || r.y+r.w < cat_y()) { continue; }
+        ledge = r; virtual_wall = 0.0;
+    }
+    var ac = act_zero();
+    let side = select(-1.0,1.0,abs(x-ledge.x) > abs(x-ledge.x-ledge.z));
+    ac.a = vec4<f32>(A_CLIMB,select(0.0,3.0,virtual_wall > 0.5),0.0,side);
+    ac.e = ledge; ac.g = vec4<f32>(side,0.0,1.0,virtual_wall);
+    ac.q = vec4<f32>(cx,0.0,1.0,0.0);
+    return act_at(ac,x,gy);
+}
 fn climb_h(ac: Act, x0: f32, y0: f32, x1: f32, y1: f32) -> Act { var o = ac; o.h = vec4<f32>(x0,y0,x1,y1); return o; }
 fn climb_face(ac: Act, f: f32) -> Act { var o = ac; o.a.w = f; return o; }
 fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
     var ac = ac0;
     let k = cat_k(); let rs = ride_scale(); let gy = floor_y(); let half = cat_size().x*0.5;
-    if (sc.reduced_motion > 0.5) { return act_end(ac,2.0); }
+    if (sc.reduced_motion > 0.5 && ac.q.z < 0.5) { return act_end(ac,2.0); }
     var found = edge_find(ac.e);
     let roaming = ac.g.z > 0.5;
     if (roaming && ac.g.w > 0.5) { found = vec4<f32>(0.0,ac.e.y,view.x,gy-ac.e.y); }
@@ -105,9 +142,10 @@ fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
     ac.a.z += dt;
     let t = ac.a.z; let face = ac.a.w;
     let energy = clamp(sc.settings.y,0.0,3.0);
-    let stp = select(WALK_SPEED,RUN_SPEED*(0.5+energy*0.25),roaming)*k*dt;
+    let nudging = ac.q.z > 0.5;
+    let stp = select(WALK_SPEED,RUN_SPEED*(0.5+energy*0.25),roaming && !nudging)*k*dt;
     if (ph == 10.0) {
-        let aim = clamp(sc.pointer.x/max(sc.scale,0.01),half,view.x-half);
+        let aim = clamp(select(sc.pointer.x/max(sc.scale,0.01),ac.q.x,nudging),half,view.x-half);
         let f = select(-1.0,1.0,aim >= pos.x);
         pos.x += clamp(aim-pos.x,-stp,stp);
         ac = climb_face(act_at(ac,pos.x,gy),f);
@@ -139,7 +177,8 @@ fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
         var mid = r.x+r.z*0.5;
         if (roaming) { mid = clamp(sc.pointer.x/max(sc.scale,0.01),r.x+half,r.x+r.z-half); }
 
-        if (roaming && ac.q.y > 0.5) {
+        if (nudging) { mid = ac.q.x; }
+        if (roaming && !nudging && ac.q.y > 0.5) {
             mid = ac.q.x;
             let old = textureLoad(sc_state_prev,vec2<i32>(2,0),0);
             if (length(sc.pointer/max(sc.scale,0.01)-old.xy*view) > 0.25) { ac.q.y = 0.0; }
@@ -150,7 +189,9 @@ fn climb_update(ac0: Act, dt: f32, view: vec2<f32>) -> Act {
         if (abs(mid-pos.x) < 1.0) { ac = act_ph(ac,4.0); }
     } else if (ph == 4.0) {
         ac = act_at(ac,pos.x,topy);
-        if (roaming) {
+        if (nudging) {
+            if (abs(ac.q.x-pos.x) > 1.0) { ac = act_ph(ac,3.0); }
+        } else if (roaming) {
             let pointer = sc.pointer/max(sc.scale,0.01);
             let old = textureLoad(sc_state_prev,vec2<i32>(2,0),0);
             let moving = length(pointer-old.xy*view) > 0.25;
@@ -207,12 +248,13 @@ fn climb_draw(ac: Act, seed: f32) -> Draw {
     let ph = ac.a.y; let t = ac.a.z; let face = ac.a.w; let side = ac.g.x;
     let r = ac.e; let pos = act_pos(ac);
     var walk = WALK; var stride = WALK_STRIDE;
-    if (ac.g.z > 0.5) { walk = RUN; stride = RUN_STRIDE; }
+    if (ac.g.z > 0.5 && ac.q.z < 0.5) { walk = RUN; stride = RUN_STRIDE; }
     let wallx = select(r.x+CLIMB_BAND,r.x+r.z-CLIMB_BAND,side > 0.0);
     let topy = r.y+CLIMB_BAND;
     if (ph == 0.0 || ph == 10.0) { return draw_stand(gait(pos.x,face,walk,stride),snap(pos.x,face,walk,stride),gy,face); }
     if (ph == 3.0 || ph == 5.0) { return draw_stand(gait(pos.x,face,walk,stride),snap(pos.x,face,walk,stride),topy,face); }
     if (ph == 4.0) {
+        if (ac.q.z > 0.5) { return draw_stand(LOOK_UP.x+floor(t*LOOK_UP.z)%LOOK_UP.y,pos.x,topy,face); }
         var m = climb_rest_mode(t);
         if (ac.g.z > 0.5) {
             let b = textureLoad(sc_state,vec2<i32>(0,0),0);

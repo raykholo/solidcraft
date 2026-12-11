@@ -275,6 +275,8 @@ fn saved_design_and_disabled_preference_do_not_signal_a_save_nudge() {
     h.app.preferences.cat_save_nudge = true;
     assert!(!crate::cat_helper::save_nudge(&h.app));
     if crate::edition::SOLIDCAT {
-        assert_eq!(crate::cat_signals::current(&h.app)[14], 0.0);
+        let mask = crate::cat_signals::current(&h.app)[14] as u32;
+        assert_eq!(mask & crate::cat_signals::SAVE_NUDGE, 0);
+        assert_eq!(mask, crate::cat_signals::mask_of(&h.app));
     }
 }

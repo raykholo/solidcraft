@@ -194,11 +194,19 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
     if (energy == 0.0 && mode == 2.0 && age > 4.0) { mode = 3.0; }
 if (mode == 0.0 || mode == 5.0 || mode == 6.0) { mode = 1.0; }
 let started_visit = b.y == 0.0 && mode == 1.0;
+    let button = save_rect();
+    if (button.z > 0.0) {
+        if (ac.a.x != A_CLIMB || ac.q.z < 0.5) { ac = nudge_start(s_x,button); }
+        ac.q.x = clamp(button.x+button.z*0.5,s.x*0.5,v.x-s.x*0.5);
+    } else if (ac.a.x == A_CLIMB && ac.q.z > 0.5) {
+        ac.q.z = 0.0; ac.q.y = 0.0;
+        if (ac.g.w > 1.5) { ac = act_end(ac,1.0); }
+    }
     if (ac.a.x != 0.0) { mode = s_mode; age = s_age; face = s_face; x = s_x; t = s_t; jump = s_jump; }
     let reduced = sc.reduced_motion > 0.5;
-    if (reduced && ac.a.x != 0.0) { ac = act_end(ac,2.0); }
+    if (reduced && ac.a.x != 0.0 && !(ac.a.x == A_CLIMB && ac.q.z > 0.5)) { ac = act_end(ac,2.0); }
     else if (ac.a.x == A_CLIMB) {
-        if (s_mode != 16.0 && s_mode != 17.0) { ac = climb_update(ac,dt,v); }
+        if (ac.q.z > 0.5 || (s_mode != 16.0 && s_mode != 17.0)) { ac = climb_update(ac,dt,v); }
     }
     else if (ac.a.x == A_RIDE) {
         ac = ride_update(ac,pointer,dt,v,sc.activity != 0u || !inside);
@@ -329,7 +337,7 @@ fn place(i: u32) -> ScSprite {
     if (i == 2u || i == 3u) { return print_place(i); }
     if (i > 3u) { return ScSprite(vec4<f32>(0.0),0u,0u); }
     let ac = act_load(false);
-    if (sc.reduced_motion < 0.5 && ac.a.x != 0.0) {
+    if (ac.a.x != 0.0 && (sc.reduced_motion < 0.5 || (ac.a.x == A_CLIMB && ac.q.z > 0.5))) {
         // an act: its own box, and no clicks (a pointer that is ridden must not be caught)
         let d = act_draw(ac);
         return ScSprite(draw_box(d),u32(d.show),u32(d.show && ac.a.x == A_CLIMB && ac.g.z > 0.5));
@@ -424,7 +432,7 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> {
     if (px.index == 2u || px.index == 3u) { return print_overlay(px); }
     if (px.index == 1u) { return toy_overlay(px); }
     let ac = act_load(false);
-    if (sc.reduced_motion < 0.5 && ac.a.x != 0.0) {
+    if (ac.a.x != 0.0 && (sc.reduced_motion < 0.5 || (ac.a.x == A_CLIMB && ac.q.z > 0.5))) {
         let d = act_draw(ac);
         var c = draw_sample(d,px.uv);
         if (d.occl && c.a > 0.0 && depth_ok()) {

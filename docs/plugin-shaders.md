@@ -678,7 +678,7 @@ in RFC 0015 lists what is planned next (glass panel materials).
 Edge kind `4` (`SAVE`) is the Save toolbar button. Unlike nearby panel edges,
 its full rectangle is retained outside the view's usual 24-point edge band.
 SolidCat records this target while its optional save reminder is due. Its host
-value `sc_value(14)` is then `1.0`, and is `0.0` otherwise, including during a
-Later snooze. This replaces SolidCat's earlier behaviour mask in that slot.
+behaviour mask in `sc_value(14)` then has bit 32 set; the bit is clear otherwise,
+including during a Later snooze. The other behaviour bits stay as they are.
 The host owns Save and Later actions; an overlay cannot save a document itself.
 See [the proposal notes](plugin-api-notes/unsaved-and-save-edge.md).

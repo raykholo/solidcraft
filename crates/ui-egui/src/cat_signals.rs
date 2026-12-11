@@ -10,7 +10,7 @@
 //! | 10, 11 | `refused_x`, `refused_y`: the centre of that message in view points, -1 none |
 //! | 12 | `orbit_spin`: -1 the view turning left to +1 turning right, 0 still, from the camera's yaw rate, smoothed |
 //! | 13 | `local_hour`: 0 to 23.99, the local time of day |
-//! | 14 | SolidCat save reminder due (0 or 1); other editions use the behaviour mask ([`mask`]) |
+//! | 14 | the cat's behaviours that are on, as a bit mask ([`mask`]); SolidCat adds 32 ([`SAVE_NUDGE`]) while its save reminder is due |
 //! | 15 | signed action sequence, supplied by `cat_overlay`: positive pet, negative treat |
 //!
 //! Turning right is the camera's yaw growing (the model seems to turn clockwise seen from above);
@@ -43,6 +43,8 @@ pub const REFUSED: u32 = 2;
 pub const ORBIT: u32 = 4;
 pub const PAW_PRINTS: u32 = 8;
 pub const NIGHT_NAP: u32 = 16;
+/// SolidCat's save reminder is due: the cat walks to the Save button (an edge of kind SAVE).
+pub const SAVE_NUDGE: u32 = 32;
 
 /// When things last happened, in seconds on the app's clock.
 #[derive(Clone, Debug, Default)]
@@ -118,7 +120,7 @@ pub fn local_hour(unix_ms: f64, offset_minutes: i32) -> f32 {
 }
 
 /// Slot 14: the behaviours that are on, one bit each (1 saved, 2 refused, 4 orbit, 8 paw prints,
-/// 16 night nap).
+/// 16 night nap; SolidCat adds 32, [`SAVE_NUDGE`]).
 pub fn mask(saved: bool, refused: bool, orbit: bool, paw_prints: bool, night_nap: bool) -> u32 {
     [(saved, SAVED), (refused, REFUSED), (orbit, ORBIT), (paw_prints, PAW_PRINTS), (night_nap, NIGHT_NAP)]
         .into_iter()
@@ -168,7 +170,9 @@ pub fn current(app: &SolveApp) -> [f32; SLOTS] {
     let hour = local_hour(now, offset);
     let mut v = values(&app.cat_tree.anchors, &app.cat_signals, now / 1000.0, hour, mask_of(app));
     if crate::edition::SOLIDCAT {
-        v[14] = if crate::cat_helper::save_nudge(app) { 1.0 } else { 0.0 };
+        if crate::cat_helper::save_nudge(app) {
+            v[14] = (mask_of(app) | SAVE_NUDGE) as f32;
+        }
     }
     v[15] = effective_energy(app);
     v

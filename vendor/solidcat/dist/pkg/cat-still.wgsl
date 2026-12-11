@@ -42,6 +42,7 @@ const BOWL=vec3<f32>(178.0,3.0,1.0);
 const NOOK=vec3<f32>(181.0,3.0,3.0);
 const TBAT=vec3<f32>(184.0,4.0,8.0);
 const TOY=vec3<f32>(188.0,2.0,1.0);
+const LOOK_UP=vec3<f32>(190.0,4.0,2.0);
 fn cat_occupied_count()->u32{return min(sc.edge_count,16u);}
 fn cat_occupied(j:u32)->vec4<f32>{return sc_edge(j).rect;}
 fn view_pt()->vec2<f32>{return max(sc.size / max(sc.scale,0.01),vec2<f32>(1.0));}
@@ -89,7 +90,7 @@ return -1.0;
 fn cell(n:u32)->vec4<f32>{
 return vec4<f32>(vec2<f32>(f32(n % COLS),f32(n / COLS))*CELL,CELL);
 }
-fn behaviour(bit:u32)->bool{return(u32(clamp(sc_value(14u),0.0,31.0))& bit)!=0u;}
+fn behaviour(bit:u32)->bool{return(u32(clamp(sc_value(14u),0.0,63.0))& bit)!=0u;}
 fn night_nap()->bool{return behaviour(16u)&&(sc_value(13u)>=22.0 || sc_value(13u)<6.0);}
 fn place(i:u32)->ScSprite{
 let x=free_spot(false);let s=cat_size();
