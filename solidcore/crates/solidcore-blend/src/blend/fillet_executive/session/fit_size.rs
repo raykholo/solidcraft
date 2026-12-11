@@ -2325,6 +2325,186 @@ pub(crate) fn support_of(target: &Brep, f: FaceId) -> Result<Option<Support>> {
     })
 }
 
+/// One closed rim of a ball round: a circle where a circular cylinder meets a plane square to
+/// its axis, as [`coaxial_rims_meet`] reads it.
+struct Rim {
+    edge: EdgeId,
+    plane: FaceId,
+    centre: Point3,
+    axis: Vec3,
+    radius: f64,
+    ball: f64,
+    /// A point of the circle.
+    on: Point3,
+}
+
+/// [`support_of`], reading a B-spline net that is a circle's extrusion (how the record adapter
+/// can store a cylinder's wall) as that cylinder.
+fn support_or_net(k: &Kernel, target: &Brep, f: FaceId) -> Result<Option<Support>> {
+    use crate::surface::surf_of_extrusion::SurfOfExtrusion;
+    if let Some(found) = support_of(target, f)? {
+        return Ok(Some(found));
+    }
+    let Some(surface) = crate::topology::face::p2::surface(target, f)? else {
+        return Ok(None);
+    };
+    let SurfaceKind::BSpline(net) = surface.kind() else {
+        return Ok(None);
+    };
+    let Some(extrusion) = SurfOfExtrusion::is_nurb_surface_surf_of_extrusion(k, net, 1.0)? else {
+        return Ok(None);
+    };
+    Ok(extrusion
+        .gen_curve
+        .as_ref()
+        .and_then(circle_of)
+        .and_then(|(centre, normal, radius)| {
+            let v = extrusion.extrusion_vector();
+            let n = v.length();
+            (n > EFF_ZERO && v.cross(normal).length() <= EFF_ZERO * n)
+                .then_some(Support::Cylinder(centre, normal, radius))
+        }))
+}
+
+/// `solver`'s rim when it rolls one constant ball along a whole circle between a circular
+/// cylinder and a plane square to the cylinder's axis, the circle on both and about the axis.
+/// `None` for anything else.
+///
+/// # Errors
+///
+/// Those of the solver's lookups, the evaluations and the topology lookups.
+fn rim_of(k: &Kernel, target: &Brep, solver: &SolverObject) -> Result<Option<Rim>> {
+    use crate::nurbs::math::gamma;
+
+    let base = solver.base();
+    if rolls_a_ball(solver) != (true, false) || base.rolled_faces.iter().any(Option::is_some) {
+        return Ok(None);
+    }
+    let (Some(first), Some(second)) = (base.edgeuse(0)?, base.edgeuse(1)?) else {
+        return Ok(None);
+    };
+    let (Some(edge), Some(a), Some(b)) = (
+        eu::edge(target, first)?,
+        eu::face(target, first)?,
+        eu::face(target, second)?,
+    ) else {
+        return Ok(None);
+    };
+    let (Some(offset_a), Some(offset_b)) = (base.surface(0)?, base.surface(1)?) else {
+        return Ok(None);
+    };
+    let ball = offset_a.surface.offset_distance().abs();
+    if !(ball.is_finite() && ball > 0.0)
+        || !((offset_b.surface.offset_distance().abs() - ball).abs() <= EFF_ZERO * (1.0 + ball))
+        || !edge::is_closed(target, edge)?
+    {
+        return Ok(None);
+    }
+    let Some(arc) = edge::evaluation_curve(target, edge)? else {
+        return Ok(None);
+    };
+    let Some((centre, axis, radius)) = circle_of(&arc) else {
+        return Ok(None);
+    };
+    let (plane, plane_point, normal, wall_origin, wall_axis, wall_radius) =
+        match (support_or_net(k, target, a)?, support_or_net(k, target, b)?) {
+            (Some(Support::Cylinder(o, d, r)), Some(Support::Plane(p, n))) => (b, p, n, o, d, r),
+            (Some(Support::Plane(p, n)), Some(Support::Cylinder(o, d, r))) => (a, p, n, o, d, r),
+            _ => return Ok(None),
+        };
+    let roundoff =
+        gamma(8) * (1.0 + centre.length() + wall_origin.length() + plane_point.length() + radius);
+    let same_axis = |other: Vec3| axis.cross(other).length() <= gamma(8);
+    if !roundoff.is_finite()
+        || !same_axis(wall_axis)
+        || !same_axis(normal)
+        || (centre - wall_origin).cross(axis).length() > roundoff
+        || (centre - plane_point).dot(axis).abs() > roundoff
+        || (radius - wall_radius).abs() > roundoff
+    {
+        return Ok(None);
+    }
+    let on = arc.evaluate_point(k, edge::interval(target, edge)?.evaluate(0.5))?;
+    Ok(Some(Rim {
+        edge,
+        plane,
+        centre,
+        axis,
+        radius,
+        ball,
+        on,
+    }))
+}
+
+/// Where two rounds of one radius, each on a whole circle where a circular cylinder meets one
+/// plane square to its axis, and the two circles about one axis, take bands off that plane
+/// that meet: the plane is the ring between the circles, and a round of radius `r` at a right
+/// angle takes a band `r` wide off it, concave or convex. The bands meet when the radii
+/// together reach the ring's width, so at half of it; a round past that has its rail run out
+/// across the other circle, where the rails lie off the ring altogether and no band is
+/// between them. `None` for a pair of another kind, of different radii, or one circle.
+///
+/// The result's `size` is that half width, the largest radius whose bands stay clear; the
+/// round overlaps when its own radius is past it ([`RimMeet::overlaps`]). It names the first
+/// round's edge, the ring and the point of it midway between the circles.
+///
+/// # Errors
+///
+/// Those of the rims' lookups.
+pub(super) fn coaxial_rims_meet(
+    k: &Kernel,
+    target: &Brep,
+    first: &SolverObject,
+    second: &SolverObject,
+) -> Result<Option<RimMeet>> {
+    use crate::nurbs::math::gamma;
+
+    let (Some(a), Some(b)) = (rim_of(k, target, first)?, rim_of(k, target, second)?) else {
+        return Ok(None);
+    };
+    if a.edge == b.edge
+        || a.plane != b.plane
+        || !((a.ball - b.ball).abs() <= EFF_ZERO * (1.0 + a.ball))
+    {
+        return Ok(None); // no single size on the ring
+    }
+    let roundoff = gamma(8) * (1.0 + a.centre.length() + b.centre.length() + a.radius + b.radius);
+    let gap = (a.radius - b.radius).abs();
+    if !roundoff.is_finite()
+        || a.axis.cross(b.axis).length() > gamma(8)
+        || (b.centre - a.centre).cross(a.axis).length() > roundoff
+        || !(gap > 4.0 * roundoff)
+    {
+        return Ok(None);
+    }
+    let Ok(radial) = (a.on - a.centre - a.axis * (a.on - a.centre).dot(a.axis)).unitize() else {
+        return Ok(None);
+    };
+    let size = 0.5 * gap;
+    Ok(Some(RimMeet {
+        size,
+        overlaps: a.ball > size + 1.0e-9 * (1.0 + size) + 4.0 * roundoff,
+        edge: a.edge,
+        face: a.plane,
+        at: a.centre + radial * (0.5 * (a.radius + b.radius)),
+    }))
+}
+
+/// Where the bands of two coaxial rims meet ([`coaxial_rims_meet`]).
+#[derive(Clone, Copy)]
+pub(super) struct RimMeet {
+    /// The largest radius whose bands stay clear of each other: half the ring's width.
+    pub size: f64,
+    /// Whether the rounds' own radius is past `size`.
+    pub overlaps: bool,
+    /// The first round's edge.
+    pub edge: EdgeId,
+    /// The ring they both take a band off.
+    pub face: FaceId,
+    /// A point of the ring midway between the circles.
+    pub at: Point3,
+}
+
 /// The profile frame of a knife edge between a plane and a circular cylinder tangent to it
 /// along the edge ([`knife_chamfer_keeps_nothing`]): the tip, the edge's direction and
 /// length, the unit vector from the edge toward the cylinder's axis, the radius and the

@@ -126,6 +126,44 @@ fn blends_crossing_each_other_are_refused_naming_the_largest_that_fits() {
     assert!((volume(&mut s) - 3200.0).abs() < 1e-6, "the part stays as it was");
 }
 
+/// #7011: a tube 100 mm across with a 96 mm bore, 20 mm long, so its rim is a ring 2 mm wide,
+/// and a round on both circles of the rim at z = 0. The two bands a round of radius r takes off
+/// the ring (each r wide, the walls being square to it) meet in the ring's middle at r = 1, so 3
+/// mm (and 1.5 mm) would send each rail across the other circle: it failed inside the blend
+/// (status 1001) naming no size. It is refused as too large, naming 1 mm, and the tube stays.
+#[test]
+fn rounds_on_both_rims_of_a_thin_tube_are_refused_naming_the_largest_that_fits() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 100, "height": 20}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 96, "height": 20, "operation": "cut"}));
+    let rims = json!([[0, -50, 0], [0, 50, 0], [0, 48, 0], [0, -48, 0]]);
+    for r in [3.0, 1.5] {
+        let e = s.execute("solid.fillet", &json!({"edges": rims, "radius": r})).unwrap_err().to_string();
+        assert!(!e.contains("1001"), "{r}: {e}");
+        assert!(e.contains("it builds at a radius of 1 mm"), "{r}: {e}");
+    }
+    let tube = PI * (50.0 * 50.0 - 48.0 * 48.0) * 20.0;
+    assert!((volume(&mut s) - tube).abs() < 1e-6 * tube, "the tube stays as it was: {}", volume(&mut s));
+}
+
+/// The same tube with rounds of 0.5 mm, which fit (1 mm is the most). Each round takes off a
+/// ring of the corner's section, (1 - pi/4) r^2 = 0.25 (1 - pi/4) mm^2, turned about the axis
+/// (Pappus: its area times 2 pi times the distance of its centroid from the axis). The
+/// section's centroid lies c r = 0.2234 r (c = (10 - 3 pi) / (12 - 3 pi)) from the wall it
+/// leaves, into the material: at 50 - c r on the outer rim and at 48 + c r on the bore's.
+/// Together 2 pi (1 - pi/4) r^2 ((50 - c r) + (48 + c r)) = 196 pi (1 - pi/4) r^2: the c r
+/// cancel, leaving 49 pi (1 - pi/4) mm^3 off the tube's 3920 pi.
+#[test]
+fn rounds_on_both_rims_of_a_thin_tube_build_where_they_fit() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"diameter": 100, "height": 20}));
+    run(&mut s, "solid.cylinder", json!({"diameter": 96, "height": 20, "operation": "cut"}));
+    let rims = json!([[0, -50, 0], [0, 50, 0], [0, 48, 0], [0, -48, 0]]);
+    run(&mut s, "solid.fillet", json!({"edges": rims, "radius": 0.5}));
+    let want = 3920.0 * PI - 49.0 * PI * (1.0 - PI / 4.0);
+    assert!((volume(&mut s) - want).abs() < 2e-4 * want, "{} vs {want}", volume(&mut s));
+}
+
 /// #15984: a 42.2 x 30.2 plate 4 thick with R4 corners and two 3.2 mm square holes, one by a
 /// corner at (-17, -11) and one beside it, its outline and both holes' top edges chamfered
 /// together. 0.8 mm was refused with "retained band interval outside exact arithmetic range":

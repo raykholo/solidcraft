@@ -703,6 +703,54 @@ impl SessionObjects<'_> {
             .ok_or_else(|| invalid("solver is not live in this session"))
     }
 
+    /// The coaxial rims among `solvers` whose rounds' bands overlap on the ring between them
+    /// ([`fit_size::coaxial_rims_meet`]), each pair once: where the rails of rounds as large
+    /// as the ring is wide would lie off it. Not the fork's.
+    fn coaxial_rims_overlapping(
+        &self,
+        k: &Kernel,
+        solvers: &[FilletObject],
+    ) -> Result<Vec<BandFit<FilletObject>>> {
+        use crate::blend::fillet_executive::FitKind;
+        let mut ids = Vec::new();
+        for &object in solvers {
+            let FilletObject::Solver(id) = object else {
+                return Err(invalid("object is not a solver"));
+            };
+            ids.push(id);
+        }
+        let mut out = Vec::new();
+        for (i, &ia) in ids.iter().enumerate() {
+            for &ib in ids.iter().skip(i + 1) {
+                let Some(meet) = fit_size::coaxial_rims_meet(
+                    k,
+                    &*self.target,
+                    self.solver(ia)?,
+                    self.solver(ib)?,
+                )?
+                else {
+                    continue;
+                };
+                if meet.overlaps {
+                    out.push(BandFit {
+                        size: meet.size,
+                        kind: FitKind::Radius,
+                        edge: FilletObject::Topology(
+                            FilletBody::Target,
+                            EntityRef::Edge(meet.edge),
+                        ),
+                        face: Some(FilletObject::Topology(
+                            FilletBody::Target,
+                            EntityRef::Face(meet.face),
+                        )),
+                        at: Some(meet.at),
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn solver_mut(&mut self, id: FilletSolverId) -> Result<&mut SolverObject> {
         self.solvers
             .get_mut(id.0 as usize)
@@ -5725,7 +5773,11 @@ impl BrepCreationAccess<FilletObject> for SessionObjects<'_> {
                 }
             }
         }
-        let mut out = Vec::new();
+        let mut out = self.coaxial_rims_overlapping(k, solvers)?;
+        if !out.is_empty() {
+            // the rails of such rounds lie off the ring: the stations below find no band
+            return Ok(out);
+        }
         for &a in solvers {
             for &b in solvers {
                 let (FilletObject::Solver(ia), FilletObject::Solver(ib)) = (a, b) else {
@@ -7635,6 +7687,11 @@ impl SolverGeometryAccess<FilletObject> for SessionObjects<'_> {
         self.bands_crossing_past_ends.clear();
         self.bands_meeting_at_free_ends.clear();
         self.run_ons_along_rails.clear();
+        // Not the fork's: rounds on the two rims of a ring as wide as both their radii reach
+        // lie past each other, their rails off the ring, which the samples below drop
+        if !self.coaxial_rims_overlapping(k, solvers)?.is_empty() {
+            return Ok(false);
+        }
         let (rails, edges, rolled_off, tol) = band_rails(self, k, solvers)?;
         let apart = 10.0 * tol;
         // Not the fork's (#22798): the pairs whose bands cross only past a free end of the
