@@ -8,11 +8,11 @@
 //        10 loaf, 11 groom, 12 stretch, 13 stalk, 14 refusal alert/retreat.
 // The pointer, resting low in an empty view: the cat sits and watches it (ears, tail), then either a
 // short pounce or a plain walk over; once a visit.
-// A visit: walk in (sometimes to a spot beside a panel edge) -> sit -> groom, loaf or stretch in turns ->
+// A visit: walk in (sometimes to a spot beside a panel edge) -> sit -> groom, loaf, or stretch in turns ->
 // nap after a long idle -> get up, stretch, walk out.  Ears turn toward a near pointer, the tail flicks and
 // it gives an occasional slow blink while it sits or loafs; those are chosen when drawing.
-// Walking, trotting and stalking pick the frame from the distance travelled, so a planted paw
-// stays put on the ground at any speed, size or frame rate.
+// Walking, trotting, and stalking pick the frame from the distance travelled, so a planted paw
+// stays put on the ground at any speed, size, or frame rate.
 fn ring(stamp: f32) -> f32 { return (sc.time % 128.0 - stamp*128.0 + 128.0) % 128.0; }
 fn stamp_ago(seconds: f32) -> f32 { return ((sc.time - seconds) % 128.0 + 128.0) % 128.0 / 128.0; }
 fn rnd(salt: f32) -> f32 { return fract(sin((sc.time % 977.0)*12.9898 + salt*78.233)*43758.5453); }

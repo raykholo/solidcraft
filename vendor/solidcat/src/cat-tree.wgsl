@@ -9,7 +9,7 @@
 // The tree model (mm): base plate 50 x 50 x 3; sisal post, diameter 11, z 3 to 14; condo cube z 14 to 54 with
 // a round doorway (r 7, centre z 28.9) on its front; perch disc, top at z 60; a hook nub under the perch rim.
 //   Post foot: perch + (0, 57 zu) (the post is short: the climb is one scramble).  Turning the view turns about the vertical, so
-//   the post, the perch and the foot always share a screen x.
+//   the post, the perch, and the foot always share a screen x.
 //
 // Scale: on the tree the cat is drawn TREE_K * zu view points per cell point (about 0.37 at the 200 point
 // navigator and 0.18 at the 100 point one, against 0.66 at the default size: 0.56 and 0.28 of it), so a napping
