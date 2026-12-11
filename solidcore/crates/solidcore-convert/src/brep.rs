@@ -209,7 +209,7 @@ fn undefined(t: &mut TopologyData) {
 /// # Errors
 ///
 /// [`Unsupported::Invalid`] for a record that fails its validation or a tolerance past the
-/// kernel's limit; [`Unsupported::NotYet`] for wire and vertex shells, wire edges and traced
+/// kernel's limit; [`Unsupported::NotYet`] for embedded wire edges and traced
 /// intersection curves, and for an untrusted record whose topology the healer changed (its
 /// record order is then not known: [`to_kernel_body`] gives the body alone);
 /// [`Unsupported::Kernel`] for a step the kernel refuses.
@@ -499,8 +499,26 @@ fn data(k: &Kernel, rec: &r::Brep, bare: &[(u32, u32, u32)]) -> R<BrepData> {
         start_shell += rd.num_shells;
         d.regions.push(rd);
         for (pos, &s) in region.shells.iter().enumerate() {
+            let mut loose = ShellData::default();
+            match at(&rec.shells, s)? {
+                r::Shell::Wire { edges } => {
+                    loose.shell_type = 1;
+                    loose.edge = u64::from(
+                        *edges
+                            .first()
+                            .ok_or(Unsupported::Invalid("empty wire shell"))?,
+                    );
+                }
+                r::Shell::Vertex { vertex } => {
+                    loose.shell_type = 2;
+                    loose.vertex = u64::from(*vertex);
+                }
+                r::Shell::Faces { .. } => {}
+            }
             let r::Shell::Faces { faces, wires } = at(&rec.shells, s)? else {
-                return Err(Unsupported::NotYet("wire and vertex shells"));
+                undefined(&mut loose.topology);
+                d.shells.push(loose);
+                continue;
             };
             if !wires.is_empty() {
                 return Err(Unsupported::NotYet("wire edges embedded in a shell"));
@@ -766,6 +784,30 @@ fn data(k: &Kernel, rec: &r::Brep, bare: &[(u32, u32, u32)]) -> R<BrepData> {
         undefined(&mut vd.topology);
         vd.point = Vec3::new(v.point[0], v.point[1], v.point[2]);
         d.vertices.push(vd);
+    }
+    for (si, sd) in d.shells.iter().enumerate() {
+        if sd.shell_type != 1 {
+            continue;
+        }
+        // The record's region order is also the data shell order.
+        let source = rec
+            .regions
+            .iter()
+            .flat_map(|g| g.shells.iter())
+            .nth(si)
+            .ok_or(Unsupported::Invalid("wire shell"))?;
+        let r::Shell::Wire { edges } = at(&rec.shells, *source)? else {
+            return Err(Unsupported::Invalid("wire shell"));
+        };
+        for &edge in edges {
+            let mut eu = EuData::default();
+            eu.eu_type = 2;
+            eu.edge = u64::from(edge);
+            eu.shell = int(si)?;
+            eu.orientation = 1;
+            undefined(&mut eu.topology);
+            d.edgeuses.push(eu);
+        }
     }
     own_tolerances(&mut d, rec, zone)?;
     Ok(d)

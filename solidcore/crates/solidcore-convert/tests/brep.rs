@@ -1837,3 +1837,52 @@ fn an_offset_net_with_a_bound_above_the_face_tolerance_is_refused_by_name() {
         "{error}"
     );
 }
+
+/// Loose topology has no face uses: its shell itself owns the edges or point.
+#[test]
+fn wire_and_vertex_shells_round_trip() {
+    for point in [false, true] {
+        let mut rec = cube(1.0);
+        rec.faces.clear();
+        rec.regions = vec![Region {
+            shells: vec![0],
+            void: false,
+        }];
+        if point {
+            rec.edges.clear();
+            rec.vertices.truncate(1);
+            rec.shells = vec![Shell::Vertex { vertex: 0 }];
+        } else {
+            rec.edges.truncate(1);
+            let ends = rec.edges[0].vertices;
+            rec.vertices = ends
+                .iter()
+                .map(|&v| rec.vertices[v as usize].clone())
+                .collect();
+            rec.edges[0].vertices = [0, 1];
+            rec.edges[0].uses.clear();
+            rec.shells = vec![Shell::Wire { edges: vec![0] }];
+        }
+        let mut k = kernel();
+        let (mut body, _) = to_kernel(&mut k, &rec, true).unwrap();
+        let (out, order) = to_record(&mut k, &mut body).unwrap();
+        assert_eq!(out.faces.len(), 0);
+        assert_eq!(out.edges.len(), usize::from(!point));
+        assert_eq!(out.vertices.len(), if point { 1 } else { 2 });
+        assert_eq!(order.vertices.len(), out.vertices.len());
+        assert_eq!(order.edges.len(), out.edges.len());
+        assert_eq!(
+            serde_json::to_value(&out.shells).unwrap(),
+            serde_json::to_value(&rec.shells).unwrap()
+        );
+        for (actual, expected) in out.vertices.iter().zip(&rec.vertices) {
+            assert_eq!(actual.point, expected.point);
+        }
+        let (mut again, _) = to_kernel(&mut k, &out, true).unwrap();
+        let (twice, _) = to_record(&mut k, &mut again).unwrap();
+        assert_eq!(
+            serde_json::to_value(out).unwrap(),
+            serde_json::to_value(twice).unwrap()
+        );
+    }
+}

@@ -183,7 +183,7 @@ pub fn to_record(k: &mut Kernel, b: &mut Brep) -> R<(r::Brep, Order)> {
             "the kernel's data lists differ from its body's",
         ));
     }
-    if bd.edgeuses.iter().any(|u| u.eu_type != 0) {
+    if bd.edgeuses.iter().any(|u| u.eu_type != 0 && u.eu_type != 2) {
         return Err(Unsupported::NotYet("wire edges"));
     }
     let tolerances = tolerances(b, &edge_ids, &vertex_ids)?;
@@ -358,8 +358,9 @@ pub fn to_record(k: &mut Kernel, b: &mut Brep) -> R<(r::Brep, Order)> {
     let material = |r: usize| r > 0 && void.get(r) == Some(&false);
     let mut shell_faceuses = Vec::new();
     for sd in &bd.shells {
-        if sd.num_faceuses == 0 {
-            return Err(Unsupported::NotYet("wire and point shells"));
+        if sd.shell_type != 0 {
+            shell_faceuses.push(0..0);
+            continue;
         }
         let start = data_index(sd.faceuse_start)?;
         let end = start
@@ -437,6 +438,38 @@ pub fn to_record(k: &mut Kernel, b: &mut Brep) -> R<(r::Brep, Order)> {
             group.faces.push((index(f)?, same == agrees));
         }
     }
+    let mut loose = HashMap::new();
+    for (s, sd) in bd.shells.iter().enumerate() {
+        let shell = match sd.shell_type {
+            0 => continue,
+            1 => {
+                let mut edges = Vec::new();
+                for eu in &bd.edgeuses {
+                    if eu.eu_type == 2 && data_index(eu.shell)? == s {
+                        let edge = index(data_index(eu.edge)?)?;
+                        at(&bd.edges, edge as usize)?;
+                        if !edges.contains(&edge) {
+                            edges.push(edge);
+                        }
+                    }
+                }
+                if edges.is_empty() {
+                    return Err(Unsupported::Invalid("empty wire shell"));
+                }
+                r::Shell::Wire { edges }
+            }
+            2 => r::Shell::Vertex {
+                vertex: index(data_index(sd.vertex)?)?,
+            },
+            _ => return Err(Unsupported::Invalid("shell type")),
+        };
+        loose.insert(index(groups.len())?, shell);
+        groups.push(Group {
+            side: Side::Sheet(s),
+            empty: vec![s],
+            faces: Vec::new(),
+        });
+    }
     let mut regions = record_regions(&region_shells, &region_of, &groups, material)?;
     let sheet: Vec<bool> = groups
         .iter()
@@ -490,6 +523,7 @@ pub fn to_record(k: &mut Kernel, b: &mut Brep) -> R<(r::Brep, Order)> {
         sheets,
         regions,
         radial,
+        loose: order.iter().map(|s| loose.remove(s)).collect(),
     };
     let (brep, order) = canonical(parts, bd.vertices.len(), &bd, &tolerances)?;
     let kernel = Order {
@@ -740,6 +774,7 @@ fn record_regions(
 
 /// The mapped records before renumbering.
 struct Parts {
+    loose: Vec<Option<r::Shell>>,
     faces: Vec<Face>,
     edges: Vec<Edge>,
     shells: Vec<Vec<(u32, bool)>>,
@@ -783,6 +818,11 @@ fn radial(bd: &BrepData, material_same: Vec<Option<bool>>) -> R<Radial> {
     };
     let (mut next, mut top_entry) = (Vec::new(), Vec::new());
     for (j, eu) in bd.edgeuses.iter().enumerate() {
+        if eu.eu_type == 2 {
+            next.push(j);
+            top_entry.push(true);
+            continue;
+        }
         let top_next = decode(eu.next_eu)?;
         let bottom_next = decode(eu.mate_next_eu)?;
         let top = top_next == j;
@@ -836,6 +876,7 @@ fn canonical(
         sheets,
         regions,
         radial,
+        loose,
     } = parts;
     let (mut edge_source, vertex_source) =
         split_shared(&mut faces, &mut edges, &shells, &sheets, n_vertices)?;
@@ -898,6 +939,19 @@ fn canonical(
             }
         }
     }
+    for shell in loose.iter().flatten() {
+        if let r::Shell::Wire { edges } = shell {
+            for &e in edges {
+                let slot = edge_new
+                    .get_mut(e as usize)
+                    .ok_or(Unsupported::Invalid("wire edge"))?;
+                if slot.is_none() {
+                    *slot = Some(index(edge_order.len())?);
+                    edge_order.push(e);
+                }
+            }
+        }
+    }
     if edge_order.len() != edges.len() {
         return Err(Unsupported::NotYet("wire edges"));
     }
@@ -934,6 +988,12 @@ fn canonical(
             if let Loop::Vertex(v) = l {
                 loop_vertices.insert((fi, li), visit(*v)?);
             }
+        }
+    }
+    let mut point_vertices = HashMap::new();
+    for (s, shell) in loose.iter().enumerate() {
+        if let Some(r::Shell::Vertex { vertex }) = shell {
+            point_vertices.insert(s, visit(*vertex)?);
         }
     }
     if vertex_order.len() != n_vertices {
@@ -1004,7 +1064,21 @@ fn canonical(
         });
     }
     let mut shell_records = Vec::new();
-    for s in shells {
+    for (si, s) in shells.into_iter().enumerate() {
+        if let Some(Some(shell)) = loose.get(si) {
+            shell_records.push(match shell {
+                r::Shell::Wire { edges } => r::Shell::Wire {
+                    edges: edges.iter().map(|&e| edge_id(e)).collect::<R<_>>()?,
+                },
+                r::Shell::Vertex { .. } => r::Shell::Vertex {
+                    vertex: *point_vertices
+                        .get(&si)
+                        .ok_or(Unsupported::Invalid("point shell"))?,
+                },
+                r::Shell::Faces { .. } => return Err(Unsupported::Invalid("loose shell")),
+            });
+            continue;
+        }
         let mut faces = Vec::new();
         for (f, forward) in s {
             faces.push(r::OrientedFace {
