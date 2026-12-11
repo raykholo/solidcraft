@@ -2,18 +2,39 @@
 # Package the shipped atlas and generate shader constants from the artist's layout.
 set -euo pipefail
 cd "$(dirname "$0")"
-rm -rf dist/pkg && mkdir -p dist/pkg
-python3 src/make-placeholder-atlas.py --wgsl > dist/pkg/atlas-layout.wgsl
+# Generate the mask from the drawing geometry when it is missing or no longer matches the atlas size.
+png_size() { python3 -c 'import struct,sys; d=open(sys.argv[1],"rb").read(24); print(*struct.unpack(">II",d[16:24]))' "$1"; }
+if [ ! -f src/cat-mask.png ] || [ "$(png_size src/cat-mask.png)" != "$(png_size src/cat-atlas.png)" ]; then
+    mkdir -p .lane
+    python3 art/make_cat.py .lane --mask-only
+    cp .lane/cat-mask.png src/cat-mask.png
+fi
+for coat in coats/*.json; do
+    [ "$coat" = coats/coat.schema.json ] || python3 scripts/check-coat.py "$coat"
+done
+mkdir -p dist/coat-previews
+python3 scripts/coat-preview.py coats/default.json dist/coat-previews/default.png
+for name in tabby tuxedo calico; do
+    python3 scripts/coat-preview.py "coats/$name.json" "dist/coat-previews/$name.png"
+done
+rm -rf ${CAT_DIST:-dist}/pkg && mkdir -p ${CAT_DIST:-dist}/pkg
+python3 src/make-placeholder-atlas.py --wgsl > ${CAT_DIST:-dist}/pkg/atlas-layout.wgsl
 # The animated cat is the visit machine plus its acts; the still cat needs only the shared helpers.  Comments
-# and indentation are stripped from the packaged copies: the host refuses a shader over 64 KiB.
-strip() { sed -E 's#[[:space:]]*//.*$##' | sed -E 's#^[[:space:]]+##' | sed -E '/^[[:space:]]*$/d' | sed -E 's/[[:space:]]*([{}(),;:=+*<>])[[:space:]]*/\1/g'; }
-cat dist/pkg/atlas-layout.wgsl src/cat-space.wgsl src/cat-act.wgsl src/cat-ride.wgsl src/cat-hole.wgsl \
-    src/cat-climb.wgsl src/cat-idle.wgsl src/cat-tree.wgsl src/pointer-cat.wgsl | strip > dist/pkg/pointer-cat.wgsl
-cat dist/pkg/atlas-layout.wgsl src/cat-space.wgsl src/cat-still.wgsl | strip > dist/pkg/cat-still.wgsl
-rm dist/pkg/atlas-layout.wgsl
+# and whitespace are removed and plugin declarations shortened: the host refuses a shader over 64 KiB.
+strip() { python3 scripts/wgsl-minify.py; }
+cat ${CAT_DIST:-dist}/pkg/atlas-layout.wgsl src/coat.wgsl src/cat-space.wgsl src/cat-act.wgsl src/cat-ride.wgsl src/cat-hole.wgsl \
+    src/cat-climb.wgsl src/cat-idle.wgsl src/cat-tree.wgsl src/cat-yarn.wgsl src/pointer-cat.wgsl | strip > ${CAT_DIST:-dist}/pkg/pointer-cat.wgsl
+cat ${CAT_DIST:-dist}/pkg/atlas-layout.wgsl src/coat.wgsl src/cat-space.wgsl src/cat-still.wgsl | strip > ${CAT_DIST:-dist}/pkg/cat-still.wgsl
+rm ${CAT_DIST:-dist}/pkg/atlas-layout.wgsl
+# Leave 4 KiB for future changes below the host's 64 KiB ceiling.
+python3 scripts/shader-size.py ${CAT_DIST:-dist}/pkg/pointer-cat.wgsl ${CAT_DIST:-dist}/pkg/cat-still.wgsl
 # A name WGSL keeps for itself makes the host refuse the whole shader: catch it here.
-python3 scripts/wgsl-reserved.py dist/pkg/pointer-cat.wgsl dist/pkg/cat-still.wgsl
-cp src/cat-atlas.png src/plugin.json src/day.json src/night.json dist/pkg/
+python3 scripts/wgsl-reserved.py ${CAT_DIST:-dist}/pkg/pointer-cat.wgsl ${CAT_DIST:-dist}/pkg/cat-still.wgsl
+python3 tests/test_wgsl_minify.py
+python3 scripts/placement-sim.py
+python3 scripts/agent-placement-sim.py
+python3 tests/test_yarn.py
+cp src/cat-mask.png src/cat-atlas.png src/plugin.json src/day.json src/night.json ${CAT_DIST:-dist}/pkg/
 rm -f dist/cat-chases-mouse.zip
-(cd dist/pkg && zip -q -X ../cat-chases-mouse.zip plugin.json pointer-cat.wgsl cat-still.wgsl cat-atlas.png day.json night.json)
+(cd ${CAT_DIST:-dist}/pkg && zip -q -X ../cat-chases-mouse.zip plugin.json pointer-cat.wgsl cat-still.wgsl cat-mask.png cat-atlas.png day.json night.json)
 echo dist/cat-chases-mouse.zip
