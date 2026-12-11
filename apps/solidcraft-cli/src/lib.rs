@@ -2975,11 +2975,11 @@ pub fn check_coat(path: Option<&str>) -> ExitCode {
     });
     match result {
         Ok(coat) => {
-            println!("OK: {}", coat.name);
+            println!("ok: {}", coat.name);
             ExitCode::SUCCESS
         }
         Err(reason) => {
-            eprintln!("{reason}");
+            eprintln!("{}", reason.replace(['\n', '\r'], " "));
             ExitCode::FAILURE
         }
     }
