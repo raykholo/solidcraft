@@ -13,6 +13,7 @@ type Reply = Result<(String, Vec<u8>), String>;
 
 #[derive(Default)]
 pub struct Download {
+    fetching: Rc<std::cell::Cell<bool>>,
     reply: Rc<RefCell<Option<Reply>>>,
     pending: Option<(String, Vec<u8>)>,
     /// The downloaded design being opened (a few features a frame, #10198): the answer to come,
@@ -25,14 +26,21 @@ impl Download {
         let download = Self::default();
         if let Some(url) = url {
             let url = url.to_owned();
+            download.fetching.set(true);
+            let fetching = download.fetching.clone();
             let slot = download.reply.clone();
             let ctx = ctx.clone();
             spawn_local(async move {
                 *slot.borrow_mut() = Some(fetch(&url).await);
+                fetching.set(false);
                 ctx.request_repaint();
             });
         }
         download
+    }
+
+    pub fn pending(&self) -> bool {
+        self.fetching.get() || self.reply.borrow().is_some() || self.pending.is_some() || self.opening.is_some()
     }
 
     pub fn tick(&mut self, app: &mut SolveApp, ctx: &egui::Context) {

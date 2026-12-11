@@ -42,6 +42,26 @@ mod usage;
 #[cfg(target_arch = "wasm32")]
 mod wheel_samples;
 
+/// Automation observes completed browser frames, independently of API installation.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Default)]
+struct Startup {
+    frames: u32,
+    ready: bool,
+    last_step: &'static str,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl Startup {
+    fn completed(&mut self, pending: Option<&'static str>) {
+        self.frames = self.frames.saturating_add(1);
+        if !self.ready {
+            self.last_step = pending.unwrap_or(if self.frames < 2 { "frames" } else { "ready" });
+            self.ready = self.frames >= 2 && pending.is_none();
+        }
+    }
+}
+
 /// The folder the page serves its fonts from: index.html copies each there, and a drawing's text
 /// fetches its fonts from it (#4890).
 #[cfg(any(target_arch = "wasm32", test))]
@@ -516,6 +536,8 @@ mod web {
     }
     struct Shell {
         app: SolveApp,
+        startup: Rc<std::cell::RefCell<crate::Startup>>,
+        startup_frame: Option<u64>,
         launch: crate::Launch,
         linked: crate::linked::Download,
         full_url: Option<String>,
@@ -581,6 +603,46 @@ mod web {
     }
 
     impl Shell {
+        /// The next animation callback runs after this UI/render cycle returns to the browser.
+        /// Discarded layout passes and logic-only ticks never count as completed frames.
+        fn startup_frame(&mut self, ctx: &egui::Context) {
+            let frame = ctx.cumulative_frame_nr();
+            if ctx.will_discard() || self.startup_frame == Some(frame) {
+                return;
+            }
+            self.startup_frame = Some(frame);
+            let pending = if self.app.viewport.gpu_preparing {
+                // Like desktop Starting::settled(), include work beside the start page.
+                Some("viewport")
+            } else if self.linked.pending() {
+                Some("initialFile")
+            } else if self.launch.persists() && !self.files.ready.get() {
+                Some("files")
+            } else if self.restoring.is_some() || self.form_restoring.is_some() || self.app.file_picker_busy() {
+                Some("restoration")
+            } else {
+                None
+            };
+            let startup = self.startup.clone();
+            let wake = ctx.clone();
+            let callback = wasm_bindgen::closure::Closure::once_into_js(move || {
+                startup.borrow_mut().completed(pending);
+                if !startup.borrow().ready {
+                    wake.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+            });
+            if let Some(window) = web_sys::window() {
+                let _ = window.request_animation_frame(callback.unchecked_ref());
+            }
+            if !self.startup.borrow().ready {
+                if self.startup.borrow().frames < 2 {
+                    ctx.request_repaint();
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+            }
+        }
+
         /// The settings as they are kept between visits: with the user's own language, not a
         /// session-only English fallback.
         fn persisted_prefs(&mut self, previous: impl FnOnce() -> Result<Option<String>, String>) -> Option<String> {
@@ -1608,6 +1670,7 @@ mod web {
             }
             self.watch_text_for_font(&ctx);
             self.store_prefs(&ctx);
+            self.startup_frame(&ctx);
         }
         #[cfg(target_arch = "wasm32")]
         fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
@@ -1626,6 +1689,26 @@ mod web {
             #[cfg(feature = "usage-stats")]
             storage.set_string(&crate::channel::key(solidcraft_ui_egui::usage_stats::STORAGE_KEY), self.app.usage_stats_for_storage());
         }
+    }
+
+    /// A getter returns a frozen snapshot; neither the property nor its fields are writable.
+    fn install_startup(window: &web_sys::Window, startup: Rc<std::cell::RefCell<crate::Startup>>) -> Result<(), wasm_bindgen::JsValue> {
+        let object = js_sys::Object::new();
+        let getter = wasm_bindgen::closure::Closure::<dyn Fn() -> wasm_bindgen::JsValue>::new(move || {
+            let state = startup.borrow();
+            let snapshot = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(&snapshot, &"frames".into(), &state.frames.into());
+            let _ = js_sys::Reflect::set(&snapshot, &"ready".into(), &state.ready.into());
+            let _ = js_sys::Reflect::set(&snapshot, &"lastStep".into(), &state.last_step.into());
+            js_sys::Object::freeze(&snapshot).into()
+        });
+        let descriptor = js_sys::Object::new();
+        js_sys::Reflect::set(&descriptor, &"get".into(), &getter.into_js_value())?;
+        js_sys::Reflect::define_property(&object, &"startup".into(), &descriptor)?;
+        let descriptor = js_sys::Object::new();
+        js_sys::Reflect::set(&descriptor, &"value".into(), &object)?;
+        js_sys::Reflect::define_property(window.unchecked_ref::<js_sys::Object>(), &"__solidcraft".into(), &descriptor)?;
+        Ok(())
     }
 
     fn query() -> String {
@@ -1869,11 +1952,15 @@ mod web {
                         crate::pen_detection::install(&mut app, &window, &cc.egui_ctx);
                         let wheel_samples = crate::wheel_samples::install(&window);
                         let api = Api::install(sender, cc.egui_ctx.clone()).map_err(|e| format!("SolidCraft browser API: {e:?}"))?;
+                        let startup = Rc::new(std::cell::RefCell::new(crate::Startup { last_step: "frames", ..Default::default() }));
+                        install_startup(&window, startup.clone()).map_err(|e| format!("SolidCraft startup snapshot: {e:?}"))?;
                         let font_language = app.preferences.language.clone();
                         let linked = crate::linked::Download::start(launch.open.as_deref(), &cc.egui_ctx);
                         let full_url = window.location().href().ok().and_then(|value| url::Url::parse(&value).ok()).map(|url| launch.full_app_url(url));
                         Ok(Box::new(Shell {
                             app,
+                            startup,
+                            startup_frame: None,
                             launch,
                             linked,
                             full_url,
@@ -1962,6 +2049,31 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_waits_for_two_completed_frames_and_all_tasks_then_latches() {
+        let mut startup = Startup::default();
+        assert!(!startup.ready);
+        startup.completed(None);
+        assert!(!startup.ready);
+        startup.completed(Some("viewport"));
+        assert!(!startup.ready);
+        startup.completed(Some("restoration"));
+        assert!(!startup.ready);
+        assert_eq!(startup.last_step, "restoration");
+        startup.completed(None);
+        assert!(startup.ready);
+        startup.completed(Some("restoration"));
+        assert!(startup.ready);
+        assert_eq!(startup.last_step, "ready");
+        assert_eq!(startup.frames, 5);
+
+        let mut settled = Startup::default();
+        settled.completed(None);
+        assert!(!settled.ready);
+        settled.completed(None);
+        assert!(settled.ready);
+    }
 
     #[test]
     fn link_query_decodes_once_and_embed_disables_persistence() {
