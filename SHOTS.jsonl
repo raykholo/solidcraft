@@ -1,0 +1,12 @@
+{"method": "ui.set", "params": {"dark": false}}
+{"method": "ui.home", "params": {"open": false}}
+{"method": "ui.prefs", "params": {"check_updates": true}}
+{"method": "ui.library", "params": {"open": true}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/1-local-light.png"}}
+{"method": "ui.library", "params": {"open": true, "index_fixture": {"items": [{"id": "tangency-labs.part-generators", "kind": "library", "owner": "tangency-labs", "slug": "part-generators", "name": "Catalogue parts", "summary": "Parts generated from manufacturers' published catalogue dimensions by ordering code, each part spec-checked.", "tier": "unverified", "author": {"handle": "tangency-labs", "name": "tangency-labs"}, "licence": "Apache-2.0", "category": "parts", "tags": [], "repo": "tangency-labs/solidcraft-part-generators", "page_url": "https://workshop.solidcraft.io/part/tangency-labs/part-generators", "versions": [{"version": "0.4.4", "min_app_version": "0.57.0", "permissions": [], "files": [{"name": "part-generators-0.4.4.zip", "role": "library", "size": 124124548, "sha256": "274c3b66a373f9a0ca2bb158093b1a5eddd80e47887da45021a679a88260be92", "url": "https://github.com/tangency-labs/solidcraft-part-generators/releases/download/v0.4.4/part-generators-0.4.4.zip"}]}], "artwork": {"url": "https://github.com/tangency-labs/solidcraft-part-generators/releases/download/v0.4.4/part-generators-card-0.4.4.png", "sha256": "1a828e66397883901098c316d1c912a6df9bf3f2bc5aa471328934622c8c0b5c", "size": 137101, "width": 512, "height": 256}}]}}}
+{"sleep": 12}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/2-find-light.png"}}
+{"method": "ui.set", "params": {"dark": true}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/2-find-dark.png"}}
