@@ -10963,3 +10963,46 @@ fn nurbs_arc_seam_self_loop_inside_absorbed_ball_booleans_validly() {
         assert!(near(vs_ba, vb - vi), "dy={dy:e}: sub B-A conservation");
     }
 }
+
+/// The ramp crosses the twisted wedge at x = -40.625. Integrating the
+/// triangular sections gives the two volumes below (in cubic millimetres).
+#[test]
+fn a_prism_cut_across_a_twisted_ruled_face_leaves_valid_curves() {
+    all_fixes();
+    let section = |x: f64, yz: &[[f64; 2]]| -> Vec<Curve> {
+        (0..yz.len())
+            .map(|i| Curve::Line {
+                start: [x, yz[i][0], yz[i][1]],
+                end: [x, yz[(i + 1) % yz.len()][0], yz[(i + 1) % yz.len()][1]],
+            })
+            .collect()
+    };
+    let ruled = |a: &[[f64; 2]], b: &[[f64; 2]], x0, x1| {
+        solidcore_ops::sweep::loft(&[section(x0, a), section(x1, b)], 1, true).unwrap()
+    };
+    let block = make_box([-100.0, -125.0, -15.0], [200.0, 250.0, 30.0]).unwrap();
+    let wedge = ruled(
+        &[[-125.0, 15.0], [-125.0, -10.0], [-31.25, 15.0]],
+        &[[-125.0, 15.0], [-125.0, 10.0], [-31.25, 15.0]],
+        -125.0,
+        -12.5,
+    );
+    let cut = boolean(block, wedge, BooleanOp::Subtract).unwrap().unwrap();
+    let before = cut.volume(1e-9).unwrap();
+    assert!((before - 1447591.1458333333).abs() < 1e-4, "{before}");
+    let check = cut.check(CheckLevel::Geometry).unwrap();
+    assert!(check.is_valid(), "{}", check.text);
+    let profile = [
+        [-125.0, 30.0],
+        [-125.0, 5.0],
+        [-31.25, 15.0],
+        [-31.25, 30.0],
+    ];
+    let ramp = ruled(&profile, &profile, -250.0, 250.0);
+    let result = boolean(cut, ramp, BooleanOp::Subtract).unwrap().unwrap();
+    let after = result.volume(1e-9).unwrap();
+    assert!((after - 1391560.8723958333).abs() < 1e-4, "{after}");
+    assert_eq!(result.solid_count().unwrap(), 1);
+    let check = result.check(CheckLevel::Geometry).unwrap();
+    assert!(check.is_valid(), "{}", check.text);
+}
