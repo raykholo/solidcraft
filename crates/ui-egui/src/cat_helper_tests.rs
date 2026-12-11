@@ -251,13 +251,13 @@ fn paw_pointer_only_replaces_the_arrow() {
 fn corner_reserves_only_the_toasts_that_are_present() {
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
     let t = solidcraft_theme::Tokens::get();
-    let empty = corner(screen, &[]);
+    let empty = corner(screen, &[], None, None);
     assert_eq!(empty, screen.right_bottom() - egui::vec2(t.space_8, t.space_8));
     let toast = egui::Rect::from_min_max(egui::pos2(1250.0, 780.0), empty);
-    let stacked = corner(screen, &[toast]);
+    let stacked = corner(screen, &[toast], None, None);
     assert_eq!(stacked.x, empty.x);
     assert_eq!(stacked.y, toast.top() - t.space_8);
-    assert_eq!(corner(screen, &[]), empty);
+    assert_eq!(corner(screen, &[], None, None), empty);
 }
 
 #[test]
@@ -269,4 +269,16 @@ fn helper_buttons_queue_real_overlay_actions() {
     assert_eq!(helper.signal.take(), Some(false));
     helper.answer(Answer::NotNow, 3.0);
     assert_eq!(helper.signal.take(), None);
+}
+
+/// Ray: the card sits above the History strip, its bottom level with the view actions bar's.
+#[test]
+fn the_card_lines_up_with_the_view_actions_above_the_history_strip() {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1000.0));
+    let actions = egui::Rect::from_min_max(egui::pos2(700.0, 900.0), egui::pos2(900.0, 930.0));
+    let strip = egui::Rect::from_min_max(egui::pos2(0.0, 940.0), egui::pos2(1600.0, 980.0));
+    assert_eq!(corner(screen, &[], Some(actions), Some(strip)).y, 930.0);
+    // A taller strip that reaches up past the bar still keeps the card above it.
+    let tall = egui::Rect::from_min_max(egui::pos2(0.0, 920.0), egui::pos2(1600.0, 980.0));
+    assert!(corner(screen, &[], Some(actions), Some(tall)).y < 920.0);
 }
