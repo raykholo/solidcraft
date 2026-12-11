@@ -106,22 +106,126 @@ pub fn regions_area(regions: &[Region2]) -> Result<f64> {
     Ok(total)
 }
 
+/// Whether a piece touches the loop's open end, within `close` at either of its own ends.
+fn touches(s: &Seg2, end: Vec2, close: f64) -> bool {
+    #[cfg(test)]
+    PREDICATE_CALLS.with(|c| c.set(c.get() + 1));
+    s.start().distance(end) <= close || s.end().distance(end) <= close
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Calls of [`touches`] on this thread, for the parity and count tests.
+    static PREDICATE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Largest cell coordinate the chaining grid accepts; anything beyond scans in full.
+const GRID_LIMIT: f64 = 1e12;
+
+/// A spatial index of the pieces still to chain, keyed by the cells of their two ends. It only
+/// narrows the candidates: [`touches`] still decides, and the lowest remaining slot wins, exactly
+/// as the linear scan's first match does.
+struct EndGrid {
+    cell: f64,
+    cells: std::collections::HashMap<(i64, i64), Vec<usize>>,
+    /// Each piece's current slot in the remaining list, `usize::MAX` once taken.
+    slot: Vec<usize>,
+}
+
+impl EndGrid {
+    /// `None` when any coordinate or `close` is not usable: the caller then scans in full.
+    fn new(first: &Seg2, segs: &[Seg2], close: f64) -> Option<Self> {
+        if !(close.is_finite() && close > 0.0) {
+            return None;
+        }
+        // Twice the reach, so rounding in the distance can't move a match past a neighbour cell.
+        let mut grid = Self { cell: close * 2.0, cells: std::collections::HashMap::new(), slot: (0..segs.len()).collect() };
+        grid.cell_of(first.start())?;
+        grid.cell_of(first.end())?;
+        for (id, s) in segs.iter().enumerate() {
+            let (a, b) = (grid.cell_of(s.start())?, grid.cell_of(s.end())?);
+            grid.cells.entry(a).or_default().push(id);
+            if b != a {
+                grid.cells.entry(b).or_default().push(id);
+            }
+        }
+        Some(grid)
+    }
+
+    fn cell_of(&self, p: Vec2) -> Option<(i64, i64)> {
+        let (x, y) = (p.x / self.cell, p.y / self.cell);
+        if !(x.is_finite() && y.is_finite() && x.abs() < GRID_LIMIT && y.abs() < GRID_LIMIT) {
+            return None;
+        }
+        Some((x.floor() as i64, y.floor() as i64))
+    }
+
+    /// The lowest remaining slot whose piece touches `end`, or `None` when no piece does.
+    fn first_match(&mut self, segs: &[Seg2], end: Vec2, close: f64) -> Option<usize> {
+        let Some((cx, cy)) = self.cell_of(end) else {
+            return segs.iter().position(|s| touches(s, end, close));
+        };
+        let mut best: Option<usize> = None;
+        for dx in -1..=1_i64 {
+            for dy in -1..=1_i64 {
+                let Some(list) = self.cells.get_mut(&(cx + dx, cy + dy)) else { continue };
+                let slots = &self.slot;
+                list.retain(|id| slots.get(*id).is_some_and(|s| *s != usize::MAX));
+                for id in list.iter() {
+                    let Some(&at) = self.slot.get(*id) else { continue };
+                    if best.is_some_and(|b| b <= at) {
+                        continue;
+                    }
+                    if segs.get(at).is_some_and(|s| touches(s, end, close)) {
+                        best = Some(at);
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
 /// Join the pieces of one trimmed loop in the recorded traversal order.
 pub fn chain(segs: Vec<Seg2>, tolerance: f64) -> Result<Loop2> {
     let close = 10.0 * tolerance;
     let mut iter = segs.into_iter();
     let first = iter.next().ok_or_else(|| invalid("gusset support face has an empty loop"))?;
     let mut segs: Vec<_> = iter.collect();
+    let mut grid = EndGrid::new(&first, &segs, close);
+    // The piece id at each slot, kept in step with `segs` through the swap-removals.
+    let mut ids: Vec<usize> = (0..segs.len()).collect();
     let mut out = vec![first];
     while !segs.is_empty() {
         let end = out.last().map(Seg2::end).ok_or_else(|| invalid("gusset support face has an empty loop"))?;
-        let next = segs.iter().position(|s| s.start().distance(end) <= close || s.end().distance(end) <= close);
+        let next = match grid.as_mut() {
+            Some(g) => g.first_match(&segs, end, close),
+            None => segs.iter().position(|s| touches(s, end, close)),
+        };
         let i = next.ok_or_else(|| invalid("gusset support face has an open loop"))?;
         // Preserve swap_remove's traversal order, using checked accesses only.
         let s = *segs.get(i).ok_or_else(|| invalid("gusset support face has an open loop"))?;
         let last = segs.pop().ok_or_else(|| invalid("gusset support face has an open loop"))?;
+        let last_id = ids.pop().ok_or_else(|| invalid("gusset support face has an open loop"))?;
         if let Some(slot) = segs.get_mut(i) {
             *slot = last;
+            if let Some(id) = ids.get_mut(i) {
+                if let Some(g) = grid.as_mut()
+                    && let Some(at) = g.slot.get_mut(*id)
+                {
+                    *at = usize::MAX;
+                }
+                *id = last_id;
+                if let Some(g) = grid.as_mut()
+                    && let Some(at) = g.slot.get_mut(last_id)
+                {
+                    *at = i;
+                }
+            }
+        } else if let Some(g) = grid.as_mut()
+            && let Some(at) = g.slot.get_mut(last_id)
+        {
+            *at = usize::MAX;
         }
         out.push(if s.start().distance(end) <= close { s } else { s.reversed() });
     }
@@ -131,15 +235,6 @@ pub fn chain(segs: Vec<Seg2>, tolerance: f64) -> Result<Loop2> {
     Ok(Loop2 { segs: out })
 }
 
-fn finite2(p: Vec2) -> bool {
-    p.x.is_finite() && p.y.is_finite()
-}
-fn polar(t: f64) -> Vec2 {
-    Vec2::new(t.cos(), t.sin())
-}
-fn angle(p: Vec2) -> f64 {
-    p.y.atan2(p.x)
-}
 fn seg_ends(s: &Seg2) -> (Vec2, Vec2) {
     (s.start(), s.end())
 }
@@ -158,7 +253,7 @@ fn bezier_form(s: &Seg2) -> Result<Option<Vec<(Vec2, f64)>>> {
         }
         Seg2::Line { .. } | Seg2::Arc { .. } => return Ok(None),
     };
-    if control.iter().any(|(p, w)| !finite2(*p) || !w.is_finite() || *w <= 0.) {
+    if control.iter().any(|(p, w)| !p.is_finite() || !w.is_finite() || *w <= 0.) {
         return Err(invalid("gusset support edge has a non-finite point or a weight that isn't positive"));
     }
     Ok(Some(control))
@@ -177,10 +272,10 @@ pub fn seg_extent(s: &Seg2, e: Vec2) -> Result<(f64, f64)> {
         Seg2::Line { .. } => {}
         Seg2::Arc { center, radius, start, sweep } => {
             let (t0, t1) = if *sweep >= 0. { (*start, start + sweep) } else { (start + sweep, *start) };
-            for extreme in [angle(e), angle(e) + std::f64::consts::PI] {
+            for extreme in [e.angle(), e.angle() + std::f64::consts::PI] {
                 let turns = ((t0 - extreme) / std::f64::consts::TAU).ceil();
                 if extreme + turns * std::f64::consts::TAU <= t1 {
-                    let v = (*center + polar(extreme) * *radius).dot(e);
+                    let v = (*center + Vec2::from_angle(extreme) * *radius).dot(e);
                     lo = lo.min(v);
                     hi = hi.max(v);
                 }
@@ -286,11 +381,6 @@ fn contact(face: &Face, origin: Vec3, leg: Vec3, direction: Vec3, along: [f64; 2
     })
 }
 
-fn unit(v: Vec3) -> Option<Vec3> {
-    let length = v.length();
-    (length > 1e-9 && length.is_finite()).then(|| v / length)
-}
-
 /// Construct the profile and exact contact strips; ops checks each strip's remaining area.
 pub fn plan([a, b]: [&Face; 2], d: Dimensions, placement: Placement) -> Result<Plan> {
     let Dimensions { leg1: l1, leg2: l2, thickness: t, relief: r, clip: c, offset } = d;
@@ -309,9 +399,9 @@ pub fn plan([a, b]: [&Face; 2], d: Dimensions, placement: Placement) -> Result<P
     if !denom.is_finite() || denom < 1e-8 {
         return Err(invalid("gusset supports must not be parallel or nearly parallel"));
     }
-    let direction = unit(n1.cross(n2)).ok_or_else(|| invalid("gusset joint has no direction"))?;
-    let u = unit(n2 - n1 * dot).ok_or_else(|| invalid("gusset first leg is degenerate"))?;
-    let v = unit(n1 - n2 * dot).ok_or_else(|| invalid("gusset second leg is degenerate"))?;
+    let direction = n1.cross(n2).normalized().ok_or_else(|| invalid("gusset joint has no direction"))?;
+    let u = (n2 - n1 * dot).normalized().ok_or_else(|| invalid("gusset first leg is degenerate"))?;
+    let v = (n1 - n2 * dot).normalized().ok_or_else(|| invalid("gusset second leg is degenerate"))?;
     let (h1, h2) = (n1.dot(ao), n2.dot(bo));
     let mut origin = n1 * ((h1 - dot * h2) / denom) + n2 * ((h2 - dot * h1) / denom);
     let (ia, ib) = (a.interval(direction)?, b.interval(direction)?);
@@ -329,9 +419,9 @@ pub fn plan([a, b]: [&Face; 2], d: Dimensions, placement: Placement) -> Result<P
         Placement::Negative => (-t, 0.0),
     };
     let contacts = [contact(a, origin, u, direction, [r, l1 - c], [start, end])?, contact(b, origin, v, direction, [r, l2 - c], [start, end])?];
-    let x = unit(u).ok_or_else(|| invalid("gusset plane is degenerate"))?;
-    let n = unit(x.cross(direction.cross(u))).ok_or_else(|| invalid("gusset plane is degenerate"))?;
-    let y = unit(n.cross(x)).ok_or_else(|| invalid("gusset plane is degenerate"))?;
+    let x = u.normalized().ok_or_else(|| invalid("gusset plane is degenerate"))?;
+    let n = x.cross(direction.cross(u)).normalized().ok_or_else(|| invalid("gusset plane is degenerate"))?;
+    let y = n.cross(x).normalized().ok_or_else(|| invalid("gusset plane is degenerate"))?;
     let plane = Plane { origin, x, y };
     let (p1, p2) = (u * l1, v * l2);
     let diagonal = p2 - p1;
@@ -356,3 +446,7 @@ pub fn plan([a, b]: [&Face; 2], d: Dimensions, placement: Placement) -> Result<P
     }
     Ok(Plan { plane, profile: Region2 { outer, holes: Vec::new() }, start, end, contacts })
 }
+
+#[cfg(test)]
+#[path = "gusset_tests.rs"]
+mod tests;

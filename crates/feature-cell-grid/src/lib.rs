@@ -58,6 +58,8 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::neg_cmp_op_on_partial_ord)] // NaN-refusing range tests, kept as written
 
+use cad_geom::det::DetMath;
+
 mod exact;
 mod free;
 mod gap;
@@ -198,7 +200,11 @@ impl GridCell {
             }
         }
         for hole in holes {
-            let probe = hole.segs.first().map(|s| s.point_at(0.5)).ok_or_else(|| CellGridError::Field("a cell's hole is empty".into()))?;
+            let probe = hole
+                .segs
+                .first()
+                .map(|s| solidcraft_kernel::affine::segment_point(s, 0.5))
+                .ok_or_else(|| CellGridError::Field("a cell's hole is empty".into()))?;
             // The innermost outer loop that holds it: an island inside a hole has holes of its
             // own, and they lie inside the outer loops around it as well.
             let mut owner: Option<(f64, &mut Region2)> = None;
@@ -523,7 +529,7 @@ fn flatten(seg: &Seg2, tol: f64) -> Option<Vec<Vec2>> {
         Seg2::Line { a, b } => return Some(vec![a, b]),
         Seg2::Arc { .. } => 8,
     };
-    Some((0..=n).map(|i| seg.point_at(i as f64 / n as f64)).collect())
+    Some((0..=n).map(|i| solidcraft_kernel::affine::segment_point(seg, i as f64 / n as f64)).collect())
 }
 
 /// A conic (the rational quadratic Bézier from `a` to `b` with control `apex`, end weights 1 and
@@ -608,7 +614,7 @@ fn flatten_conic(a: Vec2, apex: Vec2, b: Vec2, w: f64, tol: f64) -> Option<Vec<V
         let h = if d.x * d.x + d.y * d.y < f64::MIN_POSITIVE / f64::EPSILON {
             // The chord's squared length is too small to be a normal number, so `to_segment`'s
             // division is not within the bound of (c): the nearer end's distance stands in.
-            ((p1 - p0).x).hypot((p1 - p0).y).min(((p1 - p2).x).hypot((p1 - p2).y))
+            ((p1 - p0).x).det_hypot((p1 - p0).y).min(((p1 - p2).x).det_hypot((p1 - p2).y))
         } else {
             exact::to_segment(p1, p0, p2)
         };
@@ -637,7 +643,6 @@ fn flatten_conic(a: Vec2, apex: Vec2, b: Vec2, w: f64, tol: f64) -> Option<Vec<V
     Some(out)
 }
 pub mod api;
-pub mod backend;
 pub mod data;
 pub mod ops;
 pub mod route;

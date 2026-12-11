@@ -1080,6 +1080,7 @@ fn call_with_copy(
                 None | Some(Some("mitre")) => Turn::Mitre,
                 Some(Some("swept")) => Turn::Swept,
                 Some(Some("auto")) => Turn::Auto,
+                Some(Some("mitre_first")) => Turn::MitreFirst,
                 Some(_) => return Err(bad("turn")),
             };
             let kind = match p["kind"].as_str() {
@@ -4774,6 +4775,19 @@ fn the_tangent_bore_seam_chamfers_still_build() {
     let e: Value = serde_json::from_str(&text).unwrap();
     if let Err(stop) = run_case(&entry, &e) {
         panic!("the bore seam case is refused: {stop:?}");
+    }
+}
+
+/// #25613: rounding across a cylinder's split must keep the rig's existing build.
+#[test]
+fn round_cylinder_wall_edge_across_the_cylinders_split_still_builds() {
+    session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
+    let entry =
+        corpus().join("fillets/15934-round-cylinder-wall-edge-across-the-cylinders-split.json");
+    let text = std::fs::read_to_string(&entry).unwrap();
+    let e: Value = serde_json::from_str(&text).unwrap();
+    if let Err(stop) = run_case(&entry, &e) {
+        panic!("the cylinder split case is refused: {stop:?}");
     }
 }
 

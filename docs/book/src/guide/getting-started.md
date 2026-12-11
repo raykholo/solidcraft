@@ -75,7 +75,8 @@ Server lets only administrators run installers unless the `DisableMsi` policy al
 
 ### macOS
 
-Open the release `.dmg` and drag `SolidCraft.app` onto Applications.
+Open the release `.dmg` for your Mac (`aarch64` for Apple silicon, `x86_64` for Intel) and drag
+`SolidCraft.app` onto Applications.
 
 The release `.dmg` is signed with a Developer ID and notarized by Apple, and the app and the disk
 image carry the notarization ticket, so macOS opens SolidCraft normally, even offline.
@@ -115,6 +116,31 @@ If the AppImage doesn't start and prints a FUSE message followed by `execv error
 or directory`, AppImageLauncher 2.x is intercepting it: it can't start AppImages built on the
 static runtime, as SolidCraft's is. Update AppImageLauncher to 3.0 (so far only published as
 betas; 3.0.0-beta-3 or newer works), or remove it.
+
+### Linux apt repository
+
+On Debian, Ubuntu, Mint, Pop!_OS and other Debian-based distributions (x86-64 and ARM64, glibc
+2.35 or newer: Ubuntu 22.04, Debian 12 and later), add SolidCraft's apt repository once, and
+`sudo apt update && sudo apt upgrade` brings each new release like any other package:
+
+```sh
+sudo apt install -y curl gpg
+curl -fsSL https://apt.solidcraft.io/solidcraft.gpg | sudo gpg --dearmor --yes -o /usr/share/keyrings/solidcraft.gpg
+echo "deb [signed-by=/usr/share/keyrings/solidcraft.gpg] https://apt.solidcraft.io stable main" | sudo tee /etc/apt/sources.list.d/solidcraft.list
+sudo apt update
+sudo apt install solidcraft
+```
+
+A `.deb` you installed by hand is the same package: after these steps apt updates it.
+
+`stable` carries the releases. For the pre-releases as well, before they become a release, use
+`beta` in place of `stable` in `/etc/apt/sources.list.d/solidcraft.list`; `beta` also gets every
+release, so it never falls behind. Earlier versions stay in the repository:
+`apt list -a solidcraft` lists them and `sudo apt install solidcraft=<version>` installs one.
+
+The repository is signed with the key `351D F6E7 4FC0 7720 4207 6E3C FD26 3F95 FCB8 C01A`
+(`gpg --show-keys /usr/share/keyrings/solidcraft.gpg` shows it). To remove the repository:
+`sudo rm /etc/apt/sources.list.d/solidcraft.list /usr/share/keyrings/solidcraft.gpg`.
 
 ### Linux Flatpak
 
@@ -406,7 +432,10 @@ for `appearance.assign`, the command the Appearance dialog runs — the picture 
 window would show with the same appearance assigned.
 
 `--tool NAME` is the common case in one option: that body solid in the tool colour, every
-other body see-through around it. `--section z=27` cuts the model at a plane so the inside
+other body see-through around it. NAME may also be a part inserted with `parts.insert` or
+`file.insert_step`, or one of its placements, named by the name that insert was given: the
+bodies inside it are the ones drawn, so a build-step picture can point at "motor screw 1"
+without knowing the body name inside it. `--section z=27` cuts the model at a plane so the inside
 shows, as `inspect.section` does: an axis and the world coordinate to cut at, `,flip` to keep
 the other side, `XY`, `XZ` or `YZ` for a plane through the origin, or the command's own JSON.
 
@@ -434,6 +463,17 @@ its `--out` and `--save` files, because the bodies lack what those features shou
 feature's `error` in `timeline`, and then exits with status 1 for the same reason and lists the
 failing features on stderr; `eval --allow-errors` exits with status 0, for a design you are
 inspecting because it fails.
+
+A body the kernel cannot measure is left out of every total, so the totals are not the whole part:
+with no other body they read as an empty part, and with a body that does measure they hold that
+body's share alone. `run` and `eval` name those bodies on stderr and exit with status 1, as they do
+for a failing feature; `eval` names a failing feature and an unmeasurable body together when a
+design has both. The JSON is unchanged: `run`'s measurement report still lists them in
+`unmeasured_bodies`, each with a `reason`, and each one still carries its own `error` in `bodies`;
+`eval`'s report gives the bodies, so there you read that `error` on the body itself.
+`--allow-errors` exits with status 0 for a design you are checking despite that. A body that is
+simply open, enclosing no volume, is not one of these: it is counted in
+`total.open_bodies_skipped` and the run succeeds.
 
 A mesh `--out` that cannot mesh one body still writes the others. Each body left out is named
 on its own line on stderr, with the reason, even with `--quiet`.
