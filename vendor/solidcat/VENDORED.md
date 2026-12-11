@@ -1,7 +1,6 @@
 # Vendored: cat chases mouse
 
 Source: the SolidCat plugin, raykholo/solidcat `src/` and `art/` at plugin version 0.4.0 (pull request 9).
-(no history, no remotes).
 
 The app compiles the package in `dist/pkg/` into every `cat` build (see
 `crates/ui-egui/src/cat_overlay.rs`), so the web build needs no Python. `dist/pkg/` is generated
