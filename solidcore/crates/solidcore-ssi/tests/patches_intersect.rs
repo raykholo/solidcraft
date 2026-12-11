@@ -391,6 +391,8 @@ fn a_plane_1e_14_over_a_paraboloids_apex_cuts_its_loop_of_radius_1e_7() {
 }
 
 /// z = scale (x² + y² + x²y²/4096) / 128 on [0, 96]².
+/// In the cubic Bernstein basis, x²/128 has coefficients [0, 0, 24, 72].
+/// The product term has coefficients a_i*a_j/32, so z_ij = a_i+a_j+a_i*a_j/32.
 /// These integer bicubic poles represent the quartic exactly. Opposite signs
 /// touch only at the lowest corner; reversing both indices moves that corner.
 fn corner_dish(scale: f64, far: bool) -> Patch {

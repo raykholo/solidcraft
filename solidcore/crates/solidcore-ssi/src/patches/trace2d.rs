@@ -2536,6 +2536,36 @@ mod tests {
                 assert_eq!(corner_contacts(&g, 1e-14), Some(vec![(0.0, 0.0)]));
             }
         }
+        // Reflect s²+t² in either parameter: the isolated zero follows the
+        // reflected corner, without assuming it is the first coefficient.
+        for i in [0, 2] {
+            for j in [0, 2] {
+                let mut c = Vec::new();
+                for u in 0..3 {
+                    for v in 0..3 {
+                        c.push(
+                            (if u == 2 - i { 1.0 } else { 0.0 })
+                                + (if v == 2 - j { 1.0 } else { 0.0 }),
+                        );
+                    }
+                }
+                let g = Bern { du: 2, dv: 2, c };
+                assert_eq!(
+                    corner_contacts(&g, 1e-14),
+                    Some(vec![(i as f64 / 2.0, j as f64 / 2.0)])
+                );
+            }
+        }
+        // s+t-2st has two isolated corner zeros and no zero edge.
+        let g = Bern {
+            du: 1,
+            dv: 1,
+            c: vec![0.0, 1.0, 1.0, 0.0],
+        };
+        assert_eq!(
+            corner_contacts(&g, 1e-14),
+            Some(vec![(0.0, 0.0), (1.0, 1.0)])
+        );
         // A whole zero edge (s), and a branch crossing the square (s - t),
         // must continue through the existing edge and sweep constructions.
         for c in [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, -1.0, 1.0, 0.0]] {
