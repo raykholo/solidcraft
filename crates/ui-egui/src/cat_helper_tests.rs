@@ -359,3 +359,15 @@ fn resting_floor_tracks_the_actions_and_bubble_stays_inside_two_windows() {
         }
     }
 }
+
+#[cfg(feature = "solidcat")]
+#[test]
+fn yarn_button_sets_and_clears_mask() {
+    let mut h = harness();
+    h.app.help.cat_helper.open = true;
+    h.frames(2);
+    click(&mut h, "cat_helper:yarn");
+    assert_ne!(crate::cat_signals::current(&h.app)[14] as u32 & crate::cat_signals::YARN, 0);
+    click(&mut h, "cat_helper:yarn");
+    assert_eq!(crate::cat_signals::current(&h.app)[14] as u32 & crate::cat_signals::YARN, 0);
+}
