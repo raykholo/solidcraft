@@ -1592,6 +1592,8 @@ fn bar(app: &SolveApp, floating: bool) -> history_bar::Bar<'static> {
     let t = Tokens::get();
     history_bar::Bar {
         marker_tip: tr!("ui.history_marker_tip"),
+        // The bookend cat is the slider's end mark in SolidCat while the cat is on.
+        marker_foot: !bookend_shown(app),
         accent: crate::workspace::tab_accent(&t, &app.ui.tab),
         drag_accent: crate::workspace::tab_accent(&t, "SKETCH"),
         marker: 0,
@@ -1599,6 +1601,17 @@ fn bar(app: &SolveApp, floating: bool) -> history_bar::Bar<'static> {
         floating,
         reorder: true,
         handles: BAR_HANDLES,
+    }
+}
+
+/// Whether the History slider ends in the bookend cat: SolidCat, with its cat on.
+fn bookend_shown(app: &SolveApp) -> bool {
+    #[cfg(feature = "cat")]
+    return crate::edition::SOLIDCAT && crate::cat_overlay::is_on(app);
+    #[cfg(not(feature = "cat"))]
+    {
+        let _ = app;
+        false
     }
 }
 
@@ -1706,7 +1719,7 @@ fn timeline_strip(app: &mut SolveApp, ui: &mut egui::Ui, floating: bool, x: f32)
         };
         history_bar::strip(ui, &bar, r, strip_rect, ("history_strip", history.within), &mut steps)
     };
-    if crate::edition::SOLIDCAT {
+    if bookend_shown(app) {
         if let Some(marker) = out.marker_rect {
             bookend_cat(&p.with_clip_rect(strip_rect.intersect(r)), marker);
         }

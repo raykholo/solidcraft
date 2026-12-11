@@ -26,6 +26,9 @@ pub struct Handles<'a> {
 pub struct Bar<'a> {
     /// The marker's hover text.
     pub marker_tip: &'a str,
+    /// Whether the marker ends in its circle. Without it the line ends where the circle's top
+    /// would be, for a host that draws its own end mark there; it grabs the same place either way.
+    pub marker_foot: bool,
     pub accent: TabAccent,
     /// A dragged chip's colour and its drop bar's.
     pub drag_accent: TabAccent,
@@ -270,7 +273,12 @@ fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents)
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
-        crate::history_marker(&p, mr, false, bar.accent);
+        if bar.marker_foot {
+            crate::history_marker(&p, mr, false, bar.accent);
+        } else {
+            let end = pos2(mr.center().x, mr.bottom() - t.space_10);
+            p.line_segment([mr.center_top(), end], egui::Stroke::new(t.space_2, bar.accent.color));
+        }
         resp.backing_on_hover_text(bar.marker_tip);
     }
     let content_end = contents.trailing(ui, &p, end, rect).max(end);
