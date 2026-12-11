@@ -837,10 +837,7 @@ fn overlay_shader() -> Shader {
 fn webgl(compiled: &Compiled, entries: &[(naga::ShaderStage, &str)]) -> Vec<String> {
     let module = naga::front::wgsl::parse_str(&compiled.wgsl).unwrap();
     let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap();
-    let options = naga::back::glsl::Options {
-        version: naga::back::glsl::Version::Embedded { version: 300, is_webgl: true },
-        ..Default::default()
-    };
+    let options = naga::back::glsl::Options { version: naga::back::glsl::Version::Embedded { version: 300, is_webgl: true }, ..Default::default() };
     entries
         .iter()
         .map(|&(shader_stage, name)| {
@@ -931,7 +928,8 @@ fn the_prelude_declares_sc_depth_only_for_an_overlay_that_asks() {
 
 #[test]
 fn only_an_overlay_may_ask_for_depth() {
-    let overlay: Shader = serde_json::from_value(json!({"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1,"depth":true})).unwrap();
+    let overlay: Shader =
+        serde_json::from_value(json!({"id":"cat","name":"Cat","kind":"overlay","source":"cat.wgsl","sprites":1,"depth":true})).unwrap();
     assert!(overlay.depth);
     assert_eq!(serde_json::to_value(&overlay).unwrap()["depth"], true);
     validate(std::slice::from_ref(&overlay)).unwrap();
@@ -1009,11 +1007,19 @@ fn shader_values_manifest_declares_up_to_sixteen_values_and_entries_that_set_the
     assert_eq!(crate::parse_manifest(&text, "sky").unwrap().entries, parsed.entries);
     // Sixteen values are the most.
     let many = |n: usize| (0..n).map(|i| json!({"id": format!("v{i}")})).collect::<Vec<_>>();
-    let with = |values: Vec<serde_json::Value>| manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],"values":values}));
+    let with =
+        |values: Vec<serde_json::Value>| manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],"values":values}));
     with(many(16)).unwrap();
     assert!(with(many(17)).is_err(), "a manifest declaring 17 values is refused");
     // Names: lowercase letters, digits, and dashes, distinct.
-    for bad in [json!([{"id":"Treats"}]), json!([{"id":"a_b"}]), json!([{"id":""}]), json!([{"id":"-a"}]), json!([{"id":"a"},{"id":"a"}]), json!([{"id":"a","x":1}])] {
+    for bad in [
+        json!([{"id":"Treats"}]),
+        json!([{"id":"a_b"}]),
+        json!([{"id":""}]),
+        json!([{"id":"-a"}]),
+        json!([{"id":"a"},{"id":"a"}]),
+        json!([{"id":"a","x":1}]),
+    ] {
         assert!(manifest(json!({"id":"sky","name":"Sky","version":"1","capabilities":["shaders@0.3"],"values":bad})).is_err(), "{bad}");
     }
 }
@@ -1088,7 +1094,10 @@ fn shader_values_uniform_offsets_keep_the_earlier_layouts() {
     let (_, host) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("ScHost")).unwrap();
     let naga::TypeInner::Struct { members, span } = &host.inner else { panic!("ScHost is a struct") };
     let at = |name: &str| members.iter().find(|m| m.name.as_deref() == Some(name)).map(|m| m.offset);
-    assert_eq!((at("settings"), at("pointer"), at("sc_edges"), at("sc_edge_kinds"), at("sc_values")), (Some(144), Some(160), Some(192), Some(448), Some(512)));
+    assert_eq!(
+        (at("settings"), at("pointer"), at("sc_edges"), at("sc_edge_kinds"), at("sc_values")),
+        (Some(144), Some(160), Some(192), Some(448), Some(512))
+    );
     assert_eq!(*span as usize, FRAME_HOST_UNIFORM_BYTES);
     // The bytes: the first 160 are the caller's, and the values are at 512, in order.
     let values = [1.0, -2.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0];
@@ -1101,7 +1110,10 @@ fn shader_values_uniform_offsets_keep_the_earlier_layouts() {
         assert_eq!(&bytes[512 + i * 4..516 + i * 4], &value.to_le_bytes(), "value {i}");
     }
     // Only finite numbers within a million are passed on.
-    let hostile = FrameValues { values: [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 2.0e9, -2.0e9, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.5], ..Default::default() };
+    let hostile = FrameValues {
+        values: [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 2.0e9, -2.0e9, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.5],
+        ..Default::default()
+    };
     let bytes = hostile.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
     let read = |i: usize| f32::from_le_bytes(bytes[512 + i * 4..516 + i * 4].try_into().unwrap());
     assert_eq!([read(0), read(1), read(2), read(3), read(4), read(5), read(7), read(15)], [0.0, 0.0, 0.0, 1.0e6, -1.0e6, 0.5, 1.0, 2.5]);
@@ -1150,4 +1162,36 @@ fn shader_values_store_sets_adds_stamps_and_clamps() {
     assert!(!store.any("cat") && store.any("dog"));
     // A new session's store has nothing in it.
     assert_eq!(ValueStore::default().get("dog"), [0.0; MAX_VALUES]);
+}
+
+#[test]
+fn unsaved_inputs_are_overlay_only_and_use_the_frame_padding() {
+    let overlay = Shader { kind: ShaderKind::Overlay, sprites: Some(1), ..background(&[]) };
+    let source = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(sc.unsaved_minutes), 1u, sc.unsaved); } fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0); }";
+    let compiled = compile_with_frame(&overlay, source).unwrap();
+    let module = naga::front::wgsl::parse_str(&compiled.wgsl).unwrap();
+    let (_, host) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("ScHost")).unwrap();
+    let naga::TypeInner::Struct { members, span } = &host.inner else { panic!("ScHost is a struct") };
+    for (name, offset) in [("unsaved", 184), ("unsaved_minutes", 188)] {
+        assert_eq!(members.iter().find(|m| m.name.as_deref() == Some(name)).unwrap().offset, offset);
+    }
+    assert_eq!(*span as usize, FRAME_HOST_UNIFORM_BYTES);
+    for expression in ["f32(sc.unsaved)", "sc.unsaved_minutes"] {
+        let source = format!("fn background(px: ScPixel) -> vec4<f32> {{ return vec4<f32>({expression}); }}");
+        assert!(compile_with_frame(&background(&[]), &source).is_err());
+    }
+    let frame = FrameValues { unsaved: 1, unsaved_minutes: 2.5, ..Default::default() };
+    let bytes = frame.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
+    assert_eq!(&bytes[184..188], &1_u32.to_le_bytes());
+    assert_eq!(&bytes[188..192], &2.5_f32.to_le_bytes());
+    for kind in [ShaderKind::Background, ShaderKind::Tint, ShaderKind::Panel, ShaderKind::Screen] {
+        let bytes = frame.uniforms(&[0; HOST_UNIFORM_BYTES], kind).unwrap();
+        assert_eq!(&bytes[184..192], &[0; 8]);
+    }
+    for minutes in [f32::NAN, f32::INFINITY, -1.0] {
+        let bytes = FrameValues { unsaved_minutes: minutes, ..frame }.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
+        assert_eq!(&bytes[188..192], &0_f32.to_le_bytes());
+    }
+    let bytes = FrameValues { unsaved: 0, ..frame }.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
+    assert_eq!(&bytes[184..192], &[0; 8]);
 }
