@@ -314,3 +314,35 @@ fn stand_up_memory_controls_apply_and_forget_with_visible_evidence() {
     assert_eq!(solidcraft_engine::view::bounds(&h.app.session).unwrap(), stood);
     capture(&mut h, "reopened.png");
 }
+
+#[cfg(feature = "solidcat")]
+#[test]
+fn solidcat_ribbon_cat_group() {
+    let dir = std::env::var_os("SOLIDCRAFT_SCENARIO_SHOTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.lane/ribbon-shots"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let previous = solidcraft_theme::is_dark();
+    for dark in [false, true] {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.call("ui.resize", json!({"width":1600,"height":900}));
+        h.call("ui.set", json!({"dark":dark}));
+        let mut textures: HashMap<TextureId, ColorImage> = HashMap::new();
+        for _ in 0..8 {
+            raster::paint(&mut h, &mut textures, vec![]);
+        }
+        let output = raster::paint(&mut h, &mut textures, vec![]);
+        let mode = if dark { "dark" } else { "light" };
+        raster::raster(&mut h, &textures, output).save(dir.join(format!("ribbon-cat-{mode}.png"))).unwrap();
+        if !dark {
+            h.step(&json!({"click":{"handle":"ribbon:cat:energy"}})).unwrap();
+            for _ in 0..3 {
+                raster::paint(&mut h, &mut textures, vec![]);
+            }
+            let output = raster::paint(&mut h, &mut textures, vec![]);
+            raster::raster(&mut h, &textures, output).save(dir.join("ribbon-cat-energy-open.png")).unwrap();
+        }
+    }
+    solidcraft_theme::set_dark(previous);
+}
