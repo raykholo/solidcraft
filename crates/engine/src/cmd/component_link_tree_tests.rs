@@ -282,6 +282,42 @@ fn a_linked_assembly_comes_in_as_a_subassembly_and_its_parts_count_in_the_bill_o
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Updating a suppressed import must not reassign a same-named live body to its tree.
+#[test]
+fn update_suppressed_structured_link_leaves_other_placement_unchanged() {
+    let dir = scratch("suppressed-update");
+    let first = dir.join("first.sc");
+    let second = dir.join("second.sc");
+    let save = |path: &Path, length: i32| {
+        let mut source = Session::default();
+        run(&mut source, "component.create", json!({"name": "Child"}));
+        run(&mut source, "solid.box", json!({"body_name": "Block", "length": length, "width": 2, "height": 2}));
+        run(&mut source, "file.save", json!({"path": path}));
+    };
+    save(&first, 5);
+    save(&second, 10);
+    let mut s = Session::default();
+    let inserted = run(&mut s, "component.insert_design", json!({"path": first, "structure": true}));
+    run(&mut s, "timeline.suppress", json!({"feature": inserted["feature"], "suppressed": true}));
+    run(&mut s, "component.insert_design", json!({"path": second, "translate": [40, 0, 0], "structure": true}));
+    // The visible 10 x 2 x 2 box starts at (40, 0, 0), regardless of the other link.
+    let expected = mm(&[[40, 0, 0, 50, 2, 2]]);
+    assert_eq!(boxes(&s), expected);
+    let assignments = s.doc.body_components.clone();
+    let offsets = s.doc.body_offsets.clone();
+    save(&first, 6);
+    run(&mut s, "component.update_links", json!({"component": inserted["component"]}));
+    assert_eq!(boxes(&s), expected);
+    assert_eq!(s.doc.body_components, assignments);
+    assert_eq!(s.doc.body_offsets, offsets);
+    assert!(s.model.results.iter().all(|r| r.error.is_none()));
+    // An active link still refreshes its own body and keeps its placement.
+    save(&second, 12);
+    run(&mut s, "component.update_links", json!({}));
+    assert_eq!(boxes(&s), mm(&[[40, 0, 0, 52, 2, 2]]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn update_links_follows_the_parts_a_linked_assembly_gains_moves_renames_and_loses() {
     let dir = scratch("update");

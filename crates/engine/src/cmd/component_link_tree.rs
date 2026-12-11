@@ -954,12 +954,12 @@ fn sync_doc_inner(
     // feature, #25326) belongs to the component that stands for its own in the design. Each
     // feature keeps its bodies' names by body index, matching `source.bodies` / `source.mesh_bodies`:
     // a body that a later feature here removes or takes up shifts no other body's component,
-    // and a feature that is suppressed or rolled back keeps its bodies' components.
+    // and a feature that is suppressed or rolled back cannot claim another feature's bodies.
     let slots_for = |d: &Document, feat: u64, expected: usize| -> (Vec<&str>, Vec<(String, usize)>) {
         let built: Vec<&str> = state.map_or_else(Vec::new, |st| st.bodies.iter().filter(|b| b.feature == feat).map(|b| b.name.as_str()).collect());
         let stored: Vec<String> = d.feature(feat).map(|f| f.body_names.clone()).unwrap_or_default();
         let named: BTreeSet<&str> = stored.iter().map(String::as_str).filter(|name| !name.is_empty()).collect();
-        let by_slot: Vec<(String, usize)> = if stored.len() >= expected && !named.is_empty() && built.iter().all(|name| named.contains(name)) {
+        let mut by_slot: Vec<(String, usize)> = if stored.len() >= expected && !named.is_empty() && built.iter().all(|name| named.contains(name)) {
             stored.iter().enumerate().filter(|(_, name)| !name.is_empty()).map(|(slot, name)| (name.clone(), slot)).collect()
         } else if state.is_none()
             && let Some(solidcraft_doc::FeatureKind::MeshImport { meshes, .. }) = d.feature(feat).map(|f| &f.kind)
@@ -978,6 +978,12 @@ fn sync_doc_inner(
             let slots = d.feature(feat).map(|f| f.body_name_slots(built.len())).unwrap_or_default();
             built.iter().map(|name| (*name).to_string()).zip(slots).collect()
         };
+        // Stored names describe slots, not ownership: while this feature is suppressed,
+        // another placement can build a body with the same name. Only bind targets that
+        // this feature actually built. Before evaluation there is no state to check yet.
+        if let Some(st) = state {
+            by_slot.retain(|(name, _)| st.body(name).is_some_and(|b| b.feature == feat));
+        }
         (built, by_slot)
     };
     let (built, by_slot) = slots_for(d, feature, source.bodies.len());
