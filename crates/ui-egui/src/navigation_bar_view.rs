@@ -205,6 +205,8 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect) {
         app.navigation_menu_opened(presenter::key(target));
     }
     solidcraft_ui_kit::overlay_edges::record(ui.ctx(), ui.layer_id(), bar.rect, solidcraft_ui_kit::overlay_edges::kinds::BAR);
+    #[cfg(feature = "cat")]
+    crate::cat_helper::note_rect(ui.ctx(), "view_actions", bar.rect);
     if let Some(action) = action {
         dispatch(app, ui.ctx(), &module, action);
         ui.ctx().request_repaint();
