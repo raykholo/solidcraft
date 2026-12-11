@@ -17,7 +17,7 @@ const ROOT: &str = "<builtin>";
 
 /// One package: its id and its files by their path inside the package folder.
 #[derive(Clone, Copy)]
-#[cfg_attr(not(feature = "sc3000"), allow(dead_code))]
+#[cfg_attr(not(feature = "cat"), allow(dead_code))]
 pub(crate) struct Package {
     pub(crate) id: &'static str,
     pub(crate) files: &'static [(&'static str, &'static [u8])],
@@ -33,7 +33,7 @@ thread_local! {
 }
 
 /// Makes `package` installed for good. A second registration of the same id changes nothing.
-#[cfg(any(feature = "sc3000", test))]
+#[cfg(any(feature = "cat", test))]
 pub(crate) fn register(package: Package) {
     #[cfg(not(test))]
     let mut packages = PACKAGES.lock().unwrap_or_else(PoisonError::into_inner);

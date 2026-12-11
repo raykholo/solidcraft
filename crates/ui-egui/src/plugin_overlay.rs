@@ -678,7 +678,7 @@ fn collect(device: &wgpu::Device, gpu: &Gpu, flight: &Arc<Mutex<Option<bool>>>) 
 }
 
 /// The key of the overlay that is drawn now, once it has loaded, and built.
-#[cfg(feature = "sc3000")]
+#[cfg(feature = "cat")]
 pub(crate) fn drawing(app: &SolveApp) -> Option<&str> {
     app.plugin_shaders.overlay.active.as_ref().map(|active| active.key.as_str())
 }
