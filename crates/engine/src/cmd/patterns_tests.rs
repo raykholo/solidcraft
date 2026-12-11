@@ -9205,3 +9205,46 @@ fn a_pattern_of_a_first_placement_with_a_turned_component_active_copies_along_th
         }
     }
 }
+
+/// #10810: radial countersinks remain one closed tube at 88 instances.
+/// The companion flat plate gives a closed-form oracle for the same slotted tools.
+#[test]
+fn circular_pattern_of_88_countersunk_holes_is_closed_and_has_exact_plate_volume() {
+    for tube in [true, false] {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"radius":100,"height":20,"operation":"new","body_name":"Stock"}));
+        if tube {
+            run(&mut s, "solid.cylinder", json!({"radius":95,"height":20,"operation":"cut","targets":["Stock"]}));
+        }
+        let position = if tube { [100, 0, 10] } else { [90, 0, 20] };
+        let direction = if tube { [-1, 0, 0] } else { [0, 0, -1] };
+        run(
+            &mut s,
+            "solid.hole",
+            json!({"position":position,"direction":direction,"diameter":2,"depth":6,
+            "type":"countersink","cs_diameter":4,"cs_angle":90,"name":"Hole"}),
+        );
+        run(&mut s, "solid.pattern.circular", json!({"features":["Hole"],"axis":"Z","count":88,"angle":360}));
+        let st = s.world_state().unwrap();
+        assert_eq!(st.bodies.len(), 1);
+        assert!(st.bodies[0].is_closed());
+        assert_eq!(st.bodies[0].body.lumps().unwrap().len(), 1);
+        for i in 0..88 {
+            let a = 2.0 * PI * f64::from(i) / 88.0;
+            let radius = if tube { 97.5 } else { 90.0 };
+            let z = if tube { 10.0 } else { 17.0 };
+            let p = cad_values::Vec3::new(radius * a.det_cos(), radius * a.det_sin(), z);
+            assert_eq!(st.bodies[0].body.classify_point(p).unwrap(), solidcraft_kernel::PointClass::Outside, "hole {i}");
+        }
+        // Chord between entries exceeds the 4 mm mouth diameter, so no cuts overlap.
+        assert!(2.0 * 90.0 * (PI / 88.0).det_sin() > 4.0);
+        if !tube {
+            // 90 degree seat: frustum height (R-r)/tan(45 deg) = 1.
+            // Frustum volume pi*h*(R²+R*r+r²)/3 = 7*pi/3,
+            // plus the remaining 5 mm of radius-1 bore = 5*pi.
+            let hole = PI * (7.0 / 3.0 + 5.0);
+            let expected = PI * 100.0 * 100.0 * 20.0 - 88.0 * hole;
+            assert!((volume(&mut s) - expected).abs() < 1e-6 * 88.0 * hole);
+        }
+    }
+}

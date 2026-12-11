@@ -5510,17 +5510,11 @@ fn plate_with_hole_pattern(count1: usize, count2: usize) -> (f64, f64, Counts) {
     (disc_volume(&model), std::f64::consts::PI, work)
 }
 
-/// 512 identical through holes from a feature pattern of one hole (#261): each copy was cut into
-/// an ever more complex plate, so 128 took 30 s and 512 did not finish in 150 s. The copies are
-/// apart, so they are joined into tools of at most [`super::MAX_JOINED_TOOLS`] pieces and the
-/// plate is cut once for each tool: the 127 copies of a 16 x 8 grid in 4 cuts and the 511 of a
-/// 32 x 16 grid in 16, four times the cuts for four times the copies (a cut for each copy would
-/// be 127 and 511). Counted, not timed (#14587): each of those cuts still works on the whole
-/// plate, so their time grows with the holes cut before them, and a load on the machine moves
-/// the ratio of two times past any limit that still tells a cut a copy from a cut a tool.
+/// Separated tools cut the plate once, even above the historical 32-tool cap.
+/// The expected volume is plate volume minus count times the cylindrical bore.
 #[test]
 fn a_pattern_of_512_holes_cuts_the_plate_once_for_each_joined_tool() {
-    for (count1, count2, cuts) in [(16, 8, 4), (32, 16, 16)] {
+    for (count1, count2, cuts) in [(16, 8, 1), (32, 16, 1)] {
         let (v, hole, work) = plate_with_hole_pattern(count1, count2);
         let n = (count1 * count2) as f64;
         assert!((v - (20_000.0 - n * hole)).abs() < 1e-6 * n * hole, "{n} holes: {v}");
@@ -14488,7 +14482,7 @@ fn bench_counterbore_hole_patterns_rect_6x6_and_circular_24() {
     let t1 = std::time::Instant::now();
     let (v_bat_r, f_bat_r, n_bat_r, w_bat_r) = run_hole_pattern_case(plate, rect_hole, rect_6x6, super::MAX_JOINED_TOOLS);
     let bat_rect_ms = t1.elapsed().as_secs_f64() * 1e3;
-    assert_eq!((w_bat_r.cut_tools, w_bat_r.apart_unions), (4, 0), "{w_bat_r:?}");
+    assert_eq!((w_bat_r.cut_tools, w_bat_r.apart_unions), (2, 0), "{w_bat_r:?}");
     assert!((v_bat_r - v_seq_r).abs() < 1e-6 * v_seq_r);
     assert_eq!(f_bat_r, f_seq_r);
     assert_eq!(n_bat_r, n_seq_r);
@@ -17171,4 +17165,19 @@ fn a_replay_before_an_adopted_sketch_moves_the_fingerprint_start_back() {
     doc.features.insert(sketch_at, mirror);
     assert_eq!(super::Model::first_replaying_before(&doc, 1, &[sketch]), 0);
     assert_eq!(super::Model::first_replaying_before(&doc, 1, &[mirror_id]), 1, "its own source is not before it");
+}
+
+/// 87 new countersinks exceed the cap in both slots; exactly two joined tools suffice.
+#[test]
+fn circular_88_countersinks_use_two_tools_above_the_group_cap() {
+    let disc = serde_json::json!({"type":"cylinder","base":[0,0,0],"axis":[0,0,1],"radius":"100","height":"20"});
+    let hole = serde_json::json!({
+        "type":"hole","position":[90,0,20],"direction":[0,0,-1],"diameter":"2","depth":"6",
+        "hole":{"type":"countersink","cs_diameter":"4","cs_angle":"90 deg"}
+    });
+    let pattern = serde_json::json!({"type":"pattern","pattern":{
+        "type":"circular","origin":[0,0,0],"axis":[0,0,1],"count":"88","angle":"360 deg"
+    }});
+    let (_, _, _, work) = run_hole_pattern_case(disc, hole, pattern, super::MAX_JOINED_TOOLS);
+    assert_eq!(work.cut_tools, 2, "one tool for each of the bore and countersink slots: {work:?}");
 }

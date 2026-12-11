@@ -12928,9 +12928,17 @@ fn recipe_of(tools: &[Traced]) -> Option<u64> {
 /// Many cut tools clear of each other (a pattern's copies, the circles of a vent field in one
 /// sketch) as one tool of many pieces, so the target is cut once instead of rebuilding an ever
 /// more complex body for every tool (#261, #368). Tools that may meet are left as they are.
-/// More than [`MAX_JOINED_TOOLS`] tools are joined in even groups, one tool for each (#8765).
+/// Whole sets proven apart cut once; other sets retain the bounded groups (#8765).
 fn clear_tools_as_one(tools: Vec<Traced>) -> Result<Vec<Traced>> {
     let limit = joined_tools_limit().max(1);
+    if limit > 1
+        && tools.len() > limit
+        && let Some(joined) = try_clear_slot(&tools, tools.len())?
+    {
+        #[cfg(test)]
+        cost_tests::count(|c| c.cut_tools += joined.len());
+        return Ok(joined);
+    }
     if tools.len() <= limit {
         return clear_group_as_one(tools);
     }
@@ -12968,7 +12976,15 @@ fn clear_tools_as_one_slotted(tools: Vec<Traced>, slots: usize) -> Result<Vec<Tr
     let mut batched = Vec::new();
     let mut all_batched = true;
     for slot in &by_slot {
-        match try_clear_slot(slot, limit)? {
+        let joined = if slot.len() > limit {
+            match try_clear_slot(slot, slot.len())? {
+                Some(one) => Some(one),
+                None => try_clear_slot(slot, limit)?,
+            }
+        } else {
+            try_clear_slot(slot, limit)?
+        };
+        match joined {
             Some(joined) => batched.extend(joined),
             None => {
                 all_batched = false;
