@@ -1,0 +1,4 @@
+solidcraft-engine offset_thread_flanks_preserve_volume_when_tilted
+solidcraft-engine thread_tests
+solidcore-kernel surface::procedural_sweep
+solidcore-offset offset::screw_reach
