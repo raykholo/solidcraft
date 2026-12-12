@@ -114,7 +114,7 @@ impl CatSignals {
             } else {
                 let turn = (yaw - last_yaw + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
                 let target = (turn / dt / FULL_SPIN).clamp(-1.0, 1.0);
-                let ease = 1.0 - (-dt / SPIN_EASE).exp();
+                let ease = 1.0 - cad_geom::det::exp(-dt / SPIN_EASE);
                 self.spin += ((target - f64::from(self.spin)) * ease) as f32;
             }
         }
@@ -124,7 +124,7 @@ impl CatSignals {
     /// The spin at `now`: what it was at the last sample, easing to still since.
     pub fn spin_at(&self, now: f64) -> f32 {
         let since = self.yaw.map_or(0.0, |(_, at)| (now - at).max(0.0));
-        let spin = self.spin * (-since / SPIN_EASE).exp() as f32;
+        let spin = self.spin * cad_geom::det::exp(-since / SPIN_EASE) as f32;
         if spin.abs() < SPIN_DEAD { 0.0 } else { spin.clamp(-1.0, 1.0) }
     }
 }
@@ -190,10 +190,8 @@ pub fn current(app: &SolveApp) -> [f32; SLOTS] {
     let offset = app.cat_signals.utc_offset_minutes.or_else(machine_offset_minutes).unwrap_or(0);
     let hour = local_hour(now, offset);
     let mut v = values(&app.cat_tree.anchors, &app.cat_signals, now / 1000.0, hour, mask_of(app));
-    if crate::edition::SOLIDCAT {
-        if crate::cat_helper::save_nudge(app) {
-            v[14] = (mask_of(app) | SAVE_NUDGE) as f32;
-        }
+    if crate::edition::SOLIDCAT && crate::cat_helper::save_nudge(app) {
+        v[14] = (mask_of(app) | SAVE_NUDGE) as f32;
     }
     v[14] = (v[14] as u32 | agent_mask(app)) as f32;
     if crate::edition::SOLIDCAT && app.cat_signals.yarn_out(now / 1000.0) {
