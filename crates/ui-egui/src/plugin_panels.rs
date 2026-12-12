@@ -121,6 +121,7 @@ pub(crate) fn prepare(app: &mut SolveApp, ctx: &egui::Context) {
     let ppp = ctx.pixels_per_point();
     let window = ctx.content_rect().size() * ppp;
     let size = [window.x.round().max(1.0) as u32, window.y.round().max(1.0) as u32];
+    #[cfg_attr(not(feature = "cat"), allow(unused_mut))]
     let mut settings = crate::plugin_shaders::settings(&app.preferences.shader_settings, &active.key, &active.shader);
     #[cfg(feature = "cat")]
     if active.key == "solidcat/pointer-cat" {
