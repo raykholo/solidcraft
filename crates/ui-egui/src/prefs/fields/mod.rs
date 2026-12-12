@@ -49,6 +49,8 @@ mod tests {
     #[test]
     fn every_field_is_stored_once_and_reads_back() {
         let prefs = Prefs::default();
+        assert!(!prefs.pointer_system);
+        assert_eq!(serde_json::to_value(&prefs).unwrap()["pointer_system"], false);
         let saved = serde_json::to_value(&prefs).unwrap();
         let keys: std::collections::BTreeSet<&str> = saved.as_object().unwrap().keys().map(String::as_str).collect();
         let fields: std::collections::BTreeSet<&str> = FIELD_PAGES.iter().map(|(field, _)| *field).collect();

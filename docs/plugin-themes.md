@@ -57,13 +57,17 @@ the usual "update SolidCraft or the plugin" message. The manifest fields are opt
 
 ## Theme pointers
 
-`solidcraft-theme/1` accepts an optional `pointer` block, first read by the
-2026-12-11 theme-pointer release. Earlier readers ignore unknown top-level keys.
+`solidcraft-theme/1` accepts an optional `pointer` block. Older readers ignore
+these unknown top-level keys.
 Use `{"image":"cursor.png","hotspot":[5,9],"size":32}`. All fields are required.
-Size is 16 to 64 physical pixels. Only the default arrow changes. Preferences
+Size is 16 to 64 physical pixels. Hotspot coordinates are source image pixels
+and must lie inside the image. Only the default arrow changes. Preferences
 offers **From theme (default)** and **System**. Invalid blocks are logged and dropped.
 Images are PNG files in the plugin folder, or portable `data:image/png;base64,...`
 URIs, limited to 64 × 64 pixels and 32 KiB.
 
 `agent_pointer` optionally sets `image`, `hotspot`, and `colour` (`#rrggbb`).
-The colour accents labels and ripples. Missing values preserve the existing appearance.
+The colour accents labels and ripples. A colour-only block preserves the existing
+image. A custom image requires a hotspot `[x,y]` in source image pixels, inside
+the image bounds. It uses the same PNG, folder and data URI limits as `pointer`.
+Without either block, the existing pointers are unchanged.

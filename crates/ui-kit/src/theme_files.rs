@@ -1782,6 +1782,10 @@ pub fn pointer_png(uri: &str) -> Option<Vec<u8>> {
     if text.len() > 43700 || text.len() % 4 != 0 {
         return None;
     }
+    let padding = text.len() - text.trim_end_matches('=').len();
+    if padding > 2 {
+        return None;
+    }
     let mut bytes: Vec<u8> = Vec::new();
     let mut bits = 0u32;
     let mut count = 0;
@@ -1809,7 +1813,7 @@ pub fn pointer_png(uri: &str) -> Option<Vec<u8>> {
             bytes.push((bits >> count) as u8);
         }
     }
-    if bytes.len() > 32768 {
+    if bytes.len() > 32768 || count != padding * 2 || (count > 0 && bits & ((1 << count) - 1) != 0) {
         return None;
     }
     let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(&bytes)).ok()?;
@@ -1830,17 +1834,23 @@ fn pointer_block(value: Option<&Value>, agent: bool) -> Option<Value> {
         if obj.keys().any(|key| !allowed.contains(&key.as_str())) {
             return None;
         }
-        if let Some(image) = obj.get("image") {
-            pointer_png(image.as_str()?)?;
-        } else if !agent {
+        let dimensions = if let Some(image) = obj.get("image") {
+            let bytes = pointer_png(image.as_str()?)?;
+            use image::ImageDecoder;
+            Some(image::codecs::png::PngDecoder::new(std::io::Cursor::new(bytes)).ok()?.dimensions())
+        } else if !agent || obj.contains_key("hotspot") {
             return None;
-        }
+        } else {
+            None
+        };
         if let Some(hotspot) = obj.get("hotspot") {
             let xy = hotspot.as_array()?;
-            if xy.len() != 2 || xy.iter().any(|v| v.as_f64().is_none_or(|v| !v.is_finite() || !(0.0..64.0).contains(&v))) {
+            let (w, h) = dimensions?;
+            if xy.len() != 2 || xy.iter().zip([w, h]).any(|(v, bound)| v.as_f64().is_none_or(|v| !v.is_finite() || v < 0.0 || v >= f64::from(bound)))
+            {
                 return None;
             }
-        } else if !agent {
+        } else if !agent || dimensions.is_some() {
             return None;
         }
         if let Some(size) = obj.get("size") {
@@ -1868,6 +1878,79 @@ fn pointer_block(value: Option<&Value>, agent: bool) -> Option<Value> {
 mod tests {
     use super::fixtures::*;
     use super::*;
+
+    const POINTER_PNG: &str =
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGklEQVR4nGNwmPDgPyWYYdSAUQNGDRguBgAAhz6vHw19JUAAAAAASUVORK5CYII=";
+
+    #[test]
+    fn theme_pointer_blocks_roundtrip_and_preserve_legacy_defaults() {
+        let old = from_value(&json!({"format":FORMAT,"name":"Legacy","base":"light"})).unwrap();
+        assert!(old.pointer.is_none());
+        assert!(old.agent_pointer.is_none());
+        let legacy = export_file(&old);
+        assert!(legacy.get("pointer").is_none());
+        assert!(legacy.get("agent_pointer").is_none());
+        for key in ["pointer", "agent_pointer"] {
+            let block = if key == "pointer" {
+                json!({"image":POINTER_PNG,"hotspot":[1,2],"size":32})
+            } else {
+                json!({"image":POINTER_PNG,"hotspot":[1,2],"colour":"#123456"})
+            };
+            let mut value = legacy.clone();
+            value[key] = block.clone();
+            let parsed = from_value(&value).unwrap();
+            assert_eq!(export_file(&parsed)[key], block);
+        }
+    }
+
+    #[test]
+    fn hostile_theme_pointer_blocks_are_dropped() {
+        for key in ["pointer", "agent_pointer"] {
+            let block = if key == "pointer" {
+                json!({"image":POINTER_PNG,"hotspot":[1,2],"size":32})
+            } else {
+                json!({"image":POINTER_PNG,"hotspot":[1,2],"colour":"#123456"})
+            };
+            let mut cases = vec![json!(null), json!([])];
+            for field in ["image", "hotspot"] {
+                let mut bad = block.clone();
+                bad.as_object_mut().unwrap().remove(field);
+                cases.push(bad);
+            }
+            for hotspot in [json!([-1, 0]), json!([16, 0]), json!([0, 16]), json!([0]), json!(["x", 0])] {
+                let mut bad = block.clone();
+                bad["hotspot"] = hotspot;
+                cases.push(bad);
+            }
+            for image in [
+                "../outside.png".to_owned(),
+                "data:image/jpeg;base64,AAAA".to_owned(),
+                "data:image/png;base64,====".to_owned(),
+                format!("{POINTER_PNG}===="),
+                format!("data:image/png;base64,{}", "A".repeat(43704)),
+                "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEEAAAABCAYAAACBr8MpAAAAD0lEQVR4nGNwmPDg/0jHAJ7crnACHeJLAAAAAElFTkSuQmCC".to_owned(),
+            ] {
+                let mut bad = block.clone();
+                bad["image"] = json!(image);
+                cases.push(bad);
+            }
+            if key == "pointer" {
+                let mut missing = block.clone();
+                missing.as_object_mut().unwrap().remove("size");
+                cases.push(missing);
+                for size in [json!(15), json!(65), json!(-1), json!(32.5)] {
+                    let mut bad = block.clone();
+                    bad["size"] = size;
+                    cases.push(bad);
+                }
+            }
+            for bad in cases {
+                let value = json!({"format":FORMAT,"name":"Hostile","base":"light",key:bad});
+                let parsed = from_value(&value).unwrap();
+                assert!(if key == "pointer" { parsed.pointer.is_none() } else { parsed.agent_pointer.is_none() }, "{key}: {bad}");
+            }
+        }
+    }
 
     #[test]
     fn card_fill_defaults_and_theme_file_colours() {

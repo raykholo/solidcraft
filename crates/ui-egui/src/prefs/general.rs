@@ -12,10 +12,19 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         crate::settings_profiles::section(app, ui);
         ui_kit::row(ui, tr!(app, "prefs.pointer"), |ui| {
             let selected = if app.preferences.pointer_system { tr!(app, "prefs.pointer_system_choice") } else { tr!(app, "prefs.pointer_theme") };
-            egui::ComboBox::from_id_salt("pointer_choice").selected_text(selected).show_ui(ui, |ui| {
-                ui.selectable_value(&mut app.preferences.pointer_system, false, tr!("prefs.pointer_theme"));
-                ui.selectable_value(&mut app.preferences.pointer_system, true, tr!("prefs.pointer_system_choice"));
+            let choice = ui_kit::dropdown_menu(ui, "pointer_choice", &selected, |ui| {
+                for (system, key, target) in
+                    [(false, "prefs.pointer_theme", "prefs:pointer_theme"), (true, "prefs.pointer_system_choice", "prefs:pointer_system")]
+                {
+                    let response = ui_kit::list_picker(ui, key, solidcraft_ui_text::tr_by_id(key), app.preferences.pointer_system == system);
+                    crate::scenario::publish_rect(target, response.rect);
+                    if response.clicked() {
+                        app.preferences.pointer_system = system;
+                        ui.close();
+                    }
+                }
             });
+            crate::scenario::publish_rect("prefs:pointer", choice.rect);
         });
 
         ui_kit::settings_section(ui, "language", tr!(app, "ui.language"), |ui| {

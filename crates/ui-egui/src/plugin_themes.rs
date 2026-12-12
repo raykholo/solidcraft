@@ -110,6 +110,11 @@ pub(crate) fn inline_images(folder: &str, text: String) -> String {
                 .unwrap_or_else(|| {
                     use std::io::Read;
                     let mut bytes: Vec<u8> = Vec::new();
+                    let root = std::fs::canonicalize(folder).map_err(|e| e.to_string())?;
+                    let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+                    if !path.starts_with(&root) {
+                        return Err("pointer image leaves plugin folder".to_owned());
+                    }
                     std::fs::File::open(path).map_err(|e| e.to_string())?.take(32769).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
                     Ok(bytes)
                 })
@@ -139,4 +144,25 @@ fn encode(data: &[u8]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn plugin_pointer_paths_cannot_escape() {
+        for key in ["pointer", "agent_pointer"] {
+            for image in ["../outside.png", "/outside.png", "sub/../../outside.png", "sub\\outside.png"] {
+                let text =
+                    serde_json::json!({"format":"solidcraft-theme/1","name":"Paths","base":"light",key:{"image":image,"hotspot":[0,0],"size":32}});
+                let mut text = text;
+                if key == "agent_pointer" {
+                    text[key].as_object_mut().unwrap().remove("size");
+                }
+                let text = super::inline_images(".", text.to_string());
+                let file = crate::theme_files::from_value(&serde_json::from_str(&text).unwrap()).unwrap();
+                assert!(file.pointer.is_none());
+                assert!(file.agent_pointer.is_none());
+            }
+        }
+    }
 }

@@ -5457,6 +5457,20 @@ pub(crate) fn reveal_preference(h: &mut crate::scenario::Harness, handle: &str) 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn export_theme_file_keeps_pointer_blocks() {
+        for key in ["pointer", "agent_pointer"] {
+            let block = if key == "pointer" {
+                serde_json::json!({"image":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGklEQVR4nGNwmPDgPyWYYdSAUQNGDRguBgAAhz6vHw19JUAAAAAASUVORK5CYII=","hotspot":[1,2],"size":32})
+            } else {
+                serde_json::json!({"colour":"#123456"})
+            };
+            let value = serde_json::json!({"format":"solidcraft-theme/1","name":"Pointers","base":"light",key:block});
+            let file = crate::theme_files::from_value(&value).unwrap();
+            assert_eq!(super::export_theme_file(&file)[key], block);
+        }
+    }
+
     fn host_page(page: &prefs_window::Page<SolveApp>) -> &prefs_window::HostPage<SolveApp> {
         match page {
             prefs_window::Page::Host(page) => page,

@@ -3,5 +3,40 @@
     "prefs.pointer": "Pointer",
     "prefs.pointer_theme": "From theme (default)",
     "prefs.pointer_system_choice": "System"
+  },
+  "ar": {
+    "prefs.pointer": "المؤشر",
+    "prefs.pointer_theme": "من السمة (افتراضي)",
+    "prefs.pointer_system_choice": "النظام"
+  },
+  "he": {
+    "prefs.pointer": "מצביע",
+    "prefs.pointer_theme": "מערכת עיצוב (ברירת מחדל)",
+    "prefs.pointer_system_choice": "מערכת"
+  },
+  "ja": {
+    "prefs.pointer": "ポインター",
+    "prefs.pointer_theme": "テーマから（既定）",
+    "prefs.pointer_system_choice": "システム"
+  },
+  "vi": {
+    "prefs.pointer": "Con trỏ",
+    "prefs.pointer_theme": "Theo giao diện (mặc định)",
+    "prefs.pointer_system_choice": "Hệ thống"
+  },
+  "zh": {
+    "prefs.pointer": "指针",
+    "prefs.pointer_theme": "使用主题（默认）",
+    "prefs.pointer_system_choice": "系统"
+  },
+  "de": {
+    "prefs.pointer": "Zeiger",
+    "prefs.pointer_theme": "Vom Design (Standard)",
+    "prefs.pointer_system_choice": "System"
+  },
+  "ko": {
+    "prefs.pointer": "포인터",
+    "prefs.pointer_theme": "테마에서 (기본값)",
+    "prefs.pointer_system_choice": "시스템"
   }
 }
