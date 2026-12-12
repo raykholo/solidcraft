@@ -4267,7 +4267,7 @@ fn move_can_break_an_existing_link_cycle_when_the_source_path_disappears() {
 
 #[test]
 fn update_links_split_face_follows_each_stored_pick() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.lane/split-face-test");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../.lane/split-face-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let source = dir.join("part.sc");
     let mut part = Session::default();
@@ -4277,7 +4277,7 @@ fn update_links_split_face_follows_each_stored_pick() {
     run(&mut part, "solid.extrude", json!({"distance":10}));
     run(&mut part, "file.save", json!({"path":source}));
     let mut assembly = Session::default();
-    run(&mut assembly, "component.insert_design", json!({"path":source,"name":"linked"}));
+    let inserted = run(&mut assembly, "component.insert_design", json!({"path":source,"name":"linked"}));
     run(&mut assembly, "component.create", json!({"name":"block","activate":true}));
     run(&mut assembly, "solid.box", json!({"length":10,"width":10,"height":5,"corner":[100,0,0]}));
     run(&mut assembly, "component.activate", json!({"component":"root"}));
@@ -4316,6 +4316,28 @@ fn update_links_split_face_follows_each_stored_pick() {
     let indices = assembly.doc.configuration_face_indices(body, &anchor.target).unwrap();
     assert_eq!(indices.len(), 1);
     assert!(body.body.point_lies_on_face(indices[0], crate::Vec3::new(30., 15., 10.), 1e-6).unwrap().is_some());
+
+    // The renewed certificate must survive serialization and a fresh evaluation, including
+    // after the source stops being linked. Neither path may pick the other surviving strip.
+    let check = |session: &mut Session| {
+        assert_eq!(session.model.result(sketch).unwrap().error, None);
+        let solidcraft_doc::FeatureKind::Sketch { plane, .. } = &session.doc.feature(sketch).unwrap().kind else { panic!("not a sketch") };
+        let anchor = solidcraft_doc::face_anchor::plane_face_anchor(plane).unwrap();
+        let state = session.model.state();
+        let body = state.bodies.iter().find(|b| b.definition_name() == anchor.target.body).unwrap();
+        let indices = session.doc.configuration_face_indices(body, &anchor.target).unwrap();
+        assert_eq!(indices.len(), 1);
+        assert!(body.body.point_lies_on_face(indices[0], crate::Vec3::new(30., 15., 10.), 1e-6).unwrap().is_some());
+        let joints = run(session, "joint.list", json!({}));
+        assert_eq!(joints["errors"], json!([]), "{joints}");
+        assert!(joints["joints"][0]["frame_a"]["origin"][0].as_f64().unwrap() < 18., "{joints}");
+    };
+    let mut reopened = Session::new(solidcraft_doc::Document::from_json(&assembly.doc.to_json()).unwrap());
+    check(&mut reopened);
+    run(&mut reopened, "component.break_link", json!({"component": inserted["component"]}));
+    check(&mut reopened);
+    check(&mut Session::new(solidcraft_doc::Document::from_json(&reopened.doc.to_json()).unwrap()));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
