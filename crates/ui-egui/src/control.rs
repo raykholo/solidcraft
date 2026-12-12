@@ -1667,6 +1667,7 @@ fn ui_agent_cursor(app: &mut SolveApp, p: &Value) -> Outcome {
 /// `ui.inspect`: UI state, viewport rect, camera, tool and dialog.
 fn ui_inspect(app: &SolveApp) -> Outcome {
     ok(json!({
+        "usage_stats_enabled": cfg!(feature = "usage-stats"),
         "forms_prototype": crate::forms_prototype::inspect(app),
         "render": crate::render_workspace::inspect_state(app),
         "sheet_page": crate::drawing_sheet_page::inspect(app),

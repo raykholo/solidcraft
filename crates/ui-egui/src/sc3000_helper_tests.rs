@@ -63,16 +63,20 @@ fn later_always_closes_the_update_and_it_asks_more_firmly_each_time() {
     use_for(&mut helper, &mut updates, 290);
     assert!(!updates.open, "not before five minutes of use");
     use_for(&mut helper, &mut updates, 15);
-    for level in 0..LEVELS.len() + 2 {
+    for level in 0..LEVELS.len() {
         assert!(updates.open, "the notice is back (round {level})");
-        assert_eq!(updates.level, level.min(LEVELS.len() - 1));
+        assert_eq!(updates.level, level);
         updates.later();
         assert!(!updates.open, "Later closed it at level {}", updates.level);
         use_for(&mut helper, &mut updates, 170);
         assert!(!updates.open, "three minutes between notices");
         use_for(&mut helper, &mut updates, 15);
     }
-    // Update now "installs" in four seconds, and then the next one is polite again.
+    use_for(&mut helper, &mut updates, 2000);
+    assert!(!updates.open, "the last Later ends the notices for this session");
+    // Update now "installs" in four seconds and ends the notices too.
+    updates.due_now();
+    use_for(&mut helper, &mut updates, 1);
     updates.update_now();
     use_for(&mut helper, &mut updates, 2);
     assert!(!updates.installed());
@@ -81,6 +85,8 @@ fn later_always_closes_the_update_and_it_asks_more_firmly_each_time() {
     updates.done();
     assert!(!updates.open);
     assert_eq!((updates.level, updates.version_text().as_str()), (0, "3000.0.2"));
+    use_for(&mut helper, &mut updates, 2000);
+    assert!(!updates.open, "an installed update stays closed");
     // Later works mid-install too.
     updates.due_now();
     use_for(&mut helper, &mut updates, 1);
@@ -319,11 +325,15 @@ fn ui_rect_reports_consent_until_closed_and_cumulo_does_not_intersect() {
     h.app.usage.hosted = true;
     h.app.help.sc3000_helper.visit_now();
     h.frames(8);
+    assert_eq!(h.call("ui.inspect", json!({}))["result"]["usage_stats_enabled"], true);
     let consent = rect_of("toast:usage_stats").expect("consent is shown");
     let helper = rect_of("sc3000_helper").expect("Cumulo is shown");
     for (handle, rect) in [("toast:usage_stats", consent), ("sc3000_helper", helper)] {
         let reply = h.call("ui.rect", json!({"handle": handle}));
         assert_eq!(reply["ok"], true, "{reply}");
+        let numbers = reply["result"].as_array().expect("a four-number rectangle");
+        assert_eq!(numbers.len(), 4);
+        assert!(numbers.iter().all(|n| n.as_f64().is_some_and(f64::is_finite)));
         assert_eq!(reply["result"], json!([rect.left(), rect.top(), rect.width(), rect.height()]));
     }
     assert!(!helper.intersects(consent));

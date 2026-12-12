@@ -7,7 +7,8 @@
 //!
 //! **Updates.** After a few minutes of use, "SolidCraft 3000 3000.0.1 is available". Each Later
 //! closes it, and the next time it asks a little more insistently, five levels in all. Later always
-//! works, at every level. Update now fills a progress bar and then reports that the update is
+//! works, at every level; dismissing the last level ends the notices for the session. Update now
+//! fills a progress bar and then reports that the update is
 //! installed and that nothing has changed, which is true: nothing is downloaded, installed or sent.
 //!
 //! Neither touches the design, keeps anything or makes a request. Saving and exporting work with
@@ -26,8 +27,6 @@ pub const HELPER_BREAK: f64 = 600.0;
 /// Seconds of use before the first update notice, and between a Later and the next one.
 pub const UPDATE_FIRST: f64 = 300.0;
 pub const UPDATE_AGAIN: f64 = 180.0;
-/// Seconds of use after an installed update before the next one is "available".
-pub const UPDATE_NEXT: f64 = 900.0;
 /// How long Update now's progress bar takes, in seconds.
 pub const INSTALL_SECONDS: f64 = 4.0;
 
@@ -178,21 +177,21 @@ impl Updates {
     pub fn later(&mut self) {
         self.open = false;
         self.progress = None;
+        self.next_at = if self.level + 1 < LEVELS.len() { self.clock.active + UPDATE_AGAIN } else { f64::INFINITY };
         self.level = (self.level + 1).min(LEVELS.len() - 1);
-        self.next_at = self.clock.active + UPDATE_AGAIN;
     }
 
     pub fn update_now(&mut self) {
         self.progress = Some(0.0);
     }
 
-    /// Close after "installing": the next update is on offer in a while, politely again.
+    /// Close after "installing": no more notices during this session.
     pub fn done(&mut self) {
         self.open = false;
         self.progress = None;
         self.level = 0;
         self.version += 1;
-        self.next_at = self.clock.active + UPDATE_NEXT;
+        self.next_at = f64::INFINITY;
     }
 
     /// Bring the next notice forward to now (for tests and the browser check).
