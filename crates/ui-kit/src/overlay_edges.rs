@@ -11,7 +11,7 @@
 //!
 //! The list the overlay reads ([`edges`]) is the previous frame's, topmost first.
 
-use egui::{Color32, Context, Id, LayerId, Rect, TextureId, pos2};
+use egui::{Context, Id, LayerId, Rect, TextureId, pos2};
 
 /// The most outlines an overlay is told about.
 pub const MAX_LISTED: usize = 16;
@@ -127,7 +127,7 @@ pub fn record(ctx: &Context, layer: LayerId, rect: Rect, kind: u32) {
     let painter = ctx.layer_painter(layer);
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     for strip in strips(rect, band.view) {
-        painter.with_clip_rect(strip).image(band.texture, band.view, uv, Color32::WHITE);
+        painter.with_clip_rect(strip).image(band.texture, band.view, uv, solidcraft_theme::Tokens::get().texture_tint);
     }
 }
 

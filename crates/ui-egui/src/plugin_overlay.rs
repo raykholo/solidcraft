@@ -866,7 +866,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     painter.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("cat_overlay_view"), rect));
     #[cfg(test)]
     if let Some(id) = app.plugin_shaders.overlay.stand_in {
-        painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+        painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), solidcraft_theme::Tokens::get().texture_tint);
         return;
     }
     #[cfg(feature = "cat")]
@@ -1152,7 +1152,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     if flight.is_some() {
         active.in_flight = flight;
     }
-    painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+    painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), solidcraft_theme::Tokens::get().texture_tint);
     // The same picture is drawn again, clipped to the frames, and bands of the panels, bars, and menus
     // painted after this (`overlay_edges::record`): it is shaded once, here.
     solidcraft_ui_kit::overlay_edges::enable(&ctx, Some(solidcraft_ui_kit::overlay_edges::Band { texture: id, view: rect }));

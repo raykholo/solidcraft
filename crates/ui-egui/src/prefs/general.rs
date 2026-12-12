@@ -10,15 +10,6 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         let labels = t.space_24 * 6.0 + t.space_6;
         ui_kit::settings_heading_with_tag(ui, tr!(app, "prefs.general"), tr!(app, "prefs.general_note"), Some(crate::settings_profiles::tag));
         crate::settings_profiles::section(app, ui);
-        ui_kit::row(ui, tr!(app, "prefs.pointer"), |ui| {
-            let selected = if app.preferences.pointer_system { tr!(app, "prefs.pointer_system_choice") } else { tr!(app, "prefs.pointer_theme") };
-            egui::ComboBox::from_id_salt("pointer_choice").selected_text(selected).show_ui(ui, |ui| {
-                ui.selectable_value(&mut app.preferences.pointer_system, false, tr!("prefs.pointer_theme"));
-                ui.selectable_value(&mut app.preferences.pointer_system, true, tr!("prefs.pointer_system_choice"));
-            });
-        });
-        setting::theme_include_pointer_cat(app, ui);
-
         ui_kit::settings_section(ui, "language", tr!(app, "ui.language"), |ui| {
             ui_kit::settings_form(ui, labels, |ui| {
                 let locked = app.policy.locks("language");
@@ -223,6 +214,19 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 setting::dialog_first_letter_buttons(app, ui).backing_on_hover_text(tr!(app, "prefs.dialog_first_letter_buttons_help"));
             crate::scenario::publish_target("prefs:dialog_first_letter_buttons", first_letter.rect);
         });
+        ui_kit::row(ui, tr!(app, "prefs.pointer"), |ui| {
+            let selected = if app.preferences.pointer_system { tr!(app, "prefs.pointer_system_choice") } else { tr!(app, "prefs.pointer_theme") };
+            ui_kit::dropdown_menu(ui, "pointer_choice", selected, |ui| {
+                if ui_kit::list_picker(ui, "false", tr!("prefs.pointer_theme"), !app.preferences.pointer_system).clicked() {
+                    app.preferences.pointer_system = false;
+                }
+                if ui_kit::list_picker(ui, "true", tr!("prefs.pointer_system_choice"), app.preferences.pointer_system).clicked() {
+                    app.preferences.pointer_system = true;
+                }
+            });
+        });
+        setting::theme_include_pointer_cat(app, ui);
+
         #[cfg(feature = "cat")]
         ui_kit::settings_section(ui, "cat", tr!(app, "cat.prefs.group"), |ui| {
             if crate::edition::SOLIDCAT {
@@ -236,10 +240,13 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                         ("background", "cat.energy.background"),
                     ];
                     let key = choices.iter().find(|(id, _)| *id == app.preferences.cat_energy).map_or("cat.energy.calm", |(_, key)| *key);
-                    egui::ComboBox::from_id_salt("cat_energy").selected_text(app.tr(key)).show_ui(ui, |ui| {
+                    let selected = app.tr(key).to_owned();
+                    ui_kit::dropdown_menu(ui, "cat_energy", &selected, |ui| {
                         for (id, key) in choices {
                             let label = app.tr(key).to_owned();
-                            ui.selectable_value(&mut app.preferences.cat_energy, id.into(), label);
+                            if ui_kit::list_picker(ui, id, &label, app.preferences.cat_energy == id).clicked() {
+                                app.preferences.cat_energy = id.into();
+                            }
                         }
                     });
                 });
@@ -263,9 +270,13 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                     ("ignore", tr!(app, "cat.agent.ignore")),
                 ];
                 let selected = choices.iter().find(|(id, _)| *id == app.preferences.cat_agent).map_or(choices[0].1, |(_, label)| *label);
-                egui::ComboBox::from_id_salt("cat_agent").selected_text(selected).show_ui(ui, |ui| {
+                let selected = selected.to_owned();
+                let choices: Vec<(String, String)> = choices.iter().map(|(id, label)| (id.to_string(), label.to_string())).collect();
+                ui_kit::dropdown_menu(ui, "cat_agent", &selected, |ui| {
                     for (id, label) in choices {
-                        ui.selectable_value(&mut app.preferences.cat_agent, id.into(), label);
+                        if ui_kit::list_picker(ui, &id, &label, app.preferences.cat_agent == id).clicked() {
+                            app.preferences.cat_agent = id.into();
+                        }
                     }
                 });
                 ui.label(tr!(app, "cat.prefs.agent_help"));
