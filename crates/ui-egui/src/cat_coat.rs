@@ -25,6 +25,10 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
         "tabby" => "cat.coat.tabby",
         "tuxedo" => "cat.coat.tuxedo",
         "calico" => "cat.coat.calico",
+        "persian" => "cat.coat.persian",
+        "scottish-fold" => "cat.coat.scottish-fold",
+        "lion" => "cat.coat.lion",
+        "tiger" => "cat.coat.tiger",
         "file" => "cat.coat.file",
         _ => "cat.coat.default",
     };
@@ -37,8 +41,16 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
         app.tr(key).to_owned()
     };
     egui::ComboBox::from_id_salt("cat_coat").selected_text(label).show_ui(ui, |ui| {
-        for (id, key) in [("default", "cat.coat.default"), ("tabby", "cat.coat.tabby"), ("tuxedo", "cat.coat.tuxedo"), ("calico", "cat.coat.calico")]
-        {
+        for (id, key) in [
+            ("default", "cat.coat.default"),
+            ("tabby", "cat.coat.tabby"),
+            ("tuxedo", "cat.coat.tuxedo"),
+            ("calico", "cat.coat.calico"),
+            ("persian", "cat.coat.persian"),
+            ("scottish-fold", "cat.coat.scottish-fold"),
+            ("lion", "cat.coat.lion"),
+            ("tiger", "cat.coat.tiger"),
+        ] {
             let label = app.tr(key).to_owned();
             ui.selectable_value(&mut app.preferences.cat_coat, id.into(), label);
         }
@@ -109,12 +121,11 @@ mod tests {
     use super::*;
     #[test]
     fn shader_palette_preserves_chonk_breed_and_size() {
-        // Add lion metadata to the complete shipped coat schema.
-        let mut json: serde_json::Value = serde_json::from_str(craft_plugin::cat_coat::EXAMPLES[0]).unwrap();
-        json["breed"] = serde_json::json!("lion");
-        json["size"] = serde_json::json!(1.6);
-        let lion = Coat::parse(&json.to_string()).unwrap();
-        for (coat, breed, size) in [(Coat::default(), 0.0_f32, 1.0_f32), (lion, 3.0, 1.6)] {
+        for (coat, breed, size) in [
+            (Coat::default(), 0.0_f32, 1.0_f32),
+            (Coat::selected("lion", "").unwrap(), 3.0, 1.6),
+            (Coat::selected("tiger", "").unwrap(), 4.0, 1.6),
+        ] {
             for chonk in [0.0_f32, 0.3, 1.0] {
                 let bytes = palette_bytes(&coat, chonk);
                 assert_eq!(bytes.len(), 256);
