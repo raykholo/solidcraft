@@ -17211,6 +17211,20 @@ mod kit_use_tests {
     }
 
     #[test]
+    fn cat_chonk_roundtrips_through_ui_prefs() {
+        let mut h = crate::scenario::Harness::new();
+        assert_eq!(h.app.preferences.cat_chonk, 0.3);
+        h.call("ui.prefs", serde_json::json!({"cat_chonk":0.8}));
+        assert_eq!(h.app.preferences.cat_chonk, 0.8);
+        let saved = h.app.prefs();
+        h.app.preferences.cat_chonk = 0.;
+        h.app.load_prefs(&saved);
+        assert_eq!(h.app.preferences.cat_chonk, 0.8);
+        assert!(super::set(&mut h.app, &serde_json::json!({"cat_chonk":1.1})).is_err());
+        assert!(super::set(&mut h.app, &serde_json::json!({"cat_chonk":-0.1})).is_err());
+    }
+
+    #[test]
     fn workspace_focus_preference_defaults_on_roundtrips_and_resets_on_layout_page() {
         use super::{PAGE_LAYOUT, Prefs, defaults, set};
         let mut app = crate::SolveApp::new(Default::default(), Default::default());

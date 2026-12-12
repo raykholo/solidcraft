@@ -24,6 +24,7 @@ macro_rules! general_preferences {
             cadmpeg_import: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_import");
             pointer_system: bool = false, PAGE_GENERAL;
             theme_include_pointer_cat: bool = false, PAGE_GENERAL => check_id("prefs.theme_include_pointer_cat");
+            cat_chonk: f32 = 0.3, PAGE_GENERAL, accept(0.0..=1.0);
             cat_coat: String = "default".into(), PAGE_GENERAL;
             cat_coat_json: String = String::new(), PAGE_GENERAL;
             /// Visual activity of the cat, or activity chosen by the day background. SolidCat's cat

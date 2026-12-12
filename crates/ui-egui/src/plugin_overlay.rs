@@ -1014,7 +1014,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         values
     };
     if let Some(buffer) = &active.gpu.binds.palette {
-        let bytes: Vec<u8> = coat.palette().iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let bytes: Vec<u8> = coat.palette_with_chonk(app.preferences.cat_chonk).iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
         rs.queue.write_buffer(buffer, 0, &bytes);
     }
     let (step, stepping) = active.gpu.step_values(now);
