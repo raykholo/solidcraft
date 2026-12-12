@@ -128,6 +128,21 @@
           }
         }
       }
+    },
+    "breed": {
+      "type": "string",
+      "enum": [
+        "house",
+        "persian",
+        "scottish-fold",
+        "lion",
+        "tiger"
+      ]
+    },
+    "size": {
+      "type": "number",
+      "minimum": 0.5,
+      "maximum": 2
     }
   }
 }
