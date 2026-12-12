@@ -5,13 +5,31 @@ use super::*;
 use crate::scenario::{Harness, rect_of};
 
 fn harness() -> Harness {
+    // SolidCat's Purrcy speaks from the overlay cat, so the thread registers the built-in cat.
+    #[cfg(feature = "solidcat")]
+    crate::cat_overlay::register();
     let mut h = Harness::new();
     h.app.preferences.language = "en".into();
     h.app.preferences.cat_helper = true;
     h.call("ui.resize", json!({"width":1600,"height":900}));
     h.app.home.open = false;
     h.settle();
+    #[cfg(feature = "solidcat")]
+    stand_in_cat(&mut h);
     h
+}
+
+/// The overlay cat as its shader would have placed it, bottom right in the view: a test has no
+/// GPU to run the shader and read its placement back.
+#[cfg(feature = "solidcat")]
+fn stand_in_cat(h: &mut Harness) {
+    h.app.preferences.overlay_shader = crate::cat_overlay::ANIMATED.into();
+    h.app.plugin_shaders.overlay_input = crate::plugin_shaders::OverlayInput {
+        key: crate::cat_overlay::ANIMATED.into(),
+        sprites: vec![solidcraft_engine::plugin::shader::Sprite { rect: [900.0, 450.0, 120.0, 80.0], show: true, clicks: true }],
+        ..Default::default()
+    };
+    h.frames(2);
 }
 
 fn click(h: &mut Harness, handle: &str) {
