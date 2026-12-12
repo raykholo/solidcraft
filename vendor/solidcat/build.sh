@@ -37,7 +37,7 @@ python3 tests/test_wgsl_minify.py
 python3 scripts/placement-sim.py
 python3 scripts/agent-placement-sim.py
 python3 tests/test_yarn.py
-cp src/cat-mask.png src/cat-atlas.png src/plugin.json src/day.json src/night.json ${CAT_DIST:-dist}/pkg/
+cp src/cat-mask.png src/cat-atlas.png src/plugin.json src/day.json src/night.json src/cursor-32.png ${CAT_DIST:-dist}/pkg/
 rm -f dist/cat-chases-mouse.zip
-(cd ${CAT_DIST:-dist}/pkg && zip -q -X ../cat-chases-mouse.zip plugin.json pointer-cat.wgsl cat-still.wgsl cat-mask.png cat-atlas.png day.json night.json)
+(cd ${CAT_DIST:-dist}/pkg && zip -q -X ../cat-chases-mouse.zip plugin.json pointer-cat.wgsl cat-still.wgsl cat-mask.png cat-atlas.png day.json night.json cursor-32.png)
 echo dist/cat-chases-mouse.zip
