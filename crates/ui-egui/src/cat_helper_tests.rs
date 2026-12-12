@@ -308,3 +308,11 @@ fn yarn_button_sets_and_clears_mask() {
     click(&mut h, "cat_helper:yarn");
     assert_eq!(crate::cat_signals::current(&h.app)[14] as u32 & crate::cat_signals::YARN, 0);
 }
+
+#[test]
+fn invalid_art_uses_a_transparent_animation_frame() {
+    let image = decode(b"invalid PNG");
+    assert_eq!(image.size, [1, 1]);
+    assert_eq!(image.pixels, [egui::Color32::TRANSPARENT]);
+    assert_eq!(frames(&image).len(), 1);
+}

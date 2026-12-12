@@ -220,7 +220,12 @@ pub fn blocked(app: &SolveApp, ctx: &egui::Context) -> bool {
 }
 
 fn decode(bytes: &[u8]) -> egui::ColorImage {
-    let rgba = image::load_from_memory(bytes).expect("the cat art is a PNG").to_rgba8();
+    let Ok(image) = image::load_from_memory(bytes) else {
+        // Keep the helper usable if bundled artwork cannot be decoded. A square also
+        // supplies one transparent animation frame to the strip loader.
+        return egui::ColorImage::new([1, 1], vec![egui::Color32::TRANSPARENT]);
+    };
+    let rgba = image.to_rgba8();
     egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw())
 }
 

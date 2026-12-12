@@ -5310,6 +5310,12 @@ fn prepare_preferences(
     if !["theme", "cat", "chase", "ignore"].contains(&new.cat_agent.as_str()) {
         return Err("`cat_agent` must be theme, cat, chase or ignore".into());
     }
+    if !accepted::cat_chonk(&new) {
+        return Err("`cat_chonk` must be 0…1".into());
+    }
+    if !accepted::cat_save_nudge_minutes(&new) {
+        return Err("`cat_save_nudge_minutes` must be 1…120".into());
+    }
     if !accepted::print_face_highlight(&new) {
         return Err("`print_face_highlight` must be 0…1".into());
     }
@@ -17231,6 +17237,19 @@ mod kit_use_tests {
             assert!(crate::cat_coat::selected(&h.app.preferences, "cat-chases-mouse").1.is_none());
         }
         assert!(super::set(&mut h.app, &serde_json::json!({"cat_coat":"unknown"})).is_err());
+    }
+
+    #[test]
+    fn cat_save_nudge_minutes_accepts_only_its_declared_range() {
+        let mut h = crate::scenario::Harness::new();
+        for minutes in [1, 120] {
+            super::set(&mut h.app, &serde_json::json!({"cat_save_nudge_minutes": minutes})).unwrap();
+            assert_eq!(h.app.preferences.cat_save_nudge_minutes, minutes);
+        }
+        for minutes in [0, 121] {
+            assert!(super::set(&mut h.app, &serde_json::json!({"cat_save_nudge_minutes": minutes})).is_err());
+            assert_eq!(h.app.preferences.cat_save_nudge_minutes, 120);
+        }
     }
 
     #[test]
