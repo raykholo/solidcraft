@@ -17,6 +17,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 ui.selectable_value(&mut app.preferences.pointer_system, true, tr!("prefs.pointer_system_choice"));
             });
         });
+        setting::theme_include_pointer_cat(app, ui);
 
         ui_kit::settings_section(ui, "language", tr!(app, "ui.language"), |ui| {
             ui_kit::settings_form(ui, labels, |ui| {
@@ -223,10 +224,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::scenario::publish_target("prefs:dialog_first_letter_buttons", first_letter.rect);
         });
         #[cfg(feature = "cat")]
-        ui_kit::settings_section(ui, "pointer", tr!(app, "cat.prefs.pointer"), |ui| {
-            let pointer = setting::cat_paw_pointer(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.paw_pointer_help"));
-            crate::scenario::publish_target("prefs:cat_paw_pointer", pointer.rect);
-        });
+        ui_kit::settings_section(ui, "pointer", tr!(app, "cat.prefs.pointer"), |ui| {});
         #[cfg(feature = "cat")]
         ui_kit::settings_section(ui, "cat", tr!(app, "cat.prefs.group"), |ui| {
             if crate::edition::SOLIDCAT {
@@ -253,8 +251,12 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::scenario::publish_target("prefs:cat_helper", helper.rect);
             if crate::edition::SOLIDCAT {
                 ui.label(tr!(app, "cat.prefs.agent"));
-                let choices: [(&str, &str); 3] =
-                    [("cat", tr!(app, "cat.agent.cat")), ("chase", tr!(app, "cat.agent.chase")), ("ignore", tr!(app, "cat.agent.ignore"))];
+                let choices: [(&str, &str); 4] = [
+                    ("theme", tr!(app, "cat.agent.theme")),
+                    ("cat", tr!(app, "cat.agent.cat")),
+                    ("chase", tr!(app, "cat.agent.chase")),
+                    ("ignore", tr!(app, "cat.agent.ignore")),
+                ];
                 let selected = choices.iter().find(|(id, _)| *id == app.preferences.cat_agent).map_or(choices[0].1, |(_, label)| *label);
                 egui::ComboBox::from_id_salt("cat_agent").selected_text(selected).show_ui(ui, |ui| {
                     for (id, label) in choices {

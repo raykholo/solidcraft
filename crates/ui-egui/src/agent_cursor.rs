@@ -686,7 +686,7 @@ fn arrow_for(mode: &str, overlay_on: bool) -> bool {
 
 fn draw_arrow(app: &SolveApp) -> bool {
     #[cfg(feature = "cat")]
-    if !arrow_for(&app.preferences.cat_agent, crate::plugin_overlay::cat_ready(app)) {
+    if !arrow_for(crate::cat_coat::agent_mode(app), crate::plugin_overlay::cat_ready(app)) {
         return false;
     }
     let _ = app;

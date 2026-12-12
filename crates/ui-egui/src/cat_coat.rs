@@ -23,7 +23,14 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
         "file" => "cat.coat.file",
         _ => "cat.coat.default",
     };
-    let label = app.tr(key).to_owned();
+    let label = if app.preferences.cat_coat == "default" {
+        crate::prefs::active_theme_file(app)
+            .filter(|f| f.cat.as_ref().is_some_and(|v| v.get("coat").is_some()))
+            .map(|f| tr!(app, "cat.coat.theme", name = f.name.as_str()))
+            .unwrap_or_else(|| app.tr(key).to_owned())
+    } else {
+        app.tr(key).to_owned()
+    };
     egui::ComboBox::from_id_salt("cat_coat").selected_text(label).show_ui(ui, |ui| {
         for (id, key) in [("default", "cat.coat.default"), ("tabby", "cat.coat.tabby"), ("tuxedo", "cat.coat.tuxedo"), ("calico", "cat.coat.calico")]
         {
@@ -114,4 +121,34 @@ mod tests {
 #[cfg(feature = "cat")]
 fn coat(row: &[u8]) -> Vec<u8> {
     row.to_vec()
+}
+
+#[cfg(feature = "cat")]
+pub(crate) const EXPORTED_DEFAULT: &str = include_str!("../../../assets/solidcat/coats/default.json");
+
+#[cfg(feature = "cat")]
+pub(crate) fn themed(app: &crate::SolveApp, plugin: &str) -> Coat {
+    if plugin == "cat-chases-mouse" && app.preferences.cat_coat == "default" {
+        if let Some(coat) = crate::prefs::active_theme_file(app)
+            .and_then(|f| f.cat.as_ref())
+            .and_then(|v| v.get("coat"))
+            .and_then(|v| Coat::parse(&v.to_string()).ok())
+        {
+            return coat;
+        }
+    }
+    selected(&app.preferences, plugin).0
+}
+
+#[cfg(feature = "cat")]
+pub(crate) fn agent_mode(app: &crate::SolveApp) -> &str {
+    if app.preferences.cat_agent != "theme" {
+        return &app.preferences.cat_agent;
+    }
+    crate::prefs::active_theme_file(app)
+        .and_then(|f| f.cat.as_ref())
+        .and_then(|v| v.get("agent"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|v| ["cat", "chase", "ignore"].contains(v))
+        .unwrap_or("cat")
 }
