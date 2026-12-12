@@ -1,0 +1,12 @@
+{"method":"ui.resize","params":{"width":1280,"height":800}}
+{"method":"ui.home","params":{"open":false}}
+{"method":"engine.execute","params":{"command":"plugin.install","params":{"path":"@FILES@/dutchman-plugin.zip","replace":true,"approve":{"input_folder":true,"memory_mib":2048,"fuel":100000000000}}}}
+{"method":"engine.execute","params":{"command":"plugin.list","params":{}}}
+{"method":"ui.file","params":{"path":"@FILES@/placed_cubes.sldasm"}}
+{"sleep":6}
+{"method":"ui.screenshot","params":{"path":"@SHOTS@/s1.png"}}
+{"method":"ui.inspect","params":{}}
+{"method":"ui.handles","params":{"prefix":"plugin"}}
+{"method":"ui.handles","params":{"prefix":"dialog"}}
+{"method":"ui.handles","params":{"prefix":"import"}}
+{"method":"ui.handles","params":{}}
