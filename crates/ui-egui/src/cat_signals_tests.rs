@@ -248,3 +248,16 @@ fn yarn_times_out_two_minutes_after_last_touch() {
     signals.touch_yarn(252.0);
     assert!(!signals.yarn_out(252.0));
 }
+
+#[test]
+fn spin_easing_matches_the_exponential_curve() {
+    // A full-speed sample lasting one time constant gives 1 - e^-1.
+    let mut s = CatSignals::default();
+    s.orbit(0.0, 0.0);
+    s.orbit(SPIN_EASE, FULL_SPIN * SPIN_EASE);
+    let initial = 1.0 - std::f64::consts::E.recip();
+    assert!((s.spin_at(SPIN_EASE) - initial as f32).abs() <= f32::EPSILON);
+    for (elapsed, decay) in [(0.2, std::f64::consts::E.recip()), (0.4, 1.0 / (std::f64::consts::E * std::f64::consts::E))] {
+        assert!((s.spin_at(SPIN_EASE + elapsed) - (initial * decay) as f32).abs() <= f32::EPSILON);
+    }
+}
