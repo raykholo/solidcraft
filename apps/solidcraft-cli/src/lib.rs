@@ -2975,7 +2975,7 @@ pub fn check_coat(path: Option<&str>) -> ExitCode {
     });
     match result {
         Ok(coat) => {
-            println!("OK: {}", coat.name);
+            println!("OK: {} (breed: {}, size: {})", coat.name, coat.breed, coat.size);
             ExitCode::SUCCESS
         }
         Err(reason) => {
