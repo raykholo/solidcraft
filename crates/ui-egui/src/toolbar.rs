@@ -5322,6 +5322,25 @@ mod header_report_tests {
         assert!(h.app.updater.open, "the overflow row opens the same Update card");
     }
 
+    #[test]
+    #[cfg(feature = "solidcat")]
+    fn solidcat_header_omits_report_and_link_pills_at_default_preferences() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        // Both switches default to on; SolidCat's empty LINKS list removes the pills.
+        assert!(h.app.preferences.show_donate_button && h.app.preferences.show_discord_button);
+        assert!(!crate::help::listed("report"));
+        h.call("ui.resize", json!({"width":1920,"height":720}));
+        for custom_titlebar in [true, false] {
+            h.app.custom_titlebar = custom_titlebar;
+            h.frames(3);
+            assert!(crate::scenario::rect_of("titlebar:preferences").is_some(), "the header is drawn");
+            for target in ["titlebar:report", "titlebar:kofi", "titlebar:discord"] {
+                assert!(crate::scenario::rect_of(target).is_none(), "SolidCat must not publish {target}");
+            }
+        }
+    }
+
     /// The 34 px bar groups brand/home, File/Save/Undo/Redo, documents, then the right cluster.
     #[test]
     #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
