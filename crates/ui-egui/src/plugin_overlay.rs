@@ -1130,6 +1130,18 @@ pub(crate) fn forget(app: &mut SolveApp, plugin: &str) {
     }
 }
 
+/// Whether the cat overlay is loaded and drawing, rather than merely selected.
+#[cfg(feature = "cat")]
+pub(crate) fn cat_ready(app: &SolveApp) -> bool {
+    crate::cat_overlay::is_on(app)
+        && app.plugin_shaders.overlay.active.as_ref().is_some_and(|a| a.key == crate::cat_overlay::ANIMATED || a.key == crate::cat_overlay::STILL)
+}
+
+/// Primary held over the view, independent of the click counter.
+fn held_buttons(ctx: &egui::Context, rect: egui::Rect) -> u32 {
+    u32::from(ctx.input(|i| i.focused && i.pointer.primary_down() && i.pointer.hover_pos().is_some_and(|p| rect.contains(p))))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -1801,16 +1813,4 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         eprintln!("the cat's slowest frame took {} ms on the window thread", slowest.as_millis());
         assert!(slowest < std::time::Duration::from_millis(16), "a cat frame took {} ms", slowest.as_millis());
     }
-}
-
-/// Whether the cat overlay is loaded and drawing, rather than merely selected.
-#[cfg(feature = "cat")]
-pub(crate) fn cat_ready(app: &SolveApp) -> bool {
-    crate::cat_overlay::is_on(app)
-        && app.plugin_shaders.overlay.active.as_ref().is_some_and(|a| a.key == crate::cat_overlay::ANIMATED || a.key == crate::cat_overlay::STILL)
-}
-
-/// Primary held over the view, independent of the click counter.
-fn held_buttons(ctx: &egui::Context, rect: egui::Rect) -> u32 {
-    u32::from(ctx.input(|i| i.focused && i.pointer.primary_down() && i.pointer.hover_pos().is_some_and(|p| rect.contains(p))))
 }

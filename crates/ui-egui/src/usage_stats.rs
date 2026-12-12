@@ -667,6 +667,7 @@ pub fn notice_pending(app: &SolveApp) -> bool {
 }
 
 #[cfg(all(test, not(feature = "solidcat")))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "usage_stats_tests.rs"]
 mod tests;
 

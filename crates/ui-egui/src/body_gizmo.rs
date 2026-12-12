@@ -110,7 +110,12 @@ fn model_light(n: Vec3, back: Vec3) -> (f32, f32) {
     let diff = n.dot(key).max(0.0);
     let fill = n.dot(v).max(0.0);
     let half = (key + v).normalized().unwrap_or(v);
-    let spec = n.dot(half).max(0.0).powf(40.0) * 0.25;
+    // (n.h)^40 by squaring: x^5, then three squarings (no platform libm).
+    let x = n.dot(half).max(0.0);
+    let x5 = x * x * x * x * x;
+    let x10 = x5 * x5;
+    let x20 = x10 * x10;
+    let spec = x20 * x20 * 0.25;
     ((0.42 + 0.38 * diff + 0.25 * fill) as f32, spec as f32)
 }
 
