@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 # Generate the mask from the drawing geometry when it is missing or no longer matches the atlas size.
 png_size() { python3 -c 'import struct,sys; d=open(sys.argv[1],"rb").read(24); print(*struct.unpack(">II",d[16:24]))' "$1"; }
-if [ ! -f src/cat-mask.png ] || [ "$(png_size src/cat-mask.png)" != "$(png_size src/cat-atlas.png)" ]; then
+if [ ! -f src/cat-mask.png ] || [ art/coat_mask.py -nt src/cat-mask.png ] || [ art/make_cat.py -nt src/cat-mask.png ] || [ "$(png_size src/cat-mask.png)" != "$(png_size src/cat-atlas.png)" ]; then
     mkdir -p .lane
     python3 art/make_cat.py .lane --mask-only
     cp .lane/cat-mask.png src/cat-mask.png
@@ -17,6 +17,9 @@ python3 scripts/coat-preview.py coats/default.json dist/coat-previews/default.pn
 for name in tabby tuxedo calico; do
     python3 scripts/coat-preview.py "coats/$name.json" "dist/coat-previews/$name.png"
 done
+python3 scripts/coat-streaks.py
+mkdir -p docs/img
+cp dist/coat-previews/{default,tabby,tuxedo,calico}.png docs/img/
 rm -rf ${CAT_DIST:-dist}/pkg && mkdir -p ${CAT_DIST:-dist}/pkg
 python3 src/make-placeholder-atlas.py --wgsl > ${CAT_DIST:-dist}/pkg/atlas-layout.wgsl
 # The animated cat is the visit machine plus its acts; the still cat needs only the shared helpers.  Comments

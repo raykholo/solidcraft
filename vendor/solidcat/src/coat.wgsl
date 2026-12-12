@@ -1,7 +1,8 @@
 // Mask bytes: part, region, local u, local v. See docs/coat-mask.md.
 fn coat(c: vec4<f32>, cell_rect: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
     if sc_palette(14u).y == 1.0 { return c; }
-    let m = sc_mask_load(cell_rect, uv);
+    let raw = sc_mask_load(cell_rect, uv);
+    let m = vec4<u32>(raw.x, raw.y & 3u, raw.zw);
     if m.x == 0u || m.x > 8u { return c; }
     var index = m.x - 1u;
     var base = vec3<f32>(0.9529412,0.627451,0.3215686);
@@ -10,9 +11,9 @@ fn coat(c: vec4<f32>, cell_rect: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
     if m.x == 6u { base = vec3<f32>(0.5607843,0.8156863,0.4156863); }
     if m.x == 8u { base = vec3<f32>(0.9490196,0.6392157,0.6392157); }
     var paint = sc_palette(index);
+    if m.x == 5u { base = vec3<f32>(0.9529412,0.627451,0.3215686); }
     if paint.a == 0.0 { paint = sc_palette(0u); }
     let local = vec2<f32>(m.zw) / 255.0;
-    if m.y == 0u && m.x <= 3u && abs(local.x-0.35) < 0.10 && local.y < 0.8 && sc_palette(4u).a > 0.0 { paint = sc_palette(4u); }
     if m.y == 3u && local.x > 0.85 && sc_palette(6u).a > 0.0 { paint = sc_palette(6u); }
     if m.x <= 5u || m.x == 7u {
         for (var i = 0u; i < 3u; i++) {
@@ -29,6 +30,9 @@ fn coat(c: vec4<f32>, cell_rect: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
     let shade = dot(c.rgb,weights)/max(dot(base,weights),0.001);
     // A bounded highlight range keeps both black and white fur modelled.
     let rgb = clamp((paint.rgb*0.88+vec3<f32>(0.025))*shade,vec3<f32>(0.008),vec3<f32>(0.98));
+    if sc_palette(1u).a == 0.0 && (m.x <= 5u || m.x == 7u) {
+        return vec4<f32>(paint.rgb * (f32(raw.y >> 2u)/63.0), c.a);
+    }
     return vec4<f32>(rgb,c.a);
 }
 fn coat_sample(cell_rect: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
