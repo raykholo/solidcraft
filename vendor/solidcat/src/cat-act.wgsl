@@ -116,7 +116,7 @@ fn draw_box(d: Draw) -> vec4<f32> {
     // the most a cell is stretched (1.2).  Its size must not follow this frame's stretch: the host draws the box
     // it checked a frame ago, and the sprite is mapped from its size alone.
     let r = length(vec2<f32>(max(d.ac.x,CELL_PT.x-d.ac.x),max(d.ac.y,CELL_PT.y-d.ac.y)))*k*1.2;
-    let side = min(2.0*r,256.0);
+    let side = 2.0*r;
     return vec4<f32>(d.aw.x-side*0.5,d.aw.y-side*0.5,side,side);
 }
 // The colour of the sprite at a point of its box (uv 0..1), before any hiding.
