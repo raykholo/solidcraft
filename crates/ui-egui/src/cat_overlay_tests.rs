@@ -3,7 +3,7 @@ use crate::scenario::Harness;
 
 fn harness() -> Harness {
     crate::i18n::install();
-    // `SolveApp::new` registers the cat; this makes sure of it for a test that never built one.
+    // Unit tests opt into the cat package on their own thread.
     register();
     Harness::new()
 }
@@ -317,4 +317,15 @@ fn cat_chases_mouse_bundled_theme_resolves_pointer_and_companion() {
     apply(&mut h.app, false, Some(true));
     assert!(is_on(&h.app), "the default companion is enabled on a capable device");
     assert_eq!(h.app.preferences.overlay_shader, ANIMATED);
+}
+
+#[test]
+fn an_unregistered_cat_leaves_the_harness_status_alone() {
+    assert!(!crate::builtin_plugins::packages().iter().any(|package| package.id == ID));
+    let mut h = Harness::new();
+    assert!(h.app.status.is_none(), "an ordinary harness has no broken cat package");
+    h.app.set_status("A device notice", false);
+    sync(&mut h.app, &h.ctx);
+    assert_eq!(h.app.status.as_ref().map(|status| status.0.as_str()), Some("A device notice"));
+    assert!(h.app.cat_overlay.unreadable.is_none());
 }
