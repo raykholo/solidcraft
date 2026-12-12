@@ -4,6 +4,8 @@ use serde_json::{Map, Value};
 #[derive(Clone, Debug)]
 pub struct Coat {
     pub name: String,
+    pub breed: String,
+    pub size: f32,
     palette: [[f32; 4]; 16],
 }
 
@@ -42,7 +44,7 @@ impl Coat {
         }
         let v: Value = serde_json::from_str(text).map_err(|e| format!("coat: {}", e.to_string().replace(['\n', '\r'], " ")))?;
         let m = v.as_object().ok_or("coat: expected a JSON object")?;
-        keys(m, &["solidcat_coat", "name", "fur", "stripes", "belly", "paws", "blaze", "eyes", "tail_tip", "ear_inner", "markings"], "")?;
+        keys(m, &["solidcat_coat", "name", "fur", "stripes", "belly", "paws", "blaze", "eyes", "tail_tip", "ear_inner", "markings", "breed", "size"], "")?;
         let version = m.get("solidcat_coat").and_then(Value::as_u64).ok_or("solidcat_coat: expected integer 1")?;
         if version > 1 {
             return Err("solidcat_coat: This coat needs a newer SolidCat".into());
@@ -54,7 +56,27 @@ impl Coat {
         if !(1..=40).contains(&name.chars().count()) || name.chars().any(char::is_control) {
             return Err("name: use 1..40 printable characters".into());
         }
+        let breed = match m.get("breed") {
+            None => "house",
+            Some(value) => value.as_str().ok_or("breed: use house, persian, scottish-fold, lion, or tiger")?,
+        };
+        let breed_id = match breed {
+            "house" => 0.,
+            "persian" => 1.,
+            "scottish-fold" => 2.,
+            "lion" => 3.,
+            "tiger" => 4.,
+            _ => return Err("breed: use house, persian, scottish-fold, lion, or tiger".into()),
+        };
+        let size = match m.get("size") {
+            None => 1.,
+            Some(value) => value
+                .as_f64()
+                .filter(|n| n.is_finite() && (0.5..=2.).contains(n))
+                .ok_or("size: expected 0.5..2")? as f32,
+        };
         let mut palette = [[0.; 4]; 16];
+        palette[15] = [0.3, breed_id, size, 0.];
         for (i, field) in ["fur", "stripes", "belly", "paws", "blaze", "eyes", "tail_tip", "ear_inner"].iter().enumerate() {
             palette[i] = colour(m.get(*field), field, matches!(*field, "stripes" | "blaze" | "tail_tip"))?;
         }
@@ -90,10 +112,16 @@ impl Coat {
                 [number(at.first(), "at[0]", 0.)?, number(at.get(1), "at[1]", 0.)?, number(m.get("size"), "size", 0.05)?, shape + region];
         }
         palette[14] = [1., 0., 0., 0.];
-        Ok(Self { name: name.into(), palette })
+        Ok(Self { name: name.into(), breed: breed.into(), size, palette })
     }
     pub fn palette(&self) -> [[f32; 4]; 16] {
         self.palette
+    }
+    /// Palette for the current host preference; malformed callers retain the default.
+    pub fn palette_with_chonk(&self, chonk: f32) -> [[f32; 4]; 16] {
+        let mut palette = self.palette;
+        palette[15][0] = if chonk.is_finite() { chonk.clamp(0., 1.) } else { 0.3 };
+        palette
     }
     pub fn selected(id: &str, json: &str) -> Result<Self, String> {
         match id {
@@ -109,7 +137,8 @@ impl Coat {
 impl Default for Coat {
     fn default() -> Self {
         // Literal fallback keeps startup safe even if an embedded example is accidentally edited.
-        let mut coat = Self::parse(EXAMPLES[0]).unwrap_or(Self { name: "Default".into(), palette: [[0.; 4]; 16] });
+        let mut coat = Self::parse(EXAMPLES[0]).unwrap_or(Self { name: "Default".into(), breed: "house".into(), size: 1., palette: [[0.; 4]; 16] });
+        coat.palette[15] = [0.3, 0., 1., 0.];
         coat.palette[14] = [1., 1., 0., 0.];
         coat
     }
@@ -117,6 +146,35 @@ impl Default for Coat {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chonk_breed_and_size_contract() {
+        assert_eq!(Coat::default().palette()[15], [0.3, 0., 1., 0.]);
+        let mut value: Value = serde_json::from_str(EXAMPLES[0]).unwrap();
+        value["breed"] = Value::from("lion");
+        value["size"] = Value::from(1.6);
+        let coat = Coat::parse(&value.to_string()).unwrap();
+        assert_eq!(coat.breed, "lion");
+        assert_eq!(coat.size, 1.6);
+        assert_eq!(coat.palette()[15], [0.3, 3., 1.6, 0.]);
+        assert_eq!(coat.palette_with_chonk(0.)[15], [0., 3., 1.6, 0.]);
+        assert_eq!(coat.palette_with_chonk(1.)[15], [1., 3., 1.6, 0.]);
+        for breed in ["house", "persian", "scottish-fold", "lion", "tiger"] {
+            value["breed"] = Value::from(breed);
+            assert!(Coat::parse(&value.to_string()).is_ok());
+        }
+        value["breed"] = Value::from("unknown\nbreed");
+        assert_eq!(Coat::parse(&value.to_string()).unwrap_err(), "breed: use house, persian, scottish-fold, lion, or tiger");
+        value["breed"] = Value::from("house");
+        for size in [Value::from(0.49), Value::from(2.01), Value::Null, Value::from("large")] {
+            value["size"] = size;
+            assert_eq!(Coat::parse(&value.to_string()).unwrap_err(), "size: expected 0.5..2");
+        }
+        for size in [0.5, 2.] {
+            value["size"] = Value::from(size);
+            assert!(Coat::parse(&value.to_string()).is_ok());
+        }
+    }
+
     #[test]
     fn coat_contract() {
         for text in EXAMPLES {
