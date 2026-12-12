@@ -1780,6 +1780,126 @@ pub mod fixtures {
     }
 }
 
+/// A bounded PNG data URI, used for portable theme pointers.
+pub fn pointer_png(uri: &str) -> Option<Vec<u8>> {
+    let text = uri.strip_prefix("data:image/png;base64,")?;
+    if text.len() > 43700 || text.len() % 4 != 0 {
+        return None;
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut bits = 0u32;
+    let mut count = 0;
+    let mut padded = false;
+    for c in text.bytes() {
+        if c == b'=' {
+            padded = true;
+            continue;
+        }
+        if padded {
+            return None;
+        }
+        let n = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = (bits << 6) | u32::from(n);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            bytes.push((bits >> count) as u8);
+        }
+    }
+    if bytes.len() > 32768 {
+        return None;
+    }
+    let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(&bytes)).ok()?;
+    use image::ImageDecoder;
+    let (w, h) = decoder.dimensions();
+    if !(1..=64).contains(&w) || !(1..=64).contains(&h) {
+        return None;
+    }
+    image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?;
+    Some(bytes)
+}
+
+fn pointer_block(value: Option<&Value>, agent: bool) -> Option<Value> {
+    let value = value?;
+    let valid = (|| {
+        let obj = value.as_object()?;
+        let allowed: &[&str] = if agent { &["image", "hotspot", "colour"] } else { &["image", "hotspot", "size"] };
+        if obj.keys().any(|key| !allowed.contains(&key.as_str())) {
+            return None;
+        }
+        if let Some(image) = obj.get("image") {
+            pointer_png(image.as_str()?)?;
+        } else if !agent {
+            return None;
+        }
+        if let Some(hotspot) = obj.get("hotspot") {
+            let xy = hotspot.as_array()?;
+            if xy.len() != 2 || xy.iter().any(|v| v.as_f64().is_none_or(|v| !v.is_finite() || !(0.0..64.0).contains(&v))) {
+                return None;
+            }
+        } else if !agent {
+            return None;
+        }
+        if let Some(size) = obj.get("size") {
+            if !(16..=64).contains(&size.as_u64()?) {
+                return None;
+            }
+        } else if !agent {
+            return None;
+        }
+        if let Some(colour) = obj.get("colour") {
+            let colour = colour.as_str()?;
+            if colour.len() != 7 || parse_color(colour).is_none() {
+                return None;
+            }
+        }
+        Some(value.clone())
+    })();
+    if valid.is_none() {
+        log::warn!("theme {}: invalid block; ignored", if agent { "agent_pointer" } else { "pointer" });
+    }
+    valid
+}
+
+fn cat_block(value: Option<&Value>) -> Option<Value> {
+    let value = value?;
+    #[cfg(feature = "cat")]
+    {
+        let valid = (|| {
+            let obj = value.as_object()?;
+            if obj.keys().any(|k| !["coat", "agent"].contains(&k.as_str())) {
+                return None;
+            }
+            if let Some(coat) = obj.get("coat") {
+                craft_plugin::cat_coat::Coat::parse(&coat.to_string()).ok()?;
+            }
+            if let Some(mode) = obj.get("agent")
+                && !["cat", "chase", "ignore"].contains(&mode.as_str()?)
+            {
+                return None;
+            }
+            Some(value.clone())
+        })();
+        if valid.is_none() {
+            log::warn!("theme cat: invalid block; ignored");
+        }
+        valid
+    }
+    #[cfg(not(feature = "cat"))]
+    {
+        let _ = value;
+        log::warn!("theme cat: unsupported block; ignored");
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::fixtures::*;
@@ -2648,125 +2768,5 @@ mod tests {
         assert!(find(&id, &custom).is_none() && plugin_theme_choices().is_empty());
         assert!(set_plugin_themes(vec![(id.clone(), text)]).is_empty());
         assert!(std::ptr::eq(first, find(&id, &custom).unwrap()));
-    }
-}
-
-/// A bounded PNG data URI, used for portable theme pointers.
-pub fn pointer_png(uri: &str) -> Option<Vec<u8>> {
-    let text = uri.strip_prefix("data:image/png;base64,")?;
-    if text.len() > 43700 || text.len() % 4 != 0 {
-        return None;
-    }
-    let mut bytes: Vec<u8> = Vec::new();
-    let mut bits = 0u32;
-    let mut count = 0;
-    let mut padded = false;
-    for c in text.bytes() {
-        if c == b'=' {
-            padded = true;
-            continue;
-        }
-        if padded {
-            return None;
-        }
-        let n = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        bits = (bits << 6) | u32::from(n);
-        count += 6;
-        if count >= 8 {
-            count -= 8;
-            bytes.push((bits >> count) as u8);
-        }
-    }
-    if bytes.len() > 32768 {
-        return None;
-    }
-    let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(&bytes)).ok()?;
-    use image::ImageDecoder;
-    let (w, h) = decoder.dimensions();
-    if !(1..=64).contains(&w) || !(1..=64).contains(&h) {
-        return None;
-    }
-    image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?;
-    Some(bytes)
-}
-
-fn pointer_block(value: Option<&Value>, agent: bool) -> Option<Value> {
-    let value = value?;
-    let valid = (|| {
-        let obj = value.as_object()?;
-        let allowed: &[&str] = if agent { &["image", "hotspot", "colour"] } else { &["image", "hotspot", "size"] };
-        if obj.keys().any(|key| !allowed.contains(&key.as_str())) {
-            return None;
-        }
-        if let Some(image) = obj.get("image") {
-            pointer_png(image.as_str()?)?;
-        } else if !agent {
-            return None;
-        }
-        if let Some(hotspot) = obj.get("hotspot") {
-            let xy = hotspot.as_array()?;
-            if xy.len() != 2 || xy.iter().any(|v| v.as_f64().is_none_or(|v| !v.is_finite() || !(0.0..64.0).contains(&v))) {
-                return None;
-            }
-        } else if !agent {
-            return None;
-        }
-        if let Some(size) = obj.get("size") {
-            if !(16..=64).contains(&size.as_u64()?) {
-                return None;
-            }
-        } else if !agent {
-            return None;
-        }
-        if let Some(colour) = obj.get("colour") {
-            let colour = colour.as_str()?;
-            if colour.len() != 7 || parse_color(colour).is_none() {
-                return None;
-            }
-        }
-        Some(value.clone())
-    })();
-    if valid.is_none() {
-        log::warn!("theme {}: invalid block; ignored", if agent { "agent_pointer" } else { "pointer" });
-    }
-    valid
-}
-
-fn cat_block(value: Option<&Value>) -> Option<Value> {
-    let value = value?;
-    #[cfg(feature = "cat")]
-    {
-        let valid = (|| {
-            let obj = value.as_object()?;
-            if obj.keys().any(|k| !["coat", "agent"].contains(&k.as_str())) {
-                return None;
-            }
-            if let Some(coat) = obj.get("coat") {
-                craft_plugin::cat_coat::Coat::parse(&coat.to_string()).ok()?;
-            }
-            if let Some(mode) = obj.get("agent") {
-                if !["cat", "chase", "ignore"].contains(&mode.as_str()?) {
-                    return None;
-                }
-            }
-            Some(value.clone())
-        })();
-        if valid.is_none() {
-            log::warn!("theme cat: invalid block; ignored");
-        }
-        valid
-    }
-    #[cfg(not(feature = "cat"))]
-    {
-        let _ = value;
-        log::warn!("theme cat: unsupported block; ignored");
-        None
     }
 }
