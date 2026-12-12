@@ -147,11 +147,11 @@ mod tests {
         let mut h = crate::scenario::Harness::new();
         let ctx = egui::Context::default();
         let mut output = ctx.run_pass(Default::default(), |ctx| {
-            let mut ui = egui::Ui::new(ctx.clone(), egui::Id::new("cat preview test"), egui::UiBuilder::new());
+            let mut ui = egui::Ui::new(ctx.clone(), egui::Id::unique("cat preview test"), egui::UiBuilder::new());
             assert!(!crate::plugin_overlay::cat_preview(&mut h.app, &mut ui));
             control(&mut h.app, &mut ui);
         });
-        assert!(output.textures_delta.set.iter().any(|(_, delta)| delta.image.size() == [255, 165]));
+        assert!(output.textures_delta.set.iter().any(|(_, deltas)| deltas.iter().any(|delta| delta.image.size() == [255, 165])));
         output.textures_delta.clear();
         let pixels = fallback_pixels().unwrap();
         assert!(pixels.chunks_exact(4).any(|rgba| rgba[3] > 0));
