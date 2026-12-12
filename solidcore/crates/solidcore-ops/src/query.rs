@@ -6,8 +6,8 @@
 
 use solidcore::eval::query as k;
 use solidcore_convert::{record_vec3, vec3};
-use solidcore_record::brep::{Brep, Loop, Shell};
 use solidcore_record::Vec3;
+use solidcore_record::brep::{Brep, Loop, Shell};
 
 /// One stretch of an edge on a body's outline ([`Query::outline_stretches`]).
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -29,11 +29,11 @@
 use crate::math::det;
 use std::cell::OnceCell;
 
-use super::vec::{v3, VecExt};
-use super::{form, Curve, Curve2, CurveEval, Surface, SurfaceEval};
+use super::vec::{VecExt, v3};
+use super::{Curve, Curve2, CurveEval, Surface, SurfaceEval, form};
 use crate::math::{Vec2, Vec3};
 use crate::nurbs::math::{CPoint, NOW, NOZ};
-use crate::prism::profile::{Loop2, Seg2, MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE};
+use crate::prism::profile::{Loop2, MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE, Seg2};
 
 /// Most pieces an edge is cut into by [`Query::edge_points`].
 const MAX_EDGE_POINTS: usize = 4096;
@@ -1216,7 +1216,7 @@ fn ray_surface(surface: &Surface, o: Vec3, d: Vec3) -> Option<Vec<f64>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        enclosing_box, ray_crossings, ray_reaches_box, ray_surface, Face, Hom, Query, Record,
+        Face, Hom, Query, Record, enclosing_box, ray_crossings, ray_reaches_box, ray_surface,
     };
     use crate::eval::{Frame, Surface};
     use crate::math::{Vec2, Vec3};

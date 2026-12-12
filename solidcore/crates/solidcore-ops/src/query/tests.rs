@@ -14,8 +14,8 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use crate::pcurve;
 use solidcore::eval::form;
-use solidcore_record::brep::*;
 use solidcore_record::Vec3;
+use solidcore_record::brep::*;
 
 use super::*;
 use solidcore::math::det;
@@ -741,9 +741,10 @@ fn a_tetrahedrons_outline_from_above_is_its_slanted_faces_edges() {
     // A view that is no unit vector, or not finite, is refused, not taken for one that sees
     // nothing.
     assert!(q.outline_stretches(Vec3::new(0., 0., 2.), 1.0).is_err());
-    assert!(q
-        .outline_stretches(Vec3::new(f64::NAN, 0., 1.), 1.0)
-        .is_err());
+    assert!(
+        q.outline_stretches(Vec3::new(f64::NAN, 0., 1.), 1.0)
+            .is_err()
+    );
     assert!(q.outline_stretches(Vec3::new(0., 0., 1.), 0.0).is_err());
 }
 

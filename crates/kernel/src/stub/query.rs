@@ -12,6 +12,18 @@ pub use solidcraft_kernel_api::query::{OutlineStretch, QueryRefused, SurfacePoin
 
 use super::{NO_KERNEL, Never, unanswered};
 
+/// The record a stub query of a body reads ([`Query::of`]): the stub holds no body's record, so
+/// one with no faces, edges or vertices.
+static NO_RECORD: Brep = Brep {
+    version: solidcraft_kernel_api::record::brep::VERSION,
+    tolerance: 1e-6,
+    regions: Vec::new(),
+    shells: Vec::new(),
+    faces: Vec::new(),
+    edges: Vec::new(),
+    vertices: Vec::new(),
+};
+
 /// A record ready for exact queries: the record only, in the stub build.
 #[derive(Debug)]
 pub struct Query<'a> {
@@ -23,6 +35,13 @@ impl<'a> Query<'a> {
     #[must_use]
     pub fn new(record: &'a Brep) -> Query<'a> {
         Query { record }
+    }
+
+    /// `body` made ready: the stub reads no body's record, so the queries read one with no
+    /// faces, edges or vertices, counted through [`unanswered`].
+    #[must_use]
+    pub fn of(_body: &'a crate::Body) -> Query<'a> {
+        Query::new(unanswered("query::Query::of", &NO_RECORD))
     }
 
     /// The record the queries read.
@@ -117,6 +136,11 @@ impl<'a> Query<'a> {
     #[must_use]
     pub fn ray_known(&self, _o: Vec3, _d: Vec3, _accept: f64, _reach: f64) -> (Vec<(f64, usize, Vec3)>, Option<usize>) {
         unanswered("query::ray_known", (Vec::new(), None))
+    }
+    /// The localized ray query: counted, as [`Query::ray`].
+    #[must_use]
+    pub fn ray_known_localized(&self, _o: Vec3, _d: Vec3, _accept: f64, _reach: f64) -> (Vec<(f64, usize, Vec3)>, Option<usize>) {
+        unanswered("query::ray_known_localized", (Vec::new(), None))
     }
 }
 
