@@ -105,18 +105,7 @@ impl Raster {
 /// `normalize(0.8 back + (-0.3, 0.2, 0.6))` and an eye fill), then the highlight `0.25 (n.h)^40`, h the half
 /// vector of key and eye, is added to every channel; all in sRGB values, clamped at 1. Returns `(k, highlight)`.
 fn model_light(n: Vec3, back: Vec3) -> (f32, f32) {
-    let v = back.normalized().unwrap_or(Vec3::Z);
-    let key = (v * 0.8 + Vec3::new(-0.3, 0.2, 0.6)).normalized().unwrap_or(v);
-    let diff = n.dot(key).max(0.0);
-    let fill = n.dot(v).max(0.0);
-    let half = (key + v).normalized().unwrap_or(v);
-    // (n.h)^40 by squaring: x^5, then three squarings (no platform libm).
-    let x = n.dot(half).max(0.0);
-    let x5 = x * x * x * x * x;
-    let x10 = x5 * x5;
-    let x20 = x10 * x10;
-    let spec = x20 * x20 * 0.25;
-    ((0.42 + 0.38 * diff + 0.25 * fill) as f32, spec as f32)
+    cad_geom::navigator::model_light(n, back)
 }
 
 /// The cat edition's built-in navigators are drawn as the model view draws their bodies: lit as it lights them,
@@ -146,17 +135,25 @@ fn raster_lit(mesh: &Mesh, cam: &Camera, side: usize, model: bool) -> Raster {
     let Some(view) = View::new(mesh, cam, side) else { return out };
     let back = view.basis.2;
     // The face shading: a face square to the eye is the full face colour, an edge-on one 72 %.
-    let shade = |n: Vec3| -> (f32, f32) { if model { model_light(n, back) } else { (0.72 + 0.28 * n.dot(back).clamp(0.0, 1.0) as f32, 0.0) } };
+    let shade = |n: Vec3| -> (f32, f32) {
+        if model { model_light(n, back) } else { (0.72 + 0.28 * cad_geom::navigator::dot(n, back).clamp(0.0, 1.0) as f32, 0.0) }
+    };
     let limit = (side - 1) as f64;
-    for (i, t) in mesh.triangles.iter().enumerate() {
+    for (i, t) in mesh.triangle_indices().iter().enumerate() {
         let Some(p) = mesh.tri(t) else { continue };
-        let Some(normal) = (p[1] - p[0]).cross(p[2] - p[0]).normalized() else { continue };
+        let Some(normal) = cad_geom::navigator::unit(cad_geom::navigator::triangle_normal(p)) else { continue };
         // A closed body shows only the triangles facing the eye.
-        if normal.dot(back) <= 0.0 {
+        if cad_geom::navigator::dot(normal, back) <= 0.0 {
             continue;
         }
         let lit: [(f32, f32); 3] = std::array::from_fn(|j| {
-            shade(t.get(j).and_then(|v| mesh.normals.get(*v as usize)).copied().filter(|v| v.dot(normal) > 0.0).unwrap_or(normal))
+            shade(
+                t.get(j)
+                    .and_then(|v| mesh.normals.get(*v as usize))
+                    .copied()
+                    .filter(|v| cad_geom::navigator::dot(*v, normal) > 0.0)
+                    .unwrap_or(normal),
+            )
         });
         let [a, b, c] = p.map(|v| view.project(v));
         let area = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
@@ -259,7 +256,7 @@ fn cat_anchors(mesh: &Mesh, cam: &Camera, side: usize, image: Rect, step: f32) -
         (screen.x, screen.y)
     };
     let (perch, door, hook) = (at(PERCH), at(DOOR), at(HOOK));
-    let facing = Vec3::new(DOOR_NORMAL[0], DOOR_NORMAL[1], DOOR_NORMAL[2]).dot(view.basis.2) > 0.0;
+    let facing = cad_geom::navigator::dot(Vec3::new(DOOR_NORMAL[0], DOOR_NORMAL[1], DOOR_NORMAL[2]), view.basis.2) > 0.0;
     // Slot 7: view points per model millimetre along screen-vertical (world Z's projected length), so the
     // cat's size and the post follow the tree steadily while the view turns.
     let above = at([PERCH[0], PERCH[1], PERCH[2] + MM]);
@@ -548,7 +545,7 @@ mod tests {
             let r = raster(mesh, &cam, 64);
             let tri = r.at(32, 32).expect("the box covers the middle");
             let p = mesh.tri(&mesh.triangles[tri]).unwrap();
-            let n = (p[1] - p[0]).cross(p[2] - p[0]).normalized().unwrap();
+            let n = cad_geom::navigator::unit(cad_geom::navigator::triangle_normal(p)).unwrap();
             assert!(n.dot(cam.back()) > 0.99, "{up:?}: the face seen from above faces the eye: {n:?}");
             assert!(r.at(0, 0).is_none(), "the corner of the raster is empty");
         }
@@ -604,7 +601,7 @@ mod tests {
                 continue;
             }
             let p = shape.mesh.tri(&shape.mesh.triangles[*t as usize]).unwrap();
-            let n = (p[1] - p[0]).cross(p[2] - p[0]).normalized().unwrap();
+            let n = cad_geom::navigator::unit(cad_geom::navigator::triangle_normal(p)).unwrap();
             let (k, spec) = model_light(n, cam.back());
             assert!((r.shade[i] - k).abs() < 2e-3 && (r.spec[i] - spec).abs() < 2e-3, "sample {i}: {} {} against {k} {spec}", r.shade[i], r.spec[i]);
             seen += 1;
