@@ -1,0 +1,6 @@
+craft-plugin tests
+craft-plugin-wasm native::tests
+solidcraft-engine plugin::tests
+solidcraft-ui-egui plugin_install
+solidcraft-ui-egui plugins
+xtask lists
