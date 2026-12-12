@@ -1,6 +1,6 @@
 # Vendored: cat chases mouse
 
-Source: the cat plugin raykholo/sc-cat, branch cat-next at ba59762 (chonk, Persian, Scottish Fold, lion, and tiger; theme pointer) (`src/` and `art/`; `build.sh` output is identical to `dist/pkg/`).
+Source: the cat plugin raykholo/sc-cat, branch cat-next at cc7376f (chonk with continuous outlines, Persian, Scottish Fold, lion, and tiger with fur ruffs, manes, and plume tails; theme pointer) (`src/` and `art/`; `build.sh` output is identical to `dist/pkg/`).
 
 The app compiles the package in `dist/pkg/` into every `cat` build (see
 `crates/ui-egui/src/cat_overlay.rs`), so the web build needs no Python. `dist/pkg/` is generated
