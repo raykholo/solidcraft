@@ -217,7 +217,8 @@ fn a_refused_command_and_a_save_are_noticed_by_the_app() {
 #[test]
 fn agent_pointer_mask_tracks_mode_clicks_and_timeout() {
     let mut h = crate::scenario::Harness::new();
-    assert_eq!(h.app.preferences.cat_agent, "cat");
+    // Exercise the explicit mode independently of the profile's theme default.
+    h.app.preferences.cat_agent = "cat".into();
     h.app.ui.agent_cursor.show = true;
     h.app.now = 10.0;
     h.app.agent.follow_input(egui::pos2(120.0, 140.0), true, 10.0);

@@ -42,7 +42,10 @@ fn both_shaders_pass_the_checks_an_installed_overlay_passes() {
         let folder = crate::plugin_shaders::folder_of(&h.app, key).expect("the built-in package offers it");
         let loaded = crate::plugin_shaders::load(folder, key.to_owned(), Default::default(), 8192).unwrap_or_else(|e| panic!("{key}: {e}"));
         assert_eq!(loaded.kind, solidcraft_engine::plugin::shader::ShaderKind::Overlay);
-        assert_eq!(loaded.textures.len(), 1, "the atlas is the one picture");
+        // The overlay binds its atlas and palette mask; the theme cursor is separate.
+        assert!(loaded.shader.textures.is_empty(), "no theme picture is an overlay texture");
+        assert_eq!(loaded.textures.len(), 2, "atlas and palette mask");
+        assert_eq!(loaded.textures[0][0].0, loaded.textures[1][0].0);
         assert_eq!(loaded.animated, key == ANIMATED);
         assert_eq!(loaded.state.is_some(), key == ANIMATED);
         let [width, height] = loaded.textures[0][0].0;
