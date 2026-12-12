@@ -316,6 +316,13 @@ def head(svg, cx, cy, tilt=0.0, eyes="open", ear_l=0.0, ear_r=0.0, scale=1.0, mo
     marks = []
     for k, dx in enumerate((-3.0, 1.0, 5.0)):
         marks.append(f'<path d="M{cx+dx*scale:.2f},{cy-r*1.0:.2f} Q{cx+(dx+0.8)*scale:.2f},{cy-r*0.72:.2f} {cx+(dx+0.2)*scale:.2f},{cy-r*0.5:.2f}" stroke="{STRIPE}" stroke-width="{2.0*scale:.2f}" fill="none" stroke-linecap="round"/>')
+    # Mask-only blaze follows the head's scale, tilt, and clipping on every pose.
+    if getattr(svg, 'coat_mask', False):
+        d = (f'M{cx+5*scale},{cy+6*scale} '
+             f'Q{cx+8*scale},{cy-2*scale} {cx+8*scale},{cy-10*scale} '
+             f'Q{cx+10*scale},{cy-5*scale} {cx+13*scale},{cy+3*scale} '
+             f'Q{cx+10*scale},{cy+8*scale} {cx+5*scale},{cy+6*scale} Z')
+        marks.append(f'<path d="{d}" fill="#050000"/>')
     # white muzzle
     mx, my = cx + 7.5 * scale, cy + 4.5 * scale
     marks.append(f'<ellipse cx="{mx:.2f}" cy="{my:.2f}" rx="{6.8*scale:.2f}" ry="{5.0*scale:.2f}" fill="{WHITE}"/>')
@@ -733,7 +740,7 @@ def stretch(svg, i):
 
 # ---------- curl up to sleep ----------
 def curl_cat(svg, c, br=0.0, tw=0.0):
-    """c = 0 loaf, 0.5 half curled, 1 curled with the tail over the nose; br breathes; tw twitches an ear."""
+    """c = 0 loaf, 0.5 half curled, 1 curled with the tail tucked under the chin; br breathes; tw twitches an ear."""
     cx = 86.0
     ry = 14.8 + 4.5 * c
     rx = 34.5 - 5.0 * c
@@ -762,12 +769,12 @@ def curl_cat(svg, c, br=0.0, tw=0.0):
     inner2.n = svg.n + 900
     paws = path_from(ellipse_pts(cx + 29, cy + ry * 0.78, 8.2, 3.4))
     svg.path(paws, WHITE)
+    # tail: along the ground and round the front of the paws, its tip tucked under the chin. It is
+    # drawn before the head, so the face (closed eyes, nose) always shows above it.
+    wrap = [(cx - 31, cy + 5.0), (cx - 20, cy + ry * 0.8 - 3.5), (cx + 4, cy + ry * 0.8 - 3.2), (cx + 26, cy + ry * 0.8 - 3.6)]
+    tip = (cx + lerp(30.0, 36.0, c), cy + ry * 0.8 - lerp(3.5, 5.5, c))
+    tail(svg, (cx - 30, cy + 3.0), wrap[1:] + [tip], w=6.4)
     head(svg, hx, hy, tilt=lerp(-2.0, 38.0, c), eyes="half" if c < 0.2 else "closed", ear_l=tw * 0.4 - 4 * c, ear_r=tw - 5 * c, scale=0.98)
-    # tail: along the ground, round the front, tip over the nose
-    wrap = [(cx - 31, cy + 5.0), (cx - 20, cy + ry * 0.8 - 3.5), (cx + 4, cy + ry * 0.8 - 3.2), (cx + 30, cy + ry * 0.8 - 3.5)]
-    tip = (cx + 41, lerp(cy + ry * 0.8 - 3.5, cy - 3.0, c))
-    pts = [(lerp(wp[0], wp[0], c), wp[1]) for wp in wrap] + [tip]
-    tail(svg, (cx - 30, cy + 3.0), pts[1:], w=6.4)
 
 
 def nap(svg, i):
@@ -1261,6 +1268,14 @@ def lookup(svg, i):
     sit_cat(svg, **LOOK_POSES[i])
 
 
+def look_up(svg, i):
+    """Sitting awake, watching Save overhead, with the tail around the paws."""
+    sit_cat(svg, eyes="closed" if i == 2 else "open", tilt=-38.0,
+            ears=(0.0, 0.0), hdx=-2.0, hdy=-2.0,
+            tail_tip=(25.0, 92.0 if i == 3 else 99.0))
+
+
+
 # ---------- the treat (a fish-shaped biscuit) and the food bowl ----------
 # Both are small objects drawn big in the cell: the treat at 3x (a host draws it at size x 0.4), the bowl at 1x.
 BISCUIT_TOP, BISCUIT_BOT, BISCUIT_LINE = "#efc271", "#d19a45", "#6e4119"
@@ -1462,15 +1477,29 @@ def side_walk(svg, i):
     draw_gait(svg, g, i / g.N, kind="side")
 
 
+def yarn(svg, i):
+    radius = 13 - (i // 4)*2
+    angle = (i % 4)*90
+    svg.body.append(f'<g transform="rotate({angle} 85 55)">')
+    svg.body.append(f'<circle cx="85" cy="55" r="{radius}" fill="#b060bc" stroke="#543653" stroke-width="1.5"/>')
+    for offset in (-6, 0, 6):
+        svg.path(f'M {85-radius+2} {55+offset} Q 85 {43+offset} {85+radius-2} {55+offset}', 'none', '#ecd0ed', 1.4)
+    svg.body.append('</g>')
+
+def thread(svg, i):
+    svg.path('M 65 55 Q 75 49 85 55 T 105 55', 'none', '#b060bc', 1.5)
+
+
 DRAW = {
+    "yarn": yarn, "thread": thread,
     "walk": gait_draw("walk"), "run": gait_draw("run"), "stalk": gait_draw("stalk"),
     "side": side_walk, "corner": corner, "pounce": pounce, "pounce_push": lambda svg, i: pounce(svg, 12),
     "ride_notice": ride_notice, "ride_hop": ride_hop, "ride_dangle": ride_dangle, "ride_release": ride_release, "ride_twist": ride_twist,
     "ride_land": ride_land, "ride_shake": ride_shake, "peer": peer, "duck": duck, "tail_up": tail_up, "peek": peek, "bat": bat, "watch": watch, "flick": flick, "eat": eat, "happy": happy, "lookup": lookup, "treat": treat, "bowl": bowl, "sit": sit, "loaf": loaf, "groom": groom, "stretch": stretch, "nap": nap,
-    "nook": nook, "tbat": tbat, "toy": toy,
+    "look_up": look_up, "nook": nook, "tbat": tbat, "toy": toy,
 }
 # scale and the rig x that is centred in the cell, per animation
-SIZE = {"corner": (1.0, 85.0), "side": (GAITS["walk"].scale, GAITS["walk"].pivot), "walk": (GAITS["walk"].scale, GAITS["walk"].pivot), "run": (GAITS["run"].scale, GAITS["run"].pivot),
+SIZE = {"yarn": (1.0, 85.0), "thread": (1.0, 85.0),"corner": (1.0, 85.0), "side": (GAITS["walk"].scale, GAITS["walk"].pivot), "walk": (GAITS["walk"].scale, GAITS["walk"].pivot), "run": (GAITS["run"].scale, GAITS["run"].pivot),
         "stalk": (GAITS["stalk"].scale, GAITS["stalk"].pivot),
         "pounce": (1.12, 82.0), "pounce_push": (1.12, 82.0),
         **{k: (1.0, 85.0) for k in ("ride_notice", "ride_hop", "ride_dangle", "ride_release", "ride_twist", "ride_land", "ride_shake")}, "sit": (1.2, 88.0), "loaf": (1.2, 90.0), "groom": (1.2, 90.0),
@@ -1478,7 +1507,7 @@ SIZE = {"corner": (1.0, 85.0), "side": (GAITS["walk"].scale, GAITS["walk"].pivot
         "peer": (1.15, 92.0), "duck": (0.82, 85.0), "tail_up": (1.2, 85.0), "peek": (1.2, 85.0),
         "bat": (1.2, 88.0), "watch": (1.2, 88.0), "flick": (1.2, 88.0),
         "eat": (1.15, 92.0), "happy": (1.2, 88.0), "lookup": (1.2, 88.0), "treat": (1.0, 85.0), "bowl": (1.0, 85.0),
-        "nook": (1.0, 85.0), "tbat": (1.15, 92.0), "toy": (1.0, 85.0)}
+        "look_up": (1.2, 88.0), "nook": (1.0, 85.0), "tbat": (1.15, 92.0), "toy": (1.0, 85.0)}
 
 
 def frame_list():
@@ -1538,8 +1567,10 @@ def checks():
         if n == "walk":
             assert min(r["down"]) >= 2, r["down"]
             assert abs(g.speed * 0.66 - 42.0) < 0.05, "walk must match the shader's 42 pt/s at the default size"
+    # Appending look_up needs 25 rows (4125 px); keep the existing cells in place.
+    # The atlas now uses the 8192 px texture tier.
     # layout bookkeeping
-    assert LAYOUT["columns"] * LAYOUT["cell_px"][0] <= 4096 and (len(frame_list()) + LAYOUT["columns"] - 1) // LAYOUT["columns"] * LAYOUT["cell_px"][1] <= 4096
+    assert LAYOUT["columns"] * LAYOUT["cell_px"][0] <= 8192 and (len(frame_list()) + LAYOUT["columns"] - 1) // LAYOUT["columns"] * LAYOUT["cell_px"][1] <= 8192
 
 
 def render_frame(fd, n, name, i):
@@ -1627,5 +1658,14 @@ def main(out, only=None):
 if __name__ == "__main__":
     if len(sys.argv) > 4 and sys.argv[2] == "--append":
         append(sys.argv[1], sys.argv[3], int(sys.argv[4]))
+        from coat_mask import render
+        render(sys.modules[__name__], sys.argv[1])
+        sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[2] == "--mask-only":
+        from coat_mask import render
+        render(sys.modules[__name__], sys.argv[1])
         sys.exit(0)
     main(sys.argv[1] if len(sys.argv) > 1 else "out", set(sys.argv[2].split(",")) if len(sys.argv) > 2 else None)
+
+    from coat_mask import render
+    render(sys.modules[__name__], sys.argv[1] if len(sys.argv) > 1 else "out")

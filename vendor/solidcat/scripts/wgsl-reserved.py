@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fails when a packaged shader names something with a word WGSL keeps for itself (the host's compiler
+"""Fails when a packaged shader assigns through a swizzle, or names something with a word WGSL keeps for itself (the host's compiler
 refuses it: "name `target` is a reserved keyword"). The list is WGSL's keywords and reserved words."""
 import re, sys
 
@@ -28,4 +28,9 @@ for path in sys.argv[1:]:
             if name in WORDS:
                 print(f"{path}:{n}: `{name}` is a reserved word in WGSL")
                 bad += 1
+        # WGSL cannot assign through a multi-component swizzle (`v.zw = ...`, `v.xy += ...`): the host
+        # refuses the whole shader with "invalid left-hand side of assignment".
+        for m in re.finditer(r"\.[xyzwrgba]{2,4}\s*[-+*/]?=(?!=)", code):
+            print(f"{path}:{n}: swizzle assignment `{m.group(0).strip()}`: write the whole vector instead")
+            bad += 1
 sys.exit(1 if bad else 0)

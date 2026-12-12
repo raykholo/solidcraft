@@ -2,6 +2,8 @@
 
 A ginger cat that roams around the SolidCraft window while you work.
 
+Choose the [lion](media/bigcat-lion.gif) with its mane and tail tuft, or the boldly striped [tiger](media/bigcat-tiger.gif); both presets scale the cat to 1.6× and support chonkiness.
+
 ![SolidCat sees the pointer resting nearby, crouches, wiggles, and pounces](media/pounce.gif)
 
 ## What the cat does
@@ -87,3 +89,5 @@ built-in plugin. It adds a Cat Tree navigator and a cat theme too. Try it in you
 SolidCat walks, rests, and plays beside your work. You can give it the colours of your own cat with a small coat file: [Your own cat](docs/your-own-cat.md).
 
 Yarn play uses a draggable ball with a trailing thread; its harness recording is pending host input support.
+
+A little lean or a little round, still your cat: [lean](media/chonk-lean.gif), [default](media/chonk-default.gif), and [maximum chonk](media/chonk-max.gif).

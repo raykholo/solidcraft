@@ -1,0 +1,46 @@
+{
+  "solidcat_coat": 1,
+  "name": "Tiger",
+  "fur": "#ee8624",
+  "stripes": "#17130f",
+  "belly": "#f8ecd7",
+  "paws": "#f8ecd7",
+  "blaze": "#fff3df",
+  "eyes": "#8fd06a",
+  "tail_tip": "#17130f",
+  "ear_inner": "#f2a3a3",
+  "markings": [
+    {
+      "shape": "band",
+      "region": "body",
+      "at": [
+        0.25,
+        0.5
+      ],
+      "size": 0.16,
+      "colour": "#17130f"
+    },
+    {
+      "shape": "band",
+      "region": "body",
+      "at": [
+        0.5,
+        0.5
+      ],
+      "size": 0.16,
+      "colour": "#17130f"
+    },
+    {
+      "shape": "band",
+      "region": "body",
+      "at": [
+        0.75,
+        0.5
+      ],
+      "size": 0.16,
+      "colour": "#17130f"
+    }
+  ],
+  "breed": "tiger",
+  "size": 1.6
+}

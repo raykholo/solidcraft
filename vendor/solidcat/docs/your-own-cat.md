@@ -13,3 +13,12 @@ These examples are starting points. The drawing keeps its shape and shading, so 
 ![Black and white tuxedo](img/tuxedo.png)
 
 ![Calico](img/calico.png)
+
+Choose a shape with optional `"breed": "persian"` for long fur or
+`"breed": "scottish-fold"` for folded ears; leaving it out keeps the house cat.
+Both shapes follow the Chonkiness setting. Optional `"size"` ranges from 0.5
+to 2.0, with a default of 1.0; the host applies it to the overlay size.
+
+![Persian](img/persian.png)
+
+![Scottish Fold](img/scottish-fold.png)

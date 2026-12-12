@@ -4,7 +4,7 @@ fn cat_occupied(j: u32) -> vec4<f32> { return sc_edge(j).rect; }
 // Sweep the whole body interval, including steps whose endpoint clears an edge.
 fn floor_obstacle(x: f32, next: f32) -> vec4<f32> {
     let half = cat_size().x*0.5+8.0;
-    let paws = cat_y()+GROUND*clamp(sc.settings.x,0.25,1.5);
+    let paws = cat_y()+GROUND*cat_scale();
     var hit = vec4<f32>(0.0); var near = 1.0e9;
     for (var j = 0u; j < cat_occupied_count(); j++) {
         let e = sc_edge(j); let r = cat_occupied(j);
@@ -18,20 +18,27 @@ fn floor_obstacle(x: f32, next: f32) -> vec4<f32> {
 }
 // Shared by animated and still overlays. Occupied rects are xy/width/height, points.
 fn view_pt() -> vec2<f32> { return max(sc.size / max(sc.scale, 0.01), vec2<f32>(1.0)); }
-fn cat_size() -> vec2<f32> { return vec2<f32>(170.0, 110.0)*clamp(sc.settings.x, 0.25, 1.5); }
+// Scaling the quad and all ground/physics anchors together preserves the sprite cell.
+fn cat_scale() -> f32 {
+    let p = sc_palette(15u);
+    var size = p.z;
+    if size == 0.0 { size = 1.0; }
+    return clamp(sc.settings.x,0.25,1.5)*clamp(size,0.5,2.0);
+}
+fn cat_size() -> vec2<f32> { return vec2<f32>(170.0, 110.0)*cat_scale(); }
 fn cat_y() -> f32 { var bottom = view_pt().y;
 for (var j = 0u; j < cat_occupied_count(); j++) {
 let r = cat_occupied(j);
 if (r.x+r.z > view_pt().x-cat_size().x-16.0 && r.y > view_pt().y*0.5) { bottom = min(bottom,r.y); }
 }
-return max(0.0,bottom-GROUND*clamp(sc.settings.x, 0.25, 1.5)); }
+return max(0.0,bottom-GROUND*cat_scale()); }
 fn free_at(x: f32) -> bool {
     let s = cat_size(); let v = view_pt(); let y = cat_y();
     if (x-s.x*0.5 < 0.0 || x+s.x*0.5 > v.x || s.y+8.0 > v.y) { return false; }
     for (var j = 0u; j < cat_occupied_count(); j++) {
         let r = cat_occupied(j);
         // The paws stand on the floor line, so a rectangle whose top is that line (the bar under the cat) is the floor, not in the way.
-        let paws = y+GROUND*clamp(sc.settings.x, 0.25, 1.5);
+        let paws = y+GROUND*cat_scale();
         if (x+s.x*0.5 > r.x-8.0 && x-s.x*0.5 < r.x+r.z+8.0 && paws > r.y+1.0 && y < r.y+r.w+8.0) { return false; }
     }
     return true;
@@ -40,7 +47,7 @@ fn free_at(x: f32) -> bool {
 // next to a panel that reaches into the strip (a toolbar edge, say) comes first, when one is free.
 fn free_spot(beside: bool) -> f32 {
     let half = cat_size().x*0.5;
-    let y = cat_y(); let sy = GROUND*clamp(sc.settings.x, 0.25, 1.5);
+    let y = cat_y(); let sy = GROUND*cat_scale();
     if (free_at(view_pt().x-half-8.0)) { return view_pt().x-half-8.0; }
 if (beside) {
         for (var j = 0u; j < cat_occupied_count(); j++) {
