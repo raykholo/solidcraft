@@ -1,5 +1,8 @@
 {
   "en": {
+    "prefs.theme_include_pointer_cat": "Include my pointer and cat",
+    "cat.agent.theme": "From theme (default)",
+    "cat.coat.theme": "Default (from theme: {name})",
     "prefs.pointer": "Pointer",
     "prefs.pointer_theme": "From theme (default)",
     "prefs.pointer_system_choice": "System"

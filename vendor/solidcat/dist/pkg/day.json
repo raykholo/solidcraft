@@ -9,5 +9,20 @@
     "viewport_top": "#fdf8f0",
     "viewport_bottom": "#eadbc3"
   },
-  "radii": {"radius_sm": 5, "radius_md": 8, "radius_lg": 10, "radius_xl": 12, "control_radius": 8, "sketch_mode_radius": 8}
+  "radii": {
+    "radius_sm": 5,
+    "radius_md": 8,
+    "radius_lg": 10,
+    "radius_xl": 12,
+    "control_radius": 8,
+    "sketch_mode_radius": 8
+  },
+  "pointer": {
+    "image": "cursor-32.png",
+    "hotspot": [
+      5,
+      9
+    ],
+    "size": 32
+  }
 }

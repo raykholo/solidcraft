@@ -1848,3 +1848,10 @@ the close and keeps every remaining tab open, including tabs already saved succe
 `engine.execute` save commands continue to require paths and never open pickers.
 With `ui.prefs {"save_prompt_one_at_a_time":true}`, the previous individual prompts
 are used instead (default: false). One unsaved target always uses the original prompt.
+
+Theme pointer extension (2026-12-11): `solidcraft-theme/1` accepts the optional
+`pointer`, `agent_pointer`, and feature-gated `cat` blocks documented in
+[Plugin themes](plugin-themes.md#pointers-and-companion-first-read-by-the-2026-12-11-theme-pointer-release).
+Earlier readers ignore these top-level fields. `pointer_system` forces the native
+pointer; `theme_include_pointer_cat` opts the current-theme export into sharing
+pointer and companion settings. Both preferences default to false.

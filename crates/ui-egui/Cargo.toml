@@ -29,7 +29,7 @@ usage-stats = ["dep:getrandom", "solidcraft-engine/usage-stats"]
 mas = ["solidcraft-engine/mas"]
 # The cat edition: the cat tree and cube navigators, the cat tree by default. SolidCat and
 # SolidCraft 3000 both build on it. Never a default feature; every other build is unchanged.
-cat = ["dep:chrono"]
+cat = ["dep:chrono", "solidcraft-ui-kit/cat"]
 # SolidCat: SolidCraft with a cat. The cat edition under its own name and the orange cat theme.
 solidcat = ["cat", "solidcraft-engine/solidcat", "solidcraft-look/solidcat"]
 
