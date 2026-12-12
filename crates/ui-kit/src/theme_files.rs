@@ -493,9 +493,11 @@ macro_rules! theme_keys {
         #[allow(dead_code)]
         fn every_colour_has_a_key(t: &Tokens) {
             // Not colours: the hover lift is a grey step, the analysis colours belong to shaders.
-            // Not a theme's: the view's middle colour is only ever the user's own (#9230).
+            // Not a theme's: the view's middle colour is only ever the user's own (#9230), and the
+            // texture tint and the cat illustration's inks are fixed artwork colours.
             let Tokens {
                 $($one: _,)* $($many: _,)*
+                texture_tint: _, cat_ink: _, cat_eye: _, cat_nose: _,
                 hover_face_lift: _, viewport_middle: _, analysis: _, kernel_kinds: _, icons: _, borders: _,
                 file_action_height: _, file_back_height: _, file_recovery_icon: _, file_grid_gap: _,
                 file_nav_width: _, file_nav_height: _, file_tile_height: _, file_tile_icon: _, file_recent_height: _,
