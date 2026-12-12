@@ -3,8 +3,8 @@
   "provenance": "Original orange cat palette on warm paper and charcoal",
   "base": "light",
   "colors": {
-    "accent": "#E8792B",
-    "accent_soft": "#F8D8BC",
+    "accent": "#CD6216",
+    "accent_soft": "#F4BF91",
     "agent_busy": "#A4470A",
     "agent_ok": "#257231",
     "app_bar": "#F2E7DA",
@@ -15,7 +15,7 @@
     "app_bar_icon": [
       "#423e36",
       "#b7b1a7",
-      "#E8792B"
+      "#CD6216"
     ],
     "app_bar_separator": "#9A8268",
     "app_bar_tab_active": "#FBF6F0",
@@ -28,11 +28,11 @@
     "body": "#c8c0b3",
     "body_edge": "#423e36",
     "isoparm": "#857f75",
-    "body_selected": "#e2967a",
+    "body_selected": "#DA7753",
     "border": "#9A8268",
     "box_crossing": "#257231",
     "box_window": "#A4470A",
-    "chip": "#E8792B",
+    "chip": "#CD6216",
     "construction_geom": "#7d6535",
     "construction_plane": "#7d653540",
     "continuity": [
@@ -128,7 +128,7 @@
     "interference": "#c71529",
     "logo": [
       "#d0704b",
-      "#E8792B",
+      "#CD6216",
       "#92411f"
     ],
     "manipulator": "#A4470A",
@@ -155,13 +155,13 @@
     "render_soft": "#eadedf",
     "rubber_band": "#A4470A",
     "section_cap": "#7d6535",
-    "sel_edge": "#E8792B",
-    "sel_edge_rim": "#e8a98b",
-    "sel_face": "#d4714c",
-    "sel_profile": "#E8792Ba0",
-    "sel_profile_edge": "#E8792B",
-    "sel_vertex": "#E8792B",
-    "selected_bg": "#F8D8BC",
+    "sel_edge": "#CD6216",
+    "sel_edge_rim": "#E08C64",
+    "sel_face": "#C2572F",
+    "sel_profile": "#CD6216a0",
+    "sel_profile_edge": "#CD6216",
+    "sel_vertex": "#CD6216",
+    "selected_bg": "#F4BF91",
     "selected_ink": "#2A1C10",
     "sheet_fill": "#1e6f96",
     "sheet_ink": "#1e6f96",
@@ -190,7 +190,7 @@
     "timeline": "#f4eee3",
     "timeline_item": "#fdfaf3",
     "timeline_item_error": "#f2c5c8",
-    "timeline_marker": "#E8792B",
+    "timeline_marker": "#CD6216",
     "toolbar": "#F2E7DA",
     "triad": [
       "#c71529",
@@ -241,8 +241,8 @@
     "passive-3": "#8a8272",
     "guide": "#7a7263",
     "solid": [
-      "#F8D8BC",
-      "#E8792B",
+      "#F4BF91",
+      "#CD6216",
       "#92411F"
     ],
     "surface": [
