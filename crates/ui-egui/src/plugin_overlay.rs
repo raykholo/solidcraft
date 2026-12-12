@@ -772,7 +772,7 @@ pub(crate) fn drawing(app: &SolveApp) -> Option<&str> {
 /// The first visible sprite, in screen points, from the checked placement.
 #[cfg(feature = "cat")]
 pub(crate) fn cat_sprite(app: &SolveApp, ctx: &egui::Context) -> Option<egui::Rect> {
-    let view = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("cat_overlay_view")))?;
+    let view = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("cat_overlay_view")))?;
     let s = app.plugin_shaders.overlay_input.sprites.iter().find(|s| s.show)?;
     Some(egui::Rect::from_min_size(view.min + egui::vec2(s.rect[0], s.rect[1]), egui::vec2(s.rect[2], s.rect[3])))
 }
@@ -781,7 +781,7 @@ pub(crate) fn cat_sprite(app: &SolveApp, ctx: &egui::Context) -> Option<egui::Re
 /// after the view's paint callback, before any host UI is painted over the view.
 pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rect, tokens: &solidcraft_theme::Tokens) {
     #[cfg(feature = "cat")]
-    painter.ctx().data_mut(|d| d.insert_temp(egui::Id::new("cat_overlay_view"), rect));
+    painter.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("cat_overlay_view"), rect));
     #[cfg(test)]
     if let Some(id) = app.plugin_shaders.overlay.stand_in {
         painter.image(id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);

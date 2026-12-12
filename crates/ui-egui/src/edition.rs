@@ -21,7 +21,7 @@ pub const WINDOW_ICON_64: Option<&[u8]> = if SOLIDCAT { Some(include_bytes!("../
 /// Paint the edition's mark using the same original artwork as the window icon.
 pub fn brand_mark(painter: &egui::Painter, at: egui::Pos2) {
     if let Some(rgba) = WINDOW_ICON_64 {
-        let id = egui::Id::new("solidcat.brand_mark");
+        let id = egui::Id::unique("solidcat.brand_mark");
         let ctx = painter.ctx();
         // Made outside `data_mut`: `load_texture` takes the context lock `data_mut` holds, so
         // making it inside would hang the first frame for good.

@@ -422,7 +422,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                         "redo" => FileAction::Redo.run(app),
                         "settings" => crate::prefs::open_at(app, 0),
                         "solidcat" => {
-                            let id = egui::Id::new("solidcat.menu");
+                            let id = egui::Id::unique("solidcat.menu");
                             let open = ui.ctx().data(|d| d.get_temp::<bool>(id).unwrap_or(false));
                             let pass = ui.ctx().cumulative_pass_nr();
                             ui.ctx().data_mut(|d| {
@@ -636,7 +636,7 @@ fn solidcat_menu(app: &mut SolveApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx();
     let Some(rect) = crate::scenario::rect_of("titlebar:solidcat") else { return };
     crate::edition::brand_mark(ui.painter(), rect.center());
-    let id = egui::Id::new("solidcat.menu");
+    let id = egui::Id::unique("solidcat.menu");
     if !ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
         return;
     }
@@ -2572,7 +2572,7 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
         crate::plugin_slots::restore_group_indices(&mut out, builtin_groups, plugin_groups.len(), panels.exit);
         #[cfg(feature = "cat")]
         if let Some(index) = cat_index {
-            let popup = egui::Id::new("solidcat.ribbon.popup");
+            let popup = egui::Id::unique("solidcat.ribbon.popup");
             for b in out.buttons.iter().filter(|b| b.group == index) {
                 if let Some(action) = CAT_BUTTONS.get(b.index) {
                     crate::scenario::publish_rect(&format!("ribbon:cat:{action}"), b.whole);

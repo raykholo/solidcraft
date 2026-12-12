@@ -7,7 +7,7 @@ pub(crate) fn paint(ctx: &egui::Context, enabled: bool) {
     let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else {
         return;
     };
-    let id = egui::Id::new("cat_paw_pointer_texture");
+    let id = egui::Id::unique("cat_paw_pointer_texture");
     let texture = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)).or_else(|| {
         let bytes = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/icons/app/solidcat/cursor-32.png"));
         let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
@@ -22,7 +22,7 @@ pub(crate) fn paint(ctx: &egui::Context, enabled: bool) {
     // Artwork and hot spot are physical pixels; egui positions are logical points.
     let scale = ctx.pixels_per_point();
     let rect = egui::Rect::from_min_size(pos - egui::vec2(5.0, 9.0) / scale, egui::vec2(32.0, 32.0) / scale);
-    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("cat_paw_pointer"));
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("cat_paw_pointer"));
     ctx.layer_painter(layer).image(
         texture.id(),
         rect,

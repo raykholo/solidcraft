@@ -13,7 +13,7 @@ pub(crate) fn selected(prefs: &crate::prefs::Prefs, plugin: &str) -> (Coat, Opti
 
 #[cfg(feature = "cat")]
 pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
-    let error_id = egui::Id::new("cat_coat_error");
+    let error_id = egui::Id::unique("cat_coat_error");
     let mut choose = false;
     ui.label(tr!(app, "cat.coat.label"));
     let key = match app.preferences.cat_coat.as_str() {
@@ -63,7 +63,7 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     ui.hyperlink_to(tr!(app, "cat.coat.make"), "https://raw.githubusercontent.com/raykholo/sc-cat/main/docs/your-own-cat.md");
     // No mask is vendored yet: show the sitting atlas cell unchanged, as coat() does
     // when sc_palette(14).y == 1. The mask encoding belongs to sc-cat.
-    let texture_id = egui::Id::new("cat_coat_preview");
+    let texture_id = egui::Id::unique("cat_coat_preview");
     let mut texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(texture_id));
     if texture.is_none() {
         if let Ok((size, rgba)) = solidcraft_engine::plugin::shader::decode_atlas(include_bytes!("../../../vendor/solidcat/dist/pkg/cat-atlas.png")) {
