@@ -508,7 +508,7 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         depth: loaded.shader.depth.then_some(Depth { zero: zero_depth, bound: None }),
     };
     if let Some(buffer) = &binds.palette {
-        let bytes: Vec<u8> = crate::cat_coat::Coat::default().palette().iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let bytes: Vec<u8> = crate::cat_coat::palette_bytes(&crate::cat_coat::Coat::default(), 0.3);
         queue.write_buffer(buffer, 0, &bytes);
     }
     let groups = make_groups(device, &binds, &grids);
@@ -1014,7 +1014,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         values
     };
     if let Some(buffer) = &active.gpu.binds.palette {
-        let bytes: Vec<u8> = coat.palette_with_chonk(app.preferences.cat_chonk).iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let bytes: Vec<u8> = crate::cat_coat::palette_bytes(&coat, app.preferences.cat_chonk);
         rs.queue.write_buffer(buffer, 0, &bytes);
     }
     let (step, stepping) = active.gpu.step_values(now);
