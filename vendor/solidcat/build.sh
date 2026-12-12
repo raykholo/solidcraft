@@ -9,6 +9,7 @@ if [ ! -f src/cat-mask.png ] || [ art/coat_mask.py -nt src/cat-mask.png ] || [ a
     python3 art/make_cat.py .lane --mask-only
     cp .lane/cat-mask.png src/cat-mask.png
 fi
+python3 scripts/chonk-bounds.py
 for coat in coats/*.json; do
     [ "$coat" = coats/coat.schema.json ] || python3 scripts/check-coat.py "$coat"
 done
@@ -25,15 +26,16 @@ python3 src/make-placeholder-atlas.py --wgsl > ${CAT_DIST:-dist}/pkg/atlas-layou
 # The animated cat is the visit machine plus its acts; the still cat needs only the shared helpers.  Comments
 # and whitespace are removed and plugin declarations shortened: the host refuses a shader over 64 KiB.
 strip() { python3 scripts/wgsl-minify.py; }
-cat ${CAT_DIST:-dist}/pkg/atlas-layout.wgsl src/coat.wgsl src/cat-space.wgsl src/cat-act.wgsl src/cat-ride.wgsl src/cat-hole.wgsl \
+cat ${CAT_DIST:-dist}/pkg/atlas-layout.wgsl src/chonk-bounds.wgsl src/coat.wgsl src/cat-space.wgsl src/cat-act.wgsl src/cat-ride.wgsl src/cat-hole.wgsl \
     src/cat-climb.wgsl src/cat-idle.wgsl src/cat-tree.wgsl src/cat-yarn.wgsl src/pointer-cat.wgsl | strip > ${CAT_DIST:-dist}/pkg/pointer-cat.wgsl
-cat ${CAT_DIST:-dist}/pkg/atlas-layout.wgsl src/coat.wgsl src/cat-space.wgsl src/cat-still.wgsl | strip > ${CAT_DIST:-dist}/pkg/cat-still.wgsl
+cat ${CAT_DIST:-dist}/pkg/atlas-layout.wgsl src/chonk-bounds.wgsl src/coat.wgsl src/cat-space.wgsl src/cat-still.wgsl | strip > ${CAT_DIST:-dist}/pkg/cat-still.wgsl
 rm ${CAT_DIST:-dist}/pkg/atlas-layout.wgsl
 # Leave 4 KiB for future changes below the host's 64 KiB ceiling.
 python3 scripts/shader-size.py ${CAT_DIST:-dist}/pkg/pointer-cat.wgsl ${CAT_DIST:-dist}/pkg/cat-still.wgsl
 # A name WGSL keeps for itself makes the host refuse the whole shader: catch it here.
 python3 scripts/wgsl-reserved.py ${CAT_DIST:-dist}/pkg/pointer-cat.wgsl ${CAT_DIST:-dist}/pkg/cat-still.wgsl
 python3 tests/test_wgsl_minify.py
+python3 tests/test_chonk.py
 for breed in house persian scottish-fold lion tiger; do
 size=1
 [[ "$breed" = lion || "$breed" = tiger ]] && size=1.6
