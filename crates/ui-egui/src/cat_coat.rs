@@ -56,7 +56,7 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
                 app.preferences.cat_coat = id.into();
             }
         }
-        if crate::ui_kit::button(ui, tr!(app, "cat.coat.file"), Default::default()).clicked() {
+        if crate::ui_kit::button(ui, tr!(app, "cat.coat.file"), crate::ui_kit::Button::Normal).clicked() {
             choose = true;
         }
     });
