@@ -284,7 +284,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let sprite = crate::plugin_overlay::cat_sprite(app, ctx);
     let near_save = solidcraft_ui_kit::overlay_edges::edges(ctx).iter().any(|e| {
         e.kind == solidcraft_ui_kit::overlay_edges::kinds::SAVE
-            && sprite.is_some_and(|s| (s.center().x - e.rect.center().x).abs() <= 40.0 && (s.top() - e.rect.bottom()).abs() <= 40.0)
+            && sprite.is_some_and(|s| (s.center() - e.rect.center()).abs().x <= 40.0 && (s.center_top() - e.rect.center_bottom()).abs().y <= 40.0)
     });
     app.help.cat_helper.nudge_minutes =
         if due && near_save && !frame.blocked { Some(crate::plugin_shaders::unsaved_values(app).1.floor() as u32) } else { None };
@@ -481,13 +481,15 @@ fn card(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: Option<egui:
 
 /// Choose a body beside the head. Flip at the screen edge.
 fn bubble_rect(screen: egui::Rect, head: egui::Pos2, size: egui::Vec2) -> egui::Rect {
-    let x = if head.x + size.x + 25.0 <= screen.right() { head.x + 25.0 } else { head.x - size.x - 25.0 };
-    let y = if head.y - size.y - 25.0 >= screen.top() { head.y - size.y - 25.0 } else { head.y + 25.0 };
-    let min = egui::pos2(
-        x.max(screen.left()).min((screen.right() - size.x).max(screen.left())),
-        y.max(screen.top()).min((screen.bottom() - size.y).max(screen.top())),
+    let gap = egui::vec2(25.0, 25.0);
+    let right = head + gap;
+    let left = head - size - gap;
+    let candidate = egui::pos2(
+        if egui::Rect::from_min_size(right, size).right() <= screen.right() { right.x } else { left.x },
+        if left.y >= screen.top() { left.y } else { right.y },
     );
-    egui::Rect::from_min_size(min, size)
+    let limit = (screen.max - size).max(screen.min);
+    egui::Rect::from_min_size(candidate.max(screen.min).min(limit), size)
 }
 
 fn bubble_tail(body: egui::Rect, head: egui::Pos2) -> Vec<egui::Pos2> {

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use cad_values::Vec3;
 use egui::Pos2;
 use serde_json::{Value, json};
+#[cfg(test)]
 use solidcraft_engine::geom::Vec3Geom;
 
 use crate::SolveApp;
@@ -90,13 +91,6 @@ impl Default for Tree {
     }
 }
 
-struct Acc {
-    seen: Vec3,
-    sum: Vec3,
-    planar: bool,
-    area: f64,
-}
-
 impl Tree {
     /// What the preferences file keeps.
     pub fn stored(&self) -> Value {
@@ -119,21 +113,7 @@ impl Tree {
         {
             return Arc::clone(t);
         }
-        let m = &shape.mesh;
-        let mut faces: HashMap<u32, Acc> = HashMap::new();
-        for (t, f) in m.triangles.iter().zip(&m.tri_face) {
-            let Some(p) = m.tri(t) else { continue };
-            let area = (p[1] - p[0]).cross(p[2] - p[0]);
-            let Some(n) = area.normalized() else { continue };
-            let e = faces.entry(*f).or_insert(Acc { seen: n, sum: Vec3::ZERO, planar: true, area: 0.0 });
-            // Flat to within a degree or two: the stored points are rounded to 1/10000.
-            e.planar &= n.dot(e.seen) > 1.0 - 1e-3;
-            e.sum += area;
-            e.area += area.len() * 0.5;
-        }
-        // Only flat faces are handles: a curved one (a letter's wall) faces every way.
-        let table: HashMap<u32, (Vec3, f64)> =
-            faces.into_iter().filter(|(_, a)| a.planar).map(|(face, a)| (face, (snap(a.sum.normalized().unwrap_or(a.seen)), a.area))).collect();
+        let table = cad_geom::navigator::face_directions(&shape.mesh);
         let table = Arc::new(table);
         self.table = Some((shape.id, Arc::clone(&table)));
         table
@@ -141,24 +121,14 @@ impl Tree {
 }
 
 /// The 26 directions a click looks along: 6 axes, 12 edge diagonals, 8 corner diagonals.
+#[cfg(test)]
 pub fn directions() -> Vec<Vec3> {
-    let mut out = Vec::with_capacity(26);
-    for x in [-1.0, 0.0, 1.0] {
-        for y in [-1.0, 0.0, 1.0] {
-            for z in [-1.0, 0.0, 1.0] {
-                if let Some(d) = Vec3::new(x, y, z).normalized() {
-                    out.push(d);
-                }
-            }
-        }
-    }
-    out
+    cad_geom::navigator::directions()
 }
 
 /// The nearest of the 26 directions to `normal`.
 pub fn snap(normal: Vec3) -> Vec3 {
-    let n = normal.normalized().unwrap_or(normal);
-    directions().into_iter().max_by(|a, b| a.dot(n).total_cmp(&b.dot(n))).unwrap_or(n)
+    cad_geom::navigator::snap(normal)
 }
 
 /// What a snapped direction is called by browser tests: `("face", "front")`, `("edge", "front-right")`,
