@@ -1,0 +1,5 @@
+solidcraft-smlib core::blend_tests
+solidcraft-smlib tests
+solidcraft-kernel-solidcore blend
+solidcraft-engine blend_fit
+solidcraft-engine fillet
