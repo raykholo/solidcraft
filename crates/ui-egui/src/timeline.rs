@@ -1721,10 +1721,10 @@ fn timeline_strip(app: &mut SolveApp, ui: &mut egui::Ui, floating: bool, x: f32)
     };
     #[cfg(feature = "cat")]
     crate::cat_helper::note_rect(ui.ctx(), "history_strip", r);
-    if bookend_shown(app) {
-        if let Some(marker) = out.marker_rect {
-            bookend_cat(&p.with_clip_rect(strip_rect.intersect(r)), marker);
-        }
+    if bookend_shown(app)
+        && let Some(marker) = out.marker_rect
+    {
+        bookend_cat(&p.with_clip_rect(strip_rect.intersect(r)), marker);
     }
     if floating {
         // A plugin's view overlay is told of the floating bar and may draw on its frame.
