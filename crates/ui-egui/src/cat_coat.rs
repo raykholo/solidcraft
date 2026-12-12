@@ -1,6 +1,11 @@
 //! Coat selection and the CPU preview. Validation is shared with the headless CLI.
 pub use solidcraft_engine::plugin::cat_coat::Coat;
 
+/// Uniform bytes shared by still and animated shader uploads, including host slot 15.
+pub(crate) fn palette_bytes(coat: &Coat, chonk: f32) -> Vec<u8> {
+    coat.palette_with_chonk(chonk).iter().flatten().flat_map(|v| v.to_le_bytes()).collect()
+}
+
 pub(crate) fn selected(prefs: &crate::prefs::Prefs, plugin: &str) -> (Coat, Option<String>) {
     if plugin != "cat-chases-mouse" {
         return (Coat::default(), None);
@@ -102,6 +107,25 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shader_palette_preserves_chonk_breed_and_size() {
+        // Add lion metadata to the complete shipped coat schema.
+        let mut json: serde_json::Value = serde_json::from_str(craft_plugin::cat_coat::EXAMPLES[0]).unwrap();
+        json["breed"] = serde_json::json!("lion");
+        json["size"] = serde_json::json!(1.6);
+        let lion = Coat::parse(&json.to_string()).unwrap();
+        for (coat, breed, size) in [(Coat::default(), 0.0_f32, 1.0_f32), (lion, 3.0, 1.6)] {
+            for chonk in [0.0_f32, 0.3, 1.0] {
+                let bytes = palette_bytes(&coat, chonk);
+                assert_eq!(bytes.len(), 256);
+                let expected: Vec<u8> = [chonk, breed, size, 0.0].into_iter().flat_map(f32::to_le_bytes).collect();
+                assert_eq!(&bytes[240..], expected.as_slice());
+                let overlay: Vec<u8> = coat.palette_with_chonk(chonk).iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+                assert_eq!(bytes, overlay);
+            }
+        }
+    }
+
     #[test]
     fn preference_palette() {
         let mut p = crate::prefs::Prefs::default();
