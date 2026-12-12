@@ -5651,9 +5651,11 @@ mod tests {
         crate::theme_files::add(&mut app.preferences.custom_themes, file).unwrap();
         let entries = theme_picker::entries(&app);
         let state = theme_picker::State { tone: Some(true), high: Some(false), imported: false, ..Default::default() };
-        // The bundled SolidCat light/dark pair adds one Standard theme per tone in every edition.
-        assert_eq!((state.count(&entries, "tone", false), state.count(&entries, "tone", true)), (9, 16));
-        assert_eq!((state.count(&entries, "contrast", false), state.count(&entries, "contrast", true)), (16, 4));
+        // The bundled SolidCat light/dark pair adds one Standard theme per tone in every edition, and
+        // SolidCat adds its three light colour themes (peach, apricot, and orange).
+        let colours = if cfg!(feature = "solidcat") { 3 } else { 0 };
+        assert_eq!((state.count(&entries, "tone", false), state.count(&entries, "tone", true)), (9 + colours, 16));
+        assert_eq!((state.count(&entries, "contrast", false), state.count(&entries, "contrast", true)), (16 + colours, 4));
         assert_eq!(state.count(&entries, "imported", true), 0);
         let state = theme_picker::State { high: Some(true), imported: true, ..state };
         assert_eq!(state.count(&entries, "tone", true), 1);
@@ -9557,7 +9559,13 @@ mod tests {
         // A theme's text imports and turns on, as Import… does with a file.
         h.frame_with(vec![egui::Event::Paste(theme("Pasted"))]);
         assert!(has(&h, "pasted"), "{:?}", h.app.preferences.custom_themes.iter().map(|t| &t.id).collect::<Vec<_>>());
-        assert_eq!(h.app.preferences.theme, "pasted");
+        if h.app.preferences.theme == "system" {
+            // Following the system (SolidCat's default), it takes the Day or Night slot on show.
+            let p = &h.app.preferences;
+            assert!(p.theme_day == "pasted" || p.theme_night == "pasted", "{} / {}", p.theme_day, p.theme_night);
+        } else {
+            assert_eq!(h.app.preferences.theme, "pasted");
+        }
 
         // An invalid theme says why, and imports nothing.
         h.frame_with(vec![egui::Event::Paste(r#"{"format":"solidcraft-theme/1","name":"Bad","base":"sideways"}"#.into())]);
@@ -10865,7 +10873,9 @@ mod tests {
 
     fn default_theme_tokens() -> Tokens {
         if crate::edition::SOLIDCAT {
-            crate::theme_files::resolve(crate::theme_files::find(crate::edition::DEFAULT_THEME, &[]).unwrap())
+            // "system" with no desktop appearance to read keeps the harness's dark side: the night theme.
+            let id = if crate::edition::DEFAULT_THEME == "system" { crate::edition::DEFAULT_THEME_NIGHT } else { crate::edition::DEFAULT_THEME };
+            crate::theme_files::resolve(crate::theme_files::find(id, &[]).unwrap())
         } else {
             Tokens::dark()
         }
@@ -11051,10 +11061,17 @@ mod tests {
         assert!(out["theme_follow_error"].is_string());
         assert_eq!(out["theme_option_values"]["enabled"], true);
         let out = control(&mut h.app, &json!({"theme_follow":""})).unwrap();
-        assert_eq!(out["dark"], true);
-        assert_eq!(active_theme_file(&h.app).map(|f| f.id.as_str()), crate::edition::SOLIDCAT.then_some(crate::edition::DEFAULT_THEME));
-        h.frames(2);
-        assert_eq!(Tokens::get().panel, default_theme_tokens().panel);
+        if crate::edition::SOLIDCAT {
+            // SolidCat follows the system: whichever side it is on, its cat theme for that side.
+            let slot = if out["dark"] == true { crate::edition::DEFAULT_THEME_NIGHT } else { crate::edition::DEFAULT_THEME_DAY };
+            h.frames(2);
+            assert_eq!(Tokens::get().panel, crate::theme_files::resolve(crate::theme_files::find(slot, &[]).unwrap()).panel);
+        } else {
+            assert_eq!(out["dark"], true);
+            assert_eq!(active_theme_file(&h.app).map(|f| f.id.as_str()), None);
+            h.frames(2);
+            assert_eq!(Tokens::get().panel, default_theme_tokens().panel);
+        }
         let out = control(&mut h.app, &json!({"theme_follow":path})).unwrap();
         assert_eq!(out["theme_option_values"], default_theme_options, "stopping clears the last good file");
         control(&mut h.app, &json!({"theme_follow":""})).unwrap();

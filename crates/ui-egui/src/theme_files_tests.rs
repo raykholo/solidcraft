@@ -415,10 +415,16 @@ fn onyx_defaults_offer_broad_subtle_blur_and_independent_material_choices() {
     assert_eq!(file.base, Base::Dark);
     assert!(!file.needs_newer());
     assert_eq!(file.options.len(), 7, "six controls plus the Fade child");
+    // SolidCat adds its three colour themes between the light and dark cat themes.
+    let tail: &[&str] = if cfg!(feature = "solidcat") {
+        &["solidcat-dark", "solidcat-orange", "solidcat-apricot", "solidcat-peach", "solidcat", "onyx"]
+    } else {
+        &["solidcat-dark", "solidcat", "onyx"]
+    };
     assert_eq!(
-        builtin().iter().rev().take(3).map(|theme| theme.id.as_str()).collect::<Vec<_>>(),
-        ["solidcat-dark", "solidcat", "onyx"],
-        "the cat pair follows the existing picker order in every edition"
+        builtin().iter().rev().take(tail.len()).map(|theme| theme.id.as_str()).collect::<Vec<_>>(),
+        tail,
+        "the cat themes follow the existing picker order in every edition"
     );
     let (values, notices) = effective_values(file, &BTreeMap::new());
     assert!(notices.is_empty());
