@@ -224,8 +224,6 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::scenario::publish_target("prefs:dialog_first_letter_buttons", first_letter.rect);
         });
         #[cfg(feature = "cat")]
-        ui_kit::settings_section(ui, "pointer", tr!(app, "cat.prefs.pointer"), |ui| {});
-        #[cfg(feature = "cat")]
         ui_kit::settings_section(ui, "cat", tr!(app, "cat.prefs.group"), |ui| {
             if crate::edition::SOLIDCAT {
                 ui.horizontal(|ui| {
