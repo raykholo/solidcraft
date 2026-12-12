@@ -342,3 +342,27 @@ fn ui_rect_reports_consent_until_closed_and_cumulo_does_not_intersect() {
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["result"], serde_json::Value::Null);
 }
+
+#[cfg(feature = "usage-stats")]
+#[test]
+fn consent_actions_keep_their_labels_and_close_for_this_run() {
+    for (handle, label, accepted) in [
+        ("toast:usage_stats:button:0", "Accept", true),
+        ("toast:usage_stats:button:1", "Accept All", true),
+        ("toast:usage_stats:close", "Remind me in 5 minutes", false),
+    ] {
+        let mut h = harness();
+        h.app.usage.hosted = true;
+        let preference = h.app.preferences.usage_statistics;
+        h.frames(8);
+        assert!(h.widget(label).is_some(), "the rendered notice exposes {label}");
+        assert!(crate::scenario::handle_at(handle).is_some(), "{handle} is clickable");
+        click(&mut h, handle);
+        h.frames(4);
+        assert!(!crate::usage_stats::notice_pending(&h.app));
+        assert_eq!(h.app.usage.sc3000_accepted, accepted);
+        assert_eq!(h.app.preferences.usage_statistics, preference);
+        assert!(!h.app.usage.store.notice_ok);
+        assert!(rect_of("toast:usage_stats").is_none());
+    }
+}

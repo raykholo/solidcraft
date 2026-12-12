@@ -82,6 +82,7 @@ pub fn stack<'a>(
         let close = actions.iter().find(|a| leaf(&a.id) == "dismiss" && !matches!(name, "placement" | "computing"));
         let card = actions.iter().find(|a| leaf(&a.id) == "messages");
         let card_hint = card.and_then(action).map(|a| resolve(&a.label));
+        let close_label = close.and_then(action).map(|a| resolve(&a.label));
         let close_handle = close.map(|_| format!("toast:{name}:close"));
         let buttons: Vec<_> =
             actions.iter().filter(|n| !matches!(leaf(&n.id), "dismiss" | "messages")).filter_map(|n| Some((n, action(n)?))).collect();
@@ -106,7 +107,7 @@ pub fn stack<'a>(
             Lifetime::Persistent => None,
         };
         let lead = if name == "computing" { toast::Lead::Spinner } else { toast::Lead::Dot(*severity == Severity::Error) };
-        let extras = toast::Extras { close: close_handle.as_deref(), card_hint: card_hint.as_deref(), countdown, tips: &tips };
+        let extras = toast::Extras { close: close_handle.as_deref(), close_label: close_label.as_deref(), card_hint: card_hint.as_deref(), countdown, tips: &tips };
         let painted = toast::show(ui, free, place, resolve(text), lead, &labels, extras);
         match name {
             "computing" => ui.ctx().request_repaint_after(Duration::from_millis(100)),
