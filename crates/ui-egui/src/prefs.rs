@@ -1677,6 +1677,7 @@ macro_rules! preference_settings {
             $($(if page == $page { p.$field = d.$field; })?)*
         }
 
+        #[cfg_attr(not(feature = "cat"), allow(dead_code))]
         mod accepted {
             use super::*;
             $($(pub(super) fn $field(p: &Prefs) -> bool { ($accepted).contains(&p.$field) })?)*
