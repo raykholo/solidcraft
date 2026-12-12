@@ -4104,7 +4104,7 @@ fn current_theme_file(app: &SolveApp) -> serde_json::Value {
     }
 }
 
-fn active_theme_file(app: &SolveApp) -> Option<&crate::theme_files::ThemeFile> {
+pub(crate) fn active_theme_file(app: &SolveApp) -> Option<&crate::theme_files::ThemeFile> {
     // A theme the organization's policy sets wins over a followed file.
     let followed = (!app.policy.locks("theme")).then(|| followed_theme(&app.preferences, &app.prefs_window.follow)).flatten();
     followed.or_else(|| {
@@ -4213,7 +4213,7 @@ fn followed_theme<'a>(prefs: &Prefs, follow: &'a crate::theme_files::Follow) -> 
 
 /// Preserve authored definitions; themes predating options retain their complete snapshot export.
 fn export_theme_file(file: &crate::theme_files::ThemeFile) -> serde_json::Value {
-    if !file.options.is_empty() || !file.overlays.is_empty() || !file.tabs.is_empty() || file.needs_newer() || file.accent_off {
+    if file.pointer.is_some() || !file.options.is_empty() || !file.overlays.is_empty() || !file.tabs.is_empty() || file.needs_newer() || file.accent_off {
         crate::theme_files::export_file(file)
     } else {
         crate::theme_files::export(
