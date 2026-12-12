@@ -5557,7 +5557,8 @@ mod tests {
         // SolidCat adds its three light colour themes (peach, apricot, and orange).
         let colours = if cfg!(feature = "solidcat") { 3 } else { 0 };
         assert_eq!((state.count(&entries, "tone", false), state.count(&entries, "tone", true)), (9 + colours, 16));
-        assert_eq!((state.count(&entries, "contrast", false), state.count(&entries, "contrast", true)), (16 + colours, 4));
+        // The colour themes are light, so the dark tone's contrast counts are the same.
+        assert_eq!((state.count(&entries, "contrast", false), state.count(&entries, "contrast", true)), (16, 4));
         assert_eq!(state.count(&entries, "imported", true), 0);
         let state = theme_picker::State { high: Some(true), imported: true, ..state };
         assert_eq!(state.count(&entries, "tone", true), 1);
@@ -10893,8 +10894,8 @@ mod tests {
         let out = control(&mut h.app, &json!({"theme_follow":""})).unwrap();
         if crate::edition::SOLIDCAT {
             // SolidCat follows the system: whichever side it is on, its cat theme for that side.
-            let slot = if out["dark"] == true { crate::edition::DEFAULT_THEME_NIGHT } else { crate::edition::DEFAULT_THEME_DAY };
             h.frames(2);
+            let slot = if h.app.ui.dark { crate::edition::DEFAULT_THEME_NIGHT } else { crate::edition::DEFAULT_THEME_DAY };
             assert_eq!(Tokens::get().panel, crate::theme_files::resolve(crate::theme_files::find(slot, &[]).unwrap()).panel);
         } else {
             assert_eq!(out["dark"], true);

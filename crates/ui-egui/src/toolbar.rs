@@ -2558,7 +2558,7 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
             let popup = egui::Id::new("solidcat.ribbon.popup");
             for b in out.buttons.iter().filter(|b| b.group == index) {
                 if let Some(action) = CAT_BUTTONS.get(b.index) {
-                    crate::scenario::publish_rect(&format!("ribbon:cat:{action}"), b.whole);
+                    crate::scenario::publish_target(&format!("ribbon:cat:{action}"), b.whole);
                 }
             }
             // The pass the Cat popup opened on: its opening click must not also close it.
@@ -9337,7 +9337,13 @@ mod fill_width_tests {
                         + usize::from(crate::scenario::handle_at(&format!("collapsed:{tab}:{panel}")).is_some());
                     assert!(icons >= 1, "{at}: {panel} shows no icons");
                 }
-                assert_eq!(on_bar + more as usize, lists.len(), "{at}: every panel is on the toolbar or in the » menu");
+                // SolidCat's Cat group follows Construct; it is no panel list, but it takes room.
+                let cat_group = usize::from(crate::edition::SOLIDCAT && lists.iter().any(|(panel, _, _)| *panel == "CONSTRUCT"));
+                if let Some(cat) = crate::scenario::rect_of("panel:CAT").filter(|_| cat_group > 0) {
+                    on_bar += 1;
+                    end = end.max(cat.right() + ribbon::PANEL_GAP);
+                }
+                assert_eq!(on_bar + more as usize, lists.len() + cat_group, "{at}: every panel is on the toolbar or in the » menu");
                 let overflow = crate::scenario::rect_of("toolbar:overflow");
                 assert_eq!(overflow.is_some(), more > 0.0, "{at}: the » menu shows exactly when a panel is in it");
                 let gap = right - end - if more > 0.0 { ribbon::MORE_ROOM } else { 0.0 };
