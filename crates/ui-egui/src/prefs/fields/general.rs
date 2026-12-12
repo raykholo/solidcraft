@@ -22,9 +22,8 @@ macro_rules! general_preferences {
             /// Off (the default) keeps SolidCraft's own STEP and IGES writers, as before.
             cadmpeg_export: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_export");
             cadmpeg_import: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_import");
+            cat_agent: String = "theme".into(), PAGE_GENERAL;
             cat_chonk: f32 = 0.3, PAGE_GENERAL, accept(0.0..=1.0);
-            pointer_system: bool = false, PAGE_GENERAL;
-            theme_include_pointer_cat: bool = false, PAGE_GENERAL => check_id("prefs.theme_include_pointer_cat");
             cat_coat: String = "default".into(), PAGE_GENERAL;
             cat_coat_json: String = String::new(), PAGE_GENERAL;
             /// Visual activity of the cat, or activity chosen by the day background. SolidCat's cat
@@ -94,6 +93,7 @@ macro_rules! general_preferences {
             network_locations: bool = false, PAGE_GENERAL => check_tr("prefs.network_locations");
             /// Those designs' files, in tab order, as the last quit left them.
             open_designs: Vec<String> = Vec::new(), PAGE_GENERAL;
+            pointer_system: bool = false, PAGE_GENERAL;
             /// How strongly a print face stands out in the viewport (#8429): the share of the section
             /// colour in its tint, 0 to 1; its outline follows. 0 draws no highlight.
             print_face_highlight: f32 = 0.2, PAGE_GENERAL, accept(0.0..=1.0);
@@ -118,6 +118,7 @@ macro_rules! general_preferences {
             show_home_on_startup: bool = true, PAGE_GENERAL;
             /// Slicers that can load a file into the window that is already open do so (default on).
             slicer_single_instance: bool = true, 0;
+            theme_include_pointer_cat: bool = false, PAGE_GENERAL => check_id("prefs.theme_include_pointer_cat");
         }
     };
 }
