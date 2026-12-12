@@ -1,0 +1,15 @@
+{
+  "solidcat_coat": 1,
+  "name": "Lion",
+  "fur": "#cf9c52",
+  "stripes": null,
+  "belly": "#f8ecd7",
+  "paws": "#f8ecd7",
+  "blaze": "#fff3df",
+  "eyes": "#8fd06a",
+  "tail_tip": "#654022",
+  "ear_inner": "#f2a3a3",
+  "markings": [],
+  "breed": "lion",
+  "size": 1.6
+}
