@@ -1983,6 +1983,7 @@ pub fn show(app: &mut SolveApp, ui: &egui::Ui, painter: &egui::Painter, proj: &P
         placed.push(r);
         painter.rect_filled(r, tk.radius_sm / 2, tk.viewport_top.gamma_multiply(0.85));
         // Only the glyph drawing tilts; layout, picking, and the sketch stay unchanged.
+        #[cfg_attr(not(feature = "cat"), allow(unused_mut))]
         let mut text = egui::epaint::TextShape::new(r.min + vec2(3.0, 1.0), galley, col);
         #[cfg(feature = "cat")]
         if crate::cat_signals::effective_energy(app) >= 3.0 && placed.len() == 1 {

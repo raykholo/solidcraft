@@ -166,6 +166,7 @@ pub(crate) fn end(app: &mut SolveApp, ctx: &egui::Context) {
     let Some(rs) = app.plugin_tint.render.clone() else { return };
     let Some(active) = app.plugin_tint.active.as_ref() else { return };
     let t = solidcraft_theme::Tokens::get();
+    #[cfg_attr(not(feature = "cat"), allow(unused_mut))]
     let mut settings = crate::plugin_shaders::settings(&app.preferences.shader_settings, &active.key, &active.shader);
     #[cfg(feature = "cat")]
     if active.key == "solidcat/pointer-cat" {

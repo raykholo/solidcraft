@@ -2979,7 +2979,8 @@ pub fn check_coat(path: Option<&str>) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(reason) => {
-            eprintln!("{reason}");
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), "{reason}");
             ExitCode::FAILURE
         }
     }
