@@ -5885,7 +5885,14 @@ fn automatic_modelled_thread_on_seven_mm_shaft_selects_m7() {
     run(&mut s, "solid.cylinder", json!({"diameter":7,"height":10,"body_name":"Shaft"}));
     run(&mut s, "solid.thread", json!({"face":[3.5,0,5],"modeled":true}));
     let threads = run(&mut s, "model.threads", json!({}));
-    assert!(threads["threads"].as_array().unwrap().iter().any(|t| t["designation"] == "M7" && t["body"] == "Shaft"), "{threads}");
+    let listed = threads["threads"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{threads}");
+    assert_eq!(listed[0]["designation"], "M7", "{threads}");
+    assert_eq!(listed[0]["body"], "Shaft", "{threads}");
+    let state = s.model.state();
+    assert_eq!(state.threads.len(), 1);
+    assert_eq!(state.threads[0].major_diameter, 7.0);
+    assert_eq!(state.threads[0].pitch, 1.0);
     assert!(s.model.state().body("Shaft").unwrap().body.validity().is_empty());
     // ISO external minor diameter d3 = d - 17H/12, H = sqrt(3) P / 2.
     let minor_radius = (7.0 - 17.0 * 3f64.sqrt() / 24.0) / 2.0;
