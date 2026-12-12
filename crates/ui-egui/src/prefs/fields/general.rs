@@ -22,6 +22,7 @@ macro_rules! general_preferences {
             /// Off (the default) keeps SolidCraft's own STEP and IGES writers, as before.
             cadmpeg_export: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_export");
             cadmpeg_import: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_import");
+            pointer_system: bool = false, PAGE_GENERAL;
             /// Check for updates at start and once a day (docs/updates.md).
             check_updates: bool = true, 0;
             /// With a dialog open, typing the first letter of a button's label presses it: O for OK,

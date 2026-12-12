@@ -38,7 +38,7 @@ pub(crate) fn sync(app: &mut SolveApp) {
     for plugin in plugins.iter().filter(|plugin| crate::plugins::enabled(app, &plugin.id)) {
         for (key, _, source) in &plugin.themes {
             match read(&plugin.path, source) {
-                Ok(text) => offers.push((key.clone(), text)),
+                Ok(text) => offers.push((key.clone(), inline_images(&plugin.path, text))),
                 Err(error) => failure = failure.or(Some(format!("{key}: {error}"))),
             }
         }
@@ -94,4 +94,49 @@ pub(crate) fn name(folder: &str, source: &str, id: &str) -> String {
 /// The card's line naming a plugin's themes.
 pub(crate) fn hint(names: &[&str]) -> String {
     tr!("prefs.plugin_themes", names = &names.join(", "))
+}
+
+pub(crate) fn inline_images(folder: &str, text: String) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text) else { return text };
+    for key in ["pointer", "agent_pointer"] {
+        let Some(image) = value.get(key).and_then(|v| v.get("image")).and_then(serde_json::Value::as_str).map(str::to_owned) else { continue };
+        if image.starts_with("data:") {
+            continue;
+        }
+        let valid = image.ends_with(".png") && !image.starts_with('.') && image.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+        let bytes = if valid {
+            let path = std::path::Path::new(folder).join(&image);
+            crate::builtin_plugins::read(&path, 32768)
+                .unwrap_or_else(|| {
+                    use std::io::Read;
+                    let mut bytes: Vec<u8> = Vec::new();
+                    std::fs::File::open(path).map_err(|e| e.to_string())?.take(32769).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+                    Ok(bytes)
+                })
+                .ok()
+                .filter(|b| b.len() <= 32768)
+        } else {
+            None
+        };
+        if let Some(bytes) = bytes {
+            value[key]["image"] = serde_json::Value::String(format!("data:image/png;base64,{}", encode(&bytes)));
+        }
+    }
+    value.to_string()
+}
+fn encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [chunk.first().copied().unwrap_or(0), chunk.get(1).copied().unwrap_or(0), chunk.get(2).copied().unwrap_or(0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for (i, shift) in [18u32, 12, 6, 0].into_iter().enumerate() {
+            if i <= chunk.len() {
+                out.push(char::from(T.get(((n >> shift) & 63) as usize).copied().unwrap_or(b'A')));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }

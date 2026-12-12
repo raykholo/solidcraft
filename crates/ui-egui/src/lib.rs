@@ -492,6 +492,7 @@ pub use solidcraft_ui_kit::theme_accent;
 pub use solidcraft_ui_kit::theme_files;
 #[cfg(test)]
 mod theme_files_tests;
+mod theme_pointer;
 use solidcraft_ui_kit::theme_options;
 #[cfg(test)]
 mod test_pictures;
@@ -6513,6 +6514,7 @@ impl SolveApp {
         view_tiles::placement_overlay(self, ui.ctx());
         self.resolve_fit(ui.ctx());
         panel_runtime::finish_app_host(self, ui);
+        theme_pointer::paint(self, ui.ctx());
         if view_tiles::focus_pressed(self) {
             ui.ctx().request_repaint();
         }
