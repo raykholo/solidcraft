@@ -2946,13 +2946,17 @@ pub fn check_coat(path: Option<&str>) -> ExitCode {
     });
     match result {
         Ok(coat) => {
-            println!("ok: {}", coat.name);
+            // `ok: <name>` is the contract; a breed or size other than the house cat's is added after it.
+            if coat.breed == "house" && coat.size == 1.0 {
+                println!("ok: {}", coat.name);
+            } else {
+                println!("ok: {} (breed: {}, size: {})", coat.name, coat.breed, coat.size);
+            }
             ExitCode::SUCCESS
         }
         Err(reason) => {
             use std::io::Write as _;
-            let _ = writeln!(std::io::stderr(), "{}", reason.replace(['
-', ''], " "));
+            let _ = writeln!(std::io::stderr(), "{}", reason.replace(['\n', '\r'], " "));
             ExitCode::FAILURE
         }
     }

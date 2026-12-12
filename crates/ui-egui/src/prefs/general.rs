@@ -240,6 +240,13 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                     });
                 });
             }
+            ui.label(tr!(app, "cat.prefs.chonk"));
+            ui.horizontal(|ui| {
+                ui.label(tr!(app, "cat.prefs.lean"));
+                let response = ui_kit::slider(ui, &mut app.preferences.cat_chonk, 0.0..=1.0, Default::default());
+                crate::scenario::publish_target("prefs:cat_chonk", response.rect);
+                ui.label(tr!(app, "cat.prefs.maximum_chonk"));
+            });
             crate::cat_coat::control(app, ui);
             let helper = setting::cat_helper(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.helper_help"));
             crate::scenario::publish_target("prefs:cat_helper", helper.rect);
