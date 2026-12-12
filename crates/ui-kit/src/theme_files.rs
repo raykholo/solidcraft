@@ -76,6 +76,8 @@ pub struct ThemeFile {
     pub pointer: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_pointer: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cat: Option<Value>,
     pub id: String,
     pub name: String,
     pub base: Base,
@@ -125,6 +127,7 @@ impl Default for ThemeFile {
         Self {
             pointer: None,
             agent_pointer: None,
+            cat: None,
             id: String::new(),
             name: String::new(),
             base: Base::default(),
@@ -643,6 +646,7 @@ fn read_value(v: &Value, unknown: UnknownTabs) -> Result<ThemeFile, String> {
     Ok(ThemeFile {
         pointer: pointer_block(v.get("pointer"), false),
         agent_pointer: pointer_block(v.get("agent_pointer"), true),
+        cat: cat_block(v.get("cat")),
         id: slug(name),
         name: name.to_string(),
         base,
@@ -1449,7 +1453,7 @@ pub fn export(name: &str, base: Base, t: &Tokens, icons: Option<Palette>) -> Val
 pub fn export_file(theme: &ThemeFile) -> Value {
     let mut value = json!({"format": FORMAT, "name": theme.name, "base": theme.base, "colors": theme.colors});
     if let Some(obj) = value.as_object_mut() {
-        for (key, block) in [("pointer", &theme.pointer), ("agent_pointer", &theme.agent_pointer)] {
+        for (key, block) in [("pointer", &theme.pointer), ("agent_pointer", &theme.agent_pointer), ("cat", &theme.cat)] {
             if let Some(block) = block {
                 obj.insert(key.into(), block.clone());
             }
@@ -2733,4 +2737,36 @@ fn pointer_block(value: Option<&Value>, agent: bool) -> Option<Value> {
         log::warn!("theme {}: invalid block; ignored", if agent { "agent_pointer" } else { "pointer" });
     }
     valid
+}
+
+fn cat_block(value: Option<&Value>) -> Option<Value> {
+    let value = value?;
+    #[cfg(feature = "cat")]
+    {
+        let valid = (|| {
+            let obj = value.as_object()?;
+            if obj.keys().any(|k| !["coat", "agent"].contains(&k.as_str())) {
+                return None;
+            }
+            if let Some(coat) = obj.get("coat") {
+                craft_plugin::cat_coat::Coat::parse(&coat.to_string()).ok()?;
+            }
+            if let Some(mode) = obj.get("agent") {
+                if !["cat", "chase", "ignore"].contains(&mode.as_str()?) {
+                    return None;
+                }
+            }
+            Some(value.clone())
+        })();
+        if valid.is_none() {
+            log::warn!("theme cat: invalid block; ignored");
+        }
+        valid
+    }
+    #[cfg(not(feature = "cat"))]
+    {
+        let _ = value;
+        log::warn!("theme cat: unsupported block; ignored");
+        None
+    }
 }

@@ -51,8 +51,6 @@ pub mod cat_helper;
 #[cfg(feature = "cat")]
 pub mod cat_overlay;
 #[cfg(feature = "cat")]
-mod cat_pointer;
-#[cfg(feature = "cat")]
 pub mod cat_signals;
 #[cfg(feature = "cat")]
 pub mod cat_tree;
@@ -6456,8 +6454,6 @@ impl SolveApp {
         view_tiles::placement_overlay(self, ui.ctx());
         self.resolve_fit(ui.ctx());
         panel_runtime::finish_app_host(self, ui);
-        #[cfg(feature = "cat")]
-        cat_pointer::paint(ui.ctx(), self.preferences.cat_paw_pointer);
         theme_pointer::paint(self, ui.ctx());
         if view_tiles::focus_pressed(self) {
             ui.ctx().request_repaint();

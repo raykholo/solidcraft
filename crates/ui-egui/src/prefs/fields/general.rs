@@ -24,6 +24,7 @@ macro_rules! general_preferences {
             cadmpeg_import: bool = false, PAGE_GENERAL => check_id("settings.cadmpeg_import");
             cat_chonk: f32 = 0.3, PAGE_GENERAL, accept(0.0..=1.0);
             pointer_system: bool = false, PAGE_GENERAL;
+            theme_include_pointer_cat: bool = false, PAGE_GENERAL => check_id("prefs.theme_include_pointer_cat");
             cat_coat: String = "default".into(), PAGE_GENERAL;
             cat_coat_json: String = String::new(), PAGE_GENERAL;
             /// Visual activity of the cat, or activity chosen by the day background. SolidCat's cat
@@ -41,10 +42,9 @@ macro_rules! general_preferences {
             /// bits of the host signal's slot 14 ([`crate::cat_signals`]).
             cat_night_naps: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.night_naps");
             /// SolidCat: optional paw pointer, off by default.
-            cat_paw_pointer: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_pointer");
+            cat_paw_pointer: bool = false, PAGE_GENERAL;
             /// SolidCat: paw prints (off by default, even in SolidCat).
             cat_paw_prints: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_prints");
-            cat_agent: String = "cat".into(), PAGE_GENERAL;
             /// SolidCat: the overlay cat reacts where a command's refusal is shown.
             cat_react_when_refused: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.react_when_refused");
             cat_save_nudge: bool = true, PAGE_GENERAL => check_id("cat.prefs.save_nudge");
