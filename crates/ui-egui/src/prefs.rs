@@ -1631,6 +1631,8 @@ macro_rules! preference_settings {
             $($(pub(super) fn $field(p: &Prefs) -> bool { ($accepted).contains(&p.$field) })?)*
         }
 
+        // The cat's controls are drawn only in builds with the `cat` feature.
+        #[cfg_attr(not(feature = "cat"), allow(dead_code))]
         mod setting {
             use super::*;
             $($(pub(super) fn $field(app: &mut SolveApp, ui: &mut egui::Ui) -> egui::Response {

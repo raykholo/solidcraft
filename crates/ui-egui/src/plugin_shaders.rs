@@ -691,6 +691,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     } else {
         0.0
     };
+    #[cfg_attr(not(feature = "cat"), allow(unused_mut))]
     let mut settings = settings(&app.preferences.shader_settings, &active.key, &active.shader);
     #[cfg(feature = "cat")]
     if active.key == "solidcat/pointer-cat" {
