@@ -644,11 +644,15 @@ pub fn paint(app: &SolveApp, ctx: &egui::Context) {
     }
     let Some(p) = app.agent.pos else { return };
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("sc_agent_cursor")));
+    let look = crate::prefs::active_theme_file(app).and_then(|f| f.agent_pointer.as_ref());
+    let colour = look.and_then(|v| v.get("colour")).and_then(Value::as_str).and_then(crate::theme_files::parse_color).unwrap_or_else(agent);
     for (at, t0) in &app.agent.ripples {
         let k = ((app.now - t0) / 0.6).clamp(0.0, 1.0) as f32;
-        painter.circle_stroke(*at, 6.0 + 22.0 * k, Stroke::new(3.0 * (1.0 - k) + 0.5, agent().gamma_multiply(1.0 - k)));
+        painter.circle_stroke(*at, 6.0 + 22.0 * k, Stroke::new(3.0 * (1.0 - k) + 0.5, colour.gamma_multiply(1.0 - k)));
     }
-    solidcraft_look::pointer::paint(&painter, p);
+    if !look.is_some_and(|v| crate::theme_pointer::image(ctx, &painter, p, v)) {
+        solidcraft_look::pointer::paint(&painter, p);
+    }
     if let Some((_, label, _)) = app.agent.job.as_ref().and_then(|job| job.stops.front()).filter(|(_, label, _)| !label.is_empty()) {
         use crate::ui_kit::{Container, Surface};
         let t = solidcraft_theme::Tokens::get();
@@ -662,7 +666,7 @@ pub fn paint(app: &SolveApp, ctx: &egui::Context) {
             .show(ctx, |ui| {
                 let frame = Container::popup_frame(ui.style()).fill(t.overlay);
                 Container::show_backing(ui, frame, |ui| {
-                    ui.label(egui::RichText::new(solidcraft_ui_text::tr_label(label)).size(t.font_label).color(t.text));
+                    ui.label(egui::RichText::new(solidcraft_ui_text::tr_label(label)).size(t.font_label).color(colour));
                 });
             });
     }

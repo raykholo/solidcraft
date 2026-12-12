@@ -4311,6 +4311,7 @@ fn followed_theme<'a>(prefs: &Prefs, follow: &'a crate::theme_files::Follow) -> 
 /// Preserve authored definitions; themes predating options retain their complete snapshot export.
 fn export_theme_file(file: &crate::theme_files::ThemeFile) -> serde_json::Value {
     if file.pointer.is_some()
+        || file.agent_pointer.is_some()
         || !file.options.is_empty()
         || !file.overlays.is_empty()
         || !file.tabs.is_empty()
