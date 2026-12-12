@@ -40,7 +40,7 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     } else {
         app.tr(key).to_owned()
     };
-    egui::ComboBox::from_id_salt("cat_coat").selected_text(label).show_ui(ui, |ui| {
+    crate::ui_kit::dropdown_menu(ui, "cat_coat", &label, |ui| {
         for (id, key) in [
             ("default", "cat.coat.default"),
             ("tabby", "cat.coat.tabby"),
@@ -52,9 +52,11 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
             ("tiger", "cat.coat.tiger"),
         ] {
             let label = app.tr(key).to_owned();
-            ui.selectable_value(&mut app.preferences.cat_coat, id.into(), label);
+            if crate::ui_kit::list_picker(ui, id, &label, app.preferences.cat_coat == id).clicked() {
+                app.preferences.cat_coat = id.into();
+            }
         }
-        if ui.button(tr!(app, "cat.coat.file")).clicked() {
+        if crate::ui_kit::button(ui, tr!(app, "cat.coat.file"), Default::default()).clicked() {
             choose = true;
         }
     });
