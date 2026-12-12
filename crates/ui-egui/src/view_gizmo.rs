@@ -174,27 +174,7 @@ impl Shape {
         if corners.is_empty() {
             return None;
         }
-        // Normals smooth across a face's shared corners, sharp between faces.
-        let mut sums: HashMap<(u32, [u64; 3]), Vec3> = HashMap::new();
-        let key = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
-        for (p, face) in &corners {
-            let n = (p[1] - p[0]).cross(p[2] - p[0]);
-            for v in p {
-                let e = sums.entry((*face, key(*v))).or_insert(Vec3::ZERO);
-                *e += n;
-            }
-        }
-        let mut mesh = Mesh::default();
-        for (p, face) in &corners {
-            let flat = (p[1] - p[0]).cross(p[2] - p[0]).normalized().unwrap_or(Vec3::Z);
-            let base = u32::try_from(mesh.positions.len()).unwrap_or(u32::MAX);
-            for v in p {
-                mesh.positions.push(*v);
-                mesh.normals.push(sums.get(&(*face, key(*v))).and_then(|n| n.normalized()).unwrap_or(flat));
-            }
-            mesh.triangles.push([base, base.saturating_add(1), base.saturating_add(2)]);
-            mesh.tri_face.push(*face);
-        }
+        let mut mesh = cad_geom::navigator::smooth_corners(&corners);
         // Edges are optional: a snapshot without readable ones is drawn without its lines.
         let edge_points: Vec<i16> = numbers(v, "e", MAX_EDGE_POINTS * 3).unwrap_or_default();
         let mut edge_points = edge_points.as_chunks::<3>().0.iter().map(point);
