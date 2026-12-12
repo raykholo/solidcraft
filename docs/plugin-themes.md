@@ -54,3 +54,13 @@ chooses the plugin theme again.
 
 `themes@0.1` is additive: a plugin with themes is refused by a host that lacks the capability, with
 the usual "update SolidCraft or the plugin" message. The manifest fields are optional, so existing plugins are unchanged.
+
+## Theme pointers
+
+`solidcraft-theme/1` accepts an optional `pointer` block, first read by the
+2026-12-11 theme-pointer release. Earlier readers ignore unknown top-level keys.
+Use `{"image":"cursor.png","hotspot":[5,9],"size":32}`. All fields are required.
+Size is 16 to 64 physical pixels. Only the default arrow changes. Preferences
+offers **From theme (default)** and **System**. Invalid blocks are logged and dropped.
+Images are PNG files in the plugin folder, or portable `data:image/png;base64,...`
+URIs, limited to 64 × 64 pixels and 32 KiB.
