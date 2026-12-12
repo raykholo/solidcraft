@@ -127,6 +127,7 @@ fn is_builtin(shape: &Shape) -> bool {
 }
 
 /// Orthographic view of `mesh` along `cam`, its bounding sphere filling `side` samples.
+#[cfg(test)]
 fn raster(mesh: &Mesh, cam: &Camera, side: usize) -> Raster {
     raster_lit(mesh, cam, side, false)
 }
