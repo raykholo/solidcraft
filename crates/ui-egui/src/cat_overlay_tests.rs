@@ -214,10 +214,12 @@ fn solidcat_defaults_to_the_builtin_cat() {
 
 #[test]
 fn energy_controls_the_packaged_visit_machine() {
-    // The packaged shader is minified, so compare it without its spacing.
-    let source: String = std::str::from_utf8(FILES[1].1).unwrap().chars().filter(|c| !c.is_whitespace()).collect();
-    assert!(source.contains("clamp(sc.settings.y,0.0,3.0)"));
-    assert!(source.contains("energy==0.0&&mode==2.0"));
+    // Read the authored visit machine: bundled WGSL is renamed by the minifier, and the source
+    // writes its floats short (`0.` for `0.0`) to stay under the size limit.
+    let source = include_str!("../../../vendor/solidcat/src/pointer-cat.wgsl").replace(".0", ".");
+    assert!(source.contains("let energy = clamp(sc.settings.y,0.,3.);"), "energy is settings.y, 0 to 3");
+    assert!(source.contains("(energy == 0. || quiet >= 4.)"), "a calm cat settles down after a visit");
+    assert!(source.contains("if (energy > 0. && (mode == 1. || mode == 2.)"), "only an energetic cat chases the pointer");
     for (setting, expected) in [("calm", 0.0), ("playful", 1.0), ("zoomies", 2.0), ("chaos", 3.0)] {
         assert_eq!(crate::cat_signals::energy(setting, "", false), expected);
     }

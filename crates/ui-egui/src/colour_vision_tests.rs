@@ -517,6 +517,10 @@ const SHADED: [&str; 2] = ["analysis.draft", "analysis.access"];
 /// Tokens no colour vision mode needs to keep apart, and why. A new token fails
 /// `every_token_is_measured_or_carries_no_meaning` until it is in a group above or here.
 const NO_MEANING: &[(&str, &str)] = &[
+    ("texture_tint", "white multiplied over authored textures, so they show their own colours; it tells nothing"),
+    ("cat_ink", "the cat illustration's outline; artwork, not a category"),
+    ("cat_eye", "the cat illustration's iris; artwork, not a category"),
+    ("cat_nose", "the cat illustration's nose; artwork, not a category"),
     ("paper_blueprint", "the drawing sheet's paper on screen, a neutral surface; its lines carry the drawing"),
     ("paper_blueprint_ink", "the drawing's one ink on a blueprint sheet; no category is told by its colour"),
     ("paper_prussian_blue", "the drawing sheet's paper on screen, a neutral surface; its lines carry the drawing"),
