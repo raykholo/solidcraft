@@ -10,6 +10,14 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         let labels = t.space_24 * 6.0 + t.space_6;
         ui_kit::settings_heading_with_tag(ui, tr!(app, "prefs.general"), tr!(app, "prefs.general_note"), Some(crate::settings_profiles::tag));
         crate::settings_profiles::section(app, ui);
+        ui_kit::row(ui, tr!(app, "prefs.pointer"), |ui| {
+            let selected = if app.preferences.pointer_system { tr!(app, "prefs.pointer_system_choice") } else { tr!(app, "prefs.pointer_theme") };
+            egui::ComboBox::from_id_salt("pointer_choice").selected_text(selected).show_ui(ui, |ui| {
+                ui.selectable_value(&mut app.preferences.pointer_system, false, tr!("prefs.pointer_theme"));
+                ui.selectable_value(&mut app.preferences.pointer_system, true, tr!("prefs.pointer_system_choice"));
+            });
+        });
+
         ui_kit::settings_section(ui, "language", tr!(app, "ui.language"), |ui| {
             ui_kit::settings_form(ui, labels, |ui| {
                 let locked = app.policy.locks("language");
