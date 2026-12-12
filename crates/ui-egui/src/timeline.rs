@@ -1633,11 +1633,11 @@ fn bookend_cat(p: &egui::Painter, marker: egui::Rect) {
     crate::scenario::publish_rect("history:bookend_cat", right.intersect(egui::Rect::from_min_max(at(0.0, -17.0), at(17.0, 9.5))));
     let p = p.with_clip_rect(p.clip_rect().intersect(right));
     let fur = t.accent;
-    let light = fur.lerp_to_gamma(egui::Color32::WHITE, 0.55);
-    let edge = egui::Stroke::new((0.45 * u).max(1.0), fur.lerp_to_gamma(egui::Color32::BLACK, 0.5));
-    let ink = egui::Color32::from_rgb(0x1d, 0x16, 0x12);
-    let eye = egui::Color32::from_rgb(0x9c, 0xc4, 0x6a);
-    let nose = egui::Color32::from_rgb(0xe5, 0x9a, 0x9a);
+    let light = fur.lerp_to_gamma(t.figure_white, 0.55);
+    let edge = egui::Stroke::new((0.45 * u).max(1.0), fur.lerp_to_gamma(t.figure_black, 0.5));
+    let ink = t.cat_ink;
+    let eye = t.cat_eye;
+    let nose = t.cat_nose;
     let tri = |a: egui::Pos2, b: egui::Pos2, c: egui::Pos2, fill: egui::Color32, stroke: egui::Stroke| {
         egui::Shape::convex_polygon(vec![a, b, c], fill, stroke)
     };
@@ -1655,7 +1655,7 @@ fn bookend_cat(p: &egui::Painter, marker: egui::Rect) {
     for x in [0.8, 6.5] {
         p.add(ellipse(x, -1.5, 2.1, 2.6, eye, egui::Stroke::NONE));
         p.add(ellipse(x, -1.5, 0.6, 2.2, ink, egui::Stroke::NONE));
-        p.circle_filled(at(x + 0.7, -2.5), 0.45 * u, egui::Color32::WHITE);
+        p.circle_filled(at(x + 0.7, -2.5), 0.45 * u, t.figure_white);
     }
     p.add(tri(at(2.4, 2.2), at(5.0, 2.2), at(3.7, 3.6), nose, egui::Stroke::NONE));
     let whisker = egui::Stroke::new((0.35 * u).max(0.75), light);
