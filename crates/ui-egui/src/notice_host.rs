@@ -76,7 +76,15 @@ pub(crate) fn record(app: &mut SolveApp, ctx: &Context, card: notices::Painted<'
             }
             crate::stand_up::note_keep(app, ctx, r);
         }
-        "space_mouse_offer" | "pen_offer" | "usage_stats" => {
+        "usage_stats" => {
+            // Interaction targets, so a click lands on the button even under the Cumulo stack.
+            for (i, b) in toast.buttons.iter().enumerate() {
+                publish_target(&format!("toast:{name}:button:{i}"), *b);
+            }
+            #[cfg(feature = "sc3000")]
+            crate::sc3000_helper::keep_stack_rect(ctx, "sc3000_stack_consent", r);
+        }
+        "space_mouse_offer" | "pen_offer" => {
             for (i, b) in toast.buttons.iter().enumerate() {
                 publish_rect(&format!("toast:{name}:button:{i}"), *b);
             }

@@ -686,6 +686,15 @@ pub fn notice_toast(app: &mut SolveApp, ui: &egui::Ui, free: egui::Rect) -> Opti
         return None;
     }
     app.record_viewport_module(ui.ctx(), "notices");
+    // SolidCraft 3000: the consent notice stacks above Cumulo's note.
+    #[cfg(feature = "sc3000")]
+    let free = {
+        let mut free = free;
+        if let Some(note) = crate::sc3000_helper::stack_rect(ui.ctx(), "sc3000_stack_note") {
+            free.max.y = free.bottom().min(note.top() - solidcraft_theme::Tokens::get().space_8);
+        }
+        free
+    };
     crate::notice_host::paint(app, ui, free, Some("usage_stats")).into_iter().next()
 }
 
