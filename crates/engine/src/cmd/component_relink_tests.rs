@@ -4317,10 +4317,14 @@ fn update_links_split_face_follows_each_stored_pick() {
     assert_eq!(indices.len(), 1);
     assert!(body.body.point_lies_on_face(indices[0], crate::Vec3::new(30., 15., 10.), 1e-6).unwrap().is_some());
 
+    let removed = assembly.doc.features.iter().find(|f| f.name == "Removed").unwrap().id;
+    assert!(assembly.model.result(removed).unwrap().error.is_some());
+
     // The renewed certificate must survive serialization and a fresh evaluation, including
     // after the source stops being linked. Neither path may pick the other surviving strip.
     let check = |session: &mut Session| {
         assert_eq!(session.model.result(sketch).unwrap().error, None);
+        assert!(session.model.result(removed).unwrap().error.is_some(), "a removed pick must remain lost after reopening or breaking the link");
         let solidcraft_doc::FeatureKind::Sketch { plane, .. } = &session.doc.feature(sketch).unwrap().kind else { panic!("not a sketch") };
         let anchor = solidcraft_doc::face_anchor::plane_face_anchor(plane).unwrap();
         let state = session.model.state();
