@@ -4427,6 +4427,7 @@ mod header_report_tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn native_file_menu_preserves_application_bar_controls() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -4786,6 +4787,7 @@ mod header_report_tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn native_menu_actions_are_disabled_behind_an_open_issue_report() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -5322,6 +5324,7 @@ mod header_report_tests {
 
     /// The 34 px bar groups brand/home, File/Save/Undo/Redo, documents, then the right cluster.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn title_bar_keeps_tabs_left_and_help_right() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -5373,6 +5376,7 @@ mod header_report_tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn header_report_button_widens_for_a_longer_translation() {
         let width_in = |language: &str| {
             let mut h = crate::scenario::Harness::new();
@@ -5388,6 +5392,7 @@ mod header_report_tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn the_version_link_never_covers_the_report_button() {
         for width in [700.0, 900.0, 1400.0] {
             let mut h = crate::scenario::Harness::new();
@@ -5412,6 +5417,7 @@ mod header_report_tests {
     /// The desktop app shows the default header layout: search in the ribbon's tab row, a
     /// labelled Report a bug, the version at the bar's right end and not in the Help menu.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn the_default_header_layout_is_the_desktop_one() {
         assert_eq!(HeaderLayout::default(), HeaderLayout::DESKTOP);
         assert_eq!(
@@ -5457,6 +5463,7 @@ mod header_report_tests {
     /// The alternative header layout: search in the bar just left of Settings, Report a bug as an
     /// icon like Settings and Help, and the version as a Help menu row.
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn a_host_can_move_search_report_and_version_in_the_header() {
         let mut h = crate::scenario::Harness::new();
         h.app.header = HeaderLayout::COMPACT;
@@ -5571,6 +5578,7 @@ mod header_report_tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn header_report_actual_click_opens_capture_without_changing_healthy_design() {
         for width in [450.0, 700.0, 900.0, 1400.0] {
             let mut h = crate::scenario::Harness::new();
@@ -5616,6 +5624,7 @@ mod header_report_tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn header_report_preserves_new_dimension_draft_and_single_commit() {
         crate::dim_view::cancel();
         let mut h = crate::scenario::Harness::new();
@@ -7318,6 +7327,8 @@ mod app_bar_tests {
     #[cfg(feature = "solidcat")]
     #[test]
     fn cat_ribbon_actions_share_menu_state() {
+        // A test thread registers the built-in cat itself, as SolveApp::new leaves to it.
+        crate::cat_overlay::register();
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
         h.call("ui.resize", json!({"width":2400,"height":900}));
@@ -7611,6 +7622,7 @@ mod app_bar_tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn app_bar_edit_cards_paint_full_padding_and_keep_report_version_item_sizes() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -7731,6 +7743,7 @@ mod app_bar_tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn app_bar_tray_card_columns_header_footer_and_short_labels_stay_bounded() {
         use crate::scenario::rect_of;
         let mut h = crate::scenario::Harness::new();
@@ -8091,6 +8104,7 @@ mod app_bar_tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn a_pill_the_policy_shows_stays_on_the_bar_through_every_hide() {
         let _language = solidcraft_ui_text::scope("en");
         let mut h = crate::scenario::Harness::new();
@@ -8160,6 +8174,7 @@ mod app_bar_tests {
     }
 
     #[test]
+    #[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report a bug button and no link pills")]
     fn app_bar_layout_and_legacy_visibility_switches_both_gate_drawing() {
         let mut h = crate::scenario::Harness::new();
         h.app.home.open = false;
@@ -9377,7 +9392,11 @@ mod fill_width_tests {
                 if layout.search == SearchPlace::Header {
                     controls.push(("titlebar:search", "search"));
                 }
-                controls.extend([("titlebar:preferences", "settings"), ("appbar:help", "help"), ("titlebar:report", "report")]);
+                controls.extend([("titlebar:preferences", "settings"), ("appbar:help", "help")]);
+                // SolidCat lists no Report a bug button.
+                if crate::help::listed("report") {
+                    controls.push(("titlebar:report", "report"));
+                }
                 let tabs_end = crate::scenario::handles("tab:design:").iter().map(|(_, p)| p.x).fold(0.0, f32::max);
                 let visible: Vec<_> = controls.iter().filter_map(|(handle, _)| crate::scenario::rect_of(handle)).collect();
                 for rect in &visible {
