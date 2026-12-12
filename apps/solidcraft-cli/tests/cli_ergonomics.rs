@@ -343,4 +343,3 @@ fn exec_supports_optional_in_and_save() {
     assert_eq!(unknown.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("exec doesn't take --unknown"));
 }
-
