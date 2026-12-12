@@ -1,5 +1,23 @@
 {
   "en": {
     "prefs.overlay_idle_turn": "Let it turn the view when I'm away"
+  },
+  "ar": {
+    "prefs.overlay_idle_turn": "اسمح له بتدوير العرض عندما أكون بعيدًا"
+  },
+  "de": {
+    "prefs.overlay_idle_turn": "Die Ansicht drehen lassen, wenn ich weg bin"
+  },
+  "he": {
+    "prefs.overlay_idle_turn": "לאפשר לו לסובב את התצוגה כשאני לא ליד המחשב"
+  },
+  "ja": {
+    "prefs.overlay_idle_turn": "離席中にビューを回転させる"
+  },
+  "vi": {
+    "prefs.overlay_idle_turn": "Cho phép nó xoay khung nhìn khi tôi rời đi"
+  },
+  "zh": {
+    "prefs.overlay_idle_turn": "我离开时让它旋转视图"
   }
 }

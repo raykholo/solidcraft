@@ -55,7 +55,7 @@ fn a_device_too_small_for_the_atlas_refuses_it_by_name() {
     let h = harness();
     let folder = crate::plugin_shaders::folder_of(&h.app, STILL).unwrap();
     let error = crate::plugin_shaders::load(folder, STILL.to_owned(), Default::default(), 1024).err().unwrap();
-    assert!(error.contains("device texture limit"), "{error}");
+    assert!(error.starts_with("cat-atlas.png: ") && error.contains("1024") && error.contains("graphics card"), "{error}");
 }
 
 #[test]
@@ -211,9 +211,10 @@ fn solidcat_defaults_to_the_builtin_cat() {
 
 #[test]
 fn energy_controls_the_packaged_visit_machine() {
-    let source = std::str::from_utf8(FILES[1].1).unwrap();
+    // The packaged shader is minified, so compare it without its spacing.
+    let source: String = std::str::from_utf8(FILES[1].1).unwrap().chars().filter(|c| !c.is_whitespace()).collect();
     assert!(source.contains("clamp(sc.settings.y,0.0,3.0)"));
-    assert!(source.contains("energy == 0.0 && mode == 2.0"));
+    assert!(source.contains("energy==0.0&&mode==2.0"));
     for (setting, expected) in [("calm", 0.0), ("playful", 1.0), ("zoomies", 2.0), ("chaos", 3.0)] {
         assert_eq!(crate::cat_signals::energy(setting, "", false), expected);
     }

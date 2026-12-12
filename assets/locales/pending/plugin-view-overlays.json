@@ -3,5 +3,35 @@
     "prefs.overlay_shader": "View overlay",
     "prefs.overlay_shader_failed": "Couldn't draw the view overlay",
     "prefs.overlay_shader_slow": "it was turned off because each frame took {ms} ms to draw it (the limit is 50 ms)"
+  },
+  "ar": {
+    "prefs.overlay_shader": "تراكب العرض",
+    "prefs.overlay_shader_failed": "تعذّر رسم تراكب العرض",
+    "prefs.overlay_shader_slow": "أُوقف لأن رسم كل إطار استغرق {ms} مللي ثانية (الحد 50 مللي ثانية)"
+  },
+  "de": {
+    "prefs.overlay_shader": "Ansichts-Overlay",
+    "prefs.overlay_shader_failed": "Das Ansichts-Overlay konnte nicht gezeichnet werden",
+    "prefs.overlay_shader_slow": "es wurde ausgeschaltet, weil jedes Bild {ms} ms zum Zeichnen brauchte (die Grenze liegt bei 50 ms)"
+  },
+  "he": {
+    "prefs.overlay_shader": "שכבת־על לתצוגה",
+    "prefs.overlay_shader_failed": "לא ניתן היה לצייר את שכבת־העל של התצוגה",
+    "prefs.overlay_shader_slow": "הוא כובה כי ציור כל פריים ארך {ms} אלפיות שנייה (המגבלה היא 50 אלפיות שנייה)"
+  },
+  "ja": {
+    "prefs.overlay_shader": "ビューのオーバーレイ",
+    "prefs.overlay_shader_failed": "ビューのオーバーレイを描画できませんでした",
+    "prefs.overlay_shader_slow": "各フレームの描画に {ms} ms かかったため、オフにしました（上限は 50 ms）"
+  },
+  "vi": {
+    "prefs.overlay_shader": "Lớp phủ khung nhìn",
+    "prefs.overlay_shader_failed": "Không thể vẽ lớp phủ khung nhìn",
+    "prefs.overlay_shader_slow": "đã bị tắt vì mỗi khung hình mất {ms} ms để vẽ (giới hạn là 50 ms)"
+  },
+  "zh": {
+    "prefs.overlay_shader": "视图叠加层",
+    "prefs.overlay_shader_failed": "无法绘制视图叠加层",
+    "prefs.overlay_shader_slow": "已关闭，因为每帧绘制耗时 {ms} 毫秒（上限为 50 毫秒）"
   }
 }

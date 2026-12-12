@@ -92,6 +92,12 @@ fn compute(app: &SolveApp) -> Option<bool> {
 /// Every frame, before the view is drawn: gives a new profile the cat, follows reduced motion, and
 /// notices when the person turned the overlay off or changed it elsewhere.
 pub(crate) fn sync(app: &mut SolveApp, ctx: &egui::Context) {
+    // Unit tests register the built-in package on their own thread, as SolveApp::new leaves
+    // to them. An ordinary harness has no cat to sync or report as broken.
+    #[cfg(test)]
+    if !crate::builtin_plugins::packages().iter().any(|package| package.id == ID) {
+        return;
+    }
     move_calm_to_playful(app);
     let (reduced, compute) = (reduced_motion(app, ctx), compute(app));
     apply(app, reduced, compute);

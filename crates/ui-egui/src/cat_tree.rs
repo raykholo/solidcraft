@@ -362,7 +362,8 @@ mod tests {
         let tree = shape(TREE);
         let b = tree.mesh.bounds();
         let size = b.max - b.min;
-        assert!((size.z - 2.0).abs() < 1e-3 && (size.x - 1.4667).abs() < 1e-3, "{size:?}");
+        // Normalised to 2 tall, the condo with navigator-size labels is 1.5384 wide.
+        assert!((size.z - 2.0).abs() < 1e-3 && (size.x - 1.5384).abs() < 1e-3, "{size:?}");
     }
 
     #[test]
