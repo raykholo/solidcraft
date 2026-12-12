@@ -74,6 +74,8 @@ impl Base {
 pub struct ThemeFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pointer: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_pointer: Option<Value>,
     pub id: String,
     pub name: String,
     pub base: Base,
@@ -122,6 +124,7 @@ impl Default for ThemeFile {
     fn default() -> Self {
         Self {
             pointer: None,
+            agent_pointer: None,
             id: String::new(),
             name: String::new(),
             base: Base::default(),
@@ -639,6 +642,7 @@ fn read_value(v: &Value, unknown: UnknownTabs) -> Result<ThemeFile, String> {
     let overlays = if requires > REQUIREMENTS_LEVEL { Vec::new() } else { parse_overlays(v.get("overlays"), &options)? };
     Ok(ThemeFile {
         pointer: pointer_block(v.get("pointer"), false),
+        agent_pointer: pointer_block(v.get("agent_pointer"), true),
         id: slug(name),
         name: name.to_string(),
         base,
@@ -1445,7 +1449,7 @@ pub fn export(name: &str, base: Base, t: &Tokens, icons: Option<Palette>) -> Val
 pub fn export_file(theme: &ThemeFile) -> Value {
     let mut value = json!({"format": FORMAT, "name": theme.name, "base": theme.base, "colors": theme.colors});
     if let Some(obj) = value.as_object_mut() {
-        for (key, block) in [("pointer", &theme.pointer)] {
+        for (key, block) in [("pointer", &theme.pointer), ("agent_pointer", &theme.agent_pointer)] {
             if let Some(block) = block {
                 obj.insert(key.into(), block.clone());
             }
