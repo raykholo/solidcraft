@@ -64,3 +64,6 @@ Size is 16 to 64 physical pixels. Only the default arrow changes. Preferences
 offers **From theme (default)** and **System**. Invalid blocks are logged and dropped.
 Images are PNG files in the plugin folder, or portable `data:image/png;base64,...`
 URIs, limited to 64 × 64 pixels and 32 KiB.
+
+`agent_pointer` optionally sets `image`, `hotspot`, and `colour` (`#rrggbb`).
+The colour accents labels and ripples. Missing values preserve the existing appearance.
