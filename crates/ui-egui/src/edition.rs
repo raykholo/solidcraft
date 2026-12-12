@@ -36,7 +36,7 @@ pub fn brand_mark(painter: &egui::Painter, at: egui::Pos2) {
             texture.id(),
             egui::Rect::from_center_size(at, egui::vec2(28.0, 28.0)),
             egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
+            solidcraft_theme::Tokens::get().texture_tint,
         );
     } else {
         solidcraft_look::glyphs::brand_mark(painter, at);
