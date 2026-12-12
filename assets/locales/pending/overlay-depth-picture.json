@@ -1,5 +1,23 @@
 {
   "en": {
     "prefs.overlay_depth": "Let it see the shape of the model"
+  },
+  "ar": {
+    "prefs.overlay_depth": "اسمح له برؤية شكل النموذج"
+  },
+  "de": {
+    "prefs.overlay_depth": "Die Form des Modells sehen lassen"
+  },
+  "he": {
+    "prefs.overlay_depth": "לאפשר לו לראות את צורת המודל"
+  },
+  "ja": {
+    "prefs.overlay_depth": "モデルの形状を認識させる"
+  },
+  "vi": {
+    "prefs.overlay_depth": "Cho phép nó thấy hình dạng của mô hình"
+  },
+  "zh": {
+    "prefs.overlay_depth": "让它看到模型的形状"
   }
 }
