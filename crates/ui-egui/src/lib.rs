@@ -52,8 +52,6 @@ pub mod cat_helper;
 #[cfg(feature = "cat")]
 pub mod cat_overlay;
 #[cfg(feature = "cat")]
-mod cat_pointer;
-#[cfg(feature = "cat")]
 pub mod cat_signals;
 #[cfg(feature = "cat")]
 pub mod cat_tree;
@@ -508,6 +506,7 @@ pub use solidcraft_ui_kit::theme_accent;
 pub use solidcraft_ui_kit::theme_files;
 #[cfg(test)]
 mod theme_files_tests;
+mod theme_pointer;
 use solidcraft_ui_kit::theme_options;
 #[cfg(test)]
 mod test_pictures;
@@ -6571,8 +6570,7 @@ impl SolveApp {
         panel_runtime::finish_app_host(self, ui);
         #[cfg(feature = "solidcat")]
         cat_helper::show(self, ui.ctx());
-        #[cfg(feature = "cat")]
-        cat_pointer::paint(ui.ctx(), self.preferences.cat_paw_pointer);
+        theme_pointer::paint(self, ui.ctx());
         if view_tiles::focus_pressed(self) {
             ui.ctx().request_repaint();
         }

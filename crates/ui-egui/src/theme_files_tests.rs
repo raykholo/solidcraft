@@ -963,3 +963,107 @@ fn shipped_themes_keep_menu_separators_visible_on_dialog_body() {
         }
     }
 }
+
+#[test]
+fn theme_pointer_blocks_are_independent_and_portable() {
+    let png = include_bytes!("../../../assets/icons/app/solidcat/cursor-32.png");
+    // The package loader makes plugin assets portable before the common reader sees them.
+    let uri = format!("data:image/png;base64,{}", crate::agent_chat::backend::base64(png));
+    let pointer = json!({"image":uri,"hotspot":[5,9],"size":32});
+    let base = json!({"format":"solidcraft-theme/1","name":"Pointers","base":"dark","pointer":pointer,"agent_pointer":{"colour":"#123456"}});
+    let theme = from_value(&base).unwrap();
+    assert_eq!(theme.pointer.as_ref().unwrap()["hotspot"], json!([5, 9]));
+    assert_eq!(crate::theme_files::pointer_png(&uri).unwrap(), png);
+    assert_eq!(from_value(&crate::theme_files::export_file(&theme)).unwrap().pointer, theme.pointer);
+    for bad in [json!({"size":15}), json!({"image":"bad.png","hotspot":[5,9],"size":32}), json!({"image":uri,"hotspot":[-1,9],"size":32})] {
+        let mut value = base.clone();
+        value["pointer"] = bad;
+        let parsed = from_value(&value).unwrap();
+        assert!(parsed.pointer.is_none());
+        assert!(parsed.agent_pointer.is_some());
+    }
+    let mut value = base;
+    value["agent_pointer"] = json!({"colour":"purple"});
+    let parsed = from_value(&value).unwrap();
+    assert!(parsed.pointer.is_some());
+    assert!(parsed.agent_pointer.is_none());
+}
+
+#[cfg(feature = "cat")]
+#[test]
+fn theme_pointer_cat_precedence_and_independent_validation() {
+    let mut h = crate::scenario::Harness::new();
+    let mut value: Value = serde_json::from_str(include_str!("../../../docs/examples/theme-pointers.json")).unwrap();
+    let file = from_value(&value).unwrap();
+    h.app.preferences.theme = file.id.clone();
+    h.app.preferences.custom_themes.push(file);
+    assert_eq!(crate::cat_coat::agent_mode(&h.app), "chase");
+    h.app.preferences.cat_agent = "ignore".into();
+    assert_eq!(crate::cat_coat::agent_mode(&h.app), "ignore");
+    assert_eq!(crate::cat_coat::themed(&h.app, "cat-chases-mouse").name, "Tabby");
+    h.app.preferences.cat_coat = "tuxedo".into();
+    assert_eq!(crate::cat_coat::themed(&h.app, "cat-chases-mouse").name, "Tuxedo");
+    value["cat"]["agent"] = json!("invalid");
+    let parsed = from_value(&value).unwrap();
+    assert!(parsed.cat.is_none());
+    assert!(parsed.pointer.is_some());
+}
+
+#[cfg(not(feature = "cat"))]
+#[test]
+fn theme_pointer_stock_ignores_companion() {
+    let value: Value = serde_json::from_str(include_str!("../../../docs/examples/theme-pointers.json")).unwrap();
+    let file = from_value(&value).unwrap();
+    assert!(file.cat.is_none());
+    assert!(file.pointer.is_some());
+}
+
+#[test]
+fn theme_pointer_export_requires_opt_in() {
+    let mut h = crate::scenario::Harness::new();
+    let value: Value = serde_json::from_str(include_str!("../../../docs/examples/theme-pointers.json")).unwrap();
+    let file = from_value(&value).unwrap();
+    h.app.preferences.theme = file.id.clone();
+    h.app.preferences.custom_themes.push(file);
+    let plain = crate::prefs::current_theme_file(&h.app);
+    for key in ["pointer", "agent_pointer", "cat"] {
+        assert!(plain.get(key).is_none());
+    }
+    h.app.preferences.theme_include_pointer_cat = true;
+    let shared = crate::prefs::current_theme_file(&h.app);
+    assert!(shared.get("pointer").is_some());
+    assert!(shared.get("agent_pointer").is_some());
+    h.app.preferences.pointer_system = true;
+    assert!(crate::prefs::current_theme_file(&h.app).get("pointer").is_none());
+    #[cfg(feature = "cat")]
+    assert!(shared.get("cat").is_some());
+}
+
+#[cfg(feature = "cat")]
+#[test]
+fn theme_pointer_day_keeps_paw_image_and_hotspot() {
+    crate::cat_overlay::register();
+    let text = crate::plugin_themes::inline_images(
+        &crate::builtin_plugins::folder(crate::cat_overlay::ID),
+        include_str!("../../../vendor/solidcat/src/day.json").into(),
+    );
+    let file = parse(&text).unwrap();
+    let pointer = file.pointer.unwrap();
+    assert_eq!(pointer["hotspot"], json!([5, 9]));
+    assert_eq!(pointer["size"], 32);
+    assert_eq!(
+        crate::theme_files::pointer_png(pointer["image"].as_str().unwrap()).unwrap(),
+        include_bytes!("../../../assets/icons/app/solidcat/cursor-32.png")
+    );
+}
+
+#[cfg(feature = "cat")]
+#[test]
+fn theme_pointer_bad_coat_drops_only_companion() {
+    let mut value: Value = serde_json::from_str(include_str!("../../../docs/examples/theme-pointers.json")).unwrap();
+    value["cat"]["coat"]["fur"] = json!("invalid");
+    let parsed = from_value(&value).unwrap();
+    assert!(parsed.cat.is_none());
+    assert!(parsed.pointer.is_some());
+    assert!(parsed.agent_pointer.is_some());
+}

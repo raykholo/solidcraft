@@ -964,7 +964,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let target = sprites.iter().find(|s| s.show && s.clicks).map(|s| s.rect);
     #[cfg(feature = "cat")]
     let agent_pointer = if plugin == crate::cat_overlay::ID {
-        app.agent.overlay_pointer(app.ui.agent_cursor.show, &app.preferences.cat_agent, app.now).map(|p| (p - rect.min).to_pos2())
+        app.agent.overlay_pointer(app.ui.agent_cursor.show, crate::cat_coat::agent_mode(app), app.now).map(|p| (p - rect.min).to_pos2())
     } else {
         None
     };
@@ -985,6 +985,10 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
 
     #[cfg(feature = "cat")]
     let energy = crate::cat_signals::effective_energy(app);
+    #[cfg(feature = "cat")]
+    let coat = crate::cat_coat::themed(app, &plugin);
+    #[cfg(not(feature = "cat"))]
+    let coat = crate::cat_coat::selected(&app.preferences, &plugin).0;
     let Some(active) = app.plugin_shaders.overlay.active.as_mut() else { return };
     // Once a second while the pointer moves over the view: what the overlay is given and where it
     // put its sprites, so a cat that doesn't follow can be told apart from one that isn't asked to.
@@ -1010,7 +1014,6 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         values
     };
     if let Some(buffer) = &active.gpu.binds.palette {
-        let coat = crate::cat_coat::selected(&app.preferences, &plugin).0;
         let bytes: Vec<u8> = coat.palette().iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
         rs.queue.write_buffer(buffer, 0, &bytes);
     }

@@ -10,6 +10,15 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         let labels = t.space_24 * 6.0 + t.space_6;
         ui_kit::settings_heading_with_tag(ui, tr!(app, "prefs.general"), tr!(app, "prefs.general_note"), Some(crate::settings_profiles::tag));
         crate::settings_profiles::section(app, ui);
+        ui_kit::row(ui, tr!(app, "prefs.pointer"), |ui| {
+            let selected = if app.preferences.pointer_system { tr!(app, "prefs.pointer_system_choice") } else { tr!(app, "prefs.pointer_theme") };
+            egui::ComboBox::from_id_salt("pointer_choice").selected_text(selected).show_ui(ui, |ui| {
+                ui.selectable_value(&mut app.preferences.pointer_system, false, tr!("prefs.pointer_theme"));
+                ui.selectable_value(&mut app.preferences.pointer_system, true, tr!("prefs.pointer_system_choice"));
+            });
+        });
+        setting::theme_include_pointer_cat(app, ui);
+
         ui_kit::settings_section(ui, "language", tr!(app, "ui.language"), |ui| {
             ui_kit::settings_form(ui, labels, |ui| {
                 let locked = app.policy.locks("language");
@@ -215,10 +224,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::scenario::publish_target("prefs:dialog_first_letter_buttons", first_letter.rect);
         });
         #[cfg(feature = "cat")]
-        ui_kit::settings_section(ui, "pointer", tr!(app, "cat.prefs.pointer"), |ui| {
-            let pointer = setting::cat_paw_pointer(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.paw_pointer_help"));
-            crate::scenario::publish_target("prefs:cat_paw_pointer", pointer.rect);
-        });
+        ui_kit::settings_section(ui, "pointer", tr!(app, "cat.prefs.pointer"), |ui| {});
         #[cfg(feature = "cat")]
         ui_kit::settings_section(ui, "cat", tr!(app, "cat.prefs.group"), |ui| {
             if crate::edition::SOLIDCAT {
@@ -245,8 +251,12 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::scenario::publish_target("prefs:cat_helper", helper.rect);
             if crate::edition::SOLIDCAT {
                 ui.label(tr!(app, "cat.prefs.agent"));
-                let choices: [(&str, &str); 3] =
-                    [("cat", tr!(app, "cat.agent.cat")), ("chase", tr!(app, "cat.agent.chase")), ("ignore", tr!(app, "cat.agent.ignore"))];
+                let choices: [(&str, &str); 4] = [
+                    ("theme", tr!(app, "cat.agent.theme")),
+                    ("cat", tr!(app, "cat.agent.cat")),
+                    ("chase", tr!(app, "cat.agent.chase")),
+                    ("ignore", tr!(app, "cat.agent.ignore")),
+                ];
                 let selected = choices.iter().find(|(id, _)| *id == app.preferences.cat_agent).map_or(choices[0].1, |(_, label)| *label);
                 egui::ComboBox::from_id_salt("cat_agent").selected_text(selected).show_ui(ui, |ui| {
                     for (id, label) in choices {
