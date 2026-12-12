@@ -706,10 +706,8 @@ pub fn paint(app: &SolveApp, ctx: &egui::Context) {
         let k = ((app.now - t0) / 0.6).clamp(0.0, 1.0) as f32;
         painter.circle_stroke(*at, 6.0 + 22.0 * k, Stroke::new(3.0 * (1.0 - k) + 0.5, colour.gamma_multiply(1.0 - k)));
     }
-    if draw_arrow(app) {
-        if !look.is_some_and(|v| crate::theme_pointer::image(ctx, &painter, p, v)) {
-            solidcraft_look::pointer::paint(&painter, p);
-        }
+    if draw_arrow(app) && !look.is_some_and(|v| crate::theme_pointer::image(ctx, &painter, p, v)) {
+        solidcraft_look::pointer::paint(&painter, p);
     }
     if let Some((_, label, _)) = app.agent.job.as_ref().and_then(|job| job.stops.front()).filter(|(_, label, _)| !label.is_empty()) {
         use crate::ui_kit::{Container, Surface};
