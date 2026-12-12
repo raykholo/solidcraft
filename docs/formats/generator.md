@@ -162,7 +162,14 @@ Registered functions:
 | `table(name, key)` / `table(name, key, column)` | one row/cell of `tables/<name>.csv` by first-column key; unknown key returns `()` |
 | `refuse(kind, message)` | stop with a refusal: `kind` is `invalid` (not a valid code) or `not_modelled` (valid, not drawn yet); the message is shown verbatim |
 
-Sandbox: Rhai with the standard package only; **no** file, network, time, process, `import`,
+Both callbacks can use deterministic trigonometry (`sin`, `cos`, `tan` and their inverse
+and hyperbolic functions), `atan2`, `exp`, `ln`, `log10`, `log(value, base)`, `cbrt`,
+`hypot` and powers (`pow(value, exponent)` or `value ** exponent`). Angles are in radians.
+These functions use the same deterministic maths as the kernel, so the same inputs give
+the same bits across platforms. For example, `sin(PI() / 6.0)` computes a dimension ratio
+and `2.0 ** 0.5` computes a square-root scale.
+
+Sandbox: the shared script runtime with host-supplied deterministic maths; **no** file, network, time, process, `import`,
 `eval`; limits `max_operations = 100_000`, `max_call_levels = 16`, `max_expr_depth = 32`
 (functions 16), `max_string_size = 4096`, `max_array_size = 1024`, `max_map_size = 256`; a
 script of at most 32 KiB. Every breach is a typed error (`script_limit`, `script_error`),
