@@ -332,7 +332,9 @@ mod tests {
         let tree = shape(TREE);
         let b = tree.mesh.bounds();
         let size = b.max - b.min;
-        assert!((size.z - 2.0).abs() < 1e-3 && (size.x - 1.4667).abs() < 1e-3, "{size:?}");
+        // cattree.sc: the base is 40 mm wide; the perch ends at 49.5 + 2.5 mm.
+        // make_snapshot.py normalises the longest side to 2, so width = 40 / 26.
+        assert!((size.z - 2.0).abs() < 1e-3 && (size.x - 40.0 / 26.0).abs() < 1e-3, "{size:?}");
     }
 
     #[test]
