@@ -9,11 +9,15 @@ pub struct Coat {
     palette: [[f32; 4]; 16],
 }
 
-pub const EXAMPLES: [&str; 4] = [
+pub const EXAMPLES: [&str; 8] = [
     include_str!("../../../assets/solidcat/coats/default.json"),
     include_str!("../../../assets/solidcat/coats/tabby.json"),
     include_str!("../../../assets/solidcat/coats/tuxedo.json"),
     include_str!("../../../assets/solidcat/coats/calico.json"),
+    include_str!("../../../assets/solidcat/coats/persian.json"),
+    include_str!("../../../assets/solidcat/coats/scottish-fold.json"),
+    include_str!("../../../assets/solidcat/coats/lion.json"),
+    include_str!("../../../assets/solidcat/coats/tiger.json"),
 ];
 fn keys(map: &Map<String, Value>, allowed: &[&str], prefix: &str) -> Result<(), String> {
     for key in map.keys() {
@@ -129,6 +133,10 @@ impl Coat {
             "tabby" => Self::parse(EXAMPLES[1]),
             "tuxedo" => Self::parse(EXAMPLES[2]),
             "calico" => Self::parse(EXAMPLES[3]),
+            "persian" => Self::parse(EXAMPLES[4]),
+            "scottish-fold" => Self::parse(EXAMPLES[5]),
+            "lion" => Self::parse(EXAMPLES[6]),
+            "tiger" => Self::parse(EXAMPLES[7]),
             "file" => Self::parse(json),
             _ => Err("cat_coat: unknown coat".into()),
         }
@@ -179,6 +187,12 @@ mod tests {
     fn coat_contract() {
         for text in EXAMPLES {
             assert!(Coat::parse(text).is_ok());
+        }
+        for (id, breed_id, size) in [("persian", 1., 1.), ("scottish-fold", 2., 1.), ("lion", 3., 1.6), ("tiger", 4., 1.6)] {
+            let coat = Coat::selected(id, "").unwrap();
+            assert_eq!(coat.breed, id);
+            assert_eq!(coat.size, size);
+            assert_eq!(coat.palette()[15], [0.3, breed_id, size, 0.]);
         }
         assert_eq!(Coat::default().palette()[14][1], 1.);
         assert_ne!(Coat::selected("tuxedo", "").unwrap().palette(), Coat::default().palette());
