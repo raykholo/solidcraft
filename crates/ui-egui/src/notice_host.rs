@@ -81,6 +81,10 @@ pub(crate) fn record(app: &mut SolveApp, ctx: &Context, card: notices::Painted<'
             for (i, b) in toast.buttons.iter().enumerate() {
                 publish_target(&format!("toast:{name}:button:{i}"), *b);
             }
+            // Its close button ("Remind me in 5 minutes" in SolidCraft 3000) is a target too.
+            if let Some(b) = toast.close {
+                publish_target(&format!("toast:{name}:close"), b);
+            }
             #[cfg(feature = "sc3000")]
             crate::sc3000_helper::keep_stack_rect(ctx, "sc3000_stack_consent", r);
         }
