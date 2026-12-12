@@ -156,7 +156,9 @@ impl Helper {
         self.open = true;
         self.menu_feed = Some(feed);
         self.answer(Answer::Pet, now);
-        // The interactive cat itself is petted or fed by the caller (`cat_overlay::action`).
+        // The interactive cat itself is petted or fed by the caller (`cat_overlay::action`), so
+        // the card's own pet signal would pet it a second time, and pet it after a treat.
+        self.signal = None;
     }
 
     /// Close the card; she does not come back this run.
