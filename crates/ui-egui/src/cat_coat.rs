@@ -1,5 +1,10 @@
-//! Coat selection and the CPU preview. Validation is shared with the headless CLI.
+//! Coat selection and the still preview. Validation is shared with the headless CLI.
 pub use solidcraft_engine::plugin::cat_coat::Coat;
+
+/// Uniform bytes shared by still and animated shader uploads, including host slot 15.
+pub(crate) fn palette_bytes(coat: &Coat, chonk: f32) -> Vec<u8> {
+    coat.palette_with_chonk(chonk).iter().flatten().flat_map(|v| v.to_le_bytes()).collect()
+}
 
 pub(crate) fn selected(prefs: &crate::prefs::Prefs, plugin: &str) -> (Coat, Option<String>) {
     if plugin != "cat-chases-mouse" {
@@ -20,6 +25,10 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
         "tabby" => "cat.coat.tabby",
         "tuxedo" => "cat.coat.tuxedo",
         "calico" => "cat.coat.calico",
+        "persian" => "cat.coat.persian",
+        "scottish-fold" => "cat.coat.scottish-fold",
+        "lion" => "cat.coat.lion",
+        "tiger" => "cat.coat.tiger",
         "file" => "cat.coat.file",
         _ => "cat.coat.default",
     };
@@ -32,8 +41,16 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
         app.tr(key).to_owned()
     };
     egui::ComboBox::from_id_salt("cat_coat").selected_text(label).show_ui(ui, |ui| {
-        for (id, key) in [("default", "cat.coat.default"), ("tabby", "cat.coat.tabby"), ("tuxedo", "cat.coat.tuxedo"), ("calico", "cat.coat.calico")]
-        {
+        for (id, key) in [
+            ("default", "cat.coat.default"),
+            ("tabby", "cat.coat.tabby"),
+            ("tuxedo", "cat.coat.tuxedo"),
+            ("calico", "cat.coat.calico"),
+            ("persian", "cat.coat.persian"),
+            ("scottish-fold", "cat.coat.scottish-fold"),
+            ("lion", "cat.coat.lion"),
+            ("tiger", "cat.coat.tiger"),
+        ] {
             let label = app.tr(key).to_owned();
             ui.selectable_value(&mut app.preferences.cat_coat, id.into(), label);
         }
@@ -68,27 +85,19 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
         ui.label(tr!(app, "cat.coat.error", reason = reason.as_str()));
     }
     ui.hyperlink_to(tr!(app, "cat.coat.make"), "https://raw.githubusercontent.com/raykholo/sc-cat/main/docs/your-own-cat.md");
-    // No mask is vendored yet: show the sitting atlas cell unchanged, as coat() does
-    // when sc_palette(14).y == 1. The mask encoding belongs to sc-cat.
+    if crate::plugin_overlay::cat_preview(app, ui) {
+        return;
+    }
+    // Without a GPU pipeline, retain the cached sitting atlas cell.
     let texture_id = egui::Id::unique("cat_coat_preview");
     let mut texture = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(texture_id));
     if texture.is_none() {
-        if let Ok((size, rgba)) = solidcraft_engine::plugin::shader::decode_atlas(include_bytes!("../../../vendor/solidcat/dist/pkg/cat-atlas.png")) {
-            let width = size[0] as usize;
-            let mut pixels: Vec<u8> = Vec::new();
-            // sit starts at cell 44, column 4, row 5 (255 x 165 cells).
-            for y in 825..990 {
-                if let Some(row) = rgba.get((y * width + 1020) * 4..(y * width + 1275) * 4) {
-                    pixels.extend_from_slice(&coat(row));
-                }
-            }
-            if pixels.len() == 255 * 165 * 4 {
-                texture = Some(ui.ctx().load_texture(
-                    "cat_coat_preview",
-                    egui::ColorImage::from_rgba_unmultiplied([255, 165], &pixels),
-                    egui::TextureOptions::LINEAR,
-                ));
-            }
+        if let Some(pixels) = fallback_pixels() {
+            texture = Some(ui.ctx().load_texture(
+                "cat_coat_preview",
+                egui::ColorImage::from_rgba_unmultiplied([255, 165], &pixels),
+                egui::TextureOptions::LINEAR,
+            ));
         }
         if let Some(t) = &texture {
             ui.ctx().data_mut(|d| d.insert_temp(texture_id, t.clone()));
@@ -99,9 +108,55 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     }
 }
 
+/// The cached sitting cell remains available without a graphics device.
+#[cfg(feature = "cat")]
+fn fallback_pixels() -> Option<Vec<u8>> {
+    let (size, rgba) = solidcraft_engine::plugin::shader::decode_atlas(include_bytes!("../../../vendor/solidcat/dist/pkg/cat-atlas.png")).ok()?;
+    let width = size[0] as usize;
+    let mut pixels: Vec<u8> = Vec::new();
+    for y in 825..990 {
+        pixels.extend_from_slice(rgba.get((y * width + 1020) * 4..(y * width + 1275) * 4)?);
+    }
+    (pixels.len() == 255 * 165 * 4).then_some(pixels)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shader_palette_preserves_chonk_breed_and_size() {
+        for (coat, breed, size) in [
+            (Coat::default(), 0.0_f32, 1.0_f32),
+            (Coat::selected("lion", "").unwrap(), 3.0, 1.6),
+            (Coat::selected("tiger", "").unwrap(), 4.0, 1.6),
+        ] {
+            for chonk in [0.0_f32, 0.3, 1.0] {
+                let bytes = palette_bytes(&coat, chonk);
+                assert_eq!(bytes.len(), 256);
+                let expected: Vec<u8> = [chonk, breed, size, 0.0].into_iter().flat_map(f32::to_le_bytes).collect();
+                assert_eq!(&bytes[240..], expected.as_slice());
+                let overlay: Vec<u8> = coat.palette_with_chonk(chonk).iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+                assert_eq!(bytes, overlay);
+            }
+        }
+    }
+
+    #[cfg(feature = "cat")]
+    #[test]
+    fn preview_falls_back_without_gpu() {
+        let mut h = crate::scenario::Harness::new();
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_pass(Default::default(), |ctx| {
+            let mut ui = egui::Ui::new(ctx.clone(), egui::Id::new("cat preview test"), egui::UiBuilder::new());
+            assert!(!crate::plugin_overlay::cat_preview(&mut h.app, &mut ui));
+            control(&mut h.app, &mut ui);
+        });
+        assert!(output.textures_delta.set.iter().any(|(_, delta)| delta.image.size() == [255, 165]));
+        output.textures_delta.clear();
+        let pixels = fallback_pixels().unwrap();
+        assert!(pixels.chunks_exact(4).any(|rgba| rgba[3] > 0));
+    }
+
     #[test]
     fn preference_palette() {
         let mut p = crate::prefs::Prefs::default();
@@ -114,13 +169,6 @@ mod tests {
         assert_eq!(coat.palette(), Coat::default().palette());
         assert!(reason.is_some());
     }
-}
-
-/// CPU counterpart of WGSL `coat(colour, cell, uv)` when no mask is available:
-/// preserve every atlas channel. The region/marking encoding is supplied by sc-cat.
-#[cfg(feature = "cat")]
-fn coat(row: &[u8]) -> Vec<u8> {
-    row.to_vec()
 }
 
 #[cfg(feature = "cat")]

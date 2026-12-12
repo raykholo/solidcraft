@@ -46,6 +46,8 @@ const MAX_SPRITES: usize = 4;
 /// The overlay chosen in the preferences, loading, or drawn.
 #[derive(Default)]
 pub(crate) struct State {
+    #[cfg(feature = "cat")]
+    preview: Preview,
     loading: Option<(String, Pending)>,
     active: Option<Active>,
     /// The key that failed, so it is not tried again every frame; a new choice clears it.
@@ -57,6 +59,86 @@ pub(crate) struct State {
     /// test harness has no graphics device to draw a real one).
     #[cfg(test)]
     pub(crate) stand_in: Option<egui::TextureId>,
+}
+
+/// A separate still pipeline keeps Preferences independent of the running overlay.
+#[cfg(feature = "cat")]
+#[derive(Default)]
+struct Preview {
+    pending: Option<Pending>,
+    gpu: Option<Gpu>,
+    target: Option<Target>,
+    drawn: Option<Vec<u8>>,
+    failed: bool,
+}
+
+#[cfg(feature = "cat")]
+fn preview_changed(drawn: Option<&[u8]>, palette: &[u8]) -> bool {
+    drawn != Some(palette)
+}
+
+#[cfg(feature = "cat")]
+pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
+    let Some(rs) = app.plugin_shaders.render_state().cloned() else { return false };
+    let palette = crate::cat_coat::palette_bytes(&crate::cat_coat::themed(app, crate::cat_overlay::ID), app.preferences.cat_chonk);
+    let folder = crate::plugin_shaders::folder_of(app, crate::cat_overlay::STILL);
+    let preview = &mut app.plugin_shaders.overlay.preview;
+    if preview.failed { return false; }
+    if preview.gpu.is_none() && preview.pending.is_none() {
+        let Some(folder) = folder else { return false };
+        let pending: Pending = Arc::default();
+        let slot = pending.clone();
+        let repaint = ui.ctx().clone();
+        let (device, queue) = (rs.device.clone(), rs.queue.clone());
+        let path = place_path(Caps::of(&rs.adapter));
+        let load = move || {
+            let result = crate::plugin_shaders::load_placed(folder, crate::cat_overlay::STILL.into(), Default::default(), device.limits().max_texture_dimension_2d, path)
+                .and_then(|loaded| build(&device, &queue, &loaded).map(|gpu| (loaded, gpu)));
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
+            repaint.request_repaint();
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let spawned = crate::worker::spawn("cat preview loader", load);
+        #[cfg(target_arch = "wasm32")]
+        let spawned = { load(); Ok::<(), std::io::Error>(()) };
+        if spawned.is_err() { preview.failed = true; return false; }
+        preview.pending = Some(pending);
+    }
+    let done = preview.pending.as_ref().and_then(|p| p.lock().unwrap_or_else(PoisonError::into_inner).take());
+    if let Some(done) = done {
+        preview.pending = None;
+        match done {
+            Ok((_, gpu)) => preview.gpu = Some(gpu),
+            Err(error) => { log::warn!("cat preview: {error}"); preview.failed = true; }
+        }
+    }
+    let Some(gpu) = preview.gpu.as_mut() else { return false };
+    const SIZE: [u32; 2] = [272, 176];
+    if preview.target.is_none() {
+        let texture = rs.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cat preview"),
+            size: wgpu::Extent3d { width: SIZE[0], height: SIZE[1], depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+            format: FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let id = rs.renderer.write().register_native_texture(&rs.device, &view, wgpu::FilterMode::Linear);
+        preview.target = Some(Target { size: SIZE, view, id });
+    }
+    let Some(target) = &preview.target else { return false };
+    if preview_changed(preview.drawn.as_deref(), &palette) {
+        if let Some(buffer) = &gpu.binds.palette { rs.queue.write_buffer(buffer, 0, &palette); }
+        let tokens = solidcraft_theme::Tokens::get();
+        let legacy = crate::plugin_shaders::host_uniforms(SIZE, 0.0, 1.0, &app.cam, &tokens, (0.0, [0.0; 2]), [1.0; shader::MAX_SETTINGS]);
+        let Ok(uniforms) = shader::FrameValues { pointer: [-1.0; 2], reduced_motion: true, ..Default::default() }.uniforms(&legacy, ShaderKind::Overlay) else { return false };
+        // Reserve space around the same sprite box for the largest breed's silhouette.
+        let sprites = [Sprite { rect: [51.0, 33.0, 170.0, 110.0], show: true, clicks: false }];
+        let _ = frame(&rs.device, &rs.queue, gpu, &target.view, &uniforms, &sprites, [272.0, 176.0], false, false);
+        preview.drawn = Some(palette);
+    }
+    ui.image((target.id, egui::vec2(272.0, 176.0)));
+    true
 }
 
 struct Active {
@@ -508,7 +590,7 @@ pub(crate) fn build(device: &wgpu::Device, queue: &wgpu::Queue, loaded: &Loaded)
         depth: loaded.shader.depth.then_some(Depth { zero: zero_depth, bound: None }),
     };
     if let Some(buffer) = &binds.palette {
-        let bytes: Vec<u8> = crate::cat_coat::Coat::default().palette().iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let bytes: Vec<u8> = crate::cat_coat::palette_bytes(&crate::cat_coat::Coat::default(), 0.3);
         queue.write_buffer(buffer, 0, &bytes);
     }
     let groups = make_groups(device, &binds, &grids);
@@ -1014,7 +1096,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         values
     };
     if let Some(buffer) = &active.gpu.binds.palette {
-        let bytes: Vec<u8> = coat.palette_with_chonk(app.preferences.cat_chonk).iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let bytes: Vec<u8> = crate::cat_coat::palette_bytes(&coat, app.preferences.cat_chonk);
         rs.queue.write_buffer(buffer, 0, &bytes);
     }
     let (step, stepping) = active.gpu.step_values(now);
@@ -1151,6 +1233,19 @@ mod tests {
     use super::*;
 
     /// One 30 × 40 point sprite at (10, 20), the click target, drawn opaque red.
+    #[cfg(feature = "cat")]
+    #[test]
+    fn cat_preview_redraws_for_chonk_and_coat() {
+        use crate::cat_coat::{Coat, palette_bytes};
+        let original = palette_bytes(&Coat::default(), 0.3);
+        assert!(super::preview_changed(None, &original));
+        assert!(!super::preview_changed(Some(&original), &original));
+        assert!(super::preview_changed(Some(&original), &palette_bytes(&Coat::default(), 1.0)));
+        for name in ["tabby", "persian", "scottish-fold", "lion", "tiger"] {
+            assert!(super::preview_changed(Some(&original), &palette_bytes(&Coat::selected(name, "").unwrap(), 0.3)));
+        }
+    }
+
     const DOT: &str = "fn place(i: u32) -> ScSprite { return ScSprite(vec4<f32>(10.0, 20.0, 30.0, 40.0), 1u, 1u); }
 fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }
 ";

@@ -387,7 +387,14 @@ fn check_coat_examples_and_bad_files() {
         let coat: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let output = cli().args(["cat", "check-coat"]).arg(&path).output().unwrap();
         assert_eq!(output.status.code(), Some(0));
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), format!("ok: {}\n", coat["name"].as_str().unwrap()));
+        let name = coat["name"].as_str().unwrap();
+        let expected = match coat["breed"].as_str() {
+            Some("lion") => "ok: Lion (breed: lion, size: 1.6)\n".to_owned(),
+            Some("tiger") => "ok: Tiger (breed: tiger, size: 1.6)\n".to_owned(),
+            Some(breed) if breed != "house" => format!("ok: {name} (breed: {breed}, size: 1)\n"),
+            _ => format!("ok: {name}\n"),
+        };
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
         assert!(output.stderr.is_empty());
     }
     let original: Value = serde_json::from_slice(&std::fs::read(examples.join("default.json")).unwrap()).unwrap();

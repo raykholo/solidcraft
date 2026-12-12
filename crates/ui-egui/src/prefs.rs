@@ -4184,6 +4184,10 @@ pub(crate) fn current_theme_file(app: &SolveApp) -> serde_json::Value {
                     "tabby" => craft_plugin::cat_coat::EXAMPLES[1],
                     "tuxedo" => craft_plugin::cat_coat::EXAMPLES[2],
                     "calico" => craft_plugin::cat_coat::EXAMPLES[3],
+                    "persian" => craft_plugin::cat_coat::EXAMPLES[4],
+                    "scottish-fold" => craft_plugin::cat_coat::EXAMPLES[5],
+                    "lion" => craft_plugin::cat_coat::EXAMPLES[6],
+                    "tiger" => craft_plugin::cat_coat::EXAMPLES[7],
                     _ => &app.preferences.cat_coat_json,
                 };
                 serde_json::from_str(text).unwrap_or_default()
@@ -5299,6 +5303,9 @@ fn prepare_preferences(
     let allowed: Vec<&str> = crate::workspace::choosable_tabs().collect();
     if !once(&new.hidden_toolbar_tabs, &allowed) {
         return Err(format!("`hidden_toolbar_tabs` lists toolbar tabs, each once: {}", allowed.join(", ")));
+    }
+    if !["default", "tabby", "tuxedo", "calico", "persian", "scottish-fold", "lion", "tiger", "file"].contains(&new.cat_coat.as_str()) {
+        return Err("`cat_coat` must be default, tabby, tuxedo, calico, persian, scottish-fold, lion, tiger, or file".into());
     }
     if !["theme", "cat", "chase", "ignore"].contains(&new.cat_agent.as_str()) {
         return Err("`cat_agent` must be theme, cat, chase or ignore".into());
@@ -17208,6 +17215,22 @@ mod kit_use_tests {
         assert_eq!(restored.ui.recent_colors.first(), Some(&[9, 8, 7]));
         assert_eq!(restored.ui.recent_colors.get(1), Some(&[1, 2, 3]));
         assert_eq!(restored.ui.recent_colors.len(), MAX_RECENT_COLORS);
+    }
+
+    #[test]
+    fn bundled_cat_coats_roundtrip_through_ui_prefs() {
+        let mut h = crate::scenario::Harness::new();
+        for id in ["default", "tabby", "tuxedo", "calico", "persian", "scottish-fold", "lion", "tiger"] {
+            let response = h.call("ui.prefs", serde_json::json!({"cat_coat":id}));
+            assert_eq!(response["ok"], true, "{id}: {response}");
+            assert_eq!(h.app.preferences.cat_coat, id);
+            let saved = h.app.prefs();
+            h.app.preferences.cat_coat = "default".into();
+            h.app.load_prefs(&saved);
+            assert_eq!(h.app.preferences.cat_coat, id);
+            assert!(crate::cat_coat::selected(&h.app.preferences, "cat-chases-mouse").1.is_none());
+        }
+        assert!(super::set(&mut h.app, &serde_json::json!({"cat_coat":"unknown"})).is_err());
     }
 
     #[test]
