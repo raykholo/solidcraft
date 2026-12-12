@@ -4166,10 +4166,10 @@ pub(crate) fn current_theme_file(app: &SolveApp) -> serde_json::Value {
             }
         }
     } else {
-        if app.preferences.pointer_system {
-            if let Some(obj) = value.as_object_mut() {
-                obj.remove("pointer");
-            }
+        if app.preferences.pointer_system
+            && let Some(obj) = value.as_object_mut()
+        {
+            obj.remove("pointer");
         }
         #[cfg(feature = "cat")]
         {

@@ -128,14 +128,14 @@ pub(crate) const EXPORTED_DEFAULT: &str = include_str!("../../../assets/solidcat
 
 #[cfg(feature = "cat")]
 pub(crate) fn themed(app: &crate::SolveApp, plugin: &str) -> Coat {
-    if plugin == "cat-chases-mouse" && app.preferences.cat_coat == "default" {
-        if let Some(coat) = crate::prefs::active_theme_file(app)
+    if plugin == "cat-chases-mouse"
+        && app.preferences.cat_coat == "default"
+        && let Some(coat) = crate::prefs::active_theme_file(app)
             .and_then(|f| f.cat.as_ref())
             .and_then(|v| v.get("coat"))
             .and_then(|v| Coat::parse(&v.to_string()).ok())
-        {
-            return coat;
-        }
+    {
+        return coat;
     }
     selected(&app.preferences, plugin).0
 }

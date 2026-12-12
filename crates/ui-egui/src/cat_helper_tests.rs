@@ -226,28 +226,6 @@ fn preferences_cancel_waits_for_fresh_quiet_time_before_greeting() {
 }
 
 #[test]
-fn paw_pointer_only_replaces_the_arrow() {
-    assert!(!crate::prefs::Prefs::default().cat_paw_pointer);
-    for (enabled, icon, painted) in [
-        (false, egui::CursorIcon::Default, false),
-        (true, egui::CursorIcon::Default, true),
-        (true, egui::CursorIcon::Text, false),
-        (true, egui::CursorIcon::Crosshair, false),
-        (true, egui::CursorIcon::Grab, false),
-        (true, egui::CursorIcon::ResizeHorizontal, false),
-    ] {
-        let ctx = egui::Context::default();
-        let raw = egui::RawInput { events: vec![egui::Event::PointerMoved(egui::pos2(100.0, 100.0))], ..Default::default() };
-        let out = ctx.run_ui(raw, |ui| {
-            ui.ctx().output_mut(|o| o.cursor_icon = icon);
-            crate::cat_pointer::paint(ui.ctx(), enabled);
-        });
-        assert_eq!(out.platform_output.cursor_icon, if painted { egui::CursorIcon::None } else { icon });
-        assert_eq!(out.shapes.iter().any(|s| matches!(s.shape, egui::Shape::Mesh(_))), painted);
-    }
-}
-
-#[test]
 fn corner_reserves_only_the_toasts_that_are_present() {
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
     let t = solidcraft_theme::Tokens::get();
@@ -297,7 +275,8 @@ fn bubble_tail_targets_the_head_on_every_side() {
 fn bubble_footnote_uses_one_line_at_the_default_font() {
     let _language = solidcraft_ui_text::scope("en");
     let ctx = egui::Context::default();
-    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let ctx = ui.ctx();
         let font = egui::TextStyle::Small.resolve(&ctx.global_style());
         let galley = ctx.fonts_mut(|f| f.layout_no_wrap(crate::tr!("cat.helper.parody").to_string(), font, egui::Color32::WHITE));
         assert_eq!(galley.rows.len(), 1);

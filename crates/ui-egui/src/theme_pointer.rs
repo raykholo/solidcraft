@@ -8,7 +8,7 @@ pub(crate) fn paint(app: &SolveApp, ctx: &egui::Context) {
     }
     let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) else { return };
     let Some(block) = crate::prefs::active_theme_file(app).and_then(|f| f.pointer.as_ref()) else { return };
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("theme_pointer")));
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("theme_pointer")));
     if image(ctx, &painter, pos, block) {
         ctx.output_mut(|o| o.cursor_icon = egui::CursorIcon::None);
     }
@@ -16,7 +16,7 @@ pub(crate) fn paint(app: &SolveApp, ctx: &egui::Context) {
 
 pub(crate) fn image(ctx: &egui::Context, painter: &egui::Painter, pos: egui::Pos2, block: &Value) -> bool {
     let Some(uri) = block.get("image").and_then(Value::as_str) else { return false };
-    let id = egui::Id::new(("theme_pointer_image", uri));
+    let id = egui::Id::unique(("theme_pointer_image", uri));
     let mut texture = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id));
     if texture.is_none() {
         let Some(bytes) = crate::theme_files::pointer_png(uri) else { return false };
