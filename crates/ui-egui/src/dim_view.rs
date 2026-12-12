@@ -1989,7 +1989,7 @@ pub fn show(app: &mut SolveApp, ui: &egui::Ui, painter: &egui::Painter, proj: &P
         if crate::cat_signals::effective_energy(app) >= 3.0 && placed.len() == 1 {
             let phase = ui.input(|i| i.time).rem_euclid(23.0) as f32;
             if phase < 1.5 {
-                text.angle = 0.14 * (std::f32::consts::PI * phase / 1.5).sin();
+                text.angle = 0.14 * (std::f32::consts::PI * phase / 1.5).det_sin();
             }
         }
         painter.add(Shape::Text(text));
