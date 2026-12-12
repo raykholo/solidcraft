@@ -7287,6 +7287,7 @@ name = "solidcraft-ui-kit"
 version = "0.66.0"
 dependencies = [
  "arboard",
+ "craft-plugin",
  "egui",
  "egui-wgpu",
  "image",
