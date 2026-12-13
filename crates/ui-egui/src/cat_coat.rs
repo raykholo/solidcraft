@@ -186,9 +186,12 @@ mod tests {
         let key = |key| egui::Event::Key {
             key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE,
         };
+        // Focus, then an idle frame each time, as a real window draws between key presses.
         draw(0.3, vec![key(egui::Key::Tab)]);
+        draw(0.3, vec![]);
         let right = draw(0.3, vec![key(egui::Key::ArrowRight)]);
         assert!((right - 0.35).abs() < 1e-6, "ArrowRight from 0.3 gave {right}");
+        draw(0.3, vec![]);
         let left = draw(0.3, vec![key(egui::Key::ArrowLeft)]);
         assert!((left - 0.25).abs() < 1e-6, "ArrowLeft from 0.3 gave {left}");
         assert!(crate::scenario::rect_of("cat_chonk:slider").is_some());
