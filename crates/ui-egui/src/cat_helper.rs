@@ -263,6 +263,22 @@ pub(crate) fn save_nudge(app: &SolveApp) -> bool {
         )
 }
 
+/// Publish before chrome is painted, including pages that return early from `cad_ui`.
+#[cfg(feature = "solidcat")]
+pub(crate) fn prepare(app: &SolveApp, ctx: &egui::Context) {
+    let due = save_nudge(app);
+    let changed = ctx.data_mut(|d| {
+        let id = egui::Id::unique("cat_save_nudge");
+        let changed = d.get_temp::<bool>(id) != Some(due);
+        d.insert_temp(id, due);
+        changed
+    });
+    if changed {
+        let (dirty, minutes) = crate::plugin_shaders::unsaved_values(app);
+        log::info!("cat: save nudge due={due} dirty={dirty} minutes={minutes:.3} threshold={}", app.preferences.cat_save_nudge_minutes);
+    }
+}
+
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let frame = Frame {
         now: ctx.input(|i| i.time),
@@ -278,7 +294,6 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         app.help.cat_helper.idle = 0.0;
     }
     let due = save_nudge(app);
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("cat_save_nudge"), due));
     let sprite = crate::plugin_overlay::cat_sprite(app, ctx);
     let near_save = solidcraft_ui_kit::overlay_edges::edges(ctx).iter().any(|e| {
         e.kind == solidcraft_ui_kit::overlay_edges::kinds::SAVE

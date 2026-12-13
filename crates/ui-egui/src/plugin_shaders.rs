@@ -707,6 +707,17 @@ pub(crate) fn view_frame_values(app: &SolveApp, ctx: &egui::Context, view: egui:
     } else {
         listed
     };
+    if listed.iter().any(|edge| edge.kind == solidcraft_ui_kit::overlay_edges::kinds::SAVE) {
+        let first = ctx.data_mut(|d| {
+            let id = egui::Id::unique("cat_overlay_save_edge_logged");
+            let first = !d.get_temp::<bool>(id).unwrap_or(false);
+            d.insert_temp(id, true);
+            first
+        });
+        if first {
+            log::info!("cat: overlay edge list includes SAVE");
+        }
+    }
     for ((rect, kind), edge) in frame.edges.iter_mut().zip(frame.edge_kinds.iter_mut()).zip(&listed) {
         *rect = edge.rect;
         *kind = edge.kind;
@@ -1223,6 +1234,24 @@ mod tests {
         let mut clock = super::UnsavedClock::default();
         clock.update("first", true, now);
         assert_eq!(clock.update("second", true, now + std::time::Duration::from_secs(120)), (1, 0.0));
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn save_nudge_is_published_before_chrome_even_on_home() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.sphere", serde_json::json!({"radius": 10})).unwrap();
+        assert!(h.app.session.is_dirty(), "control commands leave unsaved work");
+        h.app.preferences.cat_save_nudge = true;
+        h.app.preferences.cat_save_nudge_minutes = 1;
+        h.app.unsaved_clock.borrow_mut().since = Some(web_time::Instant::now() - std::time::Duration::from_secs(90));
+        h.app.home.open = true;
+        h.frames(1);
+        assert!(h.ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("cat_save_nudge"))).unwrap_or(false));
+        assert_ne!(crate::cat_signals::current(&h.app)[14] as u32 & crate::cat_signals::SAVE_NUDGE, 0);
+        h.app.session.mark_saved();
+        h.frames(1);
+        assert!(!h.ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("cat_save_nudge"))).unwrap_or(true));
     }
 
     #[test]
