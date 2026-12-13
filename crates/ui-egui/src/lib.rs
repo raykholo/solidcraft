@@ -24,6 +24,7 @@ pub mod agent_chat;
 pub mod agent_cursor;
 pub mod agent_label;
 pub mod ai_connect;
+pub(crate) mod also_export;
 pub use solidcraft_ui_kit::app_bar;
 pub(crate) mod assemble_snap;
 #[cfg(feature = "bench-support")]
@@ -42,8 +43,18 @@ pub mod browser_search;
 #[cfg(test)]
 mod browser_search_tests;
 mod brush_3d;
+pub(crate) mod builtin_plugins;
 pub mod canvas;
 mod card_resize;
+pub mod cat_coat;
+#[cfg(feature = "cat")]
+pub mod cat_helper;
+#[cfg(feature = "cat")]
+pub mod cat_overlay;
+#[cfg(feature = "cat")]
+pub mod cat_signals;
+#[cfg(feature = "cat")]
+pub mod cat_tree;
 pub mod cli_link;
 #[cfg(test)]
 mod colour_tokens_tests;
@@ -53,6 +64,8 @@ pub mod command_help;
 pub mod command_sketch;
 pub mod context_menu;
 mod context_menu_browser;
+mod context_menu_history;
+mod context_menu_selection;
 mod context_menu_view;
 pub mod control;
 mod control_click;
@@ -73,6 +86,7 @@ pub mod design_view_ui;
 mod dialog_descriptor;
 mod dialog_drag_undo;
 pub mod dialogs;
+pub mod dialogs_align;
 pub mod dialogs_appearance;
 pub mod dialogs_assembly;
 pub mod dialogs_capture;
@@ -93,6 +107,7 @@ pub mod dialogs_insert_airfoil;
 pub mod dialogs_insert_design;
 pub mod dialogs_insert_drawing;
 pub mod dialogs_library;
+pub mod dialogs_midsurface;
 pub mod dialogs_motion;
 pub mod dialogs_move;
 mod dialogs_new_component;
@@ -125,6 +140,7 @@ pub mod drag_snap;
 pub mod easyprint_ui;
 pub mod edit_clipboard;
 pub mod edit_in_place;
+pub mod edition;
 pub mod end_plate_canvas;
 mod end_plate_geom;
 mod feature_edit;
@@ -163,6 +179,8 @@ mod i18n_painted_tests;
 mod i18n_ui_tests;
 pub mod icon_svg;
 pub mod icons;
+#[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+pub(crate) mod idle_turn;
 pub mod import_options;
 pub mod inference;
 pub mod input_sources;
@@ -181,6 +199,9 @@ mod kit_gallery_tests;
 #[cfg(test)]
 mod kit_host_tests;
 mod length_input;
+mod library_places;
+#[cfg(test)]
+mod library_places_tests;
 pub mod link_folders_prompt;
 mod linked_source;
 pub mod links;
@@ -320,6 +341,7 @@ mod new_linked;
 pub mod new_window;
 pub use navigation::WebWheelGestures;
 pub mod network_prompt;
+mod notice_host;
 pub mod op_auto;
 pub mod opacity_menu;
 pub mod open_elsewhere;
@@ -343,12 +365,15 @@ mod plugin_events;
 mod plugin_images;
 pub mod plugin_install;
 pub(crate) mod plugin_menu;
+#[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+pub(crate) mod plugin_overlay;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_panels;
+pub(crate) mod plugin_run_failures;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_screen_shader;
 pub(crate) mod plugin_screens;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
 pub(crate) mod plugin_shaders;
 mod plugin_slots;
 pub(crate) mod plugin_themes;
@@ -482,6 +507,7 @@ pub use solidcraft_ui_kit::theme_accent;
 pub use solidcraft_ui_kit::theme_files;
 #[cfg(test)]
 mod theme_files_tests;
+mod theme_pointer;
 use solidcraft_ui_kit::theme_options;
 #[cfg(test)]
 mod test_pictures;
@@ -928,8 +954,20 @@ pub struct GraphicsRecovery {
 }
 
 pub struct SolveApp {
+    notice_frame: notice_host::NoticeFrame,
     ui_runtime: ui_intent::Runtime<SolveApp>,
     module_presentation: module_host::DesktopState,
+    /// The built-in view navigators (cat tree, cube): the default, the person's choice and
+    /// where the cat's anchors are on screen.
+    #[cfg(feature = "cat")]
+    pub cat_tree: cat_tree::Tree,
+    /// When the last save and the last refusal happened, and the view's spin: what the host tells
+    /// the overlay cat besides the anchors ([`cat_signals`]).
+    #[cfg(feature = "cat")]
+    pub cat_signals: cat_signals::CatSignals,
+    /// The built-in cat overlay's switch state (`cat_overlay`).
+    #[cfg(feature = "cat")]
+    pub cat_overlay: crate::cat_overlay::State,
     /// Common panel foundation, internal opt-in; stays on the app across document tabs.
     pub(crate) panel_runtime: Option<panel_runtime::AppPanelRuntime>,
     /// Current immutable geometry while production content borrows the app.
@@ -967,6 +1005,8 @@ pub struct SolveApp {
     pub view_gizmo: view_gizmo::State,
     /// Seconds since start, as of this frame.
     pub now: f64,
+    /// How far apart the frames are, to know when the computer woke up.
+    pace: resume_ui::Pace,
     /// The views around opening the open sketch. Leaving it goes back to the earlier one as the
     /// "When a sketch ends" preference says (#7038).
     pub pre_sketch_cam: Option<PreSketchView>,
@@ -1006,6 +1046,9 @@ pub struct SolveApp {
     pub(crate) import_report: Option<import_report::Shown>,
     /// A Save or Save As being written on a worker (see [`save_job`]).
     saving: Option<save_job::Saving>,
+    /// The files Also save as STL, 3MF and STEP is writing beside designs just saved (see
+    /// [`also_export`]).
+    also_exports: Vec<also_export::Running>,
     host_saves: Vec<save_job::HostSaving>,
     host_save_left_dirty: std::collections::HashSet<u64>,
     /// A signature check running on a worker (see [`verify_job`]).
@@ -1091,6 +1134,8 @@ pub struct SolveApp {
     pub toolbar_custom: toolbar_custom::ToolbarCustom,
     /// Named settings profiles (#6237).
     pub settings_profiles: settings_profiles::Profiles,
+    /// The library places every session reads, and their scans (#12982).
+    library_places: library_places::Places,
     /// Preferences kept between runs, and their window.
     pub preferences: prefs::Prefs,
     pub prefs_window: prefs::PrefsWindow,
@@ -1227,8 +1272,10 @@ pub struct SolveApp {
     /// Running live plugin screens (`screen@0.1`) and where their faces are.
     pub(crate) plugin_screens: plugin_screens::State,
     /// The view background a plugin draws (`shaders@0.1`), when one is chosen.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
     pub(crate) plugin_shaders: plugin_shaders::State,
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+    unsaved_clock: std::cell::RefCell<plugin_shaders::UnsavedClock>,
     /// The ribbon and panel tint a plugin gives (`shaders@0.2`), when one is chosen.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plugin_tint: plugin_tint::State,
@@ -1508,8 +1555,18 @@ impl SolveApp {
         #[cfg(not(target_arch = "wasm32"))]
         solidcraft_engine::slicer_files::clean_old();
         let tree = browser::TreeState::for_session(session.uid);
+        // Tests of the app register it themselves, for their own thread only.
+        #[cfg(all(feature = "cat", not(test)))]
+        crate::cat_overlay::register();
         let mut app = SolveApp {
+            #[cfg(feature = "cat")]
+            cat_tree: Default::default(),
+            #[cfg(feature = "cat")]
+            cat_signals: Default::default(),
+            #[cfg(feature = "cat")]
+            cat_overlay: Default::default(),
             panel_runtime: None,
+            notice_frame: Default::default(),
             ui_runtime: modules::runtime(),
             module_presentation: Default::default(),
             panel_content_frame: None,
@@ -1536,6 +1593,7 @@ impl SolveApp {
             stopped_sketch_refreshes: Default::default(),
             view_gizmo: view_gizmo::State::default(),
             now: 0.0,
+            pace: Default::default(),
             pre_sketch_cam: None,
             sketch_last_views: Default::default(),
             sketch_view_named: false,
@@ -1554,6 +1612,7 @@ impl SolveApp {
             workshop: Default::default(),
             import_report: None,
             saving: None,
+            also_exports: Vec::new(),
             host_saves: Vec::new(),
             host_save_left_dirty: Default::default(),
             verifying: None,
@@ -1600,6 +1659,7 @@ impl SolveApp {
             install_steps: None,
             toolbar_custom: toolbar_custom::ToolbarCustom::default(),
             settings_profiles: settings_profiles::Profiles::default(),
+            library_places: library_places::Places::default(),
             preferences: prefs::Prefs::default(),
             prefs_window: prefs::PrefsWindow::default(),
             slicer_menu: dialogs_save_mesh::SlicerMenu::default(),
@@ -1661,8 +1721,10 @@ impl SolveApp {
             insert_design_keeps_components: false,
             plugin_menu: Default::default(),
             plugin_screens: Default::default(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
             plugin_shaders: Default::default(),
+            #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+            unsaved_clock: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plugin_tint: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1896,7 +1958,7 @@ impl SolveApp {
         if safe_graphics::blur(self) {
             self.blur.install(rs, built.blur);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
         self.plugin_shaders.install(rs);
         #[cfg(not(target_arch = "wasm32"))]
         self.plugin_tint.install(rs);
@@ -2049,6 +2111,10 @@ impl SolveApp {
                 obj.insert(key, value);
             }
         }
+        #[cfg(feature = "cat")]
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert("cat_navigator".into(), self.cat_tree.stored());
+        }
         // A setting the organization's policy sets is saved with the person's own value.
         policy::keep_own(self, &mut v);
         v.to_string()
@@ -2166,6 +2232,11 @@ impl SolveApp {
             let note = tr!(self, "ui.navigator.cube_removed").to_string();
             self.set_status(note, false);
         }
+        #[cfg(feature = "cat")]
+        {
+            let (style, shape) = (self.preferences.navigator_style, self.view_gizmo.shape.as_ref().map(|s| s.id));
+            self.cat_tree.loaded(&v, style, shape);
+        }
         // Before a design given at start opens: its paths follow the network preferences.
         prefs::sync_surface_analysis(self);
         crate::plugins::sync_policy(self);
@@ -2220,6 +2291,27 @@ impl SolveApp {
         self
     }
 
+    /// Run `steps` as one gesture: all of them or none, and one undo step for all. The engine runs
+    /// them on a copy of the design (`compute_commands`, as a feature dialog's OK does) and the copy
+    /// is kept only when every step ran. So a refused step leaves the design and its undo history as
+    /// they were, and one Undo takes the whole paste or fill back, however many steps it had: the
+    /// undo history's length (`MAX_UNDO`) plays no part.
+    pub(crate) fn run_as_one(&mut self, steps: &[(&str, Value)]) -> Result<(), String> {
+        let [(first, params), rest @ ..] = steps else { return Ok(()) };
+        if rest.is_empty() {
+            return self.run(first, params.clone()).map(|_| ());
+        }
+        // The steps go to one drawing or the model: the view that takes the first takes them all.
+        workspace::command_receiver(self, first, params)?;
+        let commands: Vec<(String, Value)> = steps.iter().map(|(id, params)| ((*id).to_string(), params.clone())).collect();
+        let mut prepared = self.session.scratch().compute_commands(&commands, None).map_err(|e| e.to_string())?;
+        prepared.coalesce_undo(solidcraft_engine::find_command(first).map_or(*first, |spec| spec.label));
+        for (id, reply) in self.session.accept_commands(prepared).map_err(|e| e.to_string())? {
+            self.command_completed(&id, Ok(reply))?;
+        }
+        Ok(())
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub fn with_browser_form_check(mut self, host: std::rc::Rc<dyn forms_prototype::BrowserCheckHost>) -> Self {
         self.browser_form_check = Some(host);
@@ -2251,6 +2343,11 @@ impl SolveApp {
 
     /// Run a command programmatically (JSON parameters, no dialogs).
     pub fn run(&mut self, id: &str, mut params: Value) -> Result<Value, String> {
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+        plugin_shaders::unsaved_values(self);
+        // A command (a render, an export, a print) never sees a view the idle turn has turned.
+        #[cfg(not(target_arch = "wasm32"))]
+        idle_turn::before_command(self);
         // The rules below name registered ids; a command spelled in another case is the same
         // command (the engine runs it), so it meets the same rules.
         let id = solidcraft_engine_app::find_command(id).map_or(id, |spec| spec.id);
@@ -2627,6 +2724,7 @@ impl SolveApp {
                     }
                 }
                 "view.fit" | "view.home" => self.frame_view(id == "view.home"),
+                "view.level" => crate::navigation::level(self),
                 "view.tool" => {
                     self.viewport.nav = match v.get("tool").and_then(Value::as_str) {
                         Some("orbit") => Some(viewport::NavMode::Orbit),
@@ -2864,8 +2962,8 @@ impl SolveApp {
                 // A locked view angle (#4581) never moves with the mouse or the arrow keys.
                 let to = crate::view_angles::keep_locked(self, self.cam, to);
                 if v.get("continuous").and_then(Value::as_bool).unwrap_or(false) {
-                    self.cancel_view_animation();
-                    self.cam = to;
+                    // A pan or zoom keeps a view change under way going; an orbit stops it.
+                    self.pan_or_zoom_view(|app| app.cam = to);
                 } else if v.get("fit").and_then(Value::as_bool).unwrap_or(false) {
                     self.animate_to_fitted(to);
                 } else {
@@ -2883,6 +2981,13 @@ impl SolveApp {
         // Settings profiles live in the app: the engine only checked the parameters.
         let r = match r {
             Ok(v) if id.starts_with("settings.profile.") => settings_profiles::command(self, id, &v),
+            // So do the library places.
+            Ok(v) if id.starts_with("library.places.") => library_places::command(self, id, &v),
+            // A library write read its library again: the app keeps that.
+            Ok(v) if library_places::writes(id) => {
+                library_places::adopt(self);
+                Ok(v)
+            }
             // The view navigator is the app's too.
             Ok(v) if id == "view.navigator" => view_gizmo::command(self, &v),
             // The History timeline bar is a panel of the layout: closing it from its host menu
@@ -2917,6 +3022,8 @@ impl SolveApp {
             let before = self.settled_cam();
             self.open_sketch_camera(before, false);
         }
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+        plugin_shaders::unsaved_values(self);
         self.finish_command(id, &r);
         plugin_events::command_completed(self, id, r.is_ok());
         if matches!(id, "select.mode" | "select.filter") {
@@ -3019,8 +3126,12 @@ impl SolveApp {
                     self.fit_view();
                     history_folds::load(self);
                     timeline_scope::reset(self);
-                    // A design read from its file gets back the views it was closed with, as the
-                    // window's own open gives them (the browser runs `doc.open` here, #23271).
+                    // A design read from its file comes up at its own Home view (#28968), and gets
+                    // back the views it was closed with, as the window's own open gives them (the
+                    // browser runs `doc.open` here, #23271).
+                    if id == "doc.open" {
+                        documents::show_opened_home(self);
+                    }
                     if id == "doc.open"
                         && let Some(path) = self.session.path.clone()
                     {
@@ -4645,7 +4756,7 @@ impl SolveApp {
 
     /// Where the camera is going: the end of the running camera animation, else where it is.
     pub(crate) fn settled_cam(&self) -> Camera {
-        self.cam_anim.map_or(self.cam, |a| a.to)
+        self.cam_anim.map_or(self.cam, |a| a.end())
     }
 
     /// Pass the original marker to the next editor. Restoring it between editors could finish
@@ -4806,6 +4917,8 @@ impl SolveApp {
         v.extend(agent_chat::model_changes_targets(self));
         v.extend(sketch_text::highlighted(self));
         v.extend(sketch_text_move::highlighted(self));
+        // Redefine Sketch Plane lights the face or plane the sketch is on now (#30297).
+        v.extend(sketch_attachment_ui::highlighted(self));
         // A picked joint lights the faces, edges and planes it uses (#27919).
         if !self.tree.picked_joints.is_empty() {
             v.extend(joint_references::references_of(self, self.tree.picked_joints.iter().copied()));
@@ -4841,9 +4954,25 @@ impl SolveApp {
     /// picks a plane ([`SolveApp::picking_plane`]) the Origin is always shown, drawn through the
     /// model (a plane inside a body stays visible), even when the browser hides it — except the
     /// origin planes for Project ([`SolveApp::picking_project_geometry`], #10778), which keep a
-    /// hidden Origin hidden.
+    /// hidden Origin hidden. While a dialog picks an axis ([`SolveApp::picking_axis`]) the origin
+    /// axes are shown the same way (#28555); the planes stay as they are. Measure never brings a hidden
+    /// Origin back (#31093).
     pub fn origin_visible(&self) -> bool {
-        self.origin_shown() || self.picking_plane()
+        self.origin_shown() || ((self.picking_plane() || self.picking_axis()) && !self.measuring())
+    }
+
+    /// Is Measure open? It never brings a hidden Origin back: its axes and point stay out of the
+    /// view and the pick lists, as its planes do (#31093).
+    fn measuring(&self) -> bool {
+        self.dialog.as_ref().is_some_and(|d| matches!(d.kind, dialogs::Kind::Measure { .. }))
+    }
+
+    /// Is a dialog waiting for an axis: one whose active input takes origin axes (Circular
+    /// Pattern's axis, Revolve's, Plane at Angle's)? The origin axes are shown for it, drawn
+    /// through the model, so one can be picked in the view rather than only in the browser, as
+    /// the origin planes are for a plane (#28555).
+    pub fn picking_axis(&self) -> bool {
+        self.dialog.as_ref().and_then(|d| d.active_input()).is_some_and(|i| i.accept & selection::AXES != 0)
     }
 
     /// Is Create Sketch open, waiting for its plane?
@@ -4922,7 +5051,13 @@ impl SolveApp {
     /// so a file named like one would be rewritten. Translate any engine error that is part of
     /// the text with [`i18n::tr_diagnostic`] before building it.
     pub(crate) fn set_localized_status(&mut self, text: String, error: bool) {
+        self.notice_frame.status_revision = self.notice_frame.status_revision.wrapping_add(1);
         self.messages.push(&text, error, now_ms());
+        // The overlay cat reacts to a message that says something was refused.
+        #[cfg(feature = "cat")]
+        if error {
+            self.cat_signals.refused(now_ms() / 1000.0);
+        }
         self.status = Some((text, self.status_now_ms(), error));
         // Stickiness is matched by time; a frame clock gives two messages one time, so a new
         // message is never sticky until [`Self::set_status_sticky`] says so.
@@ -5101,16 +5236,25 @@ impl SolveApp {
         let r = self.run("doc.open", params)?;
         // An opened design comes up at the home view, not at the angle the design before it
         // was left at: `prepare_open` keeps the camera when it reuses a blank design. One that
-        // got back the camera it was closed with keeps that (#23271).
+        // got back the camera it was closed with keeps that (#23271), and one with a Home view
+        // of its own is already at it (#28968).
         if !self.docs.camera_recalled {
             self.cam.set_view(StandardView::Iso);
             self.fit_view();
         }
         stand_up::offer(self, path, &[], Some(&r));
+        // Print faces the open left out (#30189), before the notices that follow, which keep the
+        // status line over it.
+        let left_out = print_face_ui::left_out_names(self, &r).map(|bodies| tr!(self, "file_load.print_faces_left_out", bodies = &bodies));
         // The import's warnings, as the desktop's open says them (`file_load`), before the
         // notices that follow it there too.
         if let Some(summary) = timeline::import_warning_status(self, &r) {
             self.set_status(summary, false);
+            if let Some(text) = left_out {
+                print_face_ui::say_left_out(self, text, false);
+            }
+        } else if let Some(text) = left_out {
+            print_face_ui::say_left_out(self, text, true);
         }
         self.say_newer_file();
         self.say_plugin_data();
@@ -5665,6 +5809,25 @@ impl SolveApp {
         self.cam_anim = None;
     }
 
+    /// Pan or zoom the view with `navigate`, which moves only the camera's target and distance.
+    /// A view change under way (a new sketch turning to face the user, a standard view) keeps
+    /// turning with the pan and zoom carried along, so it still ends exactly on its direction: a
+    /// pan used to stop it half way, leaving the sketch seen at a slant (owner, 2026-12-11). If
+    /// `navigate` turned the view after all, the user took it over and the change stops there, as
+    /// an orbit stops it.
+    pub(crate) fn pan_or_zoom_view(&mut self, navigate: impl FnOnce(&mut Self)) {
+        let animation = self.cam_anim.take();
+        self.cancel_view_animation();
+        let shown = self.cam;
+        navigate(self);
+        if self.cam_anim.is_none()
+            && let Some(mut animation) = animation
+            && animation.carry(&shown, &self.cam)
+        {
+            self.cam_anim = Some(animation);
+        }
+    }
+
     /// Is the 3D view dark? As the window, unless Preferences give the view its own (#4146).
     pub fn viewport_dark(&self) -> bool {
         self.preferences.viewport_theme.dark().unwrap_or(self.ui.dark)
@@ -5691,6 +5854,9 @@ impl SolveApp {
 
     /// Per-frame logic before layout.
     pub fn logic(&mut self, ctx: &egui::Context) {
+        // Before anything reads this frame's input: the first touch puts an idle-turned view back.
+        #[cfg(not(target_arch = "wasm32"))]
+        idle_turn::begin_frame(self, ctx);
         let fresh_input = take_fresh_pass_input(ctx);
         self.control_click.enabled = ctx.os() == egui::os::OperatingSystem::Mac;
         pattern_skip::update(self, ctx);
@@ -5709,6 +5875,8 @@ impl SolveApp {
         panel_runtime::tick_app(self, ctx);
         // A plugin screen with the keys takes them before any shortcut sees them.
         plugin_screens::tick(self, ctx, fresh_input);
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+        plugin_shaders::unsaved_values(self);
         if fresh_input {
             render_ui::focus_shortcut(self, ctx);
             sketch_modify_ui::tab_between_picks(self, ctx);
@@ -5716,7 +5884,7 @@ impl SolveApp {
         // Sleep/wake often skips frames without a device-lost signal; refresh egui GPU textures
         // when the frame clock jumps so the chrome is not stuck blank (#8749).
         let frame_time = ctx.input(|i| i.time);
-        if resume_ui::is_long_pause(self.now, frame_time) {
+        if self.pace.wakes(frame_time) {
             resume_ui::after_long_pause(ctx);
         }
         frame_watch::begin(self);
@@ -5733,6 +5901,7 @@ impl SolveApp {
         file_load::tick(self, ctx);
         dialogs_insert_drawing::tick(self);
         save_job::tick(self, false);
+        also_export::tick(self, ctx);
         verify_job::tick(self);
         thickness_job::tick(self, ctx);
         timeline::tick_import_checks(self, ctx);
@@ -5767,6 +5936,7 @@ impl SolveApp {
             }
         }
         prefs::apply(self, ctx);
+        library_places::sync(self, ctx);
         control_switch::tick(self, ctx.input(|i| i.time), Some(ctx));
         self.apply_look(ctx);
         self.publish_tab_accent(ctx);
@@ -6001,6 +6171,7 @@ impl SolveApp {
         self.viewport.pen_line_press = pen_press;
         self.viewport.pen_line_lost = false;
         let later = self.control_click.remap(&mut raw.events);
+        self.agent.human_input(&raw.events, self.now);
         self.synthetic_input(raw);
         finite_input(raw);
         self.hold_click_after_typing(raw);
@@ -6188,6 +6359,10 @@ impl SolveApp {
         value_step::set_enabled(ui.ctx(), self.preferences.step_values);
         canvas::set_boxes_shown(ui.ctx(), self.preferences.value_boxes_in_view);
         canvas::share_box_drag(ui.ctx());
+        if let Some(dock) = canvas::take_box_dock_change(ui.ctx()) {
+            self.preferences.value_box_dock = canvas::BarDock::pref(dock).to_owned();
+        }
+        canvas::set_box_dock(ui.ctx(), canvas::BarDock::from_pref(&self.preferences.value_box_dock));
         // #9841: dialog buttons answer their first letter only when the preference says so;
         // off is the old behaviour, so the kit default and this preference default agree.
         ui_kit::set_dialog_mnemonics(self.preferences.dialog_first_letter_buttons);
@@ -6405,6 +6580,9 @@ impl SolveApp {
         view_tiles::placement_overlay(self, ui.ctx());
         self.resolve_fit(ui.ctx());
         panel_runtime::finish_app_host(self, ui);
+        #[cfg(feature = "solidcat")]
+        cat_helper::show(self, ui.ctx());
+        theme_pointer::paint(self, ui.ctx());
         if view_tiles::focus_pressed(self) {
             ui.ctx().request_repaint();
         }
@@ -6801,6 +6979,9 @@ impl SolveApp {
 
     /// Run a control request here, now, and reply (or queue the screenshot it asks for).
     pub(crate) fn run_control(&mut self, ctx: &egui::Context, req: ControlRequest) {
+        // A picture, an export, or a command from outside never sees an idle-turned view.
+        #[cfg(not(target_arch = "wasm32"))]
+        idle_turn::before_command(self);
         let was = frame_watch::request_begins(self, &req);
         self.run_control_now(ctx, req);
         frame_watch::request_ends(self, was);

@@ -525,6 +525,16 @@
               <string>clay</string>
             </value>
           </item>
+          <item displayName="$(string.Theme_solidcat-dark)">
+            <value>
+              <string>solidcat-dark</string>
+            </value>
+          </item>
+          <item displayName="$(string.Theme_solidcat)">
+            <value>
+              <string>solidcat</string>
+            </value>
+          </item>
           <item displayName="$(string.Theme_cupertino)">
             <value>
               <string>cupertino</string>

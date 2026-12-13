@@ -41,6 +41,9 @@ pub struct HelpState {
     pub connect: Option<ConnectView>,
     /// The GPU the window renders with (set by the host).
     pub gpu: Option<String>,
+    /// SolidCat: Purrcy, the cat helper.
+    #[cfg(feature = "cat")]
+    pub cat_helper: crate::cat_helper::Helper,
 }
 
 /// One line per fact, for bug reports.
@@ -59,7 +62,8 @@ pub(crate) fn diagnostics_for_session(
     let renderer = if has_gpu { "GPU" } else { "CPU" };
     let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     format!(
-        "SolidCraft {VERSION} ({}, built {})\nOS: {} {}\nRenderer: {renderer}{}\n{}\nWindow: {}\nDesign: {} ({}, {}){}",
+        "SolidCraft {VERSION}{} ({}, built {})\nOS: {} {}\nRenderer: {renderer}{}\n{}\nWindow: {}\nDesign: {} ({}, {}){}",
+        crate::edition::BUILD_NOTE,
         commit(),
         build_date(),
         std::env::consts::OS,
@@ -87,6 +91,9 @@ fn policy_line_for(policy: &crate::policy::Policy) -> String {
 /// and the Mac App Store build has no Check for Updates (the store updates it,
 /// [`crate::update::STORE_BUILD`]).
 pub fn listed(item: &str) -> bool {
+    if crate::edition::SOLIDCAT && matches!(item, "report" | "kofi" | "discord") {
+        return false;
+    }
     match item {
         "install_cli" => cfg!(target_os = "macos"),
         "updates" => !crate::update::STORE_BUILD,
@@ -97,6 +104,9 @@ pub fn listed(item: &str) -> bool {
 /// Whether a Help menu item can run now: behind an open bug report, the items that open a
 /// window would cover it (#7188). Report an Issue… shows the report.
 pub fn available(app: &SolveApp, item: &str) -> bool {
+    if !listed(item) {
+        return false;
+    }
     if item == "updates" && crate::update::STORE_BUILD {
         return false;
     }
@@ -285,7 +295,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
         let mut items = Vec::new();
         for (id, label, icon) in [
             ("docs", "Documentation", "library"),
-            ("about", "About SolidCraft", "help"),
+            ("about", crate::edition::about_label(), "help"),
             ("updates", tr!("update.check_for_updates"), "update"),
             ("shortcuts", "Keyboard Shortcuts", "list"),
             ("messages", "Messages…", "list"),
@@ -328,17 +338,22 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
     connect(app, ctx);
     crate::crash_ui::show(app, ctx);
     crate::messages::show(app, ctx);
+    #[cfg(all(feature = "cat", not(feature = "solidcat")))]
+    crate::cat_helper::show(app, ctx);
 }
 
 fn about(app: &mut SolveApp, ctx: &egui::Context) {
     if !app.help.about {
         return;
     }
-    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_about"), "help", solidcraft_ui_text::tr_label("About SolidCraft"))
+    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_about"), "help", crate::edition::about_label())
         .cards(2.0)
         .actions("", "ui.close", None)
         .show(ctx, true, |ui| {
             ui_kit::text(ui, &tr!("help.build", version = VERSION, commit = commit(), date = build_date()), ui_kit::Text::Report("version", false));
+            if let Some(line) = crate::edition::about_line(VERSION) {
+                ui_kit::text(ui, &line, ui_kit::Text::Note("edition"));
+            }
             ui_kit::text(
                 ui,
                 solidcraft_ui_text::tr_label("Open-source parametric 3D CAD in Rust. Licensed MIT OR Apache-2.0."),

@@ -15,6 +15,7 @@ fn bar(steps: usize, marker: usize) -> Bar<'static> {
     let t = Tokens::get();
     Bar {
         marker_tip: "Drag me",
+        marker_foot: true,
         accent: solidcraft_theme::TabAccent::for_ramp(&t, solidcraft_theme::AccentRamp::Main),
         drag_accent: solidcraft_theme::TabAccent::for_ramp(&t, solidcraft_theme::AccentRamp::Sketch),
         marker,

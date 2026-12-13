@@ -1,13 +1,13 @@
 //! SolidCraft policy and transactions for the shared Craft plugin host.
 
 use crate::{EngineError, Result, Session};
-pub use craft_plugin::ui;
 pub use craft_plugin::{
     API, DesignToken, Effect, Entry, EntryKind, ExportOutput, FileGrant, HostError, HostLimits, Limits, LossItem, LossReport, LossSeverity,
     MAX_APPROVED_FUEL, MAX_COMPONENT_BYTES, MAX_JSON_BYTES, MAX_MANIFEST_BYTES, MAX_MEMORY_MIB, Manifest, RibbonGroup, RuntimeManifest, UiSlot,
     check_input, conditions, dialog, directory_read_fields, images, screen, shader, swatches, theme, valid_icon_path, valid_id,
 };
 use craft_plugin::{CommandSchema, PluginHost};
+pub use craft_plugin::{cat_coat, ui};
 /// A live screen's runtime (`screen@0.1`), for the app's worker thread.
 #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64")))]
 pub use craft_plugin_wasm::{RuntimeOptions, ScreenSession, screen_thread_stack_bytes};
@@ -99,6 +99,9 @@ pub struct AppState {
     pub listener_failures: BTreeMap<String, String>,
     /// Diagnostics by package and listener entry. A different entry's success cannot clear them.
     pub listener_entry_failures: BTreeMap<String, BTreeMap<String, String>>,
+    /// Each plugin's last failed run, until its next successful one: shown in its panels and read
+    /// by the plugin (`plugin.last_failure`). Application state, never design data.
+    pub run_failures: run_failures::RunFailures,
     /// Last successful listener result; the future panel adapter may consume this data.
     pub listener_data: std::sync::Arc<BTreeMap<String, Value>>,
     /// Latest linked-file observations, outside saved designs and undo snapshots.
@@ -129,6 +132,9 @@ pub struct AppState {
     /// This session runs a plugin dialog's live preview, whose result is thrown away: what
     /// `plugin.preview` answers to the plugin.
     pub preview: bool,
+    /// What the plugins' commands set for their overlay shaders (`sc_value`): view state for this
+    /// session, shared by the copies the session makes, never in a design, undo, or a saved file.
+    pub shader_values: shader::values::ValueStore,
     /// Where `plugin.install` writes and `plugin.list` looks; `None`: the per-user
     /// `plugins` folder ([`crate::recovery::data_dir`]).
     pub plugins_dir: Option<PathBuf>,
@@ -537,8 +543,9 @@ fn resolve_grant_paths(params: &Value, grants: &[(&str, &Path)]) -> std::io::Res
 
 /// The sensitive group of a command, or `None` when it acts on the open design alone.
 pub fn command_group(id: &str) -> Option<&'static str> {
-    // Whether the run is a preview: it reads nothing past the run itself.
-    if id == "plugin.preview" {
+    // Whether the run is a preview, and the plugin's own last failure: they read nothing past
+    // the plugin itself.
+    if id == "plugin.preview" || id == "plugin.last_failure" {
         return None;
     }
     // Closing a design blanks the host session and drops its path, like `doc.new`.
@@ -547,6 +554,8 @@ pub fn command_group(id: &str) -> Option<&'static str> {
     }
     let family = id.split_once('.').map_or(id, |(family, _)| family);
     match family {
+        // The library places are app settings, so a plugin never adds a folder it was granted.
+        _ if id.starts_with("library.places.") => Some("app"),
         "plugin" => Some("plugin"),
         "doc" => Some("doc"),
         // Markups are a file beside the design, with their pictures.
@@ -1070,6 +1079,7 @@ pub mod messages;
 mod package;
 mod panels;
 pub use panels::{PanelPackage, PanelSnapshot, check_retained_data, sync_panels};
+pub mod run_failures;
 pub mod storage;
 pub mod user_storage;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1084,7 +1094,9 @@ pub use messages::PluginFailure;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod values;
 pub use tools::{explain_importer, explain_named, missing_grant, structured_error as structured_tool_error, tools};
+pub use values::{run_value_entry, set_value};
 
 /// The application adapter owns a scratch transaction. Wasmtime sees only PluginHost.
 pub struct SolidCraftHost {
@@ -1542,6 +1554,10 @@ pub fn resolve_call(s: &Session, id: &str, params: &Value) -> Result<Option<Valu
     }
     if !valid_id(entry) {
         return Err(EngineError::UnknownCommand(id.into()));
+    }
+    // A value entry runs no plugin code and needs no approval: the session runs it itself.
+    if values::is_value_entry(s, package, entry) {
+        return Ok(None);
     }
     let approval =
         params.get("approval").and_then(Value::as_str).ok_or_else(|| crate::params::bad(id, "approval from plugin.inspect is required"))?;

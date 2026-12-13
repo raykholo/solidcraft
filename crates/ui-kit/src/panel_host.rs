@@ -77,8 +77,8 @@ pub fn panel_host_surface_reaching<R>(
         Container::paint_inset_clipped(child.painter(), bounds, frame, clip);
         result
     };
-    if floating {
-        let layer = egui::LayerId::new(egui::Order::Background, id.with("area"));
+    let layer = if floating { egui::LayerId::new(egui::Order::Background, id.with("area")) } else { ui.layer_id() };
+    let shown = if floating {
         Container::bring_to_front(ui.ctx(), layer);
         let mut area = container.area(id.with("area")).fixed_pos(bounds.min - egui::vec2(reach, reach)).movable(false).fade_in(false);
         if reach > 0.0 {
@@ -91,7 +91,10 @@ pub fn panel_host_surface_reaching<R>(
         .inner
     } else {
         paint(ui)
-    }
+    };
+    // A plugin's view overlay is told of the panel,, and may draw on its frame, and just outside it.
+    super::overlay_edges::record(ui.ctx(), layer, bounds, super::overlay_edges::kinds::PANEL);
+    shown
 }
 
 /// Actual accessible egui targets, with IDs independent of ordering and labels.

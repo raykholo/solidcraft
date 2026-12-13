@@ -40,7 +40,7 @@ pub const MAX_FORGET: usize = 10;
 /// The only addresses the host's HTTP for usage statistics may reach: the report endpoint, and
 /// an installation's delete address.
 pub fn allowed_url(url: &str) -> bool {
-    url == ENDPOINT || url.strip_prefix(INSTALL_ENDPOINT).is_some_and(valid_id)
+    !crate::edition::SOLIDCAT && (url == ENDPOINT || url.strip_prefix(INSTALL_ENDPOINT).is_some_and(valid_id))
 }
 
 /// The version of the report's fields ([`Report::v`]).
@@ -244,7 +244,7 @@ pub fn env_off(get: impl Fn(&str) -> Option<String>) -> bool {
 
 /// Why usage statistics are off, or None when they are on.
 pub fn off(app: &SolveApp) -> Option<Off> {
-    if !crate::policy::usage_statistics_allowed(app) {
+    if crate::edition::SOLIDCAT || !crate::policy::usage_statistics_allowed(app) {
         Some(Off::Policy)
     } else if app.usage.env_off {
         Some(Off::Environment)
@@ -564,11 +564,14 @@ fn forget(app: &mut SolveApp, now: f64) {
 /// Reports go only from release builds (`update::release_build`): a development build counts but
 /// never sends.
 fn may_send() -> bool {
-    cfg!(test) || crate::update::release_build()
+    !crate::edition::SOLIDCAT && (cfg!(test) || crate::update::release_build())
 }
 
 /// Post the oldest finished day, or take the answer to the one on its way.
 fn send(app: &mut SolveApp, today: &str, now: f64) {
+    if crate::edition::SOLIDCAT {
+        return;
+    }
     if let Some((day, call)) = &app.usage.sending {
         let Some(reply) = call.poll() else { return };
         let day = day.clone();
@@ -648,28 +651,13 @@ pub fn act(app: &mut SolveApp, action: NoticeAction) {
     }
 }
 
-/// The notice as one of the shared toasts in `free`; its rect when shown.
+/// Place just the usage notice, including on the start page.
 pub fn notice_toast(app: &mut SolveApp, ui: &egui::Ui, free: egui::Rect) -> Option<egui::Rect> {
     if !notice_pending(app) {
         return None;
     }
-    use crate::ui_kit::toast::Action;
-    const ACTIONS: [NoticeAction; 2] = [NoticeAction::Settings, NoticeAction::Ok];
-    let labels = [tr!(app, "usage.settings").to_string(), tr!(app, "usage.ok").to_string()];
-    let actions = [(labels[0].as_str(), Action::Secondary), (labels[1].as_str(), Action::Primary)];
-    // No countdown: it stays until OK, or until sharing is turned off.
-    let extras = crate::ui_kit::toast::Extras { close: Some("toast:usage_stats:close"), ..Default::default() };
-    let text = tr!(app, "usage.notice").to_string();
-    let toast = crate::viewport::paint_toast_ext(ui, free, text, crate::ui_kit::toast::Lead::Dot(false), &actions, extras)?;
-    crate::scenario::publish_rect("toast:usage_stats", toast.rect);
-    for (index, button) in toast.buttons.iter().enumerate() {
-        crate::scenario::publish_rect(&format!("toast:usage_stats:button:{index}"), *button);
-    }
-    let action = if toast.closed { Some(NoticeAction::Close) } else { toast.clicked.and_then(|i| ACTIONS.get(i).copied()) };
-    if let Some(action) = action {
-        act(app, action);
-    }
-    Some(toast.rect)
+    app.record_viewport_module(ui.ctx(), "notices");
+    crate::notice_host::paint(app, ui, free, Some("usage_stats")).into_iter().next()
 }
 
 /// Whether the notice shows: at every start until the person chooses OK, or turns sharing off
@@ -678,6 +666,37 @@ pub fn notice_pending(app: &SolveApp) -> bool {
     app.usage.hosted && off(app).is_none() && !app.usage.store.notice_ok && !app.usage.notice_hidden
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "solidcat")))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "usage_stats_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "solidcat"))]
+mod solidcat_tests {
+    use super::*;
+
+    #[test]
+    fn solidcat_never_requests_upstream_statistics() {
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        let http: crate::tickets::Http = std::sync::Arc::new(move |request, _| {
+            seen.lock().unwrap().push(request);
+        });
+        let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services { usage_http: Some(http), ..Default::default() });
+        app.usage.hosted = true;
+        app.preferences.usage_statistics = true;
+        app.usage.store.notice_ok = false;
+        assert!(!notice_pending(&app));
+        app.usage.store.notice_ok = true;
+        app.usage.store.install_id = "12345678-1234-4234-8234-123456789abc".into();
+        app.usage.store.forget.push(app.usage.store.install_id.clone());
+        app.usage.store.days.insert("2020-01-01".into(), Day::default());
+        send(&mut app, "2020-01-02", 1e9);
+        forget(&mut app, 1e9);
+        tick_at(&mut app, 1_700_000_000, 1e9, true);
+        assert!(!active(&app));
+        assert!(!allowed_url(ENDPOINT));
+        assert!(!allowed_url(&format!("{INSTALL_ENDPOINT}{}", app.usage.store.install_id)));
+        assert!(requests.lock().unwrap().is_empty());
+    }
+}

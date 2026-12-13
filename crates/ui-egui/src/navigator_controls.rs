@@ -2,7 +2,7 @@
 use super::*;
 use crate::icons::navigation::{arrow, curved_arrow};
 
-pub(super) const SIZE: f32 = 112.0;
+pub(super) const SIZE: f32 = if crate::edition::SOLIDCAT { 112.0 * 1.28 } else { 112.0 };
 // Paint and picking use the same original coordinate space, scaled as a group.
 pub(super) const DESIGN_SIZE: f32 = 164.0;
 /// Reduction factor for fine rotation steps on the custom Navigator when Shift is held (#26173).
@@ -28,7 +28,7 @@ pub(super) fn custom_pivot(app: &SolveApp) -> Option<Vec3> {
 pub(super) fn navigate(app: &mut SolveApp, action: Option<&str>, dir: Option<Vec3>, degrees: Option<f64>, pivot: Option<Vec3>) {
     // Same as arrow-key steps (#8912): turn from where a glide in flight is going, so rapid
     // clicks add full turns instead of restarting from a mid-animation camera.
-    let from = app.cam_anim.map_or(app.cam, |a| a.to);
+    let from = app.cam_anim.map_or(app.cam, |a| a.end());
     let mut params = json!({"camera": from});
     if let Some(action) = action {
         params["action"] = json!(action);
@@ -205,5 +205,13 @@ pub(super) fn arrows(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Pain
         if active {
             curved_arrow(painter, c + vec2(42.0, -42.0) * scale, clockwise, hovered, t, scale);
         }
+    }
+}
+
+#[cfg(all(test, feature = "solidcat"))]
+mod solidcat_tests {
+    #[test]
+    fn navigator_default_is_twenty_eight_percent_larger() {
+        assert!((super::SIZE - 143.36).abs() < 0.001);
     }
 }

@@ -1626,11 +1626,14 @@ macro_rules! preference_settings {
             $($(if page == $page { p.$field = d.$field; })?)*
         }
 
+        #[cfg_attr(not(feature = "cat"), allow(dead_code))]
         mod accepted {
             use super::*;
             $($(pub(super) fn $field(p: &Prefs) -> bool { ($accepted).contains(&p.$field) })?)*
         }
 
+        // The cat's controls are drawn only in builds with the `cat` feature.
+        #[cfg_attr(not(feature = "cat"), allow(dead_code))]
         mod setting {
             use super::*;
             $($(pub(super) fn $field(app: &mut SolveApp, ui: &mut egui::Ui) -> egui::Response {
@@ -1957,6 +1960,18 @@ pub(crate) fn open_profiles(app: &mut SolveApp) {
     open_at(app, PAGE_GENERAL);
 }
 
+/// Returns the committed Assistant custom instructions, or `None` while the Preferences
+/// dialog is open with an uncommitted draft (`Apply` or `OK` commits it; `Cancel` discards it) (#30782).
+pub(crate) fn committed_agent_instructions(app: &SolveApp) -> Option<&str> {
+    if app.prefs_window.shell.open
+        && let Some(snapshot) = app.prefs_window.shell.snapshot()
+        && snapshot.prefs.agent_instructions != app.preferences.agent_instructions
+    {
+        return None;
+    }
+    Some(app.preferences.agent_instructions.as_str())
+}
+
 /// Every setting the dialog changes, for Cancel and Restore Defaults.
 #[derive(Clone)]
 pub struct Snapshot {
@@ -2032,10 +2047,15 @@ impl Snapshot {
         let plugin_grants = std::mem::take(&mut app.preferences.plugin_grants);
         let plugin_importer_options = std::mem::take(&mut app.preferences.plugin_importer_options);
         let view_window_setups = std::mem::take(&mut app.preferences.view_window_setups);
+        // Library places change through their commands, not the dialog: Cancel keeps them too.
+        let library_places = std::mem::take(&mut app.preferences.library_places);
+        let my_library_folder = std::mem::take(&mut app.preferences.my_library_folder);
         app.preferences = self.prefs;
         app.preferences.plugin_grants = plugin_grants;
         app.preferences.plugin_importer_options = plugin_importer_options;
         app.preferences.view_window_setups = view_window_setups;
+        app.preferences.library_places = library_places;
+        app.preferences.my_library_folder = my_library_folder;
         app.plugin_themes.signature = None;
         crate::plugins::sync_policy(app);
         self.panel_visibility.restore(app);
@@ -2111,6 +2131,8 @@ impl Snapshot {
             held.plugin_grants.clone_from(&app.preferences.plugin_grants);
             held.plugin_importer_options.clone_from(&app.preferences.plugin_importer_options);
             held.view_window_setups.clone_from(&app.preferences.view_window_setups);
+            held.library_places.clone_from(&app.preferences.library_places);
+            held.my_library_folder.clone_from(&app.preferences.my_library_folder);
             held == app.preferences
         };
         same_prefs
@@ -2150,6 +2172,8 @@ pub(crate) fn held_overlay(app: &SolveApp) -> Option<serde_json::Map<String, ser
     prefs.plugin_grants.clone_from(&app.preferences.plugin_grants);
     prefs.plugin_importer_options.clone_from(&app.preferences.plugin_importer_options);
     prefs.view_window_setups.clone_from(&app.preferences.view_window_setups);
+    prefs.library_places.clone_from(&app.preferences.library_places);
+    prefs.my_library_folder.clone_from(&app.preferences.my_library_folder);
     let mut shortcut_box = app.sbox.prefs();
     if let Some(o) = shortcut_box.as_object_mut() {
         o.insert("pinned".into(), serde_json::json!(s.favourites));
@@ -2215,7 +2239,11 @@ fn theme_action(app: &mut SolveApp, ui: &mut egui::Ui, action: Option<&str>, act
         }
         Some("export") => {
             let system_dark = system_dark(app, ui.ctx()).unwrap_or_else(|| app.prefs_window.system_theme_dark.unwrap_or(app.ui.dark));
-            let file = theme_file(app, action_theme.as_deref().unwrap_or(&app.preferences.theme), system_dark);
+            let file = if action_theme.as_deref().is_none_or(|id| id == app.preferences.theme) {
+                current_theme_file(app)
+            } else {
+                theme_file(app, action_theme.as_deref().unwrap_or(&app.preferences.theme), system_dark)
+            };
             let name = file.get("name").and_then(serde_json::Value::as_str).unwrap_or("Theme").to_string();
             let text = serde_json::to_string_pretty(&file).unwrap_or_default();
             app.pick_save(&format!("{name}.json"), &["json"], move |app, path| {
@@ -2664,19 +2692,22 @@ pub fn zoom_sign(app: &SolveApp) -> f64 {
     if app.preferences.zoom_reverse { -1.0 } else { 1.0 }
 }
 
+/// The point of a face, vertex, edge or sketch curve under a screen position; `None` over empty space.
+pub(crate) fn model_point_under(app: &SolveApp, proj: &crate::viewport::Proj, at: Pos2) -> Option<Vec3> {
+    use crate::viewport::Hit;
+    crate::viewport::pick(app, proj, at).into_iter().find_map(|h| match h {
+        Hit::Face { point, .. } | Hit::Vertex { point, .. } | Hit::Edge { point, .. } | Hit::SketchCurve { point, .. } => Some(point),
+        _ => None,
+    })
+}
+
 /// The model point under a screen position: on a face, vertex, edge or sketch curve, the point
 /// the cursor is on (on an edge or a curve too, not its middle, which can be far off along a long
 /// one). Over empty space: the centre of the visible bodies and sketches (what Fit frames), or
 /// the view's centre when nothing is visible.
 pub(crate) fn pivot_under(app: &SolveApp, proj: &crate::viewport::Proj, at: Pos2) -> Vec3 {
-    use crate::viewport::Hit;
-    for h in crate::viewport::pick(app, proj, at) {
-        match h {
-            Hit::Face { point, .. } | Hit::Vertex { point, .. } | Hit::Edge { point, .. } | Hit::SketchCurve { point, .. } => {
-                return point;
-            }
-            _ => {}
-        }
+    if let Some(point) = model_point_under(app, proj, at) {
+        return point;
     }
     // Over empty space: the middle of the bodies in view, not of everything shown (#2616).
     if let Some(c) = crate::viewport::in_view_centre(app, proj) {
@@ -3219,7 +3250,11 @@ fn draw_page(app: &mut SolveApp, ui: &mut egui::Ui, index: usize, t: &Tokens) {
             ui_kit::settings_page(ui, show);
         }
         PAGE_ASSISTANT => crate::agent_chat::settings::page(app, ui),
-        PAGE_PLUGINS => crate::plugins::page(app, ui),
+        PAGE_PLUGINS => {
+            #[cfg(feature = "cat")]
+            crate::cat_overlay::settings(app, ui);
+            crate::plugins::page(app, ui);
+        }
         PAGE_GENERAL => general::show(app, ui),
         PAGE_APPEARANCE => interface::appearance(app, ui),
         PAGE_LAYOUT => interface::layout(app, ui),
@@ -3905,6 +3940,32 @@ fn themes_that_read<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<Vec<cr
     Vec::<serde_json::Value>::deserialize(saved)?.iter().map(|value| theme_from_preferences(value, false).map_err(serde::de::Error::custom)).collect()
 }
 
+/// The saved library places that still read, at most [`MAX_PLACES`](solidcraft_engine::io::library::MAX_PLACES).
+/// A row this version can't read (a kind from a newer release) is dropped on its own, with a log
+/// line, not with the others, and so is a row for the built-in library, which is always listed.
+fn places_that_read<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<Vec<solidcraft_engine::io::library::PlaceRow>, D::Error> {
+    use solidcraft_engine::io::library::MAX_PLACES;
+    let saved = Vec::<serde_json::Value>::deserialize(saved)?;
+    if saved.len() > MAX_PLACES {
+        log::warn!("preferences: {} library places saved; keeping the first {MAX_PLACES}", saved.len());
+    }
+    Ok(saved
+        .into_iter()
+        .filter_map(|row| match serde_json::from_value::<solidcraft_engine::io::library::PlaceRow>(row) {
+            Ok(row) if row.place.path().is_some() => Some(row),
+            Ok(_) => {
+                log::warn!("preferences: a library place for the built-in library is left out; it is always listed");
+                None
+            }
+            Err(error) => {
+                log::warn!("preferences: a library place can't be read ({error}); leaving it out");
+                None
+            }
+        })
+        .take(MAX_PLACES)
+        .collect())
+}
+
 /// Shared action for the Preferences button and `ui.prefs`.
 pub(super) fn forget_stand_up(app: &mut SolveApp) {
     app.preferences.stand_up_answers.clear();
@@ -4093,14 +4154,49 @@ fn remove_theme(app: &mut SolveApp, id: &str) -> Result<(), String> {
 }
 
 /// The theme on now as a complete theme file, a starting point for a new one.
-fn current_theme_file(app: &SolveApp) -> serde_json::Value {
-    match active_theme_file(app) {
+pub(crate) fn current_theme_file(app: &SolveApp) -> serde_json::Value {
+    let mut value = match active_theme_file(app) {
         Some(f) => export_theme_file(f),
         None => theme_file(app, &app.preferences.theme, app.prefs_window.system_theme_dark.unwrap_or(app.ui.dark)),
+    };
+    if !app.preferences.theme_include_pointer_cat {
+        if let Some(obj) = value.as_object_mut() {
+            for key in ["pointer", "agent_pointer", "cat"] {
+                obj.remove(key);
+            }
+        }
+    } else {
+        if app.preferences.pointer_system
+            && let Some(obj) = value.as_object_mut()
+        {
+            obj.remove("pointer");
+        }
+        #[cfg(feature = "cat")]
+        {
+            let coat = if app.preferences.cat_coat == "default" {
+                active_theme_file(app)
+                    .and_then(|f| f.cat.as_ref())
+                    .and_then(|v| v.get("coat"))
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::from_str(crate::cat_coat::EXPORTED_DEFAULT).unwrap_or_default())
+            } else {
+                let text = match app.preferences.cat_coat.as_str() {
+                    "tabby" => craft_plugin::cat_coat::EXAMPLES[1],
+                    "tuxedo" => craft_plugin::cat_coat::EXAMPLES[2],
+                    "calico" => craft_plugin::cat_coat::EXAMPLES[3],
+                    "persian" => craft_plugin::cat_coat::EXAMPLES[4],
+                    "scottish-fold" => craft_plugin::cat_coat::EXAMPLES[5],
+                    _ => &app.preferences.cat_coat_json,
+                };
+                serde_json::from_str(text).unwrap_or_default()
+            };
+            value["cat"] = json!({"coat":coat,"agent":crate::cat_coat::agent_mode(app)});
+        }
     }
+    value
 }
 
-fn active_theme_file(app: &SolveApp) -> Option<&crate::theme_files::ThemeFile> {
+pub(crate) fn active_theme_file(app: &SolveApp) -> Option<&crate::theme_files::ThemeFile> {
     // A theme the organization's policy sets wins over a followed file.
     let followed = (!app.policy.locks("theme")).then(|| followed_theme(&app.preferences, &app.prefs_window.follow)).flatten();
     followed.or_else(|| {
@@ -4209,7 +4305,15 @@ fn followed_theme<'a>(prefs: &Prefs, follow: &'a crate::theme_files::Follow) -> 
 
 /// Preserve authored definitions; themes predating options retain their complete snapshot export.
 fn export_theme_file(file: &crate::theme_files::ThemeFile) -> serde_json::Value {
-    if !file.options.is_empty() || !file.overlays.is_empty() || !file.tabs.is_empty() || file.needs_newer() || file.accent_off {
+    if file.pointer.is_some()
+        || file.agent_pointer.is_some()
+        || file.cat.is_some()
+        || !file.options.is_empty()
+        || !file.overlays.is_empty()
+        || !file.tabs.is_empty()
+        || file.needs_newer()
+        || file.accent_off
+    {
         crate::theme_files::export_file(file)
     } else {
         crate::theme_files::export(
@@ -4897,6 +5001,9 @@ fn prepare_preferences(
     }
     refuse_unavailable_preferences(p, WINDOWS_SMOOTH_WINDOW_DRAG_AVAILABLE)?;
     let mut cur = serde_json::to_value(base).map_err(|e| e.to_string())?;
+    // The places asked for, read strictly: a saved file's reader (`places_that_read`) leaves out a row
+    // it can't read and cuts a long list, which is right for a file, but a request is refused instead.
+    let mut asked_places = None;
     if let (Some(o), Some(src)) = (cur.as_object_mut(), p.as_object()) {
         for (k, v) in src {
             if !o.contains_key(k) {
@@ -4920,6 +5027,18 @@ fn prepare_preferences(
                     .map(|(i, value)| theme_from_preferences(value, true).map_err(|error| format!("`custom_themes[{i}]`: {error}")))
                     .collect::<Result<_, _>>()?;
                 o.insert(k.clone(), serde_json::to_value(themes).map_err(|e| e.to_string())?);
+            } else if k == "library_places" {
+                use solidcraft_engine::io::library::{MAX_PLACES, PlaceRow};
+                let rows = v
+                    .as_array()
+                    .filter(|rows| rows.len() <= MAX_PLACES)
+                    .ok_or_else(|| format!("`library_places` must be an array of at most {MAX_PLACES} places"))?;
+                let rows: Vec<PlaceRow> = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, row)| serde_json::from_value(row.clone()).map_err(|error| format!("`library_places[{i}]`: {error}")))
+                    .collect::<Result<_, _>>()?;
+                asked_places = Some(rows);
             } else if k != "theme_options" {
                 o.insert(k.clone(), v.clone());
             }
@@ -4984,13 +5103,25 @@ fn prepare_preferences(
     {
         return Err(format!("`graphics_backend` must be one of {}", GRAPHICS_BACKENDS.join(", ")));
     }
-    if let Some(v) = p.get("dimension_colour")
-        && !v.is_null()
-        && serde_json::from_value::<[u8; 3]>(v.clone()).is_err()
-    {
-        return Err("`dimension_colour` must be null or three numbers 0…255".into());
+    let colours = [
+        "dimension_colour",
+        "drawing_centre_line_colour",
+        "drawing_dimension_line_colour",
+        "drawing_dimension_text_colour",
+        "drawing_hidden_line_colour",
+    ];
+    for key in colours {
+        if let Some(v) = p.get(key)
+            && !v.is_null()
+            && serde_json::from_value::<[u8; 3]>(v.clone()).is_err()
+        {
+            return Err(format!("`{key}` must be null or three numbers 0…255"));
+        }
     }
     let mut new: Prefs = serde_json::from_value(cur).map_err(|e| e.to_string())?;
+    if let Some(rows) = asked_places {
+        new.library_places = rows;
+    }
     if !solidcraft_engine::doc::weld::SYMBOL_STANDARDS.contains(&new.weld_symbol_standard.as_str()) {
         return Err("unknown weld_symbol_standard".into());
     }
@@ -5111,6 +5242,22 @@ fn prepare_preferences(
             solidcraft_engine::io::vfs::check(&grant.folder.to_string_lossy()).map_err(|e| format!("`plugin_grants` folder for `{id}`: {e}"))?;
         }
     }
+    // The places' one rule, as `library.places.*` keeps it, when this request changes them (a list
+    // saved before is not judged again here).
+    if p.get("library_places").is_some() || p.get("my_library_folder").is_some() {
+        let my_library = Some(new.my_library_folder.trim()).filter(|folder| !folder.is_empty());
+        solidcraft_engine::io::library::check_places(my_library, &new.library_places).map_err(|e| format!("`library_places`: {e}"))?;
+    }
+    // The same for a library place: a later scan reads it as the app.
+    let new_folders = new.library_places.iter().filter(|row| !app.preferences.library_places.contains(row)).filter_map(|row| row.place.path());
+    let my_library = (new.my_library_folder != app.preferences.my_library_folder && !new.my_library_folder.trim().is_empty())
+        .then_some(new.my_library_folder.as_str());
+    for folder in new_folders.chain(my_library) {
+        if let Some(why) = solidcraft_engine::io::library::place_refusal(folder) {
+            return Err(format!("library place {folder}: {why}"));
+        }
+        solidcraft_engine::io::vfs::check(folder).map_err(|e| format!("library place {folder}: {e}"))?;
+    }
     if new.disabled_plugins.len() > crate::plugins::MAX_DISABLED || new.disabled_plugins.iter().any(|id| !crate::plugins::valid_id(id)) {
         return Err(format!("`disabled_plugins` must be at most {} ids of lowercase letters, digits and hyphens", crate::plugins::MAX_DISABLED));
     }
@@ -5155,6 +5302,18 @@ fn prepare_preferences(
     if !once(&new.hidden_toolbar_tabs, &allowed) {
         return Err(format!("`hidden_toolbar_tabs` lists toolbar tabs, each once: {}", allowed.join(", ")));
     }
+    if !["default", "tabby", "tuxedo", "calico", "persian", "scottish-fold", "file"].contains(&new.cat_coat.as_str()) {
+        return Err("`cat_coat` must be default, tabby, tuxedo, calico, persian, scottish-fold, or file".into());
+    }
+    if !["theme", "cat", "chase", "ignore"].contains(&new.cat_agent.as_str()) {
+        return Err("`cat_agent` must be theme, cat, chase or ignore".into());
+    }
+    if !accepted::cat_chonk(&new) {
+        return Err("`cat_chonk` must be 0…1".into());
+    }
+    if !accepted::cat_save_nudge_minutes(&new) {
+        return Err("`cat_save_nudge_minutes` must be 1…120".into());
+    }
     if !accepted::print_face_highlight(&new) {
         return Err("`print_face_highlight` must be 0…1".into());
     }
@@ -5174,7 +5333,7 @@ fn prepare_preferences(
         return Err("`drawing_sheets_visibility` must be multiple, always, off or legacy".into());
     }
     if !accepted::drawing_calibration(&new) || crate::drawing_sheet_page::SheetColour::parse(&new.drawing_sheet_colour).is_none() {
-        return Err("`drawing_calibration` must be 0.5…2 and `drawing_sheet_colour` white, theme, blueprint or prussian_blue".into());
+        return Err("`drawing_calibration` must be 0.5…2 and `drawing_sheet_colour` white, white_one_ink, theme, blueprint or prussian_blue".into());
     }
     if !accepted::drawing_panel_width(&new)
         || !["top", "bottom", "under_browser"].contains(&new.drawing_sheet_dock.as_str())
@@ -5306,6 +5465,14 @@ pub(crate) fn reveal_preference(h: &mut crate::scenario::Harness, handle: &str) 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paw_pointer_is_only_on_the_cat_general_page() {
+        let mut h = crate::scenario::Harness::new();
+        super::open_at(&mut h.app, super::PAGE_GENERAL);
+        h.frames(5);
+        assert!(crate::scenario::rect_of("prefs:cat_paw_pointer").is_none());
+    }
+
     fn host_page(page: &prefs_window::Page<SolveApp>) -> &prefs_window::HostPage<SolveApp> {
         match page {
             prefs_window::Page::Host(page) => page,
@@ -5382,7 +5549,10 @@ mod tests {
     #[test]
     fn theme_slots_default_persist_allow_command_access_and_restore_with_appearance() {
         let mut h = crate::scenario::Harness::new();
-        assert_eq!((&h.app.preferences.theme_day[..], &h.app.preferences.theme_night[..]), ("light", "dark"));
+        assert_eq!(
+            (&h.app.preferences.theme_day[..], &h.app.preferences.theme_night[..]),
+            (crate::edition::DEFAULT_THEME_DAY, crate::edition::DEFAULT_THEME_NIGHT)
+        );
         let out = super::set(&mut h.app, &json!({"theme_day":"akari", "theme_night":"onyx"})).unwrap();
         assert_eq!((out["theme_day"].as_str(), out["theme_night"].as_str()), (Some("akari"), Some("onyx")));
         let out = h.call("ui.prefs", json!({}));
@@ -5396,7 +5566,10 @@ mod tests {
         defaults(&mut h.app, PAGE_GENERAL);
         assert_eq!(h.app.preferences.theme_day, "clay", "another page's reset does not clear slots");
         defaults(&mut h.app, PAGE_APPEARANCE);
-        assert_eq!((h.app.preferences.theme_day.as_str(), h.app.preferences.theme_night.as_str()), ("light", "dark"));
+        assert_eq!(
+            (h.app.preferences.theme_day.as_str(), h.app.preferences.theme_night.as_str()),
+            (crate::edition::DEFAULT_THEME_DAY, crate::edition::DEFAULT_THEME_NIGHT)
+        );
     }
 
     #[test]
@@ -5492,7 +5665,10 @@ mod tests {
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
         select_theme(&mut app, "onyx");
         theme_picker::switch_mode(&mut app, true, true);
-        assert_eq!((&app.preferences.theme[..], &app.preferences.theme_day[..], &app.preferences.theme_night[..]), ("system", "light", "onyx"));
+        assert_eq!(
+            (&app.preferences.theme[..], &app.preferences.theme_day[..], &app.preferences.theme_night[..]),
+            ("system", crate::edition::DEFAULT_THEME_DAY, "onyx")
+        );
         theme_picker::choose(&mut app, false, "akari");
         assert_eq!((&app.preferences.theme[..], &app.preferences.theme_day[..], &app.preferences.theme_night[..]), ("system", "akari", "onyx"));
         theme_picker::switch_mode(&mut app, false, false);
@@ -5537,8 +5713,9 @@ mod tests {
         crate::theme_files::add(&mut app.preferences.custom_themes, file).unwrap();
         let entries = theme_picker::entries(&app);
         let state = theme_picker::State { tone: Some(true), high: Some(false), imported: false, ..Default::default() };
-        assert_eq!((state.count(&entries, "tone", false), state.count(&entries, "tone", true)), (8, 15));
-        assert_eq!((state.count(&entries, "contrast", false), state.count(&entries, "contrast", true)), (15, 4));
+        // The bundled SolidCat light/dark pair adds one Standard theme per tone in every edition.
+        assert_eq!((state.count(&entries, "tone", false), state.count(&entries, "tone", true)), (9, 16));
+        assert_eq!((state.count(&entries, "contrast", false), state.count(&entries, "contrast", true)), (16, 4));
         assert_eq!(state.count(&entries, "imported", true), 0);
         let state = theme_picker::State { high: Some(true), imported: true, ..state };
         assert_eq!(state.count(&entries, "tone", true), 1);
@@ -8372,6 +8549,7 @@ mod tests {
             ("constraint_glyph_scale", json!(2.0), PAGE_SKETCH),
             ("suppress_sketch_snap", json!(ModifierCombo::NONE), PAGE_SKETCH),
             ("sketch_state_icons", json!(false), PAGE_SKETCH),
+            ("sketch_state_marks", json!(true), PAGE_SKETCH),
             ("sketch_mirror_auto_line", json!(false), PAGE_SKETCH),
             ("sketch_tracking_guides", json!(false), PAGE_SKETCH),
             ("sketch_tracking_points", json!(false), PAGE_SKETCH),
@@ -8824,6 +9002,77 @@ mod tests {
         other.load_prefs(&saved);
         assert_eq!(serde_json::to_value(&other.preferences.personal_sheet_rules).unwrap(), expected);
         assert!(other.session.doc.sheet.rules.is_empty(), "a personal rule is not a rule of the design");
+    }
+
+    /// The library places are saved and read back, survive every page reset, and keep the rows
+    /// that read when one doesn't; a list over the cap is cut on load.
+    #[test]
+    fn library_places_survive_a_save_page_resets_and_a_row_that_does_not_read() {
+        use serde_json::json;
+        // Whole paths on every platform: a place needs one, and "/x" is not one on Windows.
+        let root = std::env::temp_dir();
+        let place = |name: &str| root.join(name).to_string_lossy().into_owned();
+        let row = |i: usize| json!({"place": {"kind": "folder", "path": place(&format!("libraries-{i}"))}, "read_only": i.is_multiple_of(2)});
+        let p = super::lenient(&json!({"length_decimals": 4, "library_places": [row(0), {"place": {"kind": "shelf", "path": "/x"}}, null, row(1)]}));
+        assert_eq!(p.length_decimals, 4);
+        assert_eq!(serde_json::to_value(&p.library_places).unwrap(), json!([row(0), row(1)]), "the row from a newer version is dropped alone");
+        let many: Vec<_> = (0..100).map(row).collect();
+        assert_eq!(super::lenient(&json!({"library_places": many})).library_places.len(), solidcraft_engine::io::library::MAX_PLACES);
+
+        let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        super::set(&mut app, &json!({"library_places": [row(0)], "my_library_folder": place("my-libraries")})).unwrap();
+        for page in 0..super::PAGES.len() {
+            super::reset_preferences(&mut app.preferences, page);
+        }
+        let saved = app.prefs();
+        let mut other = crate::SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        other.load_prefs(&saved);
+        assert_eq!(serde_json::to_value(&other.preferences.library_places).unwrap(), json!([row(0)]));
+        assert_eq!(other.preferences.my_library_folder, place("my-libraries"));
+    }
+
+    /// `ui.prefs` keeps the places' one rule: a row that doesn't read, a list over the cap, a folder
+    /// listed twice or as My Library, or the built-in library is refused with its reason, never left
+    /// out or cut without a word. A built-in row saved before is left out on load, and never stops a
+    /// request that doesn't change the places.
+    #[test]
+    fn ui_prefs_refuses_the_place_lists_the_place_commands_refuse() {
+        use serde_json::json;
+        let root = std::env::temp_dir();
+        let place = |name: &str| root.join(name).to_string_lossy().into_owned();
+        let row = |name: &str| json!({"place": {"kind": "folder", "path": place(name)}, "read_only": false});
+        let built_in = json!({"place": {"kind": "built_in"}, "read_only": true});
+        let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        super::set(&mut app, &json!({"library_places": [row("a")], "my_library_folder": place("mine")})).unwrap();
+        let many: Vec<_> = (0..=solidcraft_engine::io::library::MAX_PLACES).map(|i| row(&format!("many-{i}"))).collect();
+        for (places, why) in [
+            (json!([row("b"), {"place": {"kind": "shelf", "path": place("x")}}]), "library_places[1]"),
+            (json!(many), "at most"),
+            (json!([row("b"), row("b")]), "listed already"),
+            (json!([row("mine")]), "listed already"),
+            (json!([built_in.clone()]), "always listed"),
+        ] {
+            let err = super::set(&mut app, &json!({"library_places": places})).unwrap_err();
+            assert!(err.contains(why), "{why}: {err}");
+        }
+        assert!(super::set(&mut app, &json!({"my_library_folder": place("a")})).unwrap_err().contains("listed already"));
+        assert_eq!(serde_json::to_value(&app.preferences.library_places).unwrap(), json!([row("a")]), "nothing changed");
+
+        let saved = super::lenient(&json!({"library_places": [built_in, row("a")]}));
+        assert_eq!(serde_json::to_value(&saved.library_places).unwrap(), json!([row("a")]), "the built-in row is left out on load");
+        let built_in_row = solidcraft_engine::io::library::PlaceRow { place: solidcraft_engine::io::library::Place::BuiltIn, read_only: true };
+        app.preferences.library_places.push(built_in_row);
+        super::set(&mut app, &json!({"length_decimals": 3})).unwrap();
+    }
+
+    /// My Library is the `libraries` folder in SolidCraft's data folder, or none without one.
+    #[test]
+    fn my_library_is_in_the_data_folder() {
+        let folder = super::Prefs::default().my_library_folder;
+        match solidcraft_engine::recovery::data_dir() {
+            Some(data) => assert_eq!(std::path::Path::new(&folder), data.join("libraries")),
+            None => assert!(folder.is_empty(), "{folder}"),
+        }
     }
 
     /// The interface font (#1290): a font that can be read, or empty for the built-in one; saved
@@ -10602,7 +10851,7 @@ mod tests {
         assert_eq!(Tokens::get().viewport_top, egui::Color32::from_rgb(0x1a, 0x42, 0x32));
         control(&mut h.app, &json!({"theme_follow":""})).unwrap();
         h.frames(2);
-        assert_eq!(Tokens::get(), Tokens::dark());
+        assert_eq!(Tokens::get(), default_theme_tokens());
     }
 
     #[test]
@@ -10676,6 +10925,14 @@ mod tests {
         assert_eq!(app.preferences.custom_themes[0].colors["panel"], "#112233");
     }
 
+    fn default_theme_tokens() -> Tokens {
+        if crate::edition::SOLIDCAT {
+            crate::theme_files::resolve(crate::theme_files::find(crate::edition::DEFAULT_THEME, &[]).unwrap())
+        } else {
+            Tokens::dark()
+        }
+    }
+
     #[test]
     fn theme_options_persist_isolate_reset_remove_and_export_definitions() {
         let mut h = crate::scenario::Harness::new();
@@ -10717,7 +10974,7 @@ mod tests {
         control(&mut h.app, &json!({"button":"defaults"})).unwrap();
         h.frames(2);
         assert!(h.app.preferences.theme_options.is_empty());
-        assert_eq!(Tokens::get().panel, Tokens::dark().panel);
+        assert_eq!(Tokens::get().panel, default_theme_tokens().panel);
         control(&mut h.app, &json!({"button":"cancel"})).unwrap();
         h.frames(2);
         assert_eq!(Tokens::get().panel, egui::Color32::from_rgb(0xab, 0xcd, 0xef));
@@ -10817,12 +11074,16 @@ mod tests {
     #[test]
     fn theme_options_followed_file_uses_its_id_and_reload_keeps_saved_entries() {
         let mut h = crate::scenario::Harness::new();
+        let default_theme_options = control(&mut h.app, &json!({})).unwrap()["theme_option_values"].clone();
+        if !crate::edition::SOLIDCAT {
+            assert_eq!(default_theme_options, json!({"accent": 0.0}));
+        }
         let path = h.dir.join("follow-options.json");
         let mut file = option_theme_file("Follow Options");
         file["base"] = json!("light");
         std::fs::write(&path, file.to_string()).unwrap();
         let out = control(&mut h.app, &json!({"theme_follow":path, "theme_options":{"file-follow-options":{"enabled":true,"amount":8}}})).unwrap();
-        assert_eq!(out["theme"], "dark");
+        assert_eq!(out["theme"], crate::edition::DEFAULT_THEME);
         assert_eq!(out["theme_option_values"]["enabled"], true);
         h.frames(2);
         assert_eq!(Tokens::get().panel, egui::Color32::from_rgb(0xab, 0xcd, 0xef));
@@ -10853,11 +11114,11 @@ mod tests {
         assert_eq!(out["theme_option_values"]["enabled"], true);
         let out = control(&mut h.app, &json!({"theme_follow":""})).unwrap();
         assert_eq!(out["dark"], true);
-        assert!(active_theme_file(&h.app).is_none());
+        assert_eq!(active_theme_file(&h.app).map(|f| f.id.as_str()), crate::edition::SOLIDCAT.then_some(crate::edition::DEFAULT_THEME));
         h.frames(2);
-        assert_eq!(Tokens::get().panel, Tokens::dark().panel);
+        assert_eq!(Tokens::get().panel, default_theme_tokens().panel);
         let out = control(&mut h.app, &json!({"theme_follow":path})).unwrap();
-        assert_eq!(out["theme_option_values"], json!({"accent": 0.0}), "stopping clears the last good file");
+        assert_eq!(out["theme_option_values"], default_theme_options, "stopping clears the last good file");
         control(&mut h.app, &json!({"theme_follow":""})).unwrap();
         std::fs::write(&path, file.to_string()).unwrap();
         follow_theme_file_for_run(&mut h.app, path.to_str().unwrap()).unwrap();
@@ -12364,7 +12625,7 @@ mod tests {
     #[test]
     fn unapplied_changes_are_not_saved_while_the_dialog_is_open() {
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
-        assert_eq!(saved_prefs(&app)["preferences"]["theme"], "dark");
+        assert_eq!(saved_prefs(&app)["preferences"]["theme"], crate::edition::DEFAULT_THEME);
         assert_eq!(saved_prefs(&app)["preferences"]["sketch_tab_always"], false);
         // Open the dialog: the snapshot is taken as `show` and the control channel take it.
         app.prefs_window.shell.open = true;
@@ -12374,7 +12635,7 @@ mod tests {
         assert_eq!(app.preferences.theme, "light", "the live app has the change");
         assert!(!app.ui.dark);
         let held = saved_prefs(&app);
-        assert_eq!(held["preferences"]["theme"], "dark", "a change that was not applied must not be saved");
+        assert_eq!(held["preferences"]["theme"], crate::edition::DEFAULT_THEME, "a change that was not applied must not be saved");
         assert_eq!(held["preferences"]["sketch_tab_always"], false);
         assert_eq!(held["dark"], true, "the Light tile's dark flag is not saved either");
         // Apply makes the change the baseline: from now on it is saved.
@@ -14599,7 +14860,12 @@ mod tests {
         app.keymap.custom.insert("solid.extrude".into(), vec!["Shift+E".into()]);
         let v = control(&mut app, &json!({"button": "cancel"})).unwrap();
         assert_eq!(v["dialog"], serde_json::Value::Null);
-        assert!(app.ui.dark && app.preferences.theme == "dark" && app.preferences.ui_scale == 1.0 && app.preferences.zoom_to_cursor);
+        assert!(
+            app.ui.dark
+                && app.preferences.theme == crate::edition::DEFAULT_THEME
+                && app.preferences.ui_scale == 1.0
+                && app.preferences.zoom_to_cursor
+        );
         assert!(app.keymap.custom.is_empty(), "a rebinding made while the dialog was open is undone too");
 
         control(&mut app, &json!({"open": "Navigation", "nav": "alias", "look_at_anim": false})).unwrap();
@@ -16956,6 +17222,49 @@ mod kit_use_tests {
     }
 
     #[test]
+    fn bundled_cat_coats_roundtrip_through_ui_prefs() {
+        let mut h = crate::scenario::Harness::new();
+        for id in ["default", "tabby", "tuxedo", "calico", "persian", "scottish-fold"] {
+            let response = h.call("ui.prefs", serde_json::json!({"cat_coat":id}));
+            assert_eq!(response["ok"], true, "{id}: {response}");
+            assert_eq!(h.app.preferences.cat_coat, id);
+            let saved = h.app.prefs();
+            h.app.preferences.cat_coat = "default".into();
+            h.app.load_prefs(&saved);
+            assert_eq!(h.app.preferences.cat_coat, id);
+            assert!(crate::cat_coat::selected(&h.app.preferences, "cat-chases-mouse").1.is_none());
+        }
+        assert!(super::set(&mut h.app, &serde_json::json!({"cat_coat":"unknown"})).is_err());
+    }
+
+    #[test]
+    fn cat_save_nudge_minutes_accepts_only_its_declared_range() {
+        let mut h = crate::scenario::Harness::new();
+        for minutes in [1, 120] {
+            super::set(&mut h.app, &serde_json::json!({"cat_save_nudge_minutes": minutes})).unwrap();
+            assert_eq!(h.app.preferences.cat_save_nudge_minutes, minutes);
+        }
+        for minutes in [0, 121] {
+            assert!(super::set(&mut h.app, &serde_json::json!({"cat_save_nudge_minutes": minutes})).is_err());
+            assert_eq!(h.app.preferences.cat_save_nudge_minutes, 120);
+        }
+    }
+
+    #[test]
+    fn cat_chonk_roundtrips_through_ui_prefs() {
+        let mut h = crate::scenario::Harness::new();
+        assert_eq!(h.app.preferences.cat_chonk, 0.3);
+        h.call("ui.prefs", serde_json::json!({"cat_chonk":0.8}));
+        assert_eq!(h.app.preferences.cat_chonk, 0.8);
+        let saved = h.app.prefs();
+        h.app.preferences.cat_chonk = 0.;
+        h.app.load_prefs(&saved);
+        assert_eq!(h.app.preferences.cat_chonk, 0.8);
+        assert!(super::set(&mut h.app, &serde_json::json!({"cat_chonk":1.1})).is_err());
+        assert!(super::set(&mut h.app, &serde_json::json!({"cat_chonk":-0.1})).is_err());
+    }
+
+    #[test]
     fn workspace_focus_preference_defaults_on_roundtrips_and_resets_on_layout_page() {
         use super::{PAGE_LAYOUT, Prefs, defaults, set};
         let mut app = crate::SolveApp::new(Default::default(), Default::default());
@@ -16990,7 +17299,14 @@ mod appearance_kit_tests {
         for key in FIELDS {
             let page = FIELD_PAGES.iter().find(|(field, _)| field == key).map(|(_, page)| *page);
             assert_eq!(page, Some(Some(PAGE_APPEARANCE)), "{key} is a preference of the Appearance page");
-            assert_eq!(saved.get(*key), kit.get(*key), "{key}: the kit's default is SolidCraft's, stored the same way");
+            // An edition with its own default themes (SolidCat) sets those three; the rest are the kit's.
+            let expected = match *key {
+                "theme" if crate::edition::SOLIDCAT => Some(serde_json::json!(crate::edition::DEFAULT_THEME)),
+                "theme_day" if crate::edition::SOLIDCAT => Some(serde_json::json!(crate::edition::DEFAULT_THEME_DAY)),
+                "theme_night" if crate::edition::SOLIDCAT => Some(serde_json::json!(crate::edition::DEFAULT_THEME_NIGHT)),
+                _ => kit.get(*key).cloned(),
+            };
+            assert_eq!(saved.get(*key).cloned(), expected, "{key}: the kit's default is SolidCraft's, stored the same way");
         }
         assert!(!saved.as_object().is_some_and(|o| o.contains_key("appearance")), "no nested key: the fields stay at the top level");
     }

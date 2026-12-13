@@ -176,8 +176,14 @@ fn builtin_themes() -> Result<(), String> {
             .lines()
             .find(|line| line.trim_start().starts_with("\"provenance\":"))
             .ok_or_else(|| format!("{}: missing provenance", path.display()))?;
+        if matches!(id, "solidcat-peach" | "solidcat-apricot" | "solidcat-orange") {
+            out += "    #[cfg(feature = \"solidcat\")]\n";
+        }
         out += &format!("    ({id:?}, include_str!({:?})), // {}\n", path.display().to_string(), provenance.trim());
     }
+    let companion = std::path::Path::new(&manifest).join("../../assets/solidcat/themes/cat-chases-mouse.json");
+    println!("cargo:rerun-if-changed={}", companion.display());
+    out += &format!("    #[cfg(feature = \"solidcat\")]\n    (\"cat-chases-mouse\", include_str!({:?})),\n", companion.display().to_string());
     out += "];\n";
     let dest = std::path::Path::new(&std::env::var("OUT_DIR").map_err(|e| e.to_string())?).join("builtin_themes.rs");
     std::fs::write(dest, out).map_err(|e| e.to_string())

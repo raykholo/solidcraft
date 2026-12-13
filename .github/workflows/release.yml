@@ -595,6 +595,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signpath-unsigned-exes-windows-${{ matrix.arch }}
+          # DXC DLLs are already Microsoft-signed; send only executables to SignPath.
           path: target/windows-package/${{ matrix.arch }}/*.exe
           if-no-files-found: error
           retention-days: 3

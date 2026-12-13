@@ -20,7 +20,8 @@ pub fn of_path(pathname: &str) -> &'static str {
 
 /// `name` as this channel stores it: unchanged for stable, `rc:name` and `edge:name` otherwise.
 pub fn name_in(channel: &str, name: &str) -> String {
-    if channel.is_empty() { name.to_owned() } else { format!("{channel}:{name}") }
+    let key = if channel.is_empty() { name.to_owned() } else { format!("{channel}:{name}") };
+    if solidcraft_ui_egui::edition::SOLIDCAT { format!("solidcat:{key}") } else { key }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -38,6 +39,24 @@ pub fn key(name: &str) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn solidcat_storage_is_separate_on_every_channel() {
+        for channel in ["", "rc", "edge"] {
+            for key in [
+                "solidcraft.prefs",
+                "usage_statistics",
+                "solidcraft.secret.token",
+                "solidcraft.recovery.page",
+                "solidcraft.files",
+                "solidcraft.pen.permission-descriptor.v1",
+            ] {
+                assert!(name_in(channel, key).starts_with("solidcat:"));
+                assert_ne!(name_in(channel, key), if channel.is_empty() { key.into() } else { format!("{channel}:{key}") });
+            }
+        }
+    }
+
     #[test]
     fn channel_follows_the_directory() {
         assert_eq!(of_path("/app/"), "");
@@ -52,6 +71,7 @@ mod tests {
         assert_eq!(of_path("/app-rc/app/"), "");
     }
 
+    #[cfg(not(feature = "solidcat"))]
     #[test]
     fn stable_keeps_its_names() {
         assert_eq!(name_in("", "solidcraft.prefs"), "solidcraft.prefs");

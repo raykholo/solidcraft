@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#34465b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <title>Shoo</title>
+  <path d="M7 12.4 C7 10.6 9 9.8 12 9.8 H15.4 C16.8 9.8 17.6 10.8 17.6 12.2 V13.4 C17.6 14.3 17 15 16.2 15 H8.6 C7.6 15 7 14 7 12.4 Z" fill="#e3f0fb"/>
+  <circle cx="19.2" cy="8.4" r="2.5" fill="#e3f0fb"/>
+  <path d="M17.6 6.6 L17.8 4.6 L19.2 5.9 L20.7 4.6 L20.9 6.8"/>
+  <path d="M8.4 15 L6.8 19.4 M10.6 15 L11.4 19.4 M14.4 15 L13.6 19.4 M16.2 15 L18.2 19"/>
+  <path d="M7.2 11.2 C5.6 10 5.4 8 6.2 6.4"/>
+  <path d="M1.4 11.2 H3.8" stroke="#328bd3"/><path d="M1.4 14.2 H4.4" stroke="#328bd3"/><path d="M1.4 17.2 H3.8" stroke="#328bd3"/>
+</svg>

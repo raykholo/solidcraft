@@ -1,0 +1,7 @@
+{"en": {
+  "cat.nudge.later": "Later",
+  "cat.nudge.question": "Unsaved for {n} minutes. Save now?",
+  "cat.nudge.save": "Save",
+  "cat.prefs.save_nudge": "Remind me to save",
+  "cat.prefs.save_nudge_minutes": "Save reminder interval (minutes)"
+}}

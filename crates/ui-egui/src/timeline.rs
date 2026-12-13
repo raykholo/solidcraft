@@ -416,7 +416,7 @@ pub(crate) fn icon_of(k: &FeatureKind) -> &'static str {
         FeatureKind::SurfaceSweep { .. } => "surface_sweep",
         FeatureKind::SurfaceLoft { .. } => "surface_loft",
         FeatureKind::SurfaceOffset { .. } => "surface_offset",
-        FeatureKind::SurfaceMidsurface { .. } => "surface_offset",
+        FeatureKind::SurfaceMidsurface { .. } => "surface_midsurface",
         FeatureKind::SurfaceRuled { .. } => "surface_ruled",
         FeatureKind::SurfaceUntrim { .. } => "surface_untrim",
         FeatureKind::SurfaceBlend { .. } => "surface_blend",
@@ -1592,6 +1592,8 @@ fn bar(app: &SolveApp, floating: bool) -> history_bar::Bar<'static> {
     let t = Tokens::get();
     history_bar::Bar {
         marker_tip: tr!("ui.history_marker_tip"),
+        // The bookend cat is the slider's end mark in SolidCat while the cat is on.
+        marker_foot: !bookend_shown(app),
         accent: crate::workspace::tab_accent(&t, &app.ui.tab),
         drag_accent: crate::workspace::tab_accent(&t, "SKETCH"),
         marker: 0,
@@ -1600,6 +1602,65 @@ fn bar(app: &SolveApp, floating: bool) -> history_bar::Bar<'static> {
         reorder: true,
         handles: BAR_HANDLES,
     }
+}
+
+/// Whether the History slider ends in the bookend cat: SolidCat, with its cat on.
+fn bookend_shown(app: &SolveApp) -> bool {
+    #[cfg(feature = "cat")]
+    return crate::edition::SOLIDCAT && crate::cat_overlay::is_on(app);
+    #[cfg(not(feature = "cat"))]
+    {
+        let _ = app;
+        false
+    }
+}
+
+/// A cat peeking out from behind the slider: an upright head with green eyes, drawn only right of
+/// the line. It is as tall as the slider: ears at the top of the line, chin at the circle. The art
+/// is option B of the owner's board, in its units: ears at -17, chin at 9.5. No widget, allocation,
+/// or hit target.
+fn bookend_cat(p: &egui::Painter, marker: egui::Rect) {
+    let t = Tokens::get();
+    // The horizontal strip only: a vertical History has its marker on its side.
+    if marker.width() >= marker.height() {
+        return;
+    }
+    let u = marker.height() / 27.0;
+    let (x0, y0) = (marker.center().x, marker.top() + 17.0 * u);
+    let at = |x: f32, y: f32| egui::pos2(x0 + x * u, y0 + y * u);
+    // Right of the line's stroke only: the line and its circle stay in front, untouched.
+    let right = egui::Rect::from_min_max(egui::pos2(x0 + t.space_2 / 2.0, marker.top()), egui::pos2(x0 + 20.0 * u, marker.bottom()));
+    crate::scenario::publish_rect("history:bookend_cat", right.intersect(egui::Rect::from_min_max(at(0.0, -17.0), at(17.0, 9.5))));
+    let p = p.with_clip_rect(p.clip_rect().intersect(right));
+    let fur = t.accent;
+    let light = fur.lerp_to_gamma(t.figure_white, 0.55);
+    let edge = egui::Stroke::new((0.45 * u).max(1.0), fur.lerp_to_gamma(t.figure_black, 0.5));
+    let ink = t.cat_ink;
+    let eye = t.cat_eye;
+    let nose = t.cat_nose;
+    let tri = |a: egui::Pos2, b: egui::Pos2, c: egui::Pos2, fill: egui::Color32, stroke: egui::Stroke| {
+        egui::Shape::convex_polygon(vec![a, b, c], fill, stroke)
+    };
+    let ellipse = |x: f32, y: f32, rx: f32, ry: f32, fill: egui::Color32, stroke: egui::Stroke| {
+        let (centre, radius) = (at(x, y), egui::vec2(rx * u, ry * u));
+        let filled = egui::Shape::ellipse_filled(centre, radius, fill);
+        if stroke == egui::Stroke::NONE { filled } else { egui::Shape::Vec(vec![filled, egui::Shape::ellipse_stroke(centre, radius, stroke)]) }
+    };
+    // The ears, then the head over their bases, each with a thin darker edge so it reads on a dark bar.
+    p.add(tri(at(-6.0, -6.0), at(-6.0, -17.0), at(2.0, -9.0), fur, edge));
+    p.add(tri(at(5.0, -8.0), at(11.0, -17.0), at(12.0, -4.0), fur, edge));
+    p.add(ellipse(2.0, 0.0, 11.0, 9.5, fur, edge));
+    p.add(tri(at(6.5, -8.5), at(10.3, -14.0), at(10.6, -6.5), light, egui::Stroke::NONE));
+    // Green almond eyes with a slit pupil and a highlight.
+    for x in [0.8, 6.5] {
+        p.add(ellipse(x, -1.5, 2.1, 2.6, eye, egui::Stroke::NONE));
+        p.add(ellipse(x, -1.5, 0.6, 2.2, ink, egui::Stroke::NONE));
+        p.circle_filled(at(x + 0.7, -2.5), 0.45 * u, t.figure_white);
+    }
+    p.add(tri(at(2.4, 2.2), at(5.0, 2.2), at(3.7, 3.6), nose, egui::Stroke::NONE));
+    let whisker = egui::Stroke::new((0.35 * u).max(0.75), light);
+    p.line_segment([at(8.0, 3.0), at(16.0, 1.5)], whisker);
+    p.line_segment([at(8.0, 4.2), at(16.0, 5.0)], whisker);
 }
 
 /// The shared host already supplies the title and declared playback controls.
@@ -1658,6 +1719,17 @@ fn timeline_strip(app: &mut SolveApp, ui: &mut egui::Ui, floating: bool, x: f32)
         };
         history_bar::strip(ui, &bar, r, strip_rect, ("history_strip", history.within), &mut steps)
     };
+    #[cfg(feature = "cat")]
+    crate::cat_helper::note_rect(ui.ctx(), "history_strip", r);
+    if bookend_shown(app)
+        && let Some(marker) = out.marker_rect
+    {
+        bookend_cat(&p.with_clip_rect(strip_rect.intersect(r)), marker);
+    }
+    if floating {
+        // A plugin's view overlay is told of the floating bar and may draw on its frame.
+        solidcraft_ui_kit::overlay_edges::record(ui.ctx(), ui.layer_id(), r, solidcraft_ui_kit::overlay_edges::kinds::BAR);
+    }
     crate::semantic_content::set_timeline_feature_hover(app, out.hovered);
     // The design's position of a slot; at the marker's, on the side of the marker the pointer is
     // on (features not shown may sit between it and the next one shown).
@@ -1718,7 +1790,7 @@ fn click_feature(app: &mut SolveApp, order: &[u64], id: u64, modifiers: egui::Mo
     } else if modifiers.command || modifiers.ctrl {
         toggle_feature(app, id);
     } else if !modifiers.any() && crate::browser::pick_sketch_into_dialog(app, id) {
-        // Extrude, Revolve or Emboss took every profile of the sketch (#6106).
+        // The open form took every profile of the sketch (#6106, #7381).
     } else {
         select_one(app, id);
     }
@@ -1860,9 +1932,10 @@ impl history_bar::Contents for BarSteps<'_> {
 }
 
 /// Select what the features `ids` made, so the browser shows it: each one's bodies, or the
-/// feature itself when it made none. While the browser's rows start closed
-/// (Preferences › Layout), the first body is also found there, as Find in Browser on a body
-/// does: the rows down to it open.
+/// feature itself when it made none. The first body is also found there, as Find in Browser on a
+/// body does: the rows down to it open, whether the browser's rows start closed or open
+/// (Preferences › Layout), since that setting only decides how rows are first drawn (#25420,
+/// #30594).
 pub(crate) fn find_in_browser(app: &mut SolveApp, ids: &[u64]) {
     // A construction plane, axis or point is found in its Construction folder (#15355).
     if let [id] = ids
@@ -1890,9 +1963,7 @@ pub(crate) fn find_in_browser(app: &mut SolveApp, ids: &[u64]) {
         return;
     }
     let _ = app.run("select.set", json!({ "items": items }));
-    if !crate::browser::rows_start_open(app)
-        && let Some(first) = bodies.first()
-    {
+    if let Some(first) = bodies.first() {
         crate::browser::reveal_body(app, first);
     }
 }
@@ -2480,6 +2551,32 @@ mod tests {
         let ja_tip = super::feature_tooltip("CapturePosition1", "CapturePositionFeature", None, false, None, None);
         let ja_expected = solidcraft_ui_text::Locale::for_language("ja").text("cmd.component_capture_position");
         assert!(ja_tip.head.contains(ja_expected), "ja head: {:?}, expected: {ja_expected}", ja_tip.head);
+    }
+
+    #[test]
+    fn bookend_cat_follows_the_unchanged_rollback_slider() {
+        use crate::scenario::{handle_at, rect_of};
+        let mut h = two_boxes(false);
+        let check = || {
+            let marker = rect_of("history:marker").unwrap();
+            let cat = rect_of("history:bookend_cat");
+            assert_eq!(cat.is_some(), crate::edition::SOLIDCAT);
+            if let Some(cat) = cat {
+                assert!(cat.left() >= marker.center().x);
+                assert!(cat.top() >= marker.top());
+                assert!(cat.bottom() <= marker.bottom() + 0.5);
+            }
+        };
+        check();
+        let marker = rect_of("history:marker").unwrap();
+        let second = handle_at("timeline:Second").unwrap();
+        h.step(&json!({"drag":[[marker.center().x,marker.center().y],[second.x - 14.0,second.y]]})).unwrap();
+        h.settle();
+        assert_eq!(h.app.session.doc.marker, Some(1));
+        check();
+        if crate::edition::SOLIDCAT {
+            assert!(rect_of("history:bookend_cat").unwrap().left() < marker.center().x);
+        }
     }
 
     fn two_boxes(left: bool) -> Harness {

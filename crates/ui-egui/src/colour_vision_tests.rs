@@ -288,6 +288,8 @@ fn groups(t: &Tokens) -> Vec<Group> {
         group("card text", &[("form_ink", t.form_ink), ("form_error", t.form_error)], &[("dialog_body", t.dialog_body)]),
         group("card hints", &[("form_dim", t.form_dim)], &[("dialog_body", t.dialog_body)]),
         group("card primary", &[("form_primary", t.form_primary)], &[("dialog_body", t.dialog_body)]),
+        // The Edit Plate window draws the member face a Mating Surface bolts to beside the plate's own lines.
+        group("end plate mating face", &[("end_plate_mating", t.end_plate_mating), ("form_ink", t.form_ink)], &[("dialog_body", t.dialog_body)]),
         group("navigation status", &[("form_primary", t.form_primary), ("warning", t.warning)], &[("dialog_body", t.dialog_body)]),
         // NAVIGATOR_AXES draws all three axes on the figure ground; its filled tips have letters.
         group(
@@ -507,6 +509,10 @@ const SHADED: [&str; 2] = ["analysis.draft", "analysis.access"];
 /// Tokens no colour vision mode needs to keep apart, and why. A new token fails
 /// `every_token_is_measured_or_carries_no_meaning` until it is in a group above or here.
 const NO_MEANING: &[(&str, &str)] = &[
+    ("texture_tint", "white multiplied over authored textures, so they show their own colours; it tells nothing"),
+    ("cat_ink", "the cat illustration's outline; artwork, not a category"),
+    ("cat_eye", "the cat illustration's iris; artwork, not a category"),
+    ("cat_nose", "the cat illustration's nose; artwork, not a category"),
     ("paper_blueprint", "the drawing sheet's paper on screen, a neutral surface; its lines carry the drawing"),
     ("paper_blueprint_ink", "the drawing's one ink on a blueprint sheet; no category is told by its colour"),
     ("paper_prussian_blue", "the drawing sheet's paper on screen, a neutral surface; its lines carry the drawing"),

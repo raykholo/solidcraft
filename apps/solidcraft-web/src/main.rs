@@ -775,6 +775,7 @@ mod web {
                 let (from, name, _) = self.rename_pending.remove(i);
                 if let Err(e) = result {
                     self.app.set_status(format!("{e}: the design keeps its name {from}"), true);
+                    files::rename_settled(&self.files, &from);
                     continue;
                 }
                 // Recent designs follow the new name.
@@ -794,6 +795,8 @@ mod web {
                 // An open tab of that file keeps its path and, when the name came from the file,
                 // the title that matches the file list (#11375).
                 solidcraft_ui_egui::documents::follow_file_rename(&mut self.app, &old, &new);
+                // Only now, with the tabs on the new name, may the two names be saved again.
+                files::rename_settled(&self.files, &from);
             }
         }
 
@@ -1586,6 +1589,17 @@ mod web {
         fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
             self.linked.tick(&mut self.app, ui.ctx());
             self.restored();
+            #[cfg(feature = "solidcat")]
+            if self.files.ready.get() {
+                let blocked = self.launch.open.is_some()
+                    || !self.launch.persists()
+                    || crate::query_flag(&query(), "sample")
+                    || self.files.recovery.borrow().is_some()
+                    || !self.files.keep_offered.borrow().is_empty()
+                    || self.restoring.is_some()
+                    || self.form_restoring.is_some();
+                solidcraft_ui_egui::home::open_first_design(&mut self.app, blocked);
+            }
             UNSAVED.with(|u| u.set(self.asks_before_unload()));
             if self.launch.embed {
                 ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Chrome).edge("embed_header", ui_kit::Edge::Top).show(ui, |ui| {
@@ -1595,6 +1609,12 @@ mod web {
                         let _ = window.open_with_url_and_target_and_features(url, "_blank", "noopener");
                     }
                 });
+            }
+            #[cfg(feature = "cat")]
+            {
+                self.app.cat_overlay.os_reduced_motion = web_sys::window()
+                    .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
+                    .is_some_and(|query| query.matches());
             }
             self.app.ui(ui);
             self.app.retain_view_pictures(frame.wgpu_render_state());
@@ -1822,6 +1842,14 @@ mod web {
                         }
                         if launch.persists() && let Some(p) = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(&crate::channel::key(k)))) {
                             app.load_prefs(&p);
+                        }
+                        // The cat edition's navigator is the cat tree until the person chooses another one.
+                        #[cfg(feature = "cat")]
+                        solidcraft_ui_egui::cat_tree::apply_default(&mut app);
+                        // The overlay cat's local hour: the page's own zone (`getTimezoneOffset` is minutes west of UTC).
+                        #[cfg(feature = "cat")]
+                        {
+                            app.cat_signals.utc_offset_minutes = Some(-(js_sys::Date::new_0().get_timezone_offset().round() as i32));
                         }
                         // Before any design opens: it may get its remembered views back (#23271).
                         if launch.persists() {

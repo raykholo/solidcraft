@@ -26,6 +26,9 @@ pub struct Handles<'a> {
 pub struct Bar<'a> {
     /// The marker's hover text.
     pub marker_tip: &'a str,
+    /// Whether the marker ends in its circle. Without it the line ends where the circle's top
+    /// would be, for a host that draws its own end mark there; it grabs the same place either way.
+    pub marker_foot: bool,
     pub accent: TabAccent,
     /// A dragged chip's colour and its drop bar's.
     pub drag_accent: TabAccent,
@@ -108,6 +111,8 @@ pub trait Contents {
 /// The strip drawn: what was chosen, and the step under the pointer.
 #[derive(Debug, Default)]
 pub struct StripOut {
+    /// Painted marker bounds, for non-interactive host decoration.
+    pub marker_rect: Option<Rect>,
     pub actions: Vec<Action>,
     pub hovered: Option<u64>,
 }
@@ -179,9 +184,6 @@ pub struct Strip<'u, 'b> {
     /// widget (a step in view, the app's chips, its `ui`), which can move the focus or open one.
     quiet: Option<(Option<egui::Id>, bool)>,
 }
-
-/// Points a second the strip scrolls under a drag held at its very end.
-const DRAG_SCROLL_SPEED: f32 = 600.0;
 
 /// Draws the steps in `rect`, scrolled sideways (`scroll` keeps its own scroll offset), the bar's
 /// rect being `bar_rect`; the drop of a dragged chip is returned when it is released, a dragged
@@ -268,7 +270,12 @@ fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents)
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
-        crate::history_marker(&p, mr, false, bar.accent);
+        if bar.marker_foot {
+            crate::history_marker(&p, mr, false, bar.accent);
+        } else {
+            let end = pos2(mr.center().x, mr.bottom() - t.space_10);
+            p.line_segment([mr.center_top(), end], egui::Stroke::new(t.space_2, bar.accent.color));
+        }
         resp.backing_on_hover_text(bar.marker_tip);
     }
     let content_end = contents.trailing(ui, &p, end, rect).max(end);
@@ -285,16 +292,7 @@ fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents)
         && let Some(pp) = pointer
         && rect.y_range().contains(pp.y)
     {
-        let view = ui.clip_rect();
-        let near = |depth: f32| (depth / t.space_24).clamp(0.0, 1.0);
-        let back = near(view.left() + t.space_24 - pp.x);
-        let on = near(pp.x - (view.right() - t.space_24));
-        let pull = back - on;
-        if pull != 0.0 {
-            let step = pull * DRAG_SCROLL_SPEED * ui.input(|i| i.stable_dt).min(0.1);
-            ui.scroll_with_delta_animation(vec2(step, 0.0), egui::style::ScrollAnimation::none());
-            ui.ctx().request_repaint();
-        }
+        crate::held_drag_scroll(ui, pp, false);
     }
     // At the marker's slot, which side of the marker the pointer is on: before it, a dropped
     // step stays in the model; after it, the step is rolled back.
@@ -349,7 +347,7 @@ fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents)
         }
     });
     actions.extend(edit.map(Action::Edit));
-    StripOut { actions, hovered }
+    StripOut { actions, hovered, marker_rect }
 }
 
 /// The marker's rect at `x` in the bar `rect`.

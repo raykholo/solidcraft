@@ -931,7 +931,7 @@ pub enum PaperLine {
     Dimension,
     /// Dimension text.
     DimensionText,
-    /// Note text and leaders.
+    /// Note text, in the dimension text's colour (a note's leader takes the dimension lines').
     Note,
 }
 
@@ -1390,6 +1390,14 @@ pub struct Tokens {
     pub figure_card: Color32,
     /// Fixed white label and highlight ink inside Preferences illustrations.
     pub figure_white: Color32,
+    /// Unmodulated tint for authored textures.
+    pub texture_tint: Color32,
+    /// Outline ink in the cat illustration.
+    pub cat_ink: Color32,
+    /// Iris fill in the cat illustration.
+    pub cat_eye: Color32,
+    /// Nose fill in the cat illustration.
+    pub cat_nose: Color32,
     /// Fixed black hatch and shadow ink inside Preferences illustrations.
     pub figure_black: Color32,
     /// What a Preferences figure or selected card acts on.
@@ -1440,6 +1448,8 @@ pub struct Tokens {
     pub sketch_centerline: Color32,
     /// The curves of a sketch group and its axis while the group is not fully constrained.
     pub sketch_group: Color32,
+    /// The member face an Endplate Connector's Mating Surface bolts to, in the Edit Plate window.
+    pub end_plate_mating: Color32,
     /// Sheet metal flat pattern: bend up, bend down.
     pub bend_up: Color32,
     pub bend_down: Color32,
@@ -1458,7 +1468,7 @@ pub struct Tokens {
     /// does. Each colour stays apart from the others and from the ink for normal vision and for
     /// every colour vision mode, so no mode changes them, and reads on its paper (WCAG: 3:1 for a
     /// line, 4.5:1 for text). The line types still carry the meaning: a colour is extra help (D26
-    /// of #13159).
+    /// of #13159). The values are [`solidcraft_color::SheetLines`], which the paper writers read too.
     pub paper_lines: [Color32; 5],
     pub paper_dark_lines: [Color32; 5],
     /// Interference: the clash fill, before its shading.

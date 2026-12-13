@@ -2,6 +2,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod cat_coat;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -229,7 +231,7 @@ pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
     ("forms", (0, 1)),
     ("host", (0, 1)),
     ("screen", (0, 1)),
-    ("shaders", (0, 2)),
+    ("shaders", (0, 3)),
     ("storage", (0, 1)),
     ("themes", (0, 1)),
     ("ui", (0, 1)),
@@ -237,7 +239,8 @@ pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
 ];
 /// Older versions of [`CAPABILITIES`] the host still serves: plugins built against
 /// `craft:plugin@0.1.0` ([`WIT_0_1`]) run unchanged.
-pub const OLDER_CAPABILITIES: &[(&str, (u32, u32))] = &[("commands", (0, 1)), ("evaluate", (0, 1)), ("formats", (0, 1)), ("shaders", (0, 1))];
+pub const OLDER_CAPABILITIES: &[(&str, (u32, u32))] =
+    &[("commands", (0, 1)), ("evaluate", (0, 1)), ("formats", (0, 1)), ("shaders", (0, 1)), ("shaders", (0, 2))];
 /// The WIT versions a host runs, newest first: [`API`]'s and the frozen 0.1 one.
 pub const WIT_VERSIONS: &[&str] = &["0.2.0", "0.1.0"];
 /// `craft:plugin@0.1.0`, unchanged, for plugins built before 0.2.
@@ -797,9 +800,19 @@ pub struct Entry {
     /// Whether this entry appears in the Model tab's default Plugins group. None follows slot placement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_group: Option<bool>,
+    /// `Some(false)`: the entry has no item in the Model tab's Plugins group or the Plugins menu, and
+    /// declares no slots. It stays a `<plugin>.<entry>` command for MCP, scripts and panels. None
+    /// and `Some(true)` follow slot placement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_ui: Option<bool>,
 }
 
 impl Entry {
+    /// An optional label for the Run button of a command entry.
+    pub fn submit_label(&self) -> Option<&str> {
+        self.input_schema.get("x-solidcraft-submit-label").and_then(Value::as_str).map(str::trim)
+    }
+
     /// Whether the entry's dialog may preview it: false when the root input schema says
     /// `"x-solidcraft-preview": false`, for an entry whose result is not in the design (it saves
     /// a file or a setting), so a preview has nothing to show.
@@ -861,6 +874,8 @@ struct DeclaredEntry {
     job: bool,
     #[serde(default)]
     model_group: Option<bool>,
+    #[serde(default)]
+    host_ui: Option<bool>,
 }
 impl From<EntryDeclaration> for Entry {
     fn from(value: EntryDeclaration) -> Self {
@@ -880,6 +895,7 @@ impl From<EntryDeclaration> for Entry {
                 slots: Vec::new(),
                 job: false,
                 model_group: None,
+                host_ui: None,
             },
             EntryDeclaration::Declared(value) => Self {
                 name: value.name,
@@ -908,6 +924,7 @@ impl From<EntryDeclaration> for Entry {
                 slots: value.slots,
                 job: value.job,
                 model_group: value.model_group,
+                host_ui: value.host_ui,
             },
         }
     }
@@ -941,6 +958,15 @@ pub struct Manifest {
     /// View backgrounds and tints (`shaders@0.2`); a plugin may ship shaders and no runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shaders: Vec<shader::Shader>,
+    /// Up to sixteen named numbers the plugin's overlay shaders read as `sc_value(i)`, in this
+    /// order (`shaders@0.3`). Set by `"kind": "value"` entries and the `shaders.set-value` command;
+    /// view state, never saved in a design, and never given to plugin code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<shader::values::ShaderValue>,
+    /// Commands that set one of the values and need no runtime (`"kind": "value"`); the plugin's
+    /// runtime entries, if it has a runtime, are declared in `runtime.entries` as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<shader::values::ValueEntry>,
     /// Colour themes for the theme picker (`themes@0.1`); a plugin may ship themes and no runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<theme::ThemeDecl>,
@@ -975,6 +1001,16 @@ pub fn valid_github_repo(text: &str) -> bool {
 }
 
 impl Manifest {
+    /// The place of the declared value `id` in `values` (what `sc_value` takes).
+    pub fn value_index(&self, id: &str) -> Option<usize> {
+        self.values.iter().position(|value| value.id == id)
+    }
+
+    /// The value entry named `name`, if the plugin declares one.
+    pub fn value_entry(&self, name: &str) -> Option<&shader::values::ValueEntry> {
+        self.entries.iter().find(|entry| entry.name == name)
+    }
+
     /// Required capabilities followed by the optional capabilities this host supports, retaining
     /// their declared strings and order. This describes API availability, not user permissions.
     pub fn granted_capabilities(&self) -> Vec<String> {
@@ -1120,6 +1156,17 @@ impl RuntimeManifest {
             {
                 return Err(invalid(format!("{field}.x-solidcraft-field-order"), "must be \"declared\" when present"));
             }
+            if let Some(label) = entry.input_schema.get("x-solidcraft-submit-label")
+                && (entry.kind != EntryKind::Command
+                    || !label
+                        .as_str()
+                        .is_some_and(|text| !text.trim().is_empty() && text.chars().count() <= 60 && !text.chars().any(char::is_control)))
+            {
+                return Err(invalid(
+                    format!("{field}.x-solidcraft-submit-label"),
+                    "must be single-line text of 1 to 60 characters on a command entry",
+                ));
+            }
             if entry.input_schema.get("x-solidcraft-preview").is_some_and(|preview| preview != &Value::Bool(false)) {
                 return Err(invalid(format!("{field}.x-solidcraft-preview"), "must be false when present"));
             }
@@ -1135,6 +1182,12 @@ impl RuntimeManifest {
                 })
             {
                 return Err(invalid("runtime.entries.slots", "requires at most 16 named menu or ribbon slots"));
+            }
+            if entry.host_ui == Some(false) && !entry.slots.is_empty() {
+                return Err(invalid(
+                    format!("runtime.entries.{}.host_ui", entry.name),
+                    "an entry with \"host_ui\": false has no menu or ribbon item, so it declares no slots",
+                ));
             }
         }
         self.validate_ribbon_groups()?;
@@ -1215,6 +1268,12 @@ impl RuntimeManifest {
             for name in &group.entries {
                 if !self.entries.iter().any(|entry| entry.name == *name) {
                     return Err(invalid(format!("{field}.entries"), format!("unknown entry `{name}`; name an entry from runtime.entries")));
+                }
+                if self.entries.iter().any(|entry| entry.name == *name && entry.host_ui == Some(false)) {
+                    return Err(invalid(
+                        format!("{field}.entries"),
+                        format!("entry `{name}` has \"host_ui\": false, so it cannot be in a ribbon group"),
+                    ));
                 }
                 if !grouped.insert(name) {
                     return Err(invalid(
@@ -1668,16 +1727,26 @@ pub fn parse_manifest_with_layouts(
             ));
         }
         // Tints, settings and chosen pictures came with 0.2: a 0.1 plugin keeps exactly what 0.1 offered.
+        if manifest.shaders.iter().any(|s| s.kind == shader::ShaderKind::Overlay) && !manifest.capabilities.iter().any(|c| c == "shaders@0.3") {
+            return Err(invalid("capabilities", "overlays need \"shaders@0.3\"; update SolidCraft or the plugin"));
+        }
         let newer = manifest.shaders.iter().any(|s| {
             s.kind != shader::ShaderKind::Background || !s.settings.is_empty() || s.textures.iter().any(|t| t.choose.is_some()) || s.state.is_some()
         });
-        if newer && !manifest.capabilities.iter().any(|capability| capability == "shaders@0.2") {
+        if newer && !manifest.capabilities.iter().any(|capability| matches!(capability.as_str(), "shaders@0.2" | "shaders@0.3")) {
             return Err(invalid(
                 "capabilities",
                 "tints, shader settings, chosen pictures and state grids need \"shaders@0.2\"; update SolidCraft or the plugin",
             ));
         }
         shader::validate(&manifest.shaders)?;
+    }
+    if !manifest.values.is_empty() || !manifest.entries.is_empty() {
+        if !manifest.capabilities.iter().any(|capability| capability == "shaders@0.3") {
+            return Err(invalid("capabilities", "values and value entries need \"shaders@0.3\"; update SolidCraft or the plugin"));
+        }
+        let runtime_names = manifest.runtime.iter().flat_map(|runtime| runtime.entries.iter().map(|entry| entry.name.as_str()));
+        shader::values::validate(&manifest.values, &manifest.entries, runtime_names)?;
     }
     let themed = manifest.capabilities.iter().any(|capability| capability.starts_with("themes@"));
     if !manifest.themes.is_empty() {

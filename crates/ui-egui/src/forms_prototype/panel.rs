@@ -302,7 +302,7 @@ pub(super) fn selection_summary(app: &SolveApp) -> String {
         .map(|(count, (one, many))| locale.format(if count == 1 { one } else { many }, &[("count", &count.to_string())]))
         .collect();
     if parts.is_empty() {
-        locale.text("forms.selection.none").to_owned()
+        locale.text(if crate::edition::SOLIDCAT { "cat.selection_empty" } else { "forms.selection.none" }).to_owned()
     } else {
         tr!(locale, "forms.selection.summary", items = &parts.join(locale.text("forms.selection.separator")))
     }

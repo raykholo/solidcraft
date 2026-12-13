@@ -147,6 +147,11 @@ pub(crate) fn preview(app: &SolveApp, ctx: &egui::Context) -> Layout {
             layout.set_shown(id, true, &defaults(app));
         }
     }
+    if crate::edition::SOLIDCAT {
+        for id in ["report", "donate", "discord"] {
+            layout.set_shown(id, false, &defaults(app));
+        }
+    }
     layout
 }
 fn spring(ctx: &egui::Context, drag: &Drag) {
@@ -634,6 +639,8 @@ fn section_height(width: f32, count: usize) -> f32 {
 }
 
 fn section(app: &mut SolveApp, ui: &mut egui::Ui, width: f32, key: &str, ids: &[&str], version: &str) {
+    let filtered: Vec<_> = ids.iter().copied().filter(|id| !crate::edition::SOLIDCAT || !matches!(*id, "report" | "donate" | "discord")).collect();
+    let ids = filtered.as_slice();
     if ids.is_empty() {
         return;
     }

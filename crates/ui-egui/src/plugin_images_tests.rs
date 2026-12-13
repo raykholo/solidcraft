@@ -150,6 +150,9 @@ fn the_command_icon_and_option_pictures_are_drawn_where_the_command_is() {
         declarations: Default::default(),
         swatches: Default::default(),
         shaders: Vec::new(),
+        overlays: Vec::new(),
+        idle_turn_overlays: Default::default(),
+        depth_overlays: Vec::new(),
         tints: Vec::new(),
         panels: Vec::new(),
         shader_settings: Default::default(),
@@ -159,6 +162,7 @@ fn the_command_icon_and_option_pictures_are_drawn_where_the_command_is() {
         screen: None,
         screen_shader: None,
         screen_frames: false,
+        value_entries: Default::default(),
     };
     assert_eq!(command_icon(&plugin, &seat), GENERIC, "no image read: the generic plugin icon");
     plugin.images = load(&dir, "inserts", &plugin.entries);

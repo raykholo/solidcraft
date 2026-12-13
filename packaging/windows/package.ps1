@@ -46,6 +46,12 @@ param(
   [switch] $PortableOnly
 )
 $ErrorActionPreference = 'Stop'
+# Pinned Microsoft shader compiler release bundled with every Windows package.
+$DxcVersion = 'v1.10.2611'
+# Official release archive; downloaded only during staging.
+$DxcUrl = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/$DxcVersion/dxc_2026_11_26.zip"
+# SHA-256 of the pinned release archive, checked before extraction.
+$DxcSha256 = 'c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 
 function Invoke-Native([string] $What, [scriptblock] $Block) {
@@ -99,6 +105,27 @@ if ($Phase -ne 'package') {
   Copy-Item (Join-Path $Bin 'solidcraft.exe') $Stage
   Copy-Item (Join-Path $Bin 'solidcraft-cli-bundle.exe') (Join-Path $Stage 'solidcraft-cli.exe')
   Copy-Item (Join-Path $Bin 'solidcraft-cli.exe') (Join-Path $Stage 'solidcraft-cli-full.exe')
+  $DxcZip = Join-Path $TargetDir 'dxc_2026_11_26.zip'
+  if (-not (Test-Path $DxcZip -PathType Leaf)) {
+    Invoke-WebRequest -Uri $DxcUrl -OutFile $DxcZip
+  }
+  $actualHash = (Get-FileHash -Path $DxcZip -Algorithm SHA256).Hash
+  if ($actualHash -ne $DxcSha256) {
+    throw "DXC $DxcVersion SHA-256 mismatch for ${DxcZip}: expected $DxcSha256, got $actualHash. Remove the archive before retrying."
+  }
+  $DxcExtract = Join-Path $TargetDir "windows-package\dxc-$Arch"
+  Remove-Item -Recurse -Force $DxcExtract -ErrorAction SilentlyContinue
+  Expand-Archive -Path $DxcZip -DestinationPath $DxcExtract
+  foreach ($dll in 'dxcompiler.dll', 'dxil.dll') {
+    $source = Join-Path $DxcExtract "bin\$Arch\$dll"
+    if (-not (Test-Path $source -PathType Leaf)) { throw "DXC $DxcVersion archive is missing bin\$Arch\$dll" }
+    Copy-Item $source $Stage
+  }
+  $DxcLicenses = @(Get-ChildItem -Path $DxcExtract -Filter 'LICENSE*' -File)
+  if ($DxcLicenses.Count -eq 0) { throw "DXC $DxcVersion archive has no root-level LICENSE files" }
+  $DxcLicenseDir = Join-Path $Stage 'dxc-licenses'
+  New-Item -ItemType Directory -Force -Path $DxcLicenseDir | Out-Null
+  $DxcLicenses | Copy-Item -Destination $DxcLicenseDir
   foreach ($f in 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'THIRD-PARTY-LICENSES.txt') { Copy-Item (Join-Path $Root $f) $Stage }
   # The file types' document icons (solidcraft.wxs installs them in the icons folder).
   New-Item -ItemType Directory -Force -Path (Join-Path $Stage 'icons') | Out-Null
@@ -107,6 +134,13 @@ if ($Phase -ne 'package') {
   }
 }
 $CheckDir = $Stage
+# Check package-only invocations too: signing must preserve the staged DXC bundle.
+foreach ($dll in 'dxcompiler.dll', 'dxil.dll') {
+  if (-not (Test-Path (Join-Path $Stage $dll) -PathType Leaf)) { throw "Missing staged DXC library: $dll" }
+}
+if (@(Get-ChildItem (Join-Path $Stage 'dxc-licenses') -Filter 'LICENSE*' -File).Count -eq 0) {
+  throw 'Missing staged DXC licences'
+}
 
 # Check both binaries' PE headers: Machine must match -Arch; Subsystem 2 = GUI (the app opens no
 # console window), 3 = console (the CLI's output reaches the terminal).
@@ -186,6 +220,8 @@ $Portable = Join-Path $TargetDir "windows-package\solidcraft-$Version-windows-$A
 Remove-Item -Recurse -Force $Portable -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $Portable | Out-Null
 Copy-Item (Join-Path $Stage 'solidcraft.exe'), (Join-Path $Stage 'solidcraft-cli.exe') $Portable
+foreach ($dll in 'dxcompiler.dll', 'dxil.dll') { Copy-Item (Join-Path $Stage $dll) $Portable }
+Copy-Item -Recurse (Join-Path $Stage 'dxc-licenses') $Portable
 foreach ($f in 'README.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'THIRD-PARTY-LICENSES.txt') { Copy-Item (Join-Path $Root $f) $Portable }
 $Zip = Join-Path $Dist "solidcraft-$Version-windows-$Arch-portable.zip"
 Remove-Item -Force $Zip -ErrorAction SilentlyContinue
@@ -200,6 +236,8 @@ $CliDir = Join-Path $TargetDir "windows-package\$CliName"
 Remove-Item -Recurse -Force $CliDir -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $CliDir | Out-Null
 Copy-Item (Join-Path $Stage 'solidcraft-cli-full.exe') (Join-Path $CliDir 'solidcraft-cli.exe')
+foreach ($dll in 'dxcompiler.dll', 'dxil.dll') { Copy-Item (Join-Path $Stage $dll) $CliDir }
+Copy-Item -Recurse (Join-Path $Stage 'dxc-licenses') $CliDir
 foreach ($f in 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'THIRD-PARTY-LICENSES.txt') { Copy-Item (Join-Path $Root $f) $CliDir }
 $CliZip = Join-Path $Dist "$CliName.zip"
 Remove-Item -Force $CliZip -ErrorAction SilentlyContinue
