@@ -42,6 +42,38 @@ mod usage;
 #[cfg(target_arch = "wasm32")]
 mod wheel_samples;
 
+/// Runs independently of the frame loop, which stops after a wasm panic.
+#[cfg(target_arch = "wasm32")]
+fn install_panic_card() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let reason = info.payload().downcast_ref::<String>().map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied()).unwrap_or("Unknown panic");
+        let show = || -> Result<(), wasm_bindgen::JsValue> {
+            let Some(document) = web_sys::window().and_then(|w| w.document()) else { return Ok(()) };
+            if document.get_element_by_id("panic-card").is_some() { return Ok(()) }
+            let card = document.create_element("div")?;
+            card.set_id("panic-card");
+            card.set_attribute("role", "alert")?;
+            card.set_attribute("style", "position:fixed;inset:24px auto auto 24px;z-index:2147483647;max-width:480px;padding:16px;background:#fff;color:#222;border:1px solid #888;border-radius:8px;font:16px sans-serif;white-space:pre-wrap")?;
+            card.set_text_content(Some(&format!("SolidCat stopped: {}. Reload the page. ", reason.lines().next().unwrap_or("Unknown panic"))));
+            let button = document.create_element("button")?;
+            button.set_text_content(Some("Reload"));
+            let reload = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(|_| {
+                if let Some(window) = web_sys::window() { let _ = window.location().reload(); }
+            });
+            use wasm_bindgen::JsCast as _;
+            button.add_event_listener_with_callback("click", reload.as_ref().unchecked_ref())?;
+            card.append_child(&button)?;
+            if let Some(body) = document.body() { body.append_child(&card)?; }
+            reload.forget();
+            Ok(())
+        };
+        let _ = show();
+        previous(info);
+    }));
+}
+
 /// The folder the page serves its fonts from: index.html copies each there, and a drawing's text
 /// fetches its fonts from it (#4890).
 #[cfg(any(target_arch = "wasm32", test))]
@@ -1708,6 +1740,7 @@ mod web {
 
     pub fn start() {
         eframe::WebLogger::init(log::LevelFilter::Info).ok();
+        crate::install_panic_card();
         solidcraft_ui_egui::i18n::install();
         solidcraft_look::install_tables();
         solidcraft_ui_egui::workspace::install_tabs();
