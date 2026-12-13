@@ -151,6 +151,7 @@ use crate::error::{ignore_status, Failure, Result, SolidError};
 use crate::geom::assert_array::labels::POLAR_CONVERSION_TYPE;
 use crate::geom::axis2_placement::Axis2Placement;
 use crate::geom::extent1d::Extent1d;
+use crate::geom::extent3d::Extent3d;
 use crate::geom::geom_utility::p1::{
     circle_coplanar_circle_intersect_in_contact, line_coplanar_circle_intersect_distinct,
     line_coplanar_ellipse_touch, line_plane_intersect, point_project_to_plane,
@@ -171,6 +172,7 @@ use crate::math::{
 };
 use crate::nurbs::b_spline_curve::{BSplineCurve, BSplineCurveForm};
 use crate::nurbs::b_spline_surface::p1::SurfParamType;
+use crate::nurbs::knots::Side;
 use crate::nurbs::math::NOW;
 
 /// Only a private query Kernel has an owner; source-frame observers do not.
@@ -1306,6 +1308,84 @@ impl Ellipse {
 
         // check for small radius or short interval
         (max_radius < tol / 2.0) || (arc_length < tol)
+    }
+
+    /// Interval-aware degeneracy check for [`crate::curve::curve::Curve::is_degenerate`].
+    ///
+    /// - For `None` or the full natural interval, delegates to [`Self::is_degenerate`].
+    /// - For a proper sub-interval `[u0, u1]` inside the underlying NURBS domain, extracts
+    ///   the exact rational B-spline segment over `[u0, u1]` by knot insertion and proves
+    ///   degeneracy from its control-polygon convex-hull enclosure: every control point must
+    ///   have finite positive weight (guaranteeing convex-hull containment of the entire
+    ///   sub-arc) and the Euclidean control-polygon bounding-box diagonal must be strictly
+    ///   below `max(tol3d, SM_EFF_ZERO * (1 + max |coord|))`.
+    /// - Returns `Ok(false)` conservatively when no valid NURB enclosure is available or the
+    ///   interval is invalid or outside the curve's natural domain.
+    ///
+    /// # Errors
+    ///
+    /// Propagates cancellation or [`SolidError::Unported`] from the NURB operations.
+    pub fn is_degenerate_on_interval(
+        &self,
+        tol3d: f64,
+        interval: Option<&Extent1d>,
+    ) -> Result<bool> {
+        if self.is_degenerate(tol3d) {
+            return Ok(true);
+        }
+        let Some(ivl) = interval else {
+            return Ok(false);
+        };
+        if ivl.are_equal(&self.base.natural_interval(), 0.0) {
+            return Ok(false);
+        }
+        let cur = match self.base.nurb_ref() {
+            Err(e) if !e.is_unported_or_cancelled() => return Ok(false),
+            r => r?,
+        };
+        let (u_min, u_max) = cur.param_bounds();
+        let (u0, u1) = (ivl.min(), ivl.max());
+        if !u0.is_finite() || !u1.is_finite() || u0 > u1 || u0 < u_min || u1 > u_max {
+            return Ok(false);
+        }
+        if u0 == u1 {
+            return Ok(true);
+        }
+        // Fast O(1) lower-bound reject without allocating a trimmed NURB: the chord between
+        // the sub-arc's endpoints cannot exceed its diameter, so endpoints separated by at
+        // least `tol_hi` prove the sub-arc is not degenerate.
+        if let (Ok(p0), Ok(p1)) = (cur.eval(u0, Side::Left), cur.eval(u1, Side::Left)) {
+            let scaled_zero = EFF_ZERO * (1.0 + max2(p0.max_dimension(), p1.max_dimension())) * 2.0;
+            let tol_hi = max2(tol3d, scaled_zero);
+            if p0.distance_squared(p1) >= tol_hi * tol_hi {
+                return Ok(false);
+            }
+        }
+        let seg = match cur.extract_seg(u0, u1) {
+            Err(e) if !e.is_unported_or_cancelled() => return Ok(false),
+            r => r?,
+        };
+        if seg.cpts().is_empty() {
+            return Ok(false);
+        }
+        for cp in seg.cpts() {
+            if cp.w != NOW && !(cp.w.is_finite() && cp.w > 0.0) {
+                return Ok(false);
+            }
+            let p = cp.to_euclid();
+            if !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite() {
+                return Ok(false);
+            }
+        }
+        let b = match seg.bbox() {
+            Err(e) if !e.is_unported_or_cancelled() => return Ok(false),
+            r => r?,
+        };
+        let bx = Extent3d::from_bounds(b.xl, b.yb, b.zn, b.xr, b.yt, b.zf);
+        let scaled_zero = EFF_ZERO * (1.0 + bx.max_dimension());
+        let tol = max2(tol3d, scaled_zero);
+        let diag = b.diagonal();
+        Ok(diag.is_finite() && diag < tol)
     }
 
     // ---- comparison -------------------------------------------------------------------
@@ -2704,6 +2784,7 @@ pub(crate) fn set_up_polar_conversion(
             if highest_deg <= lowest_deg + EFF_ZERO {
                 highest_deg += 360.0; // closed curve.
             }
+            let whole_turn = highest_deg - lowest_deg >= 360.0 - EFF_ZERO;
 
             // Move to period of greatest overlap with input sAnalIvl.
             let input_mid = anal_ivl.mid();
@@ -2743,14 +2824,19 @@ pub(crate) fn set_up_polar_conversion(
             // keeps the STEP end, by its angle (upstream, guarded so a tiny angle change on
             // a huge near-line ellipse does not keep an end point farther off the NURB end
             // than scaled point zero, solidcraft#27978) or, not upstream (#18461), where the
-            // two are one point to the scaled zero of the measured point's coordinates
+            // two are one point to the scaled zero of the measured point's coordinates. A NURB
+            // of a whole turn keeps its own ends there: the STEP interval is short of a turn
+            // here, by the rounding of the coordinates over a small radius, and taking an end
+            // of it opened the circle, so its seam was no longer closed (solidcraft#29879)
             let same_end = |measured_deg: f64, step_deg: f64, pnt: Point3| {
                 let change_deg = measured_deg - step_deg;
                 let within_angle = change_deg < EFF_ZERO * 1000.0
                     && change_deg > -EFF_ZERO * 1000.0
                     && (e.step_point(step_deg) - pnt).length()
                         <= EFF_ZERO * 10.0 * (1.0 + pnt.max_dimension());
-                within_angle || same_point_angles(e, measured_deg, step_deg, pnt.max_dimension())
+                within_angle
+                    || !whole_turn
+                        && same_point_angles(e, measured_deg, step_deg, pnt.max_dimension())
             };
             if same_end(lowest_deg, anal_ivl.min(), pnt1) {
                 lowest_deg = anal_ivl.min();
@@ -3523,6 +3609,49 @@ mod tests {
         let got = foot_gap(t, dx, dy, rx, ry);
         // rounding of points 1e7 from the centre: a few ulps of 1e7
         assert!((got - 9.1e-6).abs() < 1e-8, "{got}");
+    }
+
+    /// A NURB of a whole turn keeps its whole turn where the interval it is given is short of
+    /// one by the rounding of its coordinates (solidcraft#29879). On the rim of a hole 1e-4
+    /// across its radius, 2e5 from the origin, 5.8e-11 of rounding is 3.3e-5 degrees: the
+    /// interval's end and the NURB's are one point to rounding, and taking the interval's end
+    /// opened the circle.
+    #[test]
+    fn a_whole_turn_keeps_its_ends_beside_an_interval_short_by_rounding() {
+        let k = kernel();
+        let rounding = 5.8e-11_f64;
+        for centre in [
+            Vec3::new(12_345.6, -789.0, 4_321.0),
+            Vec3::new(1.0e5, -2.0e5, 5.0e4),
+        ] {
+            for radius in [1.0e-4, 3.0e-4] {
+                let make = |end: f64, nurb: Option<&BSplineCurve>| {
+                    Ellipse::new(
+                        &k,
+                        centre,
+                        Vec3::X,
+                        Vec3::Y,
+                        Extent1d::from_min_max(0.0, end),
+                        radius,
+                        radius,
+                        &EllipseOptions {
+                            nurb,
+                            ..EllipseOptions::default()
+                        },
+                    )
+                    .expect("circle")
+                };
+                let whole = make(360.0, None);
+                let short = 360.0 - rad_to_deg(rounding / radius);
+                let step = make(short, Some(whole.base())).step_interval();
+                assert!(
+                    (step.length() - 360.0).abs() < 1e-9,
+                    "at {centre:?}, radius {radius}: [{}, {}] from [0, {short}]",
+                    step.min(),
+                    step.max()
+                );
+            }
+        }
     }
 
     /// An arc of the very long section ellipse trimmed inside its interval: its STEP domain,
