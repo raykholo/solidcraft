@@ -343,7 +343,7 @@ fn button(ui: &mut egui::Ui, id: &str, kind: ui_kit::Button, handle: &str) -> bo
 pub(crate) fn note_toast(ctx: &egui::Context, rect: egui::Rect) {
     let frame = ctx.cumulative_frame_nr();
     ctx.data_mut(|d| {
-        let entry = d.get_temp_mut_or_default::<(u64, Vec<egui::Rect>)>(egui::Id::new("cat_toasts"));
+        let entry = d.get_temp_mut_or_default::<(u64, Vec<egui::Rect>)>(egui::Id::unique("cat_toasts"));
         if entry.0 != frame {
             *entry = (frame, Vec::new());
         }
@@ -355,14 +355,14 @@ pub(crate) fn note_toast(ctx: &egui::Context, rect: egui::Rect) {
 /// card to line up with.
 pub(crate) fn note_rect(ctx: &egui::Context, name: &'static str, rect: egui::Rect) {
     let frame = ctx.cumulative_frame_nr();
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(("cat_helper_rect", name)), (frame, rect)));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("cat_helper_rect", name)), (frame, rect)));
 }
 
 /// [`note_rect`]'s rect for `name`, painted this frame or the one before (the card may be shown
 /// before the view in a frame).
 fn noted(ctx: &egui::Context, name: &'static str) -> Option<egui::Rect> {
     let frame = ctx.cumulative_frame_nr();
-    ctx.data(|d| d.get_temp::<(u64, egui::Rect)>(egui::Id::new(("cat_helper_rect", name))))
+    ctx.data(|d| d.get_temp::<(u64, egui::Rect)>(egui::Id::unique(("cat_helper_rect", name))))
         .filter(|(seen, _)| frame.saturating_sub(*seen) <= 1)
         .map(|(_, rect)| rect)
 }
@@ -411,7 +411,7 @@ fn card(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: Option<egui:
     let screen = ctx.content_rect();
     let current = ctx.cumulative_frame_nr();
     let toasts = ctx
-        .data(|d| d.get_temp::<(u64, Vec<egui::Rect>)>(egui::Id::new("cat_toasts")))
+        .data(|d| d.get_temp::<(u64, Vec<egui::Rect>)>(egui::Id::unique("cat_toasts")))
         .filter(|(frame, _)| *frame == current)
         .map(|(_, rects)| rects)
         .unwrap_or_default();
@@ -514,7 +514,7 @@ fn bubble_tail(body: egui::Rect, head: egui::Pos2) -> Vec<egui::Pos2> {
 fn bubble(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: egui::Rect) {
     let t = solidcraft_theme::Tokens::get();
     // Retain the last facing direction when the cat stops moving.
-    let key = egui::Id::new("cat_bubble_facing");
+    let key = egui::Id::unique("cat_bubble_facing");
     let (last, mut right) = ctx.data(|d| d.get_temp::<(f32, bool)>(key)).unwrap_or((sprite.center().x, false));
     if (last - sprite.center().x).abs() > 0.1 {
         right = sprite.center().x > last;
@@ -538,7 +538,7 @@ fn bubble(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: egui::Rect
         // The footnote sets the width (on one line); the message wraps inside it.
         foot.max(300.0)
     });
-    let size_key = egui::Id::new("cat_bubble_size");
+    let size_key = egui::Id::unique("cat_bubble_size");
     let size = ctx.data(|d| d.get_temp::<egui::Vec2>(size_key)).unwrap_or(egui::vec2(width + 24.0, 150.0));
     let body = bubble_rect(ctx.content_rect().shrink(8.0), head, size);
     let mut answer = None;
