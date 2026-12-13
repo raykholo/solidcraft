@@ -2968,3 +2968,16 @@ fn move_copy_3d_line_with_fixed_start_moves_free_end() {
     assert!((after.fit[0] - before.fit[0]).len() < 1e-6);
     assert!((after.fit[1] - before.fit[1] - Vec3::new(3.0, 4.0, 2.0)).len() < 1e-6);
 }
+
+/// #31004: a point of a drawn 3D curve is named with `@` as with `.`, and one out of range gets
+/// the 3D refusal, not the planar "unknown entity".
+#[test]
+fn fix_reads_the_at_form_of_a_3d_point_and_refuses_one_out_of_range_as_3d() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane":"XY"}));
+    run(&mut s, "sketch.options", json!({"sketch_3d":true}));
+    let a = run(&mut s, "sketch.line3d", json!({"points":[[0,0,0],[10,0,0]]}))["curves"][0].as_str().unwrap().to_string();
+    run(&mut s, "sketch.constraint.fix", json!({"entity": format!("{a}@0")}));
+    let err = s.execute("sketch.constraint.fix", &json!({"entity": format!("{a}@99")})).unwrap_err().to_string();
+    assert!(err.contains("is not a drawn 3D curve or point"), "{err}");
+}
