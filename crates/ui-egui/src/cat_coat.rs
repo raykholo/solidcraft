@@ -187,8 +187,10 @@ mod tests {
             key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE,
         };
         draw(0.3, vec![key(egui::Key::Tab)]);
-        assert!((draw(0.3, vec![key(egui::Key::ArrowRight)]) - 0.35).abs() < 1e-6);
-        assert!((draw(0.3, vec![key(egui::Key::ArrowLeft)]) - 0.25).abs() < 1e-6);
+        let right = draw(0.3, vec![key(egui::Key::ArrowRight)]);
+        assert!((right - 0.35).abs() < 1e-6, "ArrowRight from 0.3 gave {right}");
+        let left = draw(0.3, vec![key(egui::Key::ArrowLeft)]);
+        assert!((left - 0.25).abs() < 1e-6, "ArrowLeft from 0.3 gave {left}");
         assert!(crate::scenario::rect_of("cat_chonk:slider").is_some());
     }
 
