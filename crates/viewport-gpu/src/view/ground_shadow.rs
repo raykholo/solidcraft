@@ -7,7 +7,7 @@ use solidcraft_viewport::{Camera, UpAxis};
 use wgpu::util::DeviceExt;
 
 use super::{
-    Batch, Batches, IMG_SIZE, LevelDraw, Tally, TriClass, buffer_init, color_layout, instance_layout, planned_layout, scene_bind, shared_layout,
+    Batch, Batches, IMG_SIZE, LevelDraw, Tally, TriClass, color_layout, instance_layout, planned_layout, scene_bind, shared_layout,
     tri_layout, upload,
 };
 
@@ -101,6 +101,11 @@ pub(super) struct Resources {
     instanced_pipeline: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     pub quad: Option<Batch>,
+    placements: Vec<wgpu::Buffer>,
+}
+
+fn needs_growth(capacity: Option<u64>, required: u64) -> bool {
+    capacity.is_none_or(|capacity| capacity < required)
 }
 
 impl Resources {
@@ -241,6 +246,7 @@ impl Resources {
             instanced_pipeline,
             blur,
             quad: None,
+            placements: Vec::new(),
         })
     }
 
@@ -286,6 +292,7 @@ impl Resources {
             .collect();
         // Shadow coverage uses every placement, independent of the viewing camera's culling
         // and LOD. Only the small placement records are copied; triangle buffers stay shared.
+        let mut placement_index = 0;
         let placements: Vec<Vec<LevelDraw>> = batches
             .iter()
             .map(|(batch, _, _)| {
@@ -294,7 +301,21 @@ impl Resources {
                     .iter()
                     .filter_map(|draw| {
                         let level = draw.levels.first()?;
-                        let instances = buffer_init(device, "sc_shadow_instances", &draw.placements, wgpu::BufferUsages::VERTEX)?;
+                        let size = draw.placements.len() as u64;
+                        if size == 0 { return None; }
+                        let index = placement_index;
+                        placement_index += 1;
+                        if needs_growth(self.placements.get(index).map(wgpu::Buffer::size), size) {
+                            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                                label: Some("sc_shadow_instances"), size,
+                                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                                mapped_at_creation: false,
+                            });
+                            if let Some(slot) = self.placements.get_mut(index) { *slot = buffer; }
+                            else { self.placements.push(buffer); }
+                        }
+                        let instances = self.placements.get(index)?.clone();
+                        queue.write_buffer(&instances, 0, &draw.placements);
                         Some(LevelDraw {
                             tris: level.tris.clone(),
                             src: level.src.clone(),
@@ -440,6 +461,14 @@ struct B { @builtin(position) pos:vec4<f32>, @location(0) uv:vec2<f32> };
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn placement_buffers_only_grow() {
+        assert!(super::needs_growth(None, 576));
+        assert!(!super::needs_growth(Some(576), 576));
+        assert!(!super::needs_growth(Some(576), 64));
+        assert!(super::needs_growth(Some(576), 640));
+    }
+
     use super::*;
 
     #[cfg(not(target_arch = "wasm32"))]

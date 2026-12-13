@@ -47,6 +47,7 @@ const MAX_SPRITES: usize = 4;
 #[derive(Default)]
 pub(crate) struct State {
     loading: Option<(String, Pending)>,
+    device_failed: bool,
     active: Option<Active>,
     /// The key that failed, so it is not tried again every frame; a new choice clears it.
     failed: Option<String>,
@@ -765,8 +766,15 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         return;
     }
     let Some(rs) = app.plugin_shaders.render_state().cloned() else { return };
-    if solidcraft_viewport_egui::window_device(&rs).lost.is_lost() {
-        // Keep the choice, but release every binding to the lost device. A new device reloads it.
+    if solidcraft_viewport_egui::window_device(&rs).lost.is_lost()
+        || crate::gpu::OVERLAY_DEVICE_FAILED.load(std::sync::atomic::Ordering::Acquire)
+    {
+        if !app.plugin_shaders.overlay.device_failed {
+            log::warn!("cat overlay disabled for this session: device lost or out of memory");
+        }
+        app.plugin_shaders.overlay.device_failed = true;
+    }
+    if app.plugin_shaders.overlay.device_failed {
         retire(app);
         return;
     }
@@ -1005,6 +1013,10 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
 
 /// Turns the overlay off for this choice, with one line in the status bar, and drops its click target.
 fn fail(app: &mut SolveApp, key: &str, error: &str) {
+    if error.to_ascii_lowercase().contains("out of memory") {
+        app.plugin_shaders.overlay.device_failed = true;
+        log::warn!("cat overlay disabled for this session: {error}");
+    }
     retire(app);
     app.plugin_shaders.overlay.failed = Some(key.to_owned());
     let message = format!("{} {}: {error}", solidcraft_ui_text::tr(FAILED), crate::plugin_shaders::shown(key));
