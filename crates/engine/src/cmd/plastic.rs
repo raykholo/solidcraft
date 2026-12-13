@@ -142,8 +142,9 @@ fn manage_rules(s: &mut Session, p: &Value) -> Result<Value> {
             // `Thickness` is the rule's own: check the others with it standing in.
             let probe = e.replace("Thickness", "(1 mm)");
             check_expr(s, &probe, kind, cmd, k)?;
+            // A bare length is in the design's unit: `0.1` is `0.1 in` in an inch design.
             if let Some(slot) = rule.field_mut(k) {
-                *slot = e.into();
+                *slot = s.doc.with_design_unit(&e, kind);
             }
         }
     }
@@ -479,6 +480,26 @@ mod tests {
         }
     }
 
+    /// A flared boss (a negative draft) is narrowest at its foot: a hole wider than the foot is
+    /// refused, as on a drafted one, instead of cutting the post off the face. It was checked
+    /// against the top only: a 10.4 mm hole in a post 10 mm at the face, 10.84 at the top, left
+    /// the plate and a 23 mm³ ring apart.
+    #[test]
+    fn a_hole_wider_than_a_flared_bosss_foot_is_refused() {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length": 60, "width": 60, "height": 3}));
+        let v0 = volume(&mut s);
+        let flared = json!({"position": [30, 30, 3], "diameter": 10, "height": 12, "draft": "-2 deg", "hole_diameter": 10.4});
+        let e = s.execute("plastic.boss", &flared).unwrap_err().to_string();
+        assert!(e.contains("the boss hole must fit inside the boss"), "{e}");
+        assert!(rel(volume(&mut s), v0) < 1e-12, "the refused boss changed nothing");
+        // 5 deep, the hole ends 7 up, where the post is 5 + 7·tan 2° = 5.24 wide: it fits.
+        let mut p = flared;
+        p["hole_depth"] = json!(5);
+        run(&mut s, "plastic.boss", p);
+        assert_eq!(run(&mut s, "inspect.measure", json!({}))["body_count"], 1);
+    }
+
     #[test]
     fn lip_and_groove_on_a_shelled_box() {
         let shelled = || {
@@ -714,7 +735,10 @@ mod tests {
             assert!(e.contains(&format!("snap fit's {key} must be at least 0.01 mm")), "{key}={tiny}: {e}");
         }
         let boss = json!({"position": [20, 20, 4], "diameter": 6, "height": 5});
-        for (key, tiny) in [("diameter", 1e-9), ("height", 1e-9), ("hole_diameter", 1e-9), ("rib_thickness", 1e-9)] {
+        // A negative root fillet was dropped without a word, a tiny one left to the kernel.
+        for (key, tiny) in
+            [("diameter", 1e-9), ("height", 1e-9), ("hole_diameter", 1e-9), ("rib_thickness", 1e-9), ("fillet", -2.0), ("fillet", 1e-6)]
+        {
             let mut p = boss.clone();
             p[key] = json!(tiny);
             if key == "rib_thickness" {
@@ -730,6 +754,13 @@ mod tests {
         let mut p = snap.clone();
         p["thickness"] = json!(0.01);
         run(&mut s, "plastic.snap_fit", p);
+        // A root fillet of 0 is none: the plain post, π·3²·5.
+        let mut b = Session::default();
+        run(&mut b, "solid.box", json!({"length": 40, "width": 40, "height": 4}));
+        let mut p = boss;
+        p["fillet"] = json!(0);
+        run(&mut b, "plastic.boss", p);
+        assert!(rel(volume(&mut b) - 6400.0, PI * 9.0 * 5.0) < 1e-3, "{}", volume(&mut b));
     }
 
     #[test]
@@ -916,5 +947,19 @@ mod tests {
             }
             other => panic!("expected Rest, got {other:?}"),
         }
+    }
+
+    /// A rule's bare lengths are in the design's unit, as the Plastic Rules dialog saves them: in an
+    /// inch design a thickness of 0.1 is 0.1 in (2.54 mm), not 0.1 mm. An angle keeps degrees.
+    #[test]
+    fn a_rules_bare_lengths_are_in_the_designs_unit() {
+        let mut s = Session::default();
+        run(&mut s, "document.units", json!({"units": "in"}));
+        let reply = run(&mut s, "plastic.manage_rules", json!({"name": "Housing", "thickness": 0.1, "clearance": "0.02", "draft": 2}));
+        let rule = &reply["rule"];
+        assert_eq!((&rule["expressions"]["thickness"], &rule["expressions"]["clearance"]), (&json!("0.1 in"), &json!("0.02 in")), "{reply}");
+        assert!((rule["values"]["thickness"].as_f64().unwrap_or(f64::NAN) - 2.54).abs() < 1e-9, "{reply}");
+        assert!((rule["values"]["clearance"].as_f64().unwrap_or(f64::NAN) - 0.508).abs() < 1e-9, "{reply}");
+        assert!((rule["values"]["draft_deg"].as_f64().unwrap_or(f64::NAN) - 2.0).abs() < 1e-9, "{reply}");
     }
 }
