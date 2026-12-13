@@ -166,10 +166,13 @@ pub struct Listed {
 
 /// The outlines an overlay is told about: those within [`NEAR`] points of `view`, topmost first
 /// (as `edges` is), at most [`MAX_LISTED`], each cut to `view` grown by [`NEAR`].
+/// Save targets come first so ordinary surfaces cannot crowd the reminder out of the shader's list.
 pub fn list(edges: &[Edge], view: Rect) -> Vec<Listed> {
     let reach = view.expand(NEAR);
     edges
         .iter()
+        .filter(|edge| edge.kind == kinds::SAVE)
+        .chain(edges.iter().filter(|edge| edge.kind != kinds::SAVE))
         .filter_map(|edge| {
             let cut = if edge.kind == kinds::SAVE { edge.rect } else { edge.rect.intersect(reach) };
             // An outline must reach the view grown by NEAR; one that merely touches it is too far.
