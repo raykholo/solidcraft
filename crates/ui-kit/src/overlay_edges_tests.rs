@@ -90,6 +90,22 @@ fn an_overlay_is_told_of_sixteen_edges_cut_to_the_view() {
     assert_eq!(list(&[edge(rect(150.0, 100.0, 80.0, 80.0), 77)], view)[0].kind, kinds::GIZMO);
 }
 
+#[test]
+fn save_target_survives_a_full_shader_edge_list() {
+    let view = rect(100.0, 200.0, 800.0, 600.0);
+    // Edges arrive topmost first; the application bar's Save can follow all the panels.
+    let mut edges: Vec<_> = (0..MAX_LISTED)
+        .map(|i| edge(rect(110.0 + i as f32, 210.0, 50.0, 50.0), kinds::PANEL))
+        .collect();
+    let ordinary = list(&edges, view);
+    edges.push(edge(rect(140.0, 10.0, 28.0, 28.0), kinds::SAVE));
+    let listed = list(&edges, view);
+    assert_eq!(listed.len(), MAX_LISTED);
+    assert_eq!(listed[0].kind, kinds::SAVE);
+    assert_eq!(listed[0].rect, [40.0, -190.0, 28.0, 28.0]);
+    assert_eq!(&listed[1..], &ordinary[..MAX_LISTED - 1]);
+}
+
 /// One frame of a context: `body` runs with the context and the root layer, once.
 fn frame(ctx: &Context, body: impl FnMut(&Context)) -> egui::FullOutput {
     let mut body = body;
