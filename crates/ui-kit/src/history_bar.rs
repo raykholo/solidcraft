@@ -276,7 +276,7 @@ fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents)
         if bar.marker_foot {
             crate::history_marker(&p, mr, false, bar.accent);
         } else {
-            let end = pos2(mr.center().x, mr.bottom() - t.space_10);
+            let end = pos2(mr.center().x, mr.bottom());
             p.line_segment([mr.center_top(), end], egui::Stroke::new(t.space_2, bar.accent.color));
         }
         resp.backing_on_hover_text(bar.marker_tip);
