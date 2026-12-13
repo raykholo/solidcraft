@@ -146,3 +146,22 @@ fn generator_maths_matches_det_bits() {
         assert_eq!(out.as_f64().unwrap().to_bits(), expected.to_bits(), "{expression}");
     }
 }
+
+#[test]
+fn generator_maths_is_available_in_both_callbacks() {
+    use solidcraft_geom::det;
+    let s = script(
+        r#"
+        fn resolve(f) { #{ ratio: sin(PI() / 6.0), scale: 2.0 ** 0.5 } }
+        fn describe(p) {
+            if cos(0) == 1.0 && pow(2.0, 3) == 8.0 { "scaled part" }
+            else { "incorrect maths" }
+        }
+        "#,
+    )
+    .unwrap();
+    let out = s.resolve(&Params::new()).unwrap().unwrap();
+    assert_eq!(out["ratio"].as_f64().unwrap().to_bits(), det::sin(std::f64::consts::PI / 6.0).to_bits());
+    assert_eq!(out["scale"].as_f64().unwrap().to_bits(), det::powf(2.0, 0.5).to_bits());
+    assert_eq!(s.describe(&Params::new()).unwrap().as_deref(), Some("scaled part"));
+}
