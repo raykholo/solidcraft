@@ -187,13 +187,40 @@ pub fn chat_window(app: &mut SolveApp, ctx: &egui::Context) {
 }
 pub fn watermark(ui: &egui::Ui, rect: egui::Rect) {
     let painter = ui.painter().with_clip_rect(rect);
-    let color = ui.visuals().text_color().gamma_multiply(0.35);
     let pos = rect.right_bottom() - egui::vec2(16.0, 80.0);
-    let font = egui::FontId::proportional(12.0);
-    let a = painter.text(pos, egui::Align2::RIGHT_BOTTOM, text("watermark_note"), font.clone(), color);
-    let b = painter.text(pos - egui::vec2(0.0, 18.0), egui::Align2::RIGHT_BOTTOM, text("watermark"), font, color);
-    crate::sc3000_helper::keep_stack_rect(ui.ctx(), "sc3000_stack_note", a.union(b));
-    crate::scenario::publish_target("sc3000_watermark", a.union(b));
+    let rects = watermark_rects(rect.width(), pos, |text, wrap| {
+        let galley = painter.layout(text, egui::FontId::proportional(12.0), egui::Color32::PLACEHOLDER, wrap);
+        galley.size()
+    });
+    // A faint backing like the parody note's keeps both lines readable over a model, in any language.
+    painter.rect_filled(rects.backing, 4.0, ui.visuals().extreme_bg_color.gamma_multiply(0.6));
+    let color = ui.visuals().text_color().gamma_multiply(0.55);
+    for (key, line) in [("watermark", rects.title), ("watermark_note", rects.note)] {
+        let galley = painter.layout(text(key), egui::FontId::proportional(12.0), color, rects.wrap);
+        // Right-align each wrapped row inside its line box.
+        painter.galley(egui::pos2(line.right() - galley.size().x, line.top()), galley, color);
+    }
+    crate::sc3000_helper::keep_stack_rect(ui.ctx(), "sc3000_stack_note", rects.backing);
+    crate::scenario::publish_target("sc3000_watermark", rects.backing);
+}
+
+pub(crate) struct WatermarkRects {
+    pub wrap: f32,
+    pub title: egui::Rect,
+    pub note: egui::Rect,
+    pub backing: egui::Rect,
+}
+
+/// Lays out the two watermark lines right-aligned at `bottom_right`, wrapped to the width the view leaves
+/// inside 16 px margins, and the padded backing behind both. `size` measures a text at a wrap width.
+pub(crate) fn watermark_rects(view_width: f32, bottom_right: egui::Pos2, size: impl Fn(String, f32) -> egui::Vec2) -> WatermarkRects {
+    let wrap = (view_width - 48.0).max(80.0);
+    let note = size(text("watermark_note"), wrap);
+    let title = size(text("watermark"), wrap);
+    let note = egui::Rect::from_min_size(bottom_right - note, note);
+    let title = egui::Rect::from_min_size(egui::pos2(bottom_right.x - title.x, note.top() - 4.0 - title.y), title);
+    let backing = title.union(note).expand2(egui::vec2(8.0, 4.0));
+    WatermarkRects { wrap, title, note, backing }
 }
 #[cfg(test)]
 #[path = "sc3000_round5_tests.rs"]

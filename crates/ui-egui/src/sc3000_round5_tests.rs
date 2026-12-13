@@ -99,3 +99,22 @@ fn english_lists_use_serial_commas() {
         assert_eq!(super::english_list(&["one", "two", "three", "four"], conj), format!("one, two, three, {conj} four"));
     }
 }
+
+#[test]
+fn watermark_lines_stay_inside_the_view_and_wrap_when_narrow() {
+    // 7 px per character, 15 px per row: a stand-in for the 12 px font.
+    let size = |text: String, wrap: f32| {
+        let width = text.chars().count() as f32 * 7.0;
+        let rows = (width / wrap).ceil().max(1.0);
+        egui::vec2(width.min(wrap), rows * 15.0)
+    };
+    for view in [1600.0_f32, 900.0, 240.0] {
+        let corner = egui::pos2(view - 16.0, 600.0);
+        let r = super::watermark_rects(view, corner, size);
+        assert!(r.backing.right() <= view - 8.0 + 0.01, "{view}: backing ends inside the view");
+        assert!(r.backing.left() >= 0.0, "{view}: backing starts inside the view");
+        assert!((r.note.right() - corner.x).abs() < 0.01 && (r.title.right() - corner.x).abs() < 0.01, "{view}: right-aligned");
+        assert!(r.title.bottom() <= r.note.top(), "{view}: title above the note");
+        assert!(r.backing.contains_rect(r.title) && r.backing.contains_rect(r.note), "{view}: backing covers both");
+    }
+}
