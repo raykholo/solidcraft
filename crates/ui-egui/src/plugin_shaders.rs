@@ -697,6 +697,16 @@ pub(crate) fn view_frame_values(app: &SolveApp, ctx: &egui::Context, view: egui:
     // Where the host's panels, bars, open menus, and the view gizmo were painted last frame: outlines
     // and kinds only (`sc_edge`, `shaders@0.3`).
     let listed = solidcraft_ui_kit::overlay_edges::list(&solidcraft_ui_kit::overlay_edges::edges(ctx), view);
+    #[cfg(feature = "cat")]
+    let listed = if crate::edition::SOLIDCAT {
+        let mut listed = listed;
+        // Reserve a slot so a busy UI cannot drop the corner floor.
+        listed.insert(0, crate::cat_helper::resting_edge(ctx, view));
+        listed.truncate(solidcraft_ui_kit::overlay_edges::MAX_LISTED);
+        listed
+    } else {
+        listed
+    };
     for ((rect, kind), edge) in frame.edges.iter_mut().zip(frame.edge_kinds.iter_mut()).zip(&listed) {
         *rect = edge.rect;
         *kind = edge.kind;

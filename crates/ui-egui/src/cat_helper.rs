@@ -371,6 +371,20 @@ fn corner(screen: egui::Rect, toasts: &[egui::Rect], actions: Option<egui::Rect>
     at
 }
 
+/// Supply a floor at the painted controls' baseline, in overlay view points.
+/// Real panels remain obstacles and may provide a higher perch.
+pub(crate) fn resting_edge(ctx: &egui::Context, view: egui::Rect) -> solidcraft_ui_kit::overlay_edges::Listed {
+    floor_edge(view, noted(ctx, "view_actions"), noted(ctx, "history_strip"))
+}
+
+fn floor_edge(view: egui::Rect, actions: Option<egui::Rect>, strip: Option<egui::Rect>) -> solidcraft_ui_kit::overlay_edges::Listed {
+    let at = corner(view, &[], actions, strip);
+    solidcraft_ui_kit::overlay_edges::Listed {
+        rect: [0.0, at.y - view.top(), view.width(), 1.0],
+        kind: solidcraft_ui_kit::overlay_edges::kinds::BAR,
+    }
+}
+
 fn card(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: Option<egui::Rect>) {
     if crate::edition::SOLIDCAT {
         if let Some(sprite) = sprite {
@@ -554,7 +568,10 @@ fn bubble(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: egui::Rect
     ctx.layer_painter(shown.response.layer_id).add(egui::Shape::convex_polygon(bubble_tail(rect, head), popup.fill, popup.stroke));
     crate::scenario::publish_rect("cat_helper", rect);
     crate::scenario::publish_rect("cat_helper:face", sprite);
-    solidcraft_ui_kit::overlay_edges::record(ctx, shown.response.layer_id, rect, solidcraft_ui_kit::overlay_edges::kinds::PANEL);
+    // The bubble follows the head: listing it as an obstacle makes its own cat stand on it.
+    if !crate::edition::SOLIDCAT {
+        solidcraft_ui_kit::overlay_edges::record(ctx, shown.response.layer_id, rect, solidcraft_ui_kit::overlay_edges::kinds::PANEL);
+    }
     if let Some(answer) = answer {
         helper.answer(answer, now);
     }

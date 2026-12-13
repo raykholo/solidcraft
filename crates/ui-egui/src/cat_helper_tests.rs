@@ -338,3 +338,24 @@ fn save_nudge_respects_dirty_state_preference_and_snooze() {
     assert!(!nudge_due(false, 20.0, true, 10, 1200.0, 0.0));
     assert!(!nudge_due(true, 20.0, false, 10, 1200.0, 0.0));
 }
+
+#[test]
+fn resting_floor_tracks_the_actions_and_bubble_stays_inside_two_windows() {
+    for (width, height) in [(1600.0, 1000.0), (1000.0, 700.0)] {
+        // Nonzero origin also checks screen points -> view points conversion.
+        let view = egui::Rect::from_min_size(egui::pos2(20.0, 40.0), egui::vec2(width, height));
+        let baseline = view.bottom() - 55.0;
+        let actions = egui::Rect::from_min_size(egui::pos2(view.center().x, baseline - 30.0), egui::vec2(200.0, 30.0));
+        let strip = egui::Rect::from_min_size(egui::pos2(view.left(), baseline + 8.0), egui::vec2(width, 40.0));
+        let floor = super::floor_edge(view, Some(actions), Some(strip));
+        assert_eq!(view.top() + floor.rect[1], actions.bottom());
+        let sprite = egui::Rect::from_min_size(egui::pos2(view.right() - 178.0, baseline - 110.0), egui::vec2(170.0, 110.0));
+        for facing in [0.2, 0.8] {
+            let head = egui::pos2(sprite.left() + sprite.width() * facing, sprite.top() + sprite.height() * 0.22);
+            let bubble = super::bubble_rect(view.shrink(8.0), head, egui::vec2(350.0, 150.0));
+            assert!(view.contains_rect(bubble));
+            assert!(bubble.right() < head.x);
+            assert!(bubble.bottom() < sprite.top());
+        }
+    }
+}
