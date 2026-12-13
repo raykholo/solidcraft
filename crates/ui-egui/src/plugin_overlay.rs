@@ -1241,7 +1241,7 @@ mod tests {
         assert!(super::preview_changed(None, &original));
         assert!(!super::preview_changed(Some(&original), &original));
         assert!(super::preview_changed(Some(&original), &palette_bytes(&Coat::default(), 1.0)));
-        for name in ["tabby", "persian", "scottish-fold", "lion", "tiger"] {
+        for name in ["tabby", "persian", "scottish-fold"] {
             assert!(super::preview_changed(Some(&original), &palette_bytes(&Coat::selected(name, "").unwrap(), 0.3)));
         }
     }

@@ -4186,8 +4186,6 @@ pub(crate) fn current_theme_file(app: &SolveApp) -> serde_json::Value {
                     "calico" => craft_plugin::cat_coat::EXAMPLES[3],
                     "persian" => craft_plugin::cat_coat::EXAMPLES[4],
                     "scottish-fold" => craft_plugin::cat_coat::EXAMPLES[5],
-                    "lion" => craft_plugin::cat_coat::EXAMPLES[6],
-                    "tiger" => craft_plugin::cat_coat::EXAMPLES[7],
                     _ => &app.preferences.cat_coat_json,
                 };
                 serde_json::from_str(text).unwrap_or_default()
@@ -5304,8 +5302,8 @@ fn prepare_preferences(
     if !once(&new.hidden_toolbar_tabs, &allowed) {
         return Err(format!("`hidden_toolbar_tabs` lists toolbar tabs, each once: {}", allowed.join(", ")));
     }
-    if !["default", "tabby", "tuxedo", "calico", "persian", "scottish-fold", "lion", "tiger", "file"].contains(&new.cat_coat.as_str()) {
-        return Err("`cat_coat` must be default, tabby, tuxedo, calico, persian, scottish-fold, lion, tiger, or file".into());
+    if !["default", "tabby", "tuxedo", "calico", "persian", "scottish-fold", "file"].contains(&new.cat_coat.as_str()) {
+        return Err("`cat_coat` must be default, tabby, tuxedo, calico, persian, scottish-fold, or file".into());
     }
     if !["theme", "cat", "chase", "ignore"].contains(&new.cat_agent.as_str()) {
         return Err("`cat_agent` must be theme, cat, chase or ignore".into());
@@ -17226,7 +17224,7 @@ mod kit_use_tests {
     #[test]
     fn bundled_cat_coats_roundtrip_through_ui_prefs() {
         let mut h = crate::scenario::Harness::new();
-        for id in ["default", "tabby", "tuxedo", "calico", "persian", "scottish-fold", "lion", "tiger"] {
+        for id in ["default", "tabby", "tuxedo", "calico", "persian", "scottish-fold"] {
             let response = h.call("ui.prefs", serde_json::json!({"cat_coat":id}));
             assert_eq!(response["ok"], true, "{id}: {response}");
             assert_eq!(h.app.preferences.cat_coat, id);
