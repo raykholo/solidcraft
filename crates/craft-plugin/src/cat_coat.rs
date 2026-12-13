@@ -9,15 +9,13 @@ pub struct Coat {
     palette: [[f32; 4]; 16],
 }
 
-pub const EXAMPLES: [&str; 8] = [
+pub const EXAMPLES: [&str; 6] = [
     include_str!("../../../assets/solidcat/coats/default.json"),
     include_str!("../../../assets/solidcat/coats/tabby.json"),
     include_str!("../../../assets/solidcat/coats/tuxedo.json"),
     include_str!("../../../assets/solidcat/coats/calico.json"),
     include_str!("../../../assets/solidcat/coats/persian.json"),
     include_str!("../../../assets/solidcat/coats/scottish-fold.json"),
-    include_str!("../../../assets/solidcat/coats/lion.json"),
-    include_str!("../../../assets/solidcat/coats/tiger.json"),
 ];
 fn keys(map: &Map<String, Value>, allowed: &[&str], prefix: &str) -> Result<(), String> {
     for key in map.keys() {
@@ -62,15 +60,13 @@ impl Coat {
         }
         let breed = match m.get("breed") {
             None => "house",
-            Some(value) => value.as_str().ok_or("breed: use house, persian, scottish-fold, lion, or tiger")?,
+            Some(value) => value.as_str().ok_or("breed: use house, persian, or scottish-fold")?,
         };
         let breed_id = match breed {
             "house" => 0.,
             "persian" => 1.,
             "scottish-fold" => 2.,
-            "lion" => 3.,
-            "tiger" => 4.,
-            _ => return Err("breed: use house, persian, scottish-fold, lion, or tiger".into()),
+            _ => return Err("breed: use house, persian, or scottish-fold".into()),
         };
         let size = match m.get("size") {
             None => 1.,
@@ -135,8 +131,6 @@ impl Coat {
             "calico" => Self::parse(EXAMPLES[3]),
             "persian" => Self::parse(EXAMPLES[4]),
             "scottish-fold" => Self::parse(EXAMPLES[5]),
-            "lion" => Self::parse(EXAMPLES[6]),
-            "tiger" => Self::parse(EXAMPLES[7]),
             "file" => Self::parse(json),
             _ => Err("cat_coat: unknown coat".into()),
         }
@@ -158,20 +152,20 @@ mod tests {
     fn chonk_breed_and_size_contract() {
         assert_eq!(Coat::default().palette()[15], [0.3, 0., 1., 0.]);
         let mut value: Value = serde_json::from_str(EXAMPLES[0]).unwrap();
-        value["breed"] = Value::from("lion");
+        value["breed"] = Value::from("persian");
         value["size"] = Value::from(1.6);
         let coat = Coat::parse(&value.to_string()).unwrap();
-        assert_eq!(coat.breed, "lion");
+        assert_eq!(coat.breed, "persian");
         assert_eq!(coat.size, 1.6);
-        assert_eq!(coat.palette()[15], [0.3, 3., 1.6, 0.]);
-        assert_eq!(coat.palette_with_chonk(0.)[15], [0., 3., 1.6, 0.]);
-        assert_eq!(coat.palette_with_chonk(1.)[15], [1., 3., 1.6, 0.]);
-        for breed in ["house", "persian", "scottish-fold", "lion", "tiger"] {
+        assert_eq!(coat.palette()[15], [0.3, 1., 1.6, 0.]);
+        assert_eq!(coat.palette_with_chonk(0.)[15], [0., 1., 1.6, 0.]);
+        assert_eq!(coat.palette_with_chonk(1.)[15], [1., 1., 1.6, 0.]);
+        for breed in ["house", "persian", "scottish-fold"] {
             value["breed"] = Value::from(breed);
             assert!(Coat::parse(&value.to_string()).is_ok());
         }
         value["breed"] = Value::from("unknown\nbreed");
-        assert_eq!(Coat::parse(&value.to_string()).unwrap_err(), "breed: use house, persian, scottish-fold, lion, or tiger");
+        assert_eq!(Coat::parse(&value.to_string()).unwrap_err(), "breed: use house, persian, or scottish-fold");
         value["breed"] = Value::from("house");
         for size in [Value::from(0.49), Value::from(2.01), Value::Null, Value::from("large")] {
             value["size"] = size;
@@ -188,7 +182,7 @@ mod tests {
         for text in EXAMPLES {
             assert!(Coat::parse(text).is_ok());
         }
-        for (id, breed_id, size) in [("persian", 1., 1.), ("scottish-fold", 2., 1.), ("lion", 3., 1.6), ("tiger", 4., 1.6)] {
+        for (id, breed_id, size) in [("persian", 1., 1.), ("scottish-fold", 2., 1.)] {
             let coat = Coat::selected(id, "").unwrap();
             assert_eq!(coat.breed, id);
             assert_eq!(coat.size, size);

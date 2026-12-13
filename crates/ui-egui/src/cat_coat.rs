@@ -1,6 +1,16 @@
 //! Coat selection and the still preview. Validation is shared with the headless CLI.
 pub use solidcraft_engine::plugin::cat_coat::Coat;
 
+#[cfg(any(feature = "cat", test))]
+const PICKER_COATS: &[(&str, &str)] = &[
+    ("default", "cat.coat.default"),
+    ("tabby", "cat.coat.tabby"),
+    ("tuxedo", "cat.coat.tuxedo"),
+    ("calico", "cat.coat.calico"),
+    ("persian", "cat.coat.persian"),
+    ("scottish-fold", "cat.coat.scottish-fold"),
+];
+
 /// Uniform bytes shared by still and animated shader uploads, including host slot 15.
 pub(crate) fn palette_bytes(coat: &Coat, chonk: f32) -> Vec<u8> {
     coat.palette_with_chonk(chonk).iter().flatten().flat_map(|v| v.to_le_bytes()).collect()
@@ -8,6 +18,9 @@ pub(crate) fn palette_bytes(coat: &Coat, chonk: f32) -> Vec<u8> {
 
 pub(crate) fn selected(prefs: &crate::prefs::Prefs, plugin: &str) -> (Coat, Option<String>) {
     if plugin != "cat-chases-mouse" {
+        return (Coat::default(), None);
+    }
+    if matches!(prefs.cat_coat.as_str(), "lion" | "tiger") {
         return (Coat::default(), None);
     }
     match Coat::selected(&prefs.cat_coat, &prefs.cat_coat_json) {
@@ -27,8 +40,6 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
         "calico" => "cat.coat.calico",
         "persian" => "cat.coat.persian",
         "scottish-fold" => "cat.coat.scottish-fold",
-        "lion" => "cat.coat.lion",
-        "tiger" => "cat.coat.tiger",
         "file" => "cat.coat.file",
         _ => "cat.coat.default",
     };
@@ -41,16 +52,7 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
         app.tr(key).to_owned()
     };
     crate::ui_kit::dropdown_menu(ui, "cat_coat", &label, |ui| {
-        for (id, key) in [
-            ("default", "cat.coat.default"),
-            ("tabby", "cat.coat.tabby"),
-            ("tuxedo", "cat.coat.tuxedo"),
-            ("calico", "cat.coat.calico"),
-            ("persian", "cat.coat.persian"),
-            ("scottish-fold", "cat.coat.scottish-fold"),
-            ("lion", "cat.coat.lion"),
-            ("tiger", "cat.coat.tiger"),
-        ] {
+        for &(id, key) in PICKER_COATS {
             let label = app.tr(key).to_owned();
             if crate::ui_kit::list_picker(ui, id, &label, app.preferences.cat_coat == id).clicked() {
                 app.preferences.cat_coat = id.into();
@@ -60,6 +62,7 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
             choose = true;
         }
     });
+    chonk_control(app, ui);
     if choose {
         let ctx = ui.ctx().clone();
         app.pick_file(tr!("cat.coat.label"), &["json"], move |app, path| {
@@ -110,6 +113,30 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Uses the shared slider for live edits, clamping and native keyboard stepping.
+#[cfg(feature = "cat")]
+fn chonk_control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
+    let label = tr!(app, "cat.chonk.label");
+    let thin = tr!(app, "cat.chonk.thin");
+    let max = tr!(app, "cat.chonk.max");
+    crate::ui_kit::row(ui, label, |ui| {
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(thin);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(max));
+            });
+            let response = crate::ui_kit::slider(
+                ui,
+                &mut app.preferences.cat_chonk,
+                0.0..=1.0,
+                crate::ui_kit::Slider { step: Some(0.05), ..Default::default() },
+            );
+            crate::scenario::publish_target("cat_chonk:slider", response.rect);
+            response
+        }).inner
+    });
+}
+
 /// The cached sitting cell remains available without a graphics device.
 #[cfg(feature = "cat")]
 fn fallback_pixels() -> Option<Vec<u8>> {
@@ -126,11 +153,51 @@ fn fallback_pixels() -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     #[test]
+    fn picker_contains_only_house_cats() {
+        assert_eq!(PICKER_COATS.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            ["default", "tabby", "tuxedo", "calico", "persian", "scottish-fold"]);
+        let mut prefs = crate::prefs::Prefs::default();
+        for id in ["lion", "tiger"] {
+            prefs.cat_coat = id.into();
+            let (coat, error) = selected(&prefs, "cat-chases-mouse");
+            assert_eq!(coat.palette(), Coat::default().palette());
+            assert!(error.is_none());
+        }
+    }
+
+    #[cfg(feature = "cat")]
+    #[test]
+    fn chonk_slider_clamps_and_keyboard_updates_preference() {
+        let mut h = crate::scenario::Harness::new();
+        let ctx = crate::fonts::test_context();
+        assert_eq!(h.app.preferences.cat_chonk, 0.3);
+        let mut draw = |value: f32, events: Vec<egui::Event>| {
+            h.app.preferences.cat_chonk = value;
+            let mut input = egui::RawInput::default();
+            input.events = events;
+            let _ = ctx.run_pass(input, |ctx| {
+                let mut ui = egui::Ui::new(ctx.clone(), egui::Id::unique("chonk test"), egui::UiBuilder::new());
+                chonk_control(&mut h.app, &mut ui);
+            });
+            h.app.preferences.cat_chonk
+        };
+        assert_eq!(draw(-1.0, vec![]), 0.0);
+        assert_eq!(draw(2.0, vec![]), 1.0);
+        let key = |key| egui::Event::Key {
+            key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE,
+        };
+        draw(0.3, vec![key(egui::Key::Tab)]);
+        assert!((draw(0.3, vec![key(egui::Key::ArrowRight)]) - 0.35).abs() < 1e-6);
+        assert!((draw(0.3, vec![key(egui::Key::ArrowLeft)]) - 0.25).abs() < 1e-6);
+        assert!(crate::scenario::rect_of("cat_chonk:slider").is_some());
+    }
+
+    #[test]
     fn shader_palette_preserves_chonk_breed_and_size() {
         for (coat, breed, size) in [
             (Coat::default(), 0.0_f32, 1.0_f32),
-            (Coat::selected("lion", "").unwrap(), 3.0, 1.6),
-            (Coat::selected("tiger", "").unwrap(), 4.0, 1.6),
+            (Coat::selected("persian", "").unwrap(), 1.0, 1.0),
+            (Coat::selected("scottish-fold", "").unwrap(), 2.0, 1.0),
         ] {
             for chonk in [0.0_f32, 0.3, 1.0] {
                 let bytes = palette_bytes(&coat, chonk);
