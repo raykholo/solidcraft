@@ -758,6 +758,7 @@ pub fn continuing_edges(
             }
         }
     }
+    eprintln!("DIAG9451 continuing vertex={vertex:?} fil_eu={fil_eu:?} tol_deg={tan_tol_deg} first={first} run_out={run_out} found={found:?}");
     Ok(found)
 }
 
