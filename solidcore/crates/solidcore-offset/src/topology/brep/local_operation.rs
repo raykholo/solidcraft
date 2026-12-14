@@ -4516,6 +4516,7 @@ fn coaxial_cone_on_own_parameters(
     face_domain: &crate::geom::extent2d::Extent2d,
     tolerance: f64,
 ) -> Result<Option<Surface>> {
+    eprintln!("DIAG28437 recovery test={:?} kernel={k:p} own={:?} given={:?} domain={face_domain:?} tolerance={tolerance}", std::thread::current().name(), std::mem::discriminant(own.kind()), std::mem::discriminant(new.kind()));
     use crate::blend::fillet_section::station::as_b_spline;
     use crate::boolean::topology_intersector::curved_strip::net_cut;
     use crate::math::PI;
@@ -4578,6 +4579,7 @@ fn coaxial_cone_on_own_parameters(
     {
         return Ok(None);
     }
+    eprintln!("DIAG28437 recovery_accepted test={:?} kernel={k:p} distance={distance}", std::thread::current().name());
     Ok(Some(moved))
 }
 
