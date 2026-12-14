@@ -563,9 +563,12 @@ fn missing_image_host_reports_availability_and_supported_cli_entry_points() {
     // The report's script, up to its refused third command.
     s.execute("solid.box", &json!({"length":100,"width":60,"height":40,"body_name":"Block"})).unwrap();
     s.execute("render.settings.set", &json!({"name":"cpu_check","set":{"width":320,"height":200,"job":{"method":"cpu_raytrace"}}})).unwrap();
-    for (command, params) in
-        [("render.preflight", json!({"setup":"cpu_check"})), ("render.preflight", json!({})), ("render.start", json!({"setup":"cpu_check"}))]
-    {
+    for (command, params) in [
+        ("render.preflight", json!({"setup":"cpu_check"})),
+        ("render.preflight", json!({})),
+        ("render.start", json!({"setup":"cpu_check"})),
+        ("render.start", json!({})),
+    ] {
         let error = s.execute(command, &params).unwrap_err();
         assert!(matches!(&error, crate::EngineError::Disabled(id, _) if id == command), "{error}");
         assert_eq!(
