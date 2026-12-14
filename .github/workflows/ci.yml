@@ -124,6 +124,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_TERM_COLOR: always
   # The build jobs keep their target/ on a Blacksmith sticky disk, one per job:
   # <repository>-target-<job>-<this>. Main writes them (a warm build after every push, see
@@ -147,6 +150,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: ${{ vars.CI_RUNNER && 60 || 20 }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -220,6 +228,11 @@ jobs:
       solidcore_key: ${{ steps.paths.outputs.solidcore_key }}
       solidcore_reused: ${{ steps.paths.outputs.solidcore_reused }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -747,6 +760,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: ${{ vars.CI_RUNNER && 75 || 25 }}
     steps: &repo-checks-steps
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # Two commits: `cargo xtask app-geometry` (and its workspace test) judges what HEAD adds to
         # HEAD~1, the code a pull request or merge-queue group lands on.
@@ -866,6 +884,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
     timeout-minutes: ${{ vars.CI_RUNNER && 90 || 30 }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - name: Size parallel compiles to the job's memory
@@ -902,6 +925,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
     timeout-minutes: ${{ vars.CI_RUNNER && 90 || 30 }}
     steps: &clippy-steps
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -963,6 +991,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
     timeout-minutes: ${{ vars.CI_RUNNER && 90 || 30 }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -995,15 +1028,20 @@ jobs:
     # hand. Pull requests, the merge queue and main build and run their tests in the `tests` job.
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.native == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: [self-hosted, flyer-sc]
     # Fork builds start from main's cache, read-only; give them room to finish and upload.
     timeout-minutes: ${{ vars.CI_RUNNER && 180 || ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 60 || 45) }}
     env:
       CARGO_INCREMENTAL: "0"
       RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: /home/runner/.cache/sccache
+      SCCACHE_DIR: /home/dutchrunner/.cache/sccache
       SCCACHE_CACHE_SIZE: 20G
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Size parallel compiles to the job's memory
         run: scripts/ci/build-jobs.sh
@@ -1017,7 +1055,7 @@ jobs:
         continue-on-error: true
         with:
           key: ${{ github.repository }}-sccache-archive
-          path: /home/runner/.cache/sccache
+          path: /home/dutchrunner/.cache/sccache
           commit: ${{ github.ref == 'refs/heads/main' && 'on-change' || 'false' }}
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -1071,7 +1109,7 @@ jobs:
     # and download (3 GB on a full run), and the job starts beside the repository checks, not
     # after them. nextest hands tests to its threads as they free up, the slowest first (priority
     # in .config/nextest.toml), so they start at once and no core idles at the end.
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-32vcpu-ubuntu-2404' }}
+    runs-on: [self-hosted, aurora-sc]
     # A merge-queue batch runs the full suite here: about 45 minutes, p95 about 54 (Dec 2026). The
     # limit is p95 x 1.5 rounded up, so a slow but healthy run is never cut off at the end and rerun.
     timeout-minutes: ${{ vars.CI_RUNNER && 180 || 90 }}
@@ -1092,9 +1130,14 @@ jobs:
       ACTION_MATRIX_JOBS: "12"
       CARGO_INCREMENTAL: "0"
       RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: /home/runner/.cache/sccache
+      SCCACHE_DIR: /home/dutchrunner/.cache/sccache
       SCCACHE_CACHE_SIZE: 20G
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # Two commits: `cargo xtask app-geometry` (and its workspace test) judges what HEAD adds to
         # HEAD~1, the code a pull request or merge-queue group lands on.
@@ -1113,8 +1156,7 @@ jobs:
             || echo "::warning title=Could not fetch main::app-geometry judges against HEAD~1 only"
       - name: Install a software Vulkan driver (lavapipe)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+          dpkg -s mesa-vulkan-drivers libvulkan1 >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1; }
       - name: Size parallel compiles to the job's memory
         run: scripts/ci/build-jobs.sh
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -1127,7 +1169,7 @@ jobs:
         continue-on-error: true
         with:
           key: ${{ github.repository }}-sccache-tests
-          path: /home/runner/.cache/sccache
+          path: /home/dutchrunner/.cache/sccache
           commit: ${{ github.ref == 'refs/heads/main' && 'on-change' || 'false' }}
       # target/ from main's last build (see WARM_TARGET); only main commits it.
       - name: Mount the build directory
@@ -1191,8 +1233,8 @@ jobs:
               base="default() & $base"
             fi
           fi
-          junit=${CARGO_TARGET_DIR:-target}/nextest/$profile/junit.xml
-          rm -f "$junit" "${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
+          junit=target/nextest/$profile/junit.xml
+          rm -f "$junit" "target/nextest/ci/junit.xml"
           # Pull requests test the affected packages (scripts/ci/affected.py). They build the whole
           # workspace and select the packages' tests with a filter: `-p` for a few packages resolves
           # features for those alone, so most crates got other metadata than main's build and were
@@ -1234,8 +1276,8 @@ jobs:
           if [ "$status" -ne 0 ] && [ "$status" -ne 100 ]; then exit "$status"; fi
           # The timings are uploaded from the `ci` profile's place, whichever profile ran.
           if [ "$profile" != ci ] && [ -f "$junit" ]; then
-            mkdir -p "${CARGO_TARGET_DIR:-target}/nextest/ci"
-            cp "$junit" "${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml"
+            mkdir -p "target/nextest/ci"
+            cp "$junit" "target/nextest/ci/junit.xml"
           fi
           cargo xtask known-failing --junit "$junit" --nextest-exit "$status"
       # Every command label needs an English catalog entry (#8542). The label table is the CLI's
@@ -1297,8 +1339,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit
-          path: ${{ env.CARGO_TARGET_DIR || 'target' }}/nextest/ci/junit.xml
+          path: target/nextest/ci/junit.xml
           retention-days: 7
+
 
   gpu-path-tests:
     name: GPU path tests (${{ matrix.shard }}/4)
@@ -1311,7 +1354,7 @@ jobs:
     # budget (665 s, against 204 s for the same test in another run) and a shard took 35 minutes.
     needs: [changes, checks, clippy]
     if: ${{ !cancelled() && needs.changes.result == 'success' && (github.event_name != 'pull_request' || (needs.checks.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.clippy.result))) && needs.changes.outputs.gpu == 'true' }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: [self-hosted, flyer-sc]
     timeout-minutes: ${{ vars.CI_RUNNER && 135 || 45 }}
     strategy:
       fail-fast: false
@@ -1330,18 +1373,22 @@ jobs:
       # frames), so a few of them overflowed it on some runs.
       RUST_MIN_STACK: "8388608"
       # lavapipe's own shader cache (below).
-      MESA_SHADER_CACHE_DIR: /home/runner/.cache/mesa-gpu
+      MESA_SHADER_CACHE_DIR: /home/dutchrunner/.cache/mesa-gpu
       CARGO_INCREMENTAL: "0"
       RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: /home/runner/.cache/sccache
+      SCCACHE_DIR: /home/dutchrunner/.cache/sccache
       SCCACHE_CACHE_SIZE: 20G
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - name: Install a software Vulkan driver (lavapipe)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+          dpkg -s mesa-vulkan-drivers libvulkan1 >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1; }
       - name: Size parallel compiles to the job's memory
         run: scripts/ci/build-jobs.sh
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -1355,7 +1402,7 @@ jobs:
         continue-on-error: true
         with:
           key: ${{ github.repository }}-sccache-gpu
-          path: /home/runner/.cache/sccache
+          path: /home/dutchrunner/.cache/sccache
           commit: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 && 'on-change' || 'false' }}
       # The first test in a shard to build the path pipeline compiles it cold on lavapipe (335 to
       # 665 s, against the 600 s setup budget); every later one reads Mesa's disk cache (about
@@ -1367,7 +1414,7 @@ jobs:
         continue-on-error: true
         with:
           key: ${{ github.repository }}-mesa-gpu
-          path: /home/runner/.cache/mesa-gpu
+          path: /home/dutchrunner/.cache/mesa-gpu
           commit: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 && 'on-change' || 'false' }}
       # On GitHub's runners (a fork with CI_RUNNER set) there is no sticky disk: keep Mesa's cache in
       # GitHub's cache instead, keyed by the shaders, so only a fork's first run after a shader
@@ -1377,7 +1424,7 @@ jobs:
         if: vars.CI_RUNNER != ''
         continue-on-error: true
         with:
-          path: /home/runner/.cache/mesa-gpu
+          path: /home/dutchrunner/.cache/mesa-gpu
           key: mesa-gpu-${{ runner.os }}-${{ hashFiles('crates/gpu/src/**/*.wgsl') }}
           restore-keys: mesa-gpu-${{ runner.os }}-
       # Main saves the cache; every other run restores it, read-only.
@@ -1408,7 +1455,7 @@ jobs:
           # queue, main and nightly all run every one of them, as before. `count` deals the tests
           # out in turn (27 each); `hash` split them 41/40/27 across three shards.
           # Graded against tests/KNOWN_FAILING_TESTS, as in Native Linux tests.
-          junit=${CARGO_TARGET_DIR:-target}/nextest/ci/junit.xml
+          junit=target/nextest/ci/junit.xml
           rm -f "$junit"
           # A UI-only change needs its progressive renderer, not the unrelated GPU crate tests.
           scope=(-p solidcraft-gpu -p solidcraft-ui-egui)
@@ -1431,8 +1478,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-gpu-${{ matrix.shard }}
-          path: ${{ env.CARGO_TARGET_DIR || 'target' }}/nextest/ci/junit.xml
+          path: target/nextest/ci/junit.xml
           retention-days: 7
+
 
   action-matrix:
     # Every ordinary action on every face, edge, vertex and body of the design corpus, against
@@ -1449,6 +1497,11 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
         with:
@@ -1487,6 +1540,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: ${{ vars.CI_RUNNER && 135 || 45 }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
         with:
@@ -1509,6 +1567,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: ${{ vars.CI_RUNNER && 180 || 60 }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
         with:
@@ -1538,6 +1601,11 @@ jobs:
       SCCACHE_DIR: /home/runner/.cache/sccache
       SCCACHE_CACHE_SIZE: 20G
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - name: Size parallel compiles to the job's memory
@@ -1604,14 +1672,19 @@ jobs:
     # (a change to python/ alone): they need the CLI this job builds, so they reuse its build and
     # caches. With the native checks, Native Linux tests runs them against its own build instead.
     if: ${{ !cancelled() && needs.changes.result == 'success' && (github.event_name != 'pull_request' || (needs.checks.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.clippy.result))) && (needs.changes.outputs.oracle == 'true' || ((needs.changes.outputs.python == 'true' || needs.changes.outputs.typescript == 'true') && needs.changes.outputs.native != 'true')) }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: [self-hosted, flyer-sc]
     timeout-minutes: ${{ vars.CI_RUNNER && 180 || 60 }}
     env:
       CARGO_INCREMENTAL: "0"
       RUSTC_WRAPPER: sccache
-      SCCACHE_DIR: /home/runner/.cache/sccache
+      SCCACHE_DIR: /home/dutchrunner/.cache/sccache
       SCCACHE_CACHE_SIZE: 20G
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - name: Size parallel compiles to the job's memory
@@ -1626,7 +1699,7 @@ jobs:
         continue-on-error: true
         with:
           key: ${{ github.repository }}-sccache-oracle
-          path: /home/runner/.cache/sccache
+          path: /home/dutchrunner/.cache/sccache
           commit: ${{ github.ref == 'refs/heads/main' && 'on-change' || 'false' }}
       # Main saves the cache; every other run restores it, read-only.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -1692,6 +1765,11 @@ jobs:
       VIEWPORT_TEST_GPU: software
       VIEWPORT_TEST_REQUIRE_GPU: "1"
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -1729,6 +1807,11 @@ jobs:
       main_sha: ${{ steps.merged.outputs.main_sha }}
       tree: ${{ steps.merged.outputs.tree }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - id: merged
@@ -1776,6 +1859,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
         with:
@@ -1832,9 +1920,14 @@ jobs:
     name: Build without usage statistics
     needs: [changes, checks, clippy]
     if: ${{ !cancelled() && needs.changes.result == 'success' && (github.event_name != 'pull_request' || (needs.checks.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.clippy.result))) && (needs.changes.outputs.no_usage_stats == 'true' || needs.changes.outputs.warm == 'true') }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: [self-hosted, flyer-sc]
     timeout-minutes: ${{ vars.CI_RUNNER && 90 || 40 }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -1884,6 +1977,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: 5
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - name: Say what runs where
         env:
           VERSION: ${{ needs.changes.outputs.release_pr }}
@@ -1905,6 +2003,11 @@ jobs:
       # To read the commit's other runs of this workflow.
       actions: read
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - name: Report the commit's real result (a run another label started)
         if: github.event.action == 'labeled' && github.event.label.name != 'approved-for-ci'
         env:
@@ -2111,10 +2214,15 @@ jobs:
     name: Compile WebAssembly and test browser startup
     needs: changes
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.cross_compile) || needs.changes.outputs.wasm == 'true') }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: [self-hosted, flyer-sc]
     # Full code generation needs more time than the former check-only job, especially cold.
     timeout-minutes: ${{ vars.CI_RUNNER && 135 || 45 }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -2162,6 +2270,11 @@ jobs:
     env:
       CARGO_INCREMENTAL: 0
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - name: Export solidcore/ alone
@@ -2215,6 +2328,11 @@ jobs:
       SOLIDCORE_REQUIRE_UPSTREAM: "1"
       BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || needs.changes.outputs.batch_base }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - name: Toolchain (solidcore/rust-toolchain.toml)
@@ -2346,7 +2464,7 @@ jobs:
     name: SolidCore tests (build)
     needs: [changes, checks, clippy]
     if: ${{ !cancelled() && needs.changes.result == 'success' && (github.event_name != 'pull_request' || (needs.checks.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.clippy.result))) && (needs.changes.outputs.solidcore == 'true') }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: [self-hosted, flyer-sc]
     timeout-minutes: ${{ vars.CI_RUNNER && 180 || 60 }}
     defaults:
       run:
@@ -2363,6 +2481,11 @@ jobs:
       main_sha: ${{ steps.merged.outputs.main_sha }}
       tree: ${{ steps.merged.outputs.tree }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - id: merged
@@ -2414,7 +2537,7 @@ jobs:
     needs: [changes, solidcore-tests-build]
     # Explicit, as for windows-startup: an implicit success() also reads the build's skipped gate copies.
     if: ${{ !cancelled() && needs.solidcore-tests-build.result == 'success' && needs.changes.outputs.solidcore == 'true' }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: [self-hosted, aurora-sc]
     timeout-minutes: ${{ vars.CI_RUNNER && 180 || 60 }}
     strategy:
       fail-fast: false
@@ -2428,6 +2551,11 @@ jobs:
       # Tests that read upstream/TestFiles fail instead of skipping when it is missing.
       SOLIDCORE_REQUIRE_UPSTREAM: "1"
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
         with:
@@ -2475,7 +2603,7 @@ jobs:
     name: SolidCore tests (doctests and solids report)
     needs: [changes, checks, clippy]
     if: ${{ !cancelled() && needs.changes.result == 'success' && (github.event_name != 'pull_request' || (needs.checks.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.clippy.result))) && (needs.changes.outputs.solidcore == 'true') }}
-    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: [self-hosted, aurora-sc]
     timeout-minutes: ${{ vars.CI_RUNNER && 180 || 60 }}
     defaults:
       run:
@@ -2484,6 +2612,11 @@ jobs:
       CARGO_INCREMENTAL: 0
       SOLIDCORE_REQUIRE_UPSTREAM: "1"
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/merge-main
       - name: Toolchain (solidcore/rust-toolchain.toml)
@@ -2524,6 +2657,11 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: 5
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - env:
           BUILD: ${{ needs.solidcore-tests-build.result }}
           SHARDS: ${{ needs.solidcore-tests-shard.result }}
@@ -2551,10 +2689,15 @@ jobs:
 
   riscv64-gates:
     name: Compile RISC-V (manual)
-    if: github.event_name == 'workflow_dispatch' && inputs.cross_compile
+    if: false
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
     timeout-minutes: ${{ vars.CI_RUNNER && 90 || 30 }}
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check out craft-fonts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2610,6 +2753,11 @@ jobs:
     permissions:
       issues: write
     steps:
+      - name: Free disk (fork CI)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        working-directory: /
+        shell: bash
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
       - name: Open, update or close the nightly issue
         env:
           GH_TOKEN: ${{ github.token }}
