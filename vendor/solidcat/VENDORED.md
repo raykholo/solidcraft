@@ -6,7 +6,7 @@ The app compiles the package in `dist/pkg/` into every `cat` build (see
 `crates/ui-egui/src/cat_overlay.rs`), so the web build needs no Python. `dist/pkg/` is generated
 and committed.
 
-Regenerate from an sc-cat checkout at that commit (needs python3, zip and ImageMagick), not here:
+Regenerate from an sc-cat checkout at that commit (needs python3, zip, and ImageMagick), not here:
 
     CAT_DIST=<this repo>/vendor/solidcat/dist bash build.sh
 

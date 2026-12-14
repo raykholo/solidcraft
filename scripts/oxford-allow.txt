@@ -15,3 +15,8 @@ vendor/solidcat/README.md	moment, then either walks over and sits	Temporal claus
 vendor/solidcat/README.md	tool, or hovering the model or a	The list already has its serial comma; "the model or a part" is a pair.
 vendor/solidcat/README.md	card, choose the animated or still	Location phrase followed by a pair of alternatives.
 vendor/solidcat/README.md	overlay, and the day or night	Second object of "choose"; "day or night" is a pair.
+vendor/solidcat/art/coat_mask.py	covers, legs and everything	not a list: legs and everything else are taken away
+vendor/solidcat/art/make_cat.py	copper, so antialiased edges carry no ginger or green	not a list: two colours after a clause
+vendor/solidcat/docs/coat-mask.md	pixels, and G is 1 for body fur or 3	not a list: two clauses
+vendor/solidcat/docs/coat-mask.md	belly, the Persian's fur moves with it and passes	not a list: one verb pair
+vendor/solidcat/docs/coat-mask.md	mask, and its frontal head and ruff	not a list: two clauses
