@@ -1,7 +1,7 @@
 # SolidCat coat v1: the contract both sides build to
 
-Why: a member's family lost their cat. People will make SolidCat look like their own cat, with their own
-Claude, from photos and a description. Everything a person reads about this must be gentle and plain.
+Why: a member's family lost their cat. People will make SolidCat look like their own cat, with a coat file made
+from photos and a description. Everything a person reads about this must be gentle and plain.
 
 ## The coat file (JSON, UTF-8, at most 8 KiB)
 
@@ -33,7 +33,7 @@ Claude, from photos and a description. Everything a person reads about this must
   across the region at `at[0]`, `size` wide). `region`: `"head"`, `"body"`, `"legs"` or `"tail"`.
   `at`: [u, v], each 0..1, in that region's own box (u from the nose/front end to the back end, v from top
   to bottom), the same on every pose. `size`: 0.05..1. Markings paint over fur and stripes, under
-  outlines, eyes, nose and ear inners.
+  outlines, eyes, nose, and ear inners.
 - Unknown keys are an error (one line naming the key). Every error is ONE line a person can act on,
   e.g. `markings[1].colour: "#zzz" is not a colour like "#a85a1c"`.
 - The default coat, `default.json`, lists today's orange cat's colours exactly, and drawing with it is

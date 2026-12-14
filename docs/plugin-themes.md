@@ -65,7 +65,7 @@ plugin images live in separate files. Neither cap needs to grow. Each image must
 
 - `pointer`: `{"image":"cursor.png","hotspot":[5,9],"size":32}`.
   All fields are required; size is an integer from 16 to 64 physical pixels.
-  Only the default arrow is replaced; text, resize and drag cursors remain native.
+  Only the default arrow is replaced; text, resize, and drag cursors remain native.
 - `agent_pointer`: `{"image":"agent.png","hotspot":[0,0],"colour":"#8855cc"}`.
   Each field is optional. The colour accents command labels and click ripples.
   Missing image or colour keeps the existing purple arrow or accent respectively.

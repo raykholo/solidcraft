@@ -5208,7 +5208,7 @@ fn prepare_preferences(
         return Err("`cat_coat` must be default, tabby, tuxedo, calico, persian, scottish-fold, or file".into());
     }
     if !["theme", "cat", "chase", "ignore"].contains(&new.cat_agent.as_str()) {
-        return Err("`cat_agent` must be theme, cat, chase or ignore".into());
+        return Err("`cat_agent` must be theme, cat, chase, or ignore".into());
     }
     if !accepted::cat_chonk(&new) {
         return Err("`cat_chonk` must be 0…1".into());

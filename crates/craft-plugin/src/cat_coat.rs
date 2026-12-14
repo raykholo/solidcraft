@@ -1,4 +1,4 @@
-//! SolidCat coat v1, shared by the window, CLI and palette host.
+//! SolidCat coat v1, shared by the window, CLI, and palette host.
 use serde_json::{Map, Value};
 
 #[derive(Clone, Debug)]
@@ -98,7 +98,7 @@ impl Coat {
                 Some("body") => 1.,
                 Some("legs") => 2.,
                 Some("tail") => 3.,
-                _ => return Err(format!("{prefix}region: use head, body, legs or tail")),
+                _ => return Err(format!("{prefix}region: use head, body, legs, or tail")),
             };
             let at = m.get("at").and_then(Value::as_array).filter(|a| a.len() == 2).ok_or_else(|| format!("{prefix}at: expected [u, v]"))?;
             let number = |v: Option<&Value>, field: &str, min: f64| -> Result<f32, String> {
