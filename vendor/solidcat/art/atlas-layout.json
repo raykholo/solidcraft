@@ -12,11 +12,11 @@
   "columns": 8,
   "size_px": [
     2040,
-    4290
+    4455
   ],
   "ground_y_pt": 104,
   "facing": "right",
-  "note": "Cells are packed left to right, top to bottom, in the order below; an animation's frames are consecutive. Cell n is at column n mod 8, row n div 8. The cat faces right; mirror uv.x to face left. The ground line is 104 pt down each cell; the cat is centred horizontally. 190 cells (24 rows); the rest are transparent. Animations side and corner are for edges (see their own notes and anchors): the cat on a vertical edge and turning a corner. speed is cell points per second at size 1.0 (world speed = speed * size; 63.636 * 0.66 = 42 pt/s). Cells 114-139 are the pointer ride (ride_*): the cat hops onto the pointer, dangles from its front paws, and after a hard jiggle falls, twists upright, lands and shakes itself off. Cells 140-156 are the hole cells (peer, duck, tail_up, peek): the lowest point of the cat in each is the ground line, and the host sinks that line below the face. Cells 157-166 are the idle visit to a spinning widget (bat, watch, flick). The pointer is the mouse: no mouse frames. Cells 167-180 are the treat and food-bowl cells: eat (head down at something small on the ground, chewing), happy (a slow blink and a smile), lookup (sitting by the bowl: looking at it, looking up, glancing up toward the pointer), treat (a fish-shaped biscuit: falling, landed, half eaten) and bowl (full, half, empty). Cells 181-189 are the cat tree: nook, tbat, toy. Cells 190-193 are look_up; 194 cells occupy 25 rows.",
+  "note": "Cells are packed left to right, top to bottom, in the order below; an animation's frames are consecutive. Cell n is at column n mod 8, row n div 8. The cat faces right; mirror uv.x to face left. The ground line is 104 pt down each cell; the cat is centred horizontally. 190 cells (24 rows); the rest are transparent. Animations side and corner are for edges (see their own notes and anchors): the cat on a vertical edge and turning a corner. speed is cell points per second at size 1.0 (world speed = speed * size; 63.636 * 0.66 = 42 pt/s). Cells 114-139 are the pointer ride (ride_*): the cat hops onto the pointer, dangles from its front paws, and after a hard jiggle falls, twists upright, lands and shakes itself off. Cells 140-156 are the hole cells (peer, duck, tail_up, peek): the lowest point of the cat in each is the ground line, and the host sinks that line below the face. Cells 157-166 are the idle visit to a spinning widget (bat, watch, flick). The pointer is the mouse: no mouse frames. Cells 167-180 are the treat and food-bowl cells: eat (head down at something small on the ground, chewing), happy (a slow blink and a smile), lookup (sitting by the bowl: looking at it, looking up, glancing up toward the pointer), treat (a fish-shaped biscuit: falling, landed, half eaten) and bowl (full, half, empty). Cells 181-189 are the cat tree: nook, tbat, toy. Cells 190-193 are look_up; 194 cells occupy 25 rows. Cells 207-210 are persian_head.",
   "animations": [
     {
       "name": "walk",
@@ -387,6 +387,13 @@
       "first": 206,
       "frames": 1,
       "fps": 1
+    },
+    {
+      "name": "persian_head",
+      "first": 207,
+      "frames": 4,
+      "fps": 1,
+      "note": "the Persian's frontal head and chest ruff, laid over the house head of every pose: 0 eyes open, 1 half, 2 shut, 3 mouth open; skull centre at cell point 85,48 (see art/make_cat.py)"
     }
   ]
 }

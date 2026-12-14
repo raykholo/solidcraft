@@ -5,18 +5,18 @@
 // tail once more if it has the time and trots off.  Study: v8-idle/studies.py.
 //   ph 0 walk in, 1 sit, 2 look up, 3 tap, 4 side swipe, 5 watch the view turn, 6 satisfied flick, 7 trot off.
 const IDLE_WATCH_MAX = 40.;   // the host's own turn ends by itself after two turns, about 36 s at 20 degrees
-fn idle_start(g: vec4<f32>, view: vec2<f32>) -> Act {
+fn idle_start(g: vec4f, view: vec2f) -> Act {
     var ac = act_zero();
     let s = cat_size(); let rs = ride_scale();
     let from_left = g.x+g.z*.5 > view.x*.5;
     let face = select(-1.,1.,from_left);
-    ac.a = vec4<f32>(A_IDLE,0.,0.,face);
+    ac.a = vec4f(A_IDLE,0.,0.,face);
     ac = act_at(ac,select(view.x+s.x,-s.x,from_left),g.y+g.w+16.*rs);
     ac.e = g;
     return ac;
 }
 fn idle_stop_x(ac: Act) -> f32 { return ac.e.x+ac.e.z*.5-ac.a.w*52.*ride_scale(); }
-fn idle_update(ac0: Act, dt: f32, view: vec2<f32>, moved: bool) -> Act {
+fn idle_update(ac0: Act, dt: f32, view: vec2f, moved: bool) -> Act {
     var ac = ac0; let k = cat_k(); let s = cat_size();
     if (sc.reduced_motion > .5) { return act_end(ac,2.); }
     var ph = ac.a.y; var pos = act_pos(ac);

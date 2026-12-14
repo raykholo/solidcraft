@@ -1,14 +1,14 @@
 # Vendored: cat chases mouse
 
-Source: the cat plugin raykholo/sc-cat, branch cat-next at cc7376f (chonk with continuous outlines, Persian, Scottish Fold, lion, and tiger with fur ruffs, manes, and plume tails; theme pointer) (`src/` and `art/`; `build.sh` output is identical to `dist/pkg/`).
+Source: the cat plugin raykholo/sc-cat, branch cat-persian-legs at 51e1556 (house cats only: default, tabby, tuxedo, calico, Persian, and Scottish Fold, with chonk; theme pointer) (`src/`, `art/`, `coats/`, and `docs/`; `dist/pkg/` is what its `build.sh` writes with `CAT_DIST` set to this folder).
 
 The app compiles the package in `dist/pkg/` into every `cat` build (see
 `crates/ui-egui/src/cat_overlay.rs`), so the web build needs no Python. `dist/pkg/` is generated
 and committed.
 
-Regenerate after changing anything in `src/` (needs python3 and zip):
+Regenerate from an sc-cat checkout at that commit (needs python3, zip and ImageMagick), not here:
 
-    bash vendor/solidcat/build.sh
+    CAT_DIST=<this repo>/vendor/solidcat/dist bash build.sh
 
 That rewrites `dist/pkg/` (the shipped WGSL is the generated atlas layout, `src/cat-space.wgsl`
 and the shader, concatenated) and a throwaway `dist/cat-chases-mouse.zip`, which is not

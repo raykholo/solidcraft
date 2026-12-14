@@ -1,11 +1,11 @@
 // The host's occupied regions: its panels, bars, menus, and gizmo, each [x, y, width, height] in view points (sc_edge).
 fn cat_occupied_count() -> u32 { return min(sc.edge_count, 16u); }
-fn cat_occupied(j: u32) -> vec4<f32> { return sc_edge(j).rect; }
+fn cat_occupied(j: u32) -> vec4f { return sc_edge(j).rect; }
 // Sweep the whole body interval, including steps whose endpoint clears an edge.
-fn floor_obstacle(x: f32, next: f32) -> vec4<f32> {
+fn floor_obstacle(x: f32, next: f32) -> vec4f {
     let half = cat_size().x*.5+8.;
     let paws = cat_y()+GROUND*cat_scale();
-    var hit = vec4<f32>(0.); var near = 1.0e9;
+    var hit = vec4f(0.); var near = 1.0e9;
     for (var j = 0u; j < cat_occupied_count(); j++) {
         let e = sc_edge(j); let r = cat_occupied(j);
         // In the way when it overlaps the body above the paws: a bar can end a little above the floor line.
@@ -17,7 +17,7 @@ fn floor_obstacle(x: f32, next: f32) -> vec4<f32> {
     return hit;
 }
 // Shared by animated and still overlays. Occupied rects are xy/width/height, points.
-fn view_pt() -> vec2<f32> { return max(sc.size / max(sc.scale, .01), vec2<f32>(1.)); }
+fn view_pt() -> vec2f { return max(sc.size / max(sc.scale, .01), vec2f(1.)); }
 // Scaling the quad and all ground/physics anchors together preserves the sprite cell.
 fn cat_scale() -> f32 {
     let p = sc_palette(15u);
@@ -25,7 +25,7 @@ fn cat_scale() -> f32 {
     if size == 0. { size = 1.; }
     return clamp(sc.settings.x,.25,1.5)*clamp(size,.5,2.);
 }
-fn cat_size() -> vec2<f32> { return vec2<f32>(170., 110.)*cat_scale(); }
+fn cat_size() -> vec2f { return vec2f(170., 110.)*cat_scale(); }
 fn cat_y() -> f32 { var bottom = view_pt().y;
 for (var j = 0u; j < cat_occupied_count(); j++) {
 let r = cat_occupied(j);
@@ -70,8 +70,8 @@ if (beside) {
     }
     return -1.;
 }
-fn cell(n: u32) -> vec4<f32> {
-    return vec4<f32>(vec2<f32>(f32(n % COLS), f32(n / COLS))*CELL, CELL);
+fn cell(n: u32) -> vec4f {
+    return vec4f(vec2f(f32(n % COLS), f32(n / COLS))*CELL, CELL);
 }
 
 fn behaviour(bit: u32) -> bool { return (u32(clamp(sc_value(14u),0.0,511.0)) & bit) != 0u; }
