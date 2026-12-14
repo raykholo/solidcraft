@@ -209,6 +209,7 @@ impl FilletSession<'_> {
                 tangency.min(k.tolerances.ang_tol_rad()),
                 &blended,
             )?;
+            eprintln!(
             if let Some(continues_into) = next {
                 return Err(BlendRefusal::ContinuesInto {
                     edge,
