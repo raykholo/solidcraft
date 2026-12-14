@@ -178,10 +178,11 @@ mod tests {
             let mut input = egui::RawInput::default();
             input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
             input.events = events;
-            let _ = ctx.run_pass(input, |ctx| {
+            let mut output = ctx.run_pass(input, |ctx| {
                 let mut ui = egui::Ui::new(ctx.clone(), egui::Id::unique("chonk test"), egui::UiBuilder::new());
                 chonk_control(&mut h.app, &mut ui);
             });
+            output.textures_delta.clear();
             h.app.preferences.cat_chonk
         };
         let near = |got: f32, want: f32| assert!((got - want).abs() < 1e-6, "wanted {want}, got {got}");
