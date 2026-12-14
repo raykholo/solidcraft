@@ -5616,8 +5616,9 @@ mod tests {
         let entries = theme_picker::entries(&app);
         let state = theme_picker::State { tone: Some(true), high: Some(false), imported: false, ..Default::default() };
         // The bundled SolidCat light/dark pair adds one Standard theme per tone in every edition, and
-        // SolidCat adds its three light colour themes (peach, apricot, and orange).
-        let colours = if cfg!(feature = "solidcat") { 3 } else { 0 };
+        // SolidCat adds its three light colour themes (peach, apricot, and orange) and the light Cat
+        // Chases Mouse theme.
+        let colours = if cfg!(feature = "solidcat") { 4 } else { 0 };
         assert_eq!((state.count(&entries, "tone", false), state.count(&entries, "tone", true)), (9 + colours, 16));
         // The colour themes are light, so the dark tone's contrast counts are the same.
         assert_eq!((state.count(&entries, "contrast", false), state.count(&entries, "contrast", true)), (16, 4));
