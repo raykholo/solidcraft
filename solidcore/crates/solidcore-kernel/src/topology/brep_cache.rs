@@ -202,6 +202,7 @@ impl<O: Copy + PartialEq> BrepCache<O> {
             }
         };
         // Preserve the source's inside-out empty box, including its arithmetic.
+        eprintln!("DIAG28437 cache_root={bbox:?}");
         let mut vertices = Tree::new_spatial(&bbox);
         let mut curves = Tree::new_spatial(&bbox);
         let mut surfaces = Tree::new_spatial(&bbox);
@@ -221,6 +222,7 @@ impl<O: Copy + PartialEq> BrepCache<O> {
                 for v in b.poly_vertices() {
                     bbox = Extent3d::from_point(b.vertex_point(v)?);
                     bbox.expand_absolute(b.vertex_tolerance(v)?);
+                    eprintln!("DIAG28437 cache_vertices box={bbox:?}");
                     vertices.add_to_spatial_tree(
                         &bbox,
                         Some(map(CacheObject::PolyVertex(v))),
@@ -230,6 +232,7 @@ impl<O: Copy + PartialEq> BrepCache<O> {
                 for e in b.poly_edges(None)? {
                     bbox = b.edge_bounding_box(e)?;
                     bbox.expand_absolute(b.edge_tolerance(e)?);
+                    eprintln!("DIAG28437 cache_curves box={bbox:?}");
                     curves.add_to_spatial_tree(
                         &bbox,
                         Some(map(CacheObject::PolyEdge(e))),
@@ -238,6 +241,7 @@ impl<O: Copy + PartialEq> BrepCache<O> {
                 }
                 for f in b.poly_faces(None)? {
                     bbox = b.face_bounding_box(f)?;
+                    eprintln!("DIAG28437 cache_surfaces box={bbox:?}");
                     surfaces.add_to_spatial_tree(
                         &bbox,
                         Some(map(CacheObject::PolyFace(f))),
@@ -262,6 +266,7 @@ impl<O: Copy + PartialEq> BrepCache<O> {
                     let data = b.vertex(v)?;
                     bbox = Extent3d::from_point(data.point);
                     bbox.expand_absolute(data.tolerance);
+                    eprintln!("DIAG28437 cache_vertices box={bbox:?}");
                     vertices.add_to_spatial_tree(
                         &bbox,
                         Some(map(CacheObject::Vertex(v))),
@@ -293,7 +298,8 @@ impl<O: Copy + PartialEq> BrepCache<O> {
                                 )
                             })?;
                         bbox.expand_absolute(data.tolerance);
-                        curves.add_to_spatial_tree(
+                        eprintln!("DIAG28437 cache_curves box={bbox:?}");
+                    curves.add_to_spatial_tree(
                             &bbox,
                             Some(map(CacheObject::Curve(e))),
                             NodeGeomType::Default,
@@ -308,7 +314,8 @@ impl<O: Copy + PartialEq> BrepCache<O> {
                     if surface.owner() == Some(keys(CacheObject::Face(f))) {
                         bbox = face_bounding_box(k, b, f)?;
                         bbox.expand_absolute(data.tolerance);
-                        surfaces.add_to_spatial_tree(
+                        eprintln!("DIAG28437 cache_surfaces box={bbox:?}");
+                    surfaces.add_to_spatial_tree(
                             &bbox,
                             Some(map(CacheObject::Surface(f))),
                             NodeGeomType::Default,

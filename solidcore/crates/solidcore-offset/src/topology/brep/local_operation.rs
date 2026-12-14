@@ -1710,6 +1710,7 @@ fn local_operation_on(
             // (#13721) A full turn of a cone or cylinder given a coaxial one of another
             // radius takes its own surface offset onto the given one instead, whose
             // parameters are its own, so its loops and seam lift whole
+            eprintln!("DIAG28437 seam face={face:?} old_kind={} new_kind={} domain={:?}", format_args!("{:?}", std::mem::discriminant(old.kind())), format_args!("{:?}", std::mem::discriminant(new.kind())), b.face(face)?.uv_domain);
             let kept = if attempt == Attempt::TrimsOffTheirSeam {
                 seams_kept(k, b, face, &new, true)?
             } else {
@@ -4495,6 +4496,7 @@ fn coaxial_cone_on_own_parameters(
     face_domain: &crate::geom::extent2d::Extent2d,
     tolerance: f64,
 ) -> Result<Option<Surface>> {
+    eprintln!("DIAG28437 coaxial own={:?} new={:?} domain={face_domain:?} tolerance={tolerance}", std::mem::discriminant(own.kind()), std::mem::discriminant(new.kind()));
     use crate::blend::fillet_section::station::as_b_spline;
     use crate::boolean::topology_intersector::curved_strip::net_cut;
     use crate::math::PI;
