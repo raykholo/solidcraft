@@ -1,0 +1,20 @@
+{"method": "engine.execute", "params": {"command": "plugin.install", "params": {"path": "@FILES@/gears", "approve": {"command_groups": []}}}}
+{"method": "ui.home", "params": {"open": false}}
+{"click_handle": "toast:usage_stats:close"}
+{"method": "ui.set", "params": {"dark": false, "tab": "ASSEMBLE"}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/assemble-light-closed.png"}}
+{"click_handle": "plugin_group:gears:0"}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/assemble-light-open.png"}}
+{"method": "ui.key", "params": {"key": "Escape"}}
+{"method": "ui.set", "params": {"dark": true, "tab": "ASSEMBLE"}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/assemble-dark-closed.png"}}
+{"click_handle": "plugin_group:gears:0"}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/assemble-dark-open.png"}}
+{"method": "ui.key", "params": {"key": "Escape"}}
+{"method": "ui.set", "params": {"dark": true, "tab": "MODEL"}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/model-dark.png"}}
