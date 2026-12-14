@@ -62,7 +62,6 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
             choose = true;
         }
     });
-    chonk_control(app, ui);
     if choose {
         let ctx = ui.ctx().clone();
         app.pick_file(tr!("cat.coat.label"), &["json"], move |app, path| {
@@ -113,27 +112,29 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     }
 }
 
-/// Uses the shared slider for live edits, clamping and native keyboard stepping.
+/// The one chonk control: a kit row holding "Thin", the shared slider and "Max chonk".
 #[cfg(feature = "cat")]
-fn chonk_control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
+pub(crate) fn chonk_control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     let label = tr!(app, "cat.chonk.label");
     let thin = tr!(app, "cat.chonk.thin");
     let max = tr!(app, "cat.chonk.max");
     crate::ui_kit::row(ui, label, |ui| {
-        ui.vertical(|ui| {
-            ui.horizontal(|ui| {
-                ui.label(thin);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(max));
-            });
-            let response = crate::ui_kit::slider(
-                ui,
-                &mut app.preferences.cat_chonk,
-                0.0..=1.0,
-                crate::ui_kit::Slider { step: Some(0.05), ..Default::default() },
-            );
-            crate::scenario::publish_target("cat_chonk:slider", response.rect);
-            response
-        }).inner
+        ui.add(egui::Label::new(thin).extend());
+        // Keep room for the right-hand end label, so the row does not clip it.
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let end = ui.painter().layout_no_wrap(max.to_owned(), font, ui.visuals().text_color()).size().x.ceil() + 1.0;
+        let width = (ui.available_width() - end - ui.spacing().item_spacing.x).max(0.0);
+        let response = crate::ui_kit::settings_control_width(ui, width, |ui| {
+            crate::ui_kit::slider(ui, &mut app.preferences.cat_chonk, 0.0..=1.0, crate::ui_kit::Slider { step: Some(0.05), ..Default::default() })
+        });
+        ui.add(egui::Label::new(max).extend());
+        // The response also covers the value box; the kit publishes the rail on its own.
+        let Some(rail) = crate::scenario::rect_of(&format!("dialog:slider_track:{label}")) else { return };
+        crate::scenario::publish_target("cat_chonk:slider", rail);
+        // Arrow keys follow a press on the rail. A press on the value box keeps its own focus.
+        if (response.clicked() || response.drag_started()) && response.interact_pointer_pos().is_some_and(|at| rail.contains(at)) {
+            response.request_focus();
+        }
     });
 }
 
@@ -154,8 +155,7 @@ mod tests {
     use super::*;
     #[test]
     fn picker_contains_only_house_cats() {
-        assert_eq!(PICKER_COATS.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-            ["default", "tabby", "tuxedo", "calico", "persian", "scottish-fold"]);
+        assert_eq!(PICKER_COATS.iter().map(|(id, _)| *id).collect::<Vec<_>>(), ["default", "tabby", "tuxedo", "calico", "persian", "scottish-fold"]);
         let mut prefs = crate::prefs::Prefs::default();
         for id in ["lion", "tiger"] {
             prefs.cat_coat = id.into();
@@ -167,13 +167,16 @@ mod tests {
 
     #[cfg(feature = "cat")]
     #[test]
-    fn chonk_slider_clamps_and_keyboard_updates_preference() {
+    fn chonk_slider_clamps_and_follows_pointer_and_keyboard() {
         let mut h = crate::scenario::Harness::new();
         let ctx = crate::fonts::test_context();
         assert_eq!(h.app.preferences.cat_chonk, 0.3);
-        let mut draw = |value: f32, events: Vec<egui::Event>| {
-            h.app.preferences.cat_chonk = value;
+        let mut draw = |value: Option<f32>, events: Vec<egui::Event>| {
+            if let Some(value) = value {
+                h.app.preferences.cat_chonk = value;
+            }
             let mut input = egui::RawInput::default();
+            input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
             input.events = events;
             let _ = ctx.run_pass(input, |ctx| {
                 let mut ui = egui::Ui::new(ctx.clone(), egui::Id::unique("chonk test"), egui::UiBuilder::new());
@@ -181,20 +184,52 @@ mod tests {
             });
             h.app.preferences.cat_chonk
         };
-        assert_eq!(draw(-1.0, vec![]), 0.0);
-        assert_eq!(draw(2.0, vec![]), 1.0);
-        let key = |key| egui::Event::Key {
-            key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE,
-        };
-        // Focus, then an idle frame each time, as a real window draws between key presses.
-        draw(0.3, vec![key(egui::Key::Tab)]);
-        draw(0.3, vec![]);
-        let right = draw(0.3, vec![key(egui::Key::ArrowRight)]);
-        assert!((right - 0.35).abs() < 1e-6, "ArrowRight from 0.3 gave {right}");
-        draw(0.3, vec![]);
-        let left = draw(0.3, vec![key(egui::Key::ArrowLeft)]);
-        assert!((left - 0.25).abs() < 1e-6, "ArrowLeft from 0.3 gave {left}");
-        assert!(crate::scenario::rect_of("cat_chonk:slider").is_some());
+        let near = |got: f32, want: f32| assert!((got - want).abs() < 1e-6, "wanted {want}, got {got}");
+        assert_eq!(draw(Some(-1.0), vec![]), 0.0);
+        assert_eq!(draw(Some(2.0), vec![]), 1.0);
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let button =
+            |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+
+        // A click in the middle of the rail, then arrow keys, with an idle frame between as a
+        // real window draws.
+        draw(Some(0.3), vec![]);
+        let rail = crate::scenario::rect_of("cat_chonk:slider").unwrap();
+        draw(None, vec![egui::Event::PointerMoved(rail.center()), button(rail.center(), true)]);
+        near(draw(None, vec![button(rail.center(), false)]), 0.5);
+        draw(None, vec![]);
+        near(draw(None, vec![key(egui::Key::ArrowRight)]), 0.55);
+        draw(None, vec![]);
+        near(draw(None, vec![key(egui::Key::ArrowLeft)]), 0.5);
+
+        // A drag past the right end.
+        draw(None, vec![]);
+        let past = egui::pos2(rail.right() + 20.0, rail.center().y);
+        draw(None, vec![egui::Event::PointerMoved(rail.center()), button(rail.center(), true)]);
+        near(draw(None, vec![egui::Event::PointerMoved(past)]), 1.0);
+        draw(None, vec![button(past, false)]);
+    }
+
+    #[cfg(feature = "cat")]
+    #[test]
+    fn general_page_has_one_chonk_control_inside_its_row() {
+        let mut h = crate::scenario::Harness::new();
+        h.call("ui.prefs", serde_json::json!({"open": "General"}));
+        h.frames(3);
+        let targets = crate::scenario::rects("cat_chonk");
+        assert_eq!(targets.len(), 1, "{targets:?}");
+        assert!(crate::scenario::rects("prefs:cat_chonk").is_empty());
+        let label = h.app.tr("cat.chonk.label").to_owned();
+        let row = crate::scenario::rect_of(&format!("dialog:row:{label}")).unwrap();
+        let rail = crate::scenario::rect_of("cat_chonk:slider").unwrap();
+        assert!(row.expand(0.5).contains_rect(rail), "rail {rail:?} outside row {row:?}");
+        assert!(rail.width() > rail.height(), "rail {rail:?}");
+        // Only a checkbox and the section spacing separate the pointer row from the CAT heading.
+        let pointer = h.app.tr("prefs.pointer").to_owned();
+        let pointer = crate::scenario::rect_of(&format!("dialog:row:{pointer}")).unwrap();
+        let heading = crate::scenario::rect_of("prefs:section:cat").unwrap();
+        let gap = heading.top() - pointer.bottom();
+        assert!(gap < 120.0, "blank space above CAT: {gap}");
     }
 
     #[test]
