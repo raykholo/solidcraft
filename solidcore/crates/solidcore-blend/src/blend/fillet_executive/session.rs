@@ -4213,6 +4213,7 @@ impl CornerEdgeAccess<FilletObject> for SessionObjects<'_> {
         let corner = corners
             .get_mut(id.0 as usize)
             .ok_or_else(|| invalid("corner is not live"))?;
+        eprintln!("DIAG9451 corner corner={} vertex={:?} edges={:?}", id.0, corner.filleted_vertex(), corner.edges);
         // Not the fork's: the Mitre turn that ends on its end face places Q, where its
         // crease meets that face, once both rounds are traced; its mitre and end ribs are
         // then built between placed ends by their own kinds. A corner whose crease does not
@@ -4530,6 +4531,7 @@ impl CornerEdgeAccess<FilletObject> for SessionObjects<'_> {
                         context.target,
                         Some(&mut note),
                     );
+                eprintln!("DIAG9451 corner_edge corner={} vertex={:?} edge={edge:?} ok={} status={:?}", context.corner.0, corner.filleted_vertex(), result.is_ok() as u8, result.as_ref().err().and_then(|e| e.upstream_status()));
                 replay_corner_error(context.error, &note);
                 result
             },

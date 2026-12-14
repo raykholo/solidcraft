@@ -5353,6 +5353,7 @@ fn blend_on_body_inner(
     }
     // each corner opened: its patch removed, the edges round its hole in the result's
     // orders
+    diag9451_shell(b, 2);
     if !is_manifold_solid(b)? {
         return Ok(Err(Error::NotSolid));
     }
@@ -5781,12 +5782,25 @@ fn blend_expect(k: &mut Kernel, b: &mut Brep, contract: Contract) -> solidcore::
 }
 
 /// The result contract on the body in place ([`finish_under`]).
+fn diag9451_shell(b: &Brep, site: u8) {
+    use solidcore::topology::brep::p2::is_closed_manifold;
+    eprintln!("DIAG9451 result site={site} closed={:?} solid={:?}", is_closed_manifold(b).ok(), is_manifold_solid(b).ok());
+    {
+        for &e in b.edge_list() {
+            if !matches!(edge::is_manifold(b, e), Ok(true)) {
+                eprintln!("DIAG9451 open_edge site={site} edge={e:?} uses={:?}", edge::edgeuse_count(b, e).ok());
+            }
+        }
+    }
+}
+
 fn done(
     k: &mut Kernel,
     b: &mut Brep,
     expect: Expect,
     contract: Contract,
 ) -> solidcore::Result<Result<()>> {
+    diag9451_shell(b, 1);
     let made = std::mem::take(b);
     Ok(match finish_under(k, made, expect, contract)? {
         Ok((r, _)) => {

@@ -694,13 +694,28 @@ pub fn continuing_edges(
     let fil_faces = [face_of(target, fil_eu)?, radial_face(target, fil_eu)?];
     for &eu in all_eus {
         let other = edge_of(target, eu)?;
+        let diagnostic = (|| -> Result<[Vec3; 2]> {
+            let mut directions = [Vec3::ZERO; 2];
+            for (slot, e) in directions.iter_mut().zip([fil_edge, other]) {
+                let at_start = edge::start_vertex(target, e)? == Some(vertex);
+                let tangent = edge::end_tangent(k, target, e, at_start)?.unitize()?;
+                *slot = if at_start { tangent } else { -tangent };
+            }
+            Ok(directions)
+        })();
+        match diagnostic {
+            Ok([a, b]) => eprintln!("DIAG9451 candidate vertex={vertex:?} fil={fil_edge:?} other={other:?} eu={eu:?} a={a:?} b={b:?} dot={:.17e} cross={:.17e}", a.dot(b), a.cross(b).length()),
+            Err(e) => eprintln!("DIAG9451 candidate vertex={vertex:?} fil={fil_edge:?} other={other:?} eu={eu:?} directions_valid=0 status={:?}", e.upstream_status()),
+        }
         if other == fil_edge || found.contains(&other) {
+            eprintln!("DIAG9451 decision vertex={vertex:?} fil={fil_edge:?} other={other:?} accepted=0 gate=1");
             continue;
         }
         // an edge whose faces meet tangentially (a flat side running onto a round end) has
         // no convexity: it is no edge of a tangent chain, and the End on the end face takes
         // the vertex (the fork's a763ac1)
         if check_tangential_edgeuse_at_vertex(k, target, eu, vertex, tan_tol_deg)? {
+            eprintln!("DIAG9451 decision vertex={vertex:?} fil={fil_edge:?} other={other:?} accepted=0 gate=2");
             continue;
         }
         // the edge running on along one of the blended edge's faces
@@ -710,6 +725,7 @@ pub fn continuing_edges(
         // as when they go together, never with an End and its cap between them (the
         // fork's 9822462)
         if faces.iter().any(|f| earlier_pass_faces.contains(f)) {
+            eprintln!("DIAG9451 decision vertex={vertex:?} fil={fil_edge:?} other={other:?} accepted=0 gate=3");
             continue;
         }
         let along_its_face = faces.iter().any(|f| fil_faces.contains(f));
@@ -753,10 +769,13 @@ pub fn continuing_edges(
             && same_convexity_edges_round_vertex(k, target, fil_eu, other)?
             && !(run_out && run_on_leaves_the_part(k, target, vertex, fil_eu, eu, leave0)?)
         {
+            eprintln!("DIAG9451 decision vertex={vertex:?} fil={fil_edge:?} other={other:?} accepted=1 gate=4");
             found.push(other);
             if first {
                 break;
             }
+        } else {
+            eprintln!("DIAG9451 decision vertex={vertex:?} fil={fil_edge:?} other={other:?} accepted=0 gate=4 along={} leaves={}", along_its_face as u8, leaves as u8);
         }
     }
     Ok(found)
