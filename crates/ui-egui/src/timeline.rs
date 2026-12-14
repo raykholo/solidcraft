@@ -2556,6 +2556,9 @@ mod tests {
     #[test]
     fn bookend_cat_follows_the_unchanged_rollback_slider() {
         use crate::scenario::{handle_at, rect_of};
+        // The bookend shows while the cat is on; unit tests opt into the cat package themselves.
+        #[cfg(feature = "cat")]
+        crate::cat_overlay::register();
         let mut h = two_boxes(false);
         let check = || {
             let marker = rect_of("history:marker").unwrap();
