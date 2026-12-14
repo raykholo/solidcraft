@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 
+#[path = "cat_coat_check.rs"]
+mod cat_coat_check;
+
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 struct Scratch(PathBuf);
@@ -340,3 +343,4 @@ fn exec_supports_optional_in_and_save() {
     assert_eq!(unknown.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("exec doesn't take --unknown"));
 }
+
