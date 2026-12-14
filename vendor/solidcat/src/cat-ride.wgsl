@@ -46,29 +46,29 @@ struct RideS {
 fn ride_scale() -> f32 { return cat_k()/.66; }
 fn wrap_pi(a: f32) -> f32 { return a-2.*PI*floor((a+PI)/(2.*PI)); }
 fn ride_unpack(ac: Act) -> RideS {
-    let p = act_pos(ac); let pp = vec2<f32>(ac.q.x+ac.q.z/64.,ac.q.y+ac.q.w/64.);
+    let p = act_pos(ac); let pp = vec2f(ac.q.x+ac.q.z/64.,ac.q.y+ac.q.w/64.);
     return RideS(ac.a.y,ac.a.z,p.x,p.y,ac.g.x,ac.g.y,ac.g.z,ac.g.w,ac.h.x,ac.h.y,pp.x,pp.y,ac.h.z,ac.h.w,ac.a.w);
 }
 fn ride_pack(ac: Act, r: RideS) -> Act {
     var o = act_at(ac,r.x,r.y);
     let sp = split(r.ppx); let sq = split(r.ppy);
-    o.a = vec4<f32>(A_RIDE,r.ph,r.t,r.face);
-    o.g = vec4<f32>(r.vx,r.vy,r.a,r.w);
-    o.h = vec4<f32>(r.s,r.sv,r.pvx,r.pvy);
-    o.q = vec4<f32>(sp.x,sq.x,sp.y,sq.y);
+    o.a = vec4f(A_RIDE,r.ph,r.t,r.face);
+    o.g = vec4f(r.vx,r.vy,r.a,r.w);
+    o.h = vec4f(r.s,r.sv,r.pvx,r.pvy);
+    o.q = vec4f(sp.x,sq.x,sp.y,sq.y);
     return o;
 }
 // A cat that has just noticed a pointer: standing on the floor at x (world points), the pointer at `pt`.
-fn ride_start(ac: Act, x: f32, pt: vec2<f32>, face: f32) -> Act {
+fn ride_start(ac: Act, x: f32, pt: vec2f, face: f32) -> Act {
     let rs = ride_scale();
     return ride_pack(ac,RideS(1.,0.,x/rs,floor_y()/rs,0.,0.,0.,0.,0.,0.,pt.x,pt.y,0.,0.,face));
 }
-fn body_centre(ph: f32, x: f32, y: f32, th: f32, s: f32) -> vec2<f32> {
+fn body_centre(ph: f32, x: f32, y: f32, th: f32, s: f32) -> vec2f {
     if (ph == 3.) {
         let d = R_BODY_D+s;
-        return vec2<f32>(x+R_BODY_DX*cos(th)+d*sin(th),y-R_BODY_DX*sin(th)+d*cos(th));
+        return vec2f(x+R_BODY_DX*cos(th)+d*sin(th),y-R_BODY_DX*sin(th)+d*cos(th));
     }
-    return vec2<f32>(x,y);
+    return vec2f(x,y);
 }
 fn twist_frame(t: f32) -> f32 {
     let p = clamp((t-R_TAU_REACT)/(R_TAU_END-R_TAU_REACT),0.,1.);
@@ -77,7 +77,7 @@ fn twist_frame(t: f32) -> f32 {
 }
 // One frame.  pt: the pointer in ride units.  vw: xmin, xmax, floor, top in ride units.  busy: something else
 // wants the pointer (a button, a tool, UI, or the model under it, it left the view): the cat lets go.
-fn ride_step(r0: RideS, pt: vec2<f32>, dt: f32, vw: vec4<f32>, busy: bool) -> RideS {
+fn ride_step(r0: RideS, pt: vec2f, dt: f32, vw: vec4f, busy: bool) -> RideS {
     var r = r0;
     if (dt < .0005) { return r; }
     // the pointer: low-passed velocity and its acceleration, once a frame
@@ -120,7 +120,7 @@ fn ride_step(r0: RideS, pt: vec2<f32>, dt: f32, vw: vec4<f32>, busy: bool) -> Ri
             if (r.s > R_S_MAX) { r.s = R_S_MAX; r.sv = min(r.sv,0.); }
             if (r.s < R_S_MIN) { r.s = R_S_MIN; r.sv = max(r.sv,0.); }
             let c = body_centre(3.,r.x,r.y,r.a,r.s);
-            if (length(vec2<f32>(ax,ay)) > R_A_BREAK || busy || r.t > R_HOLD_MAX || c.y+R_FEET_DY >= floor_u) {
+            if (length(vec2f(ax,ay)) > R_A_BREAK || busy || r.t > R_HOLD_MAX || c.y+R_FEET_DY >= floor_u) {
                 // the grip breaks: the body keeps its place and speed, the swing's spin goes to the fall
                 let l2 = R_COM_L+r.s;
                 r.vx = r.pvx+l2*r.w*cos(r.a)+r.sv*sin(r.a);
@@ -170,19 +170,19 @@ fn ride_step(r0: RideS, pt: vec2<f32>, dt: f32, vw: vec4<f32>, busy: bool) -> Ri
     return r;
 }
 // The whole ride for this frame.  ptw: the pointer in world points.  Returns the act (ended when the ride is).
-fn ride_update(ac: Act, ptw: vec2<f32>, dt: f32, view: vec2<f32>, busy: bool) -> Act {
+fn ride_update(ac: Act, ptw: vec2f, dt: f32, view: vec2f, busy: bool) -> Act {
     let rs = ride_scale();
     var r = ride_unpack(ac);
-    let vw = vec4<f32>(0.,view.x/rs,floor_y()/rs,0.);
+    let vw = vec4f(0.,view.x/rs,floor_y()/rs,0.);
     r = ride_step(r,ptw/rs,dt,vw,busy);
     if (r.ph == 0.) { return act_end(act_at(ac,r.x*rs,floor_y()),1.); }
     return ride_pack(ac,r);
 }
 
 fn ride_draw(ac: Act) -> Draw {
-    var hop_org = array<vec2<f32>,4>(vec2<f32>(85.31,65.01),vec2<f32>(84.,58.),vec2<f32>(78.5,52.71),vec2<f32>(83.08,47.03));
+    var hop_org = array<vec2f,4>(vec2f(85.31,65.01),vec2f(84.,58.),vec2f(78.5,52.71),vec2f(83.08,47.03));
     let rs = ride_scale(); let r = ride_unpack(ac); let k = cat_k();
-    let gy = floor_y(); let w = vec2<f32>(r.x,r.y)*rs;
+    let gy = floor_y(); let w = vec2f(r.x,r.y)*rs;
     let face = r.face;
     var d = draw_stand(RIDE_NOTICE.x,w.x,gy,face);
     if (r.ph == 1.) { d.cell = RIDE_NOTICE.x+select(0.,1.,r.t >= .4); }
@@ -197,14 +197,14 @@ fn ride_draw(ac: Act) -> Draw {
         else if (r.s > 5.) { c = RIDE_DANGLE.x+3.; }
         else if (wf > .6) { c = RIDE_DANGLE.x+2.; }
         else if (wf < -.6) { c = RIDE_DANGLE.x+1.; }
-        d = draw_new(c,w,vec2<f32>(85.,16.),face,k);
+        d = draw_new(c,w,vec2f(85.,16.),face,k);
         d.rot = -r.a; d.stretch = min(1.+.5*r.s/R_BODY_D,R_STRETCH_MAX);
     } else if (r.ph == 4.) {
         if (r.t < R_TAU_REACT) {
-            d = draw_new(RIDE_RELEASE.x,w,vec2<f32>(86.68,54.12),face,k);
+            d = draw_new(RIDE_RELEASE.x,w,vec2f(86.68,54.12),face,k);
             d.rot = r.a+face*.5*PI;
         } else {
-            d = draw_new(RIDE_TWIST.x+twist_frame(r.t),w,vec2<f32>(85.,66.),face,k);
+            d = draw_new(RIDE_TWIST.x+twist_frame(r.t),w,vec2f(85.,66.),face,k);
             d.rot = r.a;
         }
     } else if (r.ph == 5.) { d.cell = RIDE_LAND.x+select(select(2.,1.,r.t < .18),0.,r.t < .08); }

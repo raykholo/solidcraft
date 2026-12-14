@@ -2,8 +2,6 @@
 
 A ginger cat that roams around the SolidCraft window while you work.
 
-Choose the [lion](media/bigcat-lion.gif) with its mane and tail tuft, or the boldly striped [tiger](media/bigcat-tiger.gif); both presets scale the cat to 1.6× and support chonkiness.
-
 ![SolidCat sees the pointer resting nearby, crouches, wiggles, and pounces](media/pounce.gif)
 
 ## What the cat does
@@ -58,6 +56,31 @@ SolidCraft release includes it, SolidCraft will not load this plugin.
 
 Overlays never appear in renders or exports.
 
+## Chonk and breeds
+
+In SolidCat, open **Preferences > Cat**. Use the chonk slider to go from lean
+(0) through the original shape (0.3) to maximum chonk (1). Choose a preset in
+**Cat coat**, or choose **From file…** for [your own coat](docs/your-own-cat.md).
+
+![Lean, original, and maximum chonk](docs/img/chonk.png)
+
+See it moving: [lean](media/chonk-lean.gif), [original](media/chonk-default.gif),
+and [maximum chonk](media/chonk-max.gif).
+
+| Persian: long fur and a fluffy tail | Scottish Fold: folded ears |
+|---|---|
+| ![Persian](docs/img/persian.png) | ![Scottish Fold](docs/img/scottish-fold.png) |
+| [Animation](media/breed-persian.gif) | [Animation](media/breed-scottish-fold.gif) |
+
+Plugin hosts set palette slot 15 to `(chonk, breed ID, size multiplier, 0)`.
+Breed IDs are house 0, Persian 1, and Scottish Fold 2.
+Unknown breed IDs use the house shape.
+Use chonk 0–1 and size 0.5–2; send size 1 for a regular house cat, including a
+lean one. The overlay's separate **Size** setting is 0.25–1.5 (default 0.66),
+and multiplies the coat size. Both animated and still overlays use these inputs.
+See the [host contract](docs/host-contract.md#palette-slot-15-shape-settings)
+for old-host defaults.
+
 ## How it's made
 
 All art is original and drawn by script: `art/make_cat.py` builds every frame from a simple vector
@@ -89,5 +112,3 @@ built-in plugin. It adds a Cat Tree navigator and a cat theme too. Try it in you
 SolidCat walks, rests, and plays beside your work. You can give it the colours of your own cat with a small coat file: [Your own cat](docs/your-own-cat.md).
 
 Yarn play uses a draggable ball with a trailing thread; its harness recording is pending host input support.
-
-A little lean or a little round, still your cat: [lean](media/chonk-lean.gif), [default](media/chonk-default.gif), and [maximum chonk](media/chonk-max.gif).

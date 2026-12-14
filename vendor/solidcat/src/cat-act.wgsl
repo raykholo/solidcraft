@@ -18,7 +18,7 @@ const A_CLIMB = 1.;
 const A_RIDE = 2.;
 const A_HOLE = 3.;
 const A_IDLE = 4.;
-const CELL_PT = vec2<f32>(170., 110.);
+const CELL_PT = vec2f(170., 110.);
 const PI = 3.14159265;
 const GRID_W = 16u;
 const FLAG_RIDE = 1.;     // this visit already had its ride
@@ -27,13 +27,13 @@ const IDLE_AFTER = 300.;  // seconds of an unchanged pointer before the idle vis
 const IDLE_SPIN = 20.;    // degrees per second asked of the host while the cat watches
 
 struct Act {
-    a: vec4<f32>,
-    p: vec4<f32>,
-    e: vec4<f32>,
-    g: vec4<f32>,
-    h: vec4<f32>,
-    q: vec4<f32>,
-    m: vec4<f32>,
+    a: vec4f,
+    p: vec4f,
+    e: vec4f,
+    g: vec4f,
+    h: vec4f,
+    q: vec4f,
+    m: vec4f,
 }
 
 fn act_load(prev: bool) -> Act {
@@ -53,25 +53,25 @@ fn act_load(prev: bool) -> Act {
 }
 fn act_zero() -> Act {
     var r: Act;
-    r.a = vec4<f32>(0.); r.p = vec4<f32>(0.); r.e = vec4<f32>(0.); r.g = vec4<f32>(0.);
-    r.h = vec4<f32>(0.); r.q = vec4<f32>(0.); r.m = vec4<f32>(0.);
+    r.a = vec4f(0.); r.p = vec4f(0.); r.e = vec4f(0.); r.g = vec4f(0.);
+    r.h = vec4f(0.); r.q = vec4f(0.); r.m = vec4f(0.);
     return r;
 }
 // A position split into the part a half keeps and the rest (times 64).  The kept part is an integer (an even one from
 // 2048 up), which a half holds exactly: no f16 builtin, which the host's validator does not allow.
-fn split(v: f32) -> vec2<f32> {
+fn split(v: f32) -> vec2f {
     let hi = select(floor(v),floor(v*.5)*2.,abs(v) >= 2048.);
-    return vec2<f32>(hi,(v-hi)*64.);
+    return vec2f(hi,(v-hi)*64.);
 }
-fn act_pos(r: Act) -> vec2<f32> { return vec2<f32>(r.p.x+r.p.z/64., r.p.y+r.p.w/64.); }
+fn act_pos(r: Act) -> vec2f { return vec2f(r.p.x+r.p.z/64., r.p.y+r.p.w/64.); }
 fn act_at(r: Act, x: f32, y: f32) -> Act {
     var o = r; let sx = split(x); let sy = split(y);
-    o.p = vec4<f32>(sx.x,sy.x,sx.y,sy.y);
+    o.p = vec4f(sx.x,sy.x,sx.y,sy.y);
     return o;
 }
 fn act_ph(r: Act, ph: f32) -> Act { var o = r; o.a.y = ph; o.a.z = 0.; return o; }
 // An act is over: the visit goes on sitting where the cat is (code 1) or the cat is gone (code 2).
-fn act_end(r: Act, code: f32) -> Act { var o = r; o.a = vec4<f32>(0.,0.,0.,r.a.w); o.m.w = code; return o; }
+fn act_end(r: Act, code: f32) -> Act { var o = r; o.a = vec4f(0.,0.,0.,r.a.w); o.m.w = code; return o; }
 
 fn cat_k() -> f32 { return cat_size().x/170.; }
 // The ground line of the bottom strip, in view points.
@@ -83,8 +83,8 @@ fn depth_ok() -> bool { let d = textureDimensions(sc_depth); return d.x > 1u && 
 // (+1 or -1), `kk` points to the cell point.  `occl` hides the parts behind the model (cat-hole.wgsl).
 struct Draw {
     cell: f32,
-    aw: vec2<f32>,
-    ac: vec2<f32>,
+    aw: vec2f,
+    ac: vec2f,
     rot: f32,
     stretch: f32,
     fx: f32,
@@ -92,57 +92,57 @@ struct Draw {
     kk: f32,
     show: bool,
     occl: bool,
-    pp: vec2<f32>,
+    pp: vec2f,
     fade: f32,
 }
-fn draw_new(cell: f32, aw: vec2<f32>, ac: vec2<f32>, fx: f32, kk: f32) -> Draw {
-    return Draw(cell,aw,ac,0.,1.,fx,1.,kk,true,false,vec2<f32>(0.),1.);
+fn draw_new(cell: f32, aw: vec2f, ac: vec2f, fx: f32, kk: f32) -> Draw {
+    return Draw(cell,aw,ac,0.,1.,fx,1.,kk,true,false,vec2f(0.),1.);
 }
 // A standing cell: the ground line on `gy`, the cat's centre at x.
 fn draw_stand(cell: f32, x: f32, gy: f32, face: f32) -> Draw {
-    return draw_new(cell,vec2<f32>(x,gy),vec2<f32>(85.,GROUND),face,cat_k());
+    return draw_new(cell,vec2f(x,gy),vec2f(85.,GROUND),face,cat_k());
 }
 fn draw_hidden() -> Draw {
-    var d = draw_new(0.,vec2<f32>(0.),vec2<f32>(85.,GROUND),1.,cat_k()); d.show = false; return d;
+    var d = draw_new(0.,vec2f(0.),vec2f(85.,GROUND),1.,cat_k()); d.show = false; return d;
 }
-fn draw_box(d: Draw) -> vec4<f32> {
+fn draw_box(d: Draw) -> vec4f {
     let k = d.kk;
     if (d.rot == 0. && d.stretch == 1.) {
         let left = d.aw.x-select(CELL_PT.x-d.ac.x,d.ac.x,d.fx > 0.)*k;
         let top = d.aw.y-select(CELL_PT.y-d.ac.y,d.ac.y,d.fy > 0.)*k;
-        return vec4<f32>(left,top,CELL_PT.x*k,CELL_PT.y*k);
+        return vec4f(left,top,CELL_PT.x*k,CELL_PT.y*k);
     }
     // turned or stretched: a square about the anchor that holds the farthest corner of the cell, stretched by
     // the most a cell is stretched (1.2).  Its size must not follow this frame's stretch: the host draws the box
     // it checked a frame ago, and the sprite is mapped from its size alone.
-    let r = length(vec2<f32>(max(d.ac.x,CELL_PT.x-d.ac.x),max(d.ac.y,CELL_PT.y-d.ac.y)))*k*1.2;
+    let r = length(vec2f(max(d.ac.x,CELL_PT.x-d.ac.x),max(d.ac.y,CELL_PT.y-d.ac.y)))*k*1.2;
     let side = 2.0*r;
-    return vec4<f32>(d.aw.x-side*.5,d.aw.y-side*.5,side,side);
+    return vec4f(d.aw.x-side*.5,d.aw.y-side*.5,side,side);
 }
 // The colour of the sprite at a point of its box (uv 0..1), before any hiding.
-fn draw_sample(d: Draw, uv: vec2<f32>) -> vec4<f32> {
+fn draw_sample(d: Draw, uv: vec2f) -> vec4f {
     let box = draw_box(d);
     let l = (box.xy+uv*box.zw-d.aw)/d.kk;
     let c = cos(d.rot); let s = sin(d.rot);
-    let r = vec2<f32>(c*l.x+s*l.y,-s*l.x+c*l.y);
-    let q = (d.ac+vec2<f32>(d.fx*r.x,d.fy*r.y/d.stretch))/CELL_PT;
-    if (q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.) { return vec4<f32>(0.); }
+    let r = vec2f(c*l.x+s*l.y,-s*l.x+c*l.y);
+    let q = (d.ac+vec2f(d.fx*r.x,d.fy*r.y/d.stretch))/CELL_PT;
+    if (q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.) { return vec4f(0.); }
     return coat_sample(cell(u32(d.cell)),q);
 }
 
 // ---- the edges (RFC 0015 amendment 5): a stored rect is found again among this frame's edges ----
-const EDGE_NONE = vec4<f32>(0.);
+const EDGE_NONE = vec4f(0.);
 // The edge whose outline is nearest to `r` (within 16 points all told), or a zero rect.
-fn edge_find(r: vec4<f32>) -> vec4<f32> {
+fn edge_find(r: vec4f) -> vec4f {
     var best = EDGE_NONE; var bd = 16.;
     for (var i = 0u; i < min(sc.edge_count,16u); i++) {
         let e = sc_edge(i);
-        let d = dot(abs(e.rect-r),vec4<f32>(1.));
+        let d = dot(abs(e.rect-r),vec4f(1.));
         if (e.kind <= 2u && d < bd) { bd = d; best = e.rect; }
     }
     return best;
 }
-fn edge_gizmo() -> vec4<f32> {
+fn edge_gizmo() -> vec4f {
     for (var i = 0u; i < min(sc.edge_count,16u); i++) {
         let e = sc_edge(i);
         if (e.kind == 3u && e.rect.z > 8. && e.rect.w > 8.) { return e.rect; }

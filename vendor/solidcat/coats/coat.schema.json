@@ -134,9 +134,7 @@
       "enum": [
         "house",
         "persian",
-        "scottish-fold",
-        "lion",
-        "tiger"
+        "scottish-fold"
       ]
     },
     "size": {
