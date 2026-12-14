@@ -180,6 +180,9 @@ pub fn fillet_g2(body: &Body, edges: &[Vec3], radius: f64) -> Result<Body> {
     body.require_brep("G2 fillet")?;
     checked()?;
     let plain = crate::blend_smlib::fillet_g2(body, edges, radius).and_then(|b| closed(body, b));
+    if let Err(error) = &plain {
+        eprintln!("DIAG30495 g2 plain radius={radius} error={error}");
+    }
     or_carried_on(plain, body, edges, radius, |carried| crate::blend_smlib::fillet_g2(carried, edges, radius))
 }
 

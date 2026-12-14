@@ -1315,6 +1315,7 @@ pub fn ball_is_regular(
     solver: &mut SolverObject,
 ) -> Result<BallStation> {
     let first = ball_is_regular_scan(k, target, solver)?;
+    eprintln!("DIAG30495 scan {first:?}");
     let (rolls, on_edge) = rolls_a_ball(solver);
     if !rolls
         || on_edge
@@ -1326,7 +1327,9 @@ pub fn ball_is_regular(
     {
         return Ok(first);
     }
-    dip_pass(k, target, solver, first)
+    let result = dip_pass(k, target, solver, first);
+    eprintln!("DIAG30495 dip {result:?}");
+    result
 }
 
 /// The solver's edge (its first edge use's): its evaluation curve, interval and whether it is
@@ -1425,6 +1428,7 @@ fn ball_is_regular_scan(
                 lo = at.fits;
             }
         }
+        eprintln!("DIAG30495 limit t={t} at={at:?} lo={lo} s_lo={s_lo:?}");
         Ok(lo)
     };
     let mut worst_t = 0.0;
