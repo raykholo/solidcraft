@@ -2560,6 +2560,11 @@ mod tests {
         #[cfg(feature = "cat")]
         crate::cat_overlay::register();
         let mut h = two_boxes(false);
+        #[cfg(feature = "cat")]
+        {
+            h.app.preferences.overlay_shader = crate::cat_overlay::ANIMATED.into();
+            h.frames(2);
+        }
         let check = || {
             let marker = rect_of("history:marker").unwrap();
             let cat = rect_of("history:bookend_cat");
