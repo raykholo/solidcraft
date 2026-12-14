@@ -8,3 +8,10 @@ crates/ui-egui/src/edition.rs	text, so links and the	Consequence clause with two
 crates/ui-egui/src/prefs/fields/general.rs	helper, may come now and then	Appositive followed by the idiom now and then.
 docs/control-protocol.md	run, after the window has been focused and left	Temporal clause containing two coordinated actions.
 docs/control-protocol.md	points, -1 none or not	Measurement unit followed by a sentinel description with two alternatives.
+crates/ui-egui/src/theme_pointer.rs	pointers, shared by desktop and web	Appositive naming two hosts.
+docs/plugin-api-notes/agent-cat.md	position, relative to the overlay rectangle and scaled	Qualifier with two coordinated participles, not a list.
+vendor/solidcat/README.md	in, stretches front and back	Verbs in a series ending "and gives"; "front and back" is a pair.
+vendor/solidcat/README.md	moment, then either walks over and sits	Temporal clause; "either A or B" alternatives follow.
+vendor/solidcat/README.md	tool, or hovering the model or a	The list already has its serial comma; "the model or a part" is a pair.
+vendor/solidcat/README.md	card, choose the animated or still	Location phrase followed by a pair of alternatives.
+vendor/solidcat/README.md	overlay, and the day or night	Second object of "choose"; "day or night" is a pair.

@@ -5,7 +5,7 @@ so your cat stays with you even if you move the file. A file that cannot be used
 leaves your previous coat in place.
 
 Start with an example in `assets/solidcat/coats/`. Give it a name and change its
-colours using `#rrggbb`. You can turn stripes, blaze and tail tip off with `null`.
+colours using `#rrggbb`. You can turn stripes, blaze, and tail tip off with `null`.
 Up to three patches or bands can make your cat's markings familiar.
 The [coat contract](plugin-api-notes/coat-palette.md) describes every field.
 
