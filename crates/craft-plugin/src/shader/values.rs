@@ -92,7 +92,6 @@ impl ValueEntry {
             slots: self.slots.clone(),
             job: false,
             model_group: None,
-            host_ui: None,
         }
     }
 }
