@@ -415,9 +415,10 @@ fn onyx_defaults_offer_broad_subtle_blur_and_independent_material_choices() {
     assert_eq!(file.base, Base::Dark);
     assert!(!file.needs_newer());
     assert_eq!(file.options.len(), 7, "six controls plus the Fade child");
-    // SolidCat adds its three colour themes between the light and dark cat themes.
+    // SolidCat adds its three colour themes between the light and dark cat themes, and its Cat Chases
+    // Mouse theme before them.
     let tail: &[&str] = if cfg!(feature = "solidcat") {
-        &["solidcat-dark", "solidcat-orange", "solidcat-apricot", "solidcat-peach", "solidcat", "onyx"]
+        &["cat-chases-mouse", "solidcat-dark", "solidcat-orange", "solidcat-apricot", "solidcat-peach", "solidcat", "onyx"]
     } else {
         &["solidcat-dark", "solidcat", "onyx"]
     };
