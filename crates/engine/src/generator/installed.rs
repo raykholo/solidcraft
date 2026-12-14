@@ -115,3 +115,44 @@ pub fn list_in(base: &Path) -> (Vec<GeneratorSummary>, Vec<String>) {
     }
     (found, skipped)
 }
+
+/// Resolve an ordering code by the longest advertised prefix. Each package appears once;
+/// equally specific packages remain ambiguous. Separators and case follow code templates.
+pub fn resolve_code(packages: &[Installed], code: &str) -> Vec<usize> {
+    let normalise =
+        |text: &str| -> String { text.chars().filter(|c| !super::code_template::is_separator(*c)).map(|c| c.to_ascii_uppercase()).collect() };
+    let code = normalise(code);
+    if code.is_empty() {
+        return Vec::new();
+    }
+    let ranked: Vec<(usize, usize)> = packages
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            p.package
+                .templates
+                .iter()
+                .flat_map(|t| t.template.prefixes())
+                .map(|prefix| normalise(&prefix))
+                .filter(|prefix| code.starts_with(prefix))
+                .map(|prefix| prefix.len())
+                .max()
+                .map(|length| (i, length))
+        })
+        .collect();
+    let longest = ranked.iter().map(|(_, length)| *length).max();
+    ranked.into_iter().filter(|(_, length)| Some(*length) == longest).map(|(i, _)| i).collect()
+}
+
+/// Select one package for insertion, reporting missing and ambiguous codes as typed parameter errors.
+pub fn for_code<'a>(packages: &'a [Installed], code: &str) -> crate::Result<&'a Installed> {
+    let matches = resolve_code(packages, code);
+    match matches.as_slice() {
+        [index] => packages.get(*index).ok_or_else(|| crate::params::bad("generator.insert", "the matching generator is unavailable")),
+        [] => Err(crate::params::bad("generator.insert", format!("no installed generator makes {code}"))),
+        _ => {
+            let ids = matches.iter().filter_map(|i| packages.get(*i)).map(|p| p.package.id.as_str()).collect::<Vec<_>>();
+            Err(crate::params::bad("generator.insert", format!("ambiguous ordering code {code}: {}", ids.join(", "))))
+        }
+    }
+}

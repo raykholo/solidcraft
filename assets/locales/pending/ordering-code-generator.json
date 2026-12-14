@@ -1,0 +1,5 @@
+{
+  "en": {
+    "ui.generator.no_match": "No installed generator makes {code}"
+  }
+}

@@ -70,7 +70,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("component")
         .contract(&INSERT_CONTRACT)
         .output(output_schema_for::<GeneratorInsertResult>)
-        .params("generator: an installed package's id or its folder; code?: the ordering code, or parameters?: field values as generator.parse gives them; placement?: {parent, translate, axis, angle, origin, matrix, to_matrix, tolerance} as component.insert_design takes them → generator, code, component, occurrence?, configuration?, parameters, description?, provenance?, warnings, bodies, volume_mm3?, bbox_mm? [x, y, z], faces?. A new component linked to the generator's parametric design, built with the code's configuration row and parameters, its part number the printed code; one undo step. component.set_link_parameters changes its values later. A refused code is an error and leaves the design as it was"),
+        .params("generator?: an installed package's id or its folder; omitted with code: choose by longest installed prefix, ties give an ambiguity error listing ids, no match names the code; code?: the ordering code, or parameters?: field values as generator.parse gives them; placement?: {parent, translate, axis, angle, origin, matrix, to_matrix, tolerance} as component.insert_design takes them → generator, code, component, occurrence?, configuration?, parameters, description?, provenance?, warnings, bodies, volume_mm3?, bbox_mm? [x, y, z], faces?. A new component linked to the generator's parametric design, built with the code's configuration row and parameters, its part number the printed code; one undo step. component.set_link_parameters changes its values later. A refused code is an error and leaves the design as it was"),
     CommandSpec::new("generator.check", "Check Generator", crate::checked!("generator.check", check))
         .any_part()
         .icon("list")
@@ -301,7 +301,14 @@ fn resolve_for_insert(
 fn insert(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "generator.insert";
     let q: GeneratorInsertParams = params(cmd, p)?;
-    let g = load(cmd, &q.generator)?;
+    let g = match q.generator.as_deref() {
+        Some(id) => std::sync::Arc::new(load(cmd, id)?),
+        None => {
+            let code = q.code.as_deref().ok_or_else(|| bad(cmd, "give a generator with parameters, or give a code"))?;
+            let (packages, _) = installed::list();
+            installed::for_code(&packages, code)?.package.clone()
+        }
+    };
     let r = resolve_for_insert(cmd, &g, q.code.as_deref(), q.parameters, q.options.as_ref())?;
     let made = run_insert(s, cmd, &g, &r, q.placement.as_ref())?;
     reply(

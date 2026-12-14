@@ -287,3 +287,34 @@ fn insertion_keeps_catalogue_provenance_in_component_metadata() {
     let saved = serde_json::to_value(&c.metadata).unwrap().to_string();
     assert!(saved.contains("fixture table") && saved.contains("verified"), "{saved}");
 }
+
+#[test]
+fn generator_code_selects_the_longest_prefix_and_reports_missing_and_ambiguous_codes() {
+    use crate::generator::{
+        Package,
+        installed::{self, Installed},
+    };
+    use std::sync::Arc;
+    let top = tempfile::tempdir().unwrap();
+    let base = top.path().join("Generators");
+    std::fs::create_dir_all(&base).unwrap();
+    let make = |id: &str, prefix: &str| {
+        let folder = base.join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = nut_package(None);
+        std::fs::copy(source.path().join("tnut.sc"), folder.join(format!("{id}.sc"))).unwrap();
+        std::fs::write(folder.join("generator.toml"), format!(
+            "format = \"solidcraft-generator/2\"\nid = \"{id}\"\nname = \"{id}\"\nmodel = \"{id}.sc\"\n[[template]]\npattern = \"{prefix}{{length: int 20..100}}\"\n"
+        )).unwrap();
+        Installed { path: folder.clone(), package: Arc::new(Package::load(&folder).unwrap()) }
+    };
+    let packages = vec![make("alpha", "AA"), make("beta", "BB")];
+    assert_eq!(installed::for_code(&packages, "bb-40").unwrap().package.id, "beta");
+    let error = installed::for_code(&packages, "ZZ40").unwrap_err();
+    assert!(matches!(&error, crate::EngineError::BadParams { msg, .. } if msg == "no installed generator makes ZZ40"));
+    let packages = vec![make("short", "A"), make("long", "AA")];
+    assert_eq!(installed::for_code(&packages, "AA40").unwrap().package.id, "long");
+    let packages = vec![make("first", "AA"), make("second", "AA")];
+    let error = installed::for_code(&packages, "AA40").unwrap_err();
+    assert!(matches!(&error, crate::EngineError::BadParams { msg, .. } if msg.contains("first") && msg.contains("second")));
+}

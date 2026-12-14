@@ -75,15 +75,26 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, k: &mut Gen) -> bool {
         host.show([Field::hint("generator_none", &tr!(app, "ui.generator.none", folder = &folder))]);
         return false;
     }
-    k.package = k.package.min(packages.len().saturating_sub(1));
-    let names: Vec<&str> = packages.iter().map(|p| p.package.name.as_str()).collect();
-    host.show([Field::choice("generator_package", tr!(app, "ui.generator.generator"), &mut k.package, &names)]);
+    let enter = host.show([Field::text("generator_code", tr!(app, "ui.generator.code"), &mut k.code, tr!(app, "ui.generator.code_hint"))]);
+    if k.code.trim().is_empty() {
+        host.show([Field::hint("generator_type_a_code", tr!(app, "ui.generator.type_a_code"))]);
+        return enter;
+    }
+    let matches = installed::resolve_code(packages, &k.code);
+    if matches.is_empty() {
+        host.show([Field::error_status("generator_no_match", &tr!(app, "ui.generator.no_match", code = &k.code))]);
+        return false;
+    }
+    let mut selected = matches.iter().position(|i| *i == k.package).unwrap_or(0);
+    let names: Vec<&str> = matches.iter().filter_map(|i| packages.get(*i)).map(|p| p.package.name.as_str()).collect();
+    host.show([Field::choice("generator_package", tr!(app, "ui.generator.generator"), &mut selected, &names)]);
+    let Some(index) = matches.get(selected) else { return false };
+    k.package = *index;
     let Some(chosen) = packages.get(k.package) else { return false };
     let g: &Package = &chosen.package;
     if !g.description.is_empty() {
         host.show([Field::content("generator_description", Content::Note(&g.description))]);
     }
-    let enter = host.show([Field::text("generator_code", tr!(app, "ui.generator.code"), &mut k.code, tr!(app, "ui.generator.code_hint"))]);
     let stale = !matches!(&k.reading, Some((i, c, _)) if *i == k.package && *c == k.code);
     if stale {
         k.reading = Some((k.package, k.code.clone(), g.parse(&k.code)));
@@ -164,6 +175,18 @@ pub fn commands(app: &SolveApp, k: &Gen) -> Result<Vec<(String, Json)>, String> 
     if code.is_empty() {
         return Err(tr!(app, "ui.generator.type_a_code").into());
     }
+    let packages = k.packages.as_deref().unwrap_or_default();
+    let matches = installed::resolve_code(packages, code);
+    if matches.is_empty() {
+        return Err(tr!(app, "ui.generator.no_match", code = code).into());
+    }
+    let chosen = if matches.len() == 1 {
+        matches.first().and_then(|i| packages.get(*i)).unwrap_or(chosen)
+    } else if matches.contains(&k.package) {
+        chosen
+    } else {
+        return Err(tr!(app, "ui.generator.pick").into());
+    };
     chosen.package.parse(code).map_err(|r| r.message)?;
     Ok(vec![("generator.insert".into(), json!({"generator": chosen.path.to_string_lossy(), "code": code}))])
 }
