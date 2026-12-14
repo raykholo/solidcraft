@@ -1084,6 +1084,7 @@ impl<O: Copy + PartialEq> Tree<O> {
     ) -> Result<()> {
         const OP: &str = "geom::tree::Tree::add_to_spatial_tree";
         let top = self.top_id(OP)?;
+        eprintln!("DIAG28437 insert depth={depth} nodes={} lists={} extent={extent:?} top={:?}", self.nodes.len(), self.lists.len(), self.node(top)?.bbox);
 
         // rebuild the tree with a larger box when the extent sticks out
         if !extent.is_contained_by(&self.node(top)?.bbox, EFF_ZERO) {
@@ -1177,6 +1178,7 @@ impl<O: Copy + PartialEq> Tree<O> {
             !too_small
         };
 
+        eprintln!("DIAG28437 split={split} count={count} found={found:?} box={:?} ratio={} reduction={}", found_node.bbox, self.min_size_ratio, self.node_reduction);
         if split {
             let curr_ext = found_node.bbox;
             let child1 = NodeId(self.nodes.len());
