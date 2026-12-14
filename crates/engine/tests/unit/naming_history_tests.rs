@@ -557,7 +557,8 @@ fn align_keeps_every_face_pair_of_a_box_chamfered_on_twelve_edges() {
         let mut cold = crate::session_new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
         cold.model.no_cache = true;
         cold.refresh();
-        check(&cold);
+        eprintln!("DIAG10803 pattern reopened check");
+    check(&cold);
     }
 }
 
@@ -2600,10 +2601,12 @@ fn numbered_round_wall_pattern_axis_reopens_on_the_same_rim() {
         // Cylinder pi*10²*5 plus four bosses pi*1²*2 = 508*pi mm³.
         assert!(has_volume(s, "Body1", 508.0 * std::f64::consts::PI), "{:?}", volumes(s));
         for at in [[5.0, 0.0, 6.0], [0.0, 5.0, 6.0], [-5.0, 0.0, 6.0], [0.0, -5.0, 6.0]] {
+            eprintln!("DIAG10803 boss at={at:?} classes={:?}", s.model.state().bodies.iter().map(|b| (&b.name, b.body.classify_point(Vec3::new(at[0], at[1], at[2])))).collect::<Vec<_>>());
             assert!(solid_at(s, at), "missing boss at {at:?}");
         }
         assert!(!solid_at(s, [0.0, 0.0, 6.0]));
     };
+    eprintln!("DIAG10803 pattern initial check");
     check(&s);
     let mut saved: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
     let ring = saved["features"].as_array_mut().unwrap().iter_mut().find(|f| f["name"] == "Ring").unwrap();
@@ -2619,6 +2622,7 @@ fn numbered_round_wall_pattern_axis_reopens_on_the_same_rim() {
         cold
     };
     let cold = reopen(&saved);
+    eprintln!("DIAG10803 pattern reopened check");
     check(&cold);
     let state = cold.model.state();
     let body = state.body("Body1").unwrap();

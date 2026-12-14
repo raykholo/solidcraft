@@ -990,7 +990,7 @@ fn model_line(st: &ModelState, g: &GeoRef) -> Result<(Vec3, Vec3)> {
     match g {
         GeoRef::Edge { at, name } => {
             let (b, i) = supporting_edge(st, *at, name)?;
-            line_of_edge(b, i)
+            { let result = line_of_edge(b, i); eprintln!("DIAG10803 axis at={at:?} name={name:?} edge={i} result={result:?}"); result }
         }
         GeoRef::Face { at, name, body } => {
             let (b, fi, _) = face_of(st, *at, name, body)?;
@@ -1351,7 +1351,7 @@ fn centre(ctx: &Ctx, g: &GeoRef) -> Result<Vec3> {
     match g {
         GeoRef::Edge { at, name } => {
             let (b, i) = supporting_edge(ctx.st, *at, name)?;
-            kernel::datum::edge_circle(&b.body, i).map(|(c, _, _)| c).map_err(|e| worded(Asked::CentreEdge, e))
+             { eprintln!("DIAG10803 centre at={at:?} name={name:?} edge={i} circle={:?}", kernel::datum::edge_circle(&b.body, i)); kernel::datum::edge_circle(&b.body, i) }.map(|(c, _, _)| c).map_err(|e| worded(Asked::CentreEdge, e))
         }
         GeoRef::SketchCurve { sketch, curve } => {
             let circles = sketch_curves(ctx.st, *sketch, curve)?
