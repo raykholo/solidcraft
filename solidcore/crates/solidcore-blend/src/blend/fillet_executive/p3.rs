@@ -4488,6 +4488,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             }
             let noted_before = self.error.code;
             if let Err(stage) = caught(access.edges_calculate(k, corner, self))? {
+                eprintln!("DIAG9451 edges_calculate corner={corner:?} stage={stage:?}");
                 // SolidCraft change (the fork's, 41a39ec): a corner that noted why it refused,
                 // or one refused as one the blends cannot pass (SM_FILERR_NO_ROOM, noted by
                 // the corner), keeps that reason

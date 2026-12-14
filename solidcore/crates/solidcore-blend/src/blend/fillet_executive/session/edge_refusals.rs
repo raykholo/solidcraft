@@ -209,6 +209,7 @@ impl FilletSession<'_> {
                 tangency.min(k.tolerances.ang_tol_rad()),
                 &blended,
             )?;
+            eprintln!("DIAG9451 refusal edge={edge:?} vertex={v:?} band_tol_rad={tangency} exact_tol_rad={} next={next:?}", k.tolerances.ang_tol_rad());
             if let Some(continues_into) = next {
                 return Err(BlendRefusal::ContinuesInto {
                     edge,
