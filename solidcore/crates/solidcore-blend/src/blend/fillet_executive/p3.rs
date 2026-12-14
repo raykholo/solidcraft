@@ -4934,6 +4934,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 continue;
             }
             let (mut first, const_radius) = access.creation_ball_is_regular(k, solver)?;
+            eprintln!("DIAG30495 executive input {first:?}");
             // (#16768) a collapsed offset whose ball zone is open at an end of the edge is the
             // collapsed-offset refusal's (#2401, `refuse_collapsed_offsets`), which names the
             // size that builds: left to it; one whose zone closes at both ends onto a single
@@ -4960,6 +4961,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
             {
                 match access.creation_ball_zone_open(k, solver, None, false) {
                     Ok(Some(zone)) if zone.partial && zone.radius < first.works => {
+                        eprintln!("DIAG30495 zone old={} radius={}", first.works, zone.radius);
                         first.works = zone.radius;
                     }
                     Err(e) if e.is_unported_or_cancelled() => return Err(e),
@@ -4977,6 +4979,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         if worst.check == BallCheck::Regular {
             return Ok(());
         }
+        eprintln!("DIAG30495 executive worst {worst:?}");
         let g = |x: f64| c_general(x, 0, 7);
         let works = if worst.works > 0.0 {
             format!(": a radius below {} fits", g(worst.works))

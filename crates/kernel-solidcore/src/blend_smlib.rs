@@ -821,6 +821,7 @@ mod imp {
                     KernelError::Invalid(format!("the {what}'s swept corner{at} is not built: {why}"))
                 }
                 SmError::TooLarge { size, kind, at, face, why, builds, below } => {
+                    eprintln!("DIAG30495 adapter size={size} kind={kind:?} builds={builds} below={below:?} at={at:?}");
                     let mut beside = match at {
                         Some([x, y, z]) => format!(", at the edge at ({x:.3}, {y:.3}, {z:.3})"),
                         None => String::new(),

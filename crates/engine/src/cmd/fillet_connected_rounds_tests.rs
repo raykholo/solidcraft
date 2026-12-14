@@ -92,6 +92,7 @@ fn sequential_g2_box_rounds_name_the_radius_that_fits() {
     assert!((valid_volume(&mut s, "Block") - want).abs() < 0.01);
     let before = s.doc.to_json();
     let error = s.execute("solid.fillet", &json!({"edges":[[0,-15,20]], "radius":2, "type":"curvature"})).unwrap_err().to_string();
+    eprintln!("DIAG30495 engine error={error}");
     let marker = "largest radius that fits is ";
     let size: f64 = error.split_once(marker).unwrap_or_else(|| panic!("{error}")).1.split_whitespace().next().unwrap().parse().unwrap();
     assert!(size > 1.0 && size < 1.3, "{error}");
