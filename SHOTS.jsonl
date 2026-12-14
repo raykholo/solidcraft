@@ -1,0 +1,22 @@
+{"sleep": 10}
+{"method": "ui.home", "params": {"open": false}}
+{"sleep": 1}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "name": "Path"}}}
+{"method": "engine.execute", "params": {"command": "sketch.spline.fit_point", "params": {"points": [[0, 0], [20, 4], [40, 0]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "construct.plane.along_path", "params": {"path": {"sketch": "Path", "curve": "s1"}, "t": 0, "name": "P0"}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "P0", "name": "Start"}}}
+{"method": "engine.execute", "params": {"command": "sketch.circle.center", "params": {"center": [0, 0], "radius": 5}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "construct.plane.along_path", "params": {"path": {"sketch": "Path", "curve": "s1"}, "t": 1, "name": "P1"}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "P1", "name": "End"}}}
+{"method": "engine.execute", "params": {"command": "sketch.circle.center", "params": {"center": [0, 0], "radius": 5}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "solid.loft", "params": {"sections": [{"sketch": "Start"}, {"sketch": "End"}], "operation": "new", "body_name": "Bent", "centerline": {"sketch": "Path", "curves": ["s1"]}}}}
+{"sleep": 4}
+{"method": "ui.camera", "params": {"fit": true}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/loft-spline-light.png"}}
+{"method": "ui.set", "params": {"dark": true}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/loft-spline-dark.png"}}
