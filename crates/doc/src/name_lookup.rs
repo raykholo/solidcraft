@@ -679,6 +679,7 @@ fn recover_numbered_projected_edge(b: &ModelBody, name: &str, near: Vec3, exact_
     if b.body.is_mesh() || !near.is_finite() {
         return None;
     }
+    eprintln!("DIAG10803 recover name={name} near={near:?} exact_pick={exact_pick}");
     let whole = numbered_edge_whole_faces(name)?;
     let mut hit = locate_edge(b, &whole.join("|"), near).ok().filter(|hit| hit.verified)?;
     if exact_pick {
@@ -694,7 +695,9 @@ fn recover_numbered_projected_edge(b: &ModelBody, name: &str, near: Vec3, exact_
     }
     // Each face it separates is whole: no other piece of it is left to be the one picked. The
     // edge is verified by that name, so the faces it separates are the `whole` stems.
-    whole.iter().all(|face| faces_with_stem(b, face).len() == 1).then_some(hit)
+    let unique = whole.iter().all(|face| faces_with_stem(b, face).len() == 1);
+    eprintln!("DIAG10803 recovered edge={} verified={} on_point={} unique={unique}", hit.edge, hit.verified, hit.on_point);
+    unique.then_some(hit)
 }
 
 pub(crate) fn numbered_edge_whole_faces(name: &str) -> Option<Vec<&str>> {
