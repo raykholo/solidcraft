@@ -165,3 +165,35 @@ fn generator_maths_is_available_in_both_callbacks() {
     assert_eq!(out["scale"].as_f64().unwrap().to_bits(), det::powf(2.0, 0.5).to_bits());
     assert_eq!(s.describe(&Params::new()).unwrap().as_deref(), Some("scaled part"));
 }
+
+#[test]
+fn generator_maths_uses_callback_parameters() {
+    use solidcraft_geom::det;
+    let s = script(
+        r#"
+        fn resolve(f) {
+            let scale = f.base;
+            scale **= f.exponent;
+            #{ angle: atan2(f.y, f.x), length: hypot(f.x, f.y), scale: scale }
+        }
+        "#,
+    )
+    .unwrap();
+    // Exercise both mixed-number overloads and both float power-assignment overloads.
+    for input in [
+        json!({"x": 2, "y": -0.5, "base": 1.5, "exponent": -3}),
+        json!({"x": 2.0, "y": -1, "base": 1.5, "exponent": 0.5}),
+    ] {
+        let out = s.resolve(&fields(input.clone())).unwrap().unwrap();
+        let x = input["x"].as_f64().unwrap();
+        let y = input["y"].as_f64().unwrap();
+        let scale = if let Some(n) = input["exponent"].as_i64() {
+            det::powi(1.5, n as i32)
+        } else {
+            det::powf(1.5, input["exponent"].as_f64().unwrap())
+        };
+        assert_eq!(out["angle"].as_f64().unwrap().to_bits(), det::atan2(y, x).to_bits());
+        assert_eq!(out["length"].as_f64().unwrap().to_bits(), det::hypot(x, y).to_bits());
+        assert_eq!(out["scale"].as_f64().unwrap().to_bits(), scale.to_bits());
+    }
+}
