@@ -105,14 +105,12 @@ impl OverlayFailure {
     pub(crate) fn record(&mut self, reason: String, disabled: bool) {
         // A recoverable surface/validation error must not hide a later fatal allocation.
         if reason.starts_with("device lost:") {
-            if let Some(previous) = &mut self.reason {
-                if !previous.contains(&reason) {
-                    previous.push_str("; ");
-                    previous.push_str(&reason);
-                }
-            } else {
-                self.reason = Some(reason);
-            }
+            // The loss leads; what was reported before it follows, as it may be the cause.
+            self.reason = Some(match self.reason.take() {
+                Some(previous) if previous.contains(&reason) => previous,
+                Some(previous) => format!("{reason}; before it: {previous}"),
+                None => reason,
+            });
         } else if disabled && !self.disabled {
             self.reason = Some(reason);
         } else {

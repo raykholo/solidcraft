@@ -971,11 +971,9 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let failure = {
         let mut failure = crate::gpu::OVERLAY_DEVICE_FAILED.lock().unwrap_or_else(PoisonError::into_inner);
         if lost.is_lost() {
-            if let Some(reason) = lost.reason() {
-                failure.record(format!("device lost: {reason}"), true);
-            } else {
-                failure.disabled = true;
-            }
+            // With no reason given, still say it was lost: an earlier, unrelated GPU error is not why.
+            let reason = lost.reason().map_or_else(|| "no reason given".to_owned(), |reason| reason.to_string());
+            failure.record(format!("device lost: {reason}"), true);
         }
         failure.disabled.then(|| failure.message())
     };
@@ -1364,7 +1362,7 @@ mod tests {
         failure.record("surface error: Lost".into(), false);
         failure.record("out of memory: allocation failed".into(), true);
         failure.record("device lost: Unknown: adapter reset".into(), true);
-        assert_eq!(failure.message(), "cat overlay disabled for this session: out of memory: allocation failed; device lost: Unknown: adapter reset");
+        assert_eq!(failure.message(), "cat overlay disabled for this session: device lost: Unknown: adapter reset; before it: out of memory: allocation failed");
     }
 
     /// One 30 × 40 point sprite at (10, 20), the click target, drawn opaque red.
