@@ -15058,3 +15058,67 @@ fn issue_32272_torus_cut_near_seam_meridian_at_scale_1000() {
         failures.join("\n")
     );
 }
+
+/// #19253: the eight fixed cubic Bezier spans of the outline, extruded 2 mm,
+/// with the 0.145 mm radius blind cut from z = 1 down to z = 0.
+#[test]
+fn a_small_circular_blind_cut_near_a_spline_edge_preserves_the_body() {
+    all_fixes();
+    let points = [
+        [2.0, 0.0],
+        [2.018454036021937, 0.5884855965894988],
+        [1.8237297697756447, 0.9528650285834209],
+        [1.5099999999999998, 1.14],
+        [1.1245443425409294, 1.3699183577399912],
+        [0.5594481113967767, 1.3322835718326091],
+        [-5.551115123125783e-17, 1.35],
+        [-0.559448111396777, 1.367716428167391],
+        [-1.1132481030461783, 1.4407840704095545],
+        [-1.5099999999999998, 1.1400000000000001],
+        [-1.8329239962643173, 0.8951860626879214],
+        [-2.0518092043852807, 0.4027086360161276],
+        [-2.0000000000000004, 0.0],
+        [-1.9497521442357761, -0.3905724030630926],
+        [-1.6448795986909825, -0.6967051227908351],
+        [-1.31, -0.986],
+        [-0.9013187671679307, -1.3390504322508534],
+        [-0.44794701968407996, -1.6670236986728975],
+        [0.0, -1.6500000000000001],
+        [0.44794701968407974, -1.6329763013271028],
+        [0.8904693115683888, -1.2709556375592643],
+        [1.31, -0.9860000000000001],
+        [1.6537698071109102, -0.7525030300283188],
+        [1.9821021042245237, -0.5707506943525623],
+    ];
+    let outline: Vec<_> = (0..8)
+        .map(|span| Curve::Nurbs {
+            degree: 3,
+            points: (0..4)
+                .map(|j| {
+                    let p = points[(3 * span + j) % points.len()];
+                    [p[0], p[1], 0.0, 1.0]
+                })
+                .collect(),
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        })
+        .collect();
+    let pad = extrude(
+        &outline,
+        [0.0, 0.0, 1.0],
+        2.0,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .unwrap();
+    let pad = round_tripped(&pad);
+    let before = volume(&pad);
+    let tool = round_tripped(&rod([1.85499, 0.0, 0.0], 0.145, 1.0));
+    let pocket = boolean(pad, tool, BooleanOp::Subtract).unwrap().unwrap();
+    assert!(pocket.is_manifold_solid().unwrap());
+    assert!(pocket.check(CheckLevel::All).unwrap().is_valid());
+    let removed = before - volume(&pocket);
+    // The cut overlaps the pad and can remove at most its cylinder's volume.
+    assert!(removed > 0.0);
+    assert!(removed <= PI * 0.145 * 0.145 + 1e-7);
+}
